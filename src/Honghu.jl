@@ -99,6 +99,7 @@ include("coupling_ode.jl")        # ... and the error-controlled reference solve
 include("grid.jl")
 include("launch.jl")
 include("poisson.jl")           # cell-centred multigrid for the Poisson equation; no physics
+include("openbc.jl")            # ... and isolated boundaries for it, by James's method
 include("variables.jl")
 include("boundary.jl")
 include("magnetic_field.jl")       # the face-centred field of MHD, and its magnetic energy

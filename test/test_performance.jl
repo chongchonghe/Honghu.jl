@@ -241,3 +241,25 @@ end
         end
     end
 end
+
+@testset "isolated Poisson solve: allocation does not grow with the grid" begin
+    # James's method: two multigrid solves and the boundary step between them. Their
+    # threaded loops allocate per task, a fixed cost per launch that on these small
+    # grids is several bytes a cell and grows as more levels become large enough to
+    # thread. Doubling n multiplies the cells by 4 or 8; a per-cell allocation would
+    # multiply the bytes by as much, the per-launch cost by less than 2.
+    function solve_bytes(n)
+        dx = ntuple(d -> 1.0 / n[1], 3)
+        ob = Honghu.OpenBoundaryPoisson(n, dx)
+        ir, jr, kr = Honghu.interior_ranges(ob)
+        rhs = Honghu.poisson_rhs(ob)
+        b = [exp(-40((i / n[1] - 0.5)^2 + (j / n[2] - 0.5)^2)) for i in ir, j in jr, k in kr]
+        solve!() = (rhs[ir, jr, kr] .= b; fill!(ob.inner.phi, 0.0); fill!(ob.outer.phi, 0.0);
+                    Honghu.poisson_solve!(ob))
+        solve!()
+        return minimum(@allocated(solve!()) for _ in 1:3)
+    end
+    for (a, b) in (((16, 16, 16), (32, 32, 32)), ((64, 64, 1), (128, 128, 1)))
+        @test solve_bytes(b) < 2 * solve_bytes(a)
+    end
+end

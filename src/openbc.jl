@@ -1,0 +1,435 @@
+# Isolated (open) boundaries for the Poisson equation, by James's method (James
+# 1977, J. Comput. Phys. 25, 71), as AMReX's `OpenBCSolver` does it
+# (`amrex/Src/LinearSolvers/OpenBC/`).
+#
+# The identity. Let phi1 solve `L phi1 = f` with phi1 = 0 on the boundary of the
+# domain, and G be the free-space Green's function. Green's second identity, with
+# phi1 = 0 on the boundary, gives at any point x outside the domain
+#
+#     phi_iso(x) = surface integral of G(x - x') d(phi1)/dn' dS',
+#
+# n the outward normal: the normal derivative of phi1 is a surface charge that
+# screens the source from the outside. So: solve with phi = 0, take that charge,
+# evaluate its potential on the boundary of an enlarged domain (not on the domain's
+# own boundary, where the charge sits and the evaluation is singular), and solve
+# again on the enlarged domain with those boundary values.
+#
+# In 3D the charge is grouped into blocks of b x b face cells, each block expanded in
+# moments up to order M = 7 about its centre, the expansions evaluated at coarse
+# nodes b cells apart on the enlarged boundary, and those interpolated to the face
+# centres by 8-point Lagrange polynomials: AMReX's `compute_moments`,
+# `block_potential` and `interpolate_potential`, with its block size, margin, order
+# and interpolation. In 2D the Green's function is ln(r) / 2pi and the potential is
+# summed directly from every face charge at every face centre: 4n charges at about
+# 4n points is cheap, and it has no truncation. In 1D the 3-point Laplacian's
+# discrete Green's function is exactly |x| / 2 at cell-centre separations, so the
+# boundary values are exact sums and one Dirichlet solve on the domain is the whole
+# method.
+
+"""
+    OpenBoundaryPoisson(n, dx; threaded = true)
+
+A solver for `L phi = rhs` with isolated boundaries: `phi` is the potential of
+`rhs` alone, with nothing outside the domain, the free-space Green's function
+being `-1/(4 pi r)` in 3D, `ln(r)/(2 pi)` in 2D and `|x|/2` in 1D over the active
+directions. Fill the interior of `rhs` (`poisson_rhs(solver)`) and call
+[`poisson_solve!`](@ref); the answer is `solver.phi`, interior and one ghost
+layer, the ghost layer being real values of the potential (cells of the enlarged
+domain), not extrapolations.
+
+It is James's method as AMReX's `OpenBCSolver` does it: a Dirichlet solve on the
+domain ([`MultigridPoisson`](@ref), `maxorder = 4`), the surface charge it
+induces, that charge's potential on the boundary of a domain enlarged by
+`2b = 16` cells on each side (cubic cells; AMReX's margin), and a second
+Dirichlet solve there. In 3D the charge is expanded in blocks of `b x b` face
+cells to moments of order 7, which needs every active `n[d]` to be a multiple of
+8, as in AMReX. Both solves start from their previous answers, so a solver used
+again on a similar right-hand side converges in fewer cycles; zero `inner.phi`
+and `outer.phi` to start from nothing.
+"""
+mutable struct OpenBoundaryPoisson{T<:AbstractFloat,O}
+    const n::NTuple{3,Int}
+    const dx::NTuple{3,T}
+    const active::NTuple{3,Bool}
+    const inner::MultigridPoisson{T}
+    const outer::O                      # a MultigridPoisson on the enlarged domain; `nothing` in 1D
+    const ngrow::NTuple{3,Int}
+    const b::Int                        # block size of the 3D moments
+    const mom::Matrix{T}                # (36, nblocks) scaled moments
+    const centre::Matrix{T}             # (3, nblocks)
+    const facedir::Vector{Int}
+    const nodes::NTuple{3,NTuple{2,Matrix{T}}}   # coarse-node potentials of the enlarged faces (3D)
+    const phi::Array{T,3}
+end
+
+# AMReX's `openbc::M` and the number of moments up to that order.
+const OPENBC_M = 7
+const OPENBC_NMOM = (OPENBC_M + 1) * (OPENBC_M + 2) ÷ 2
+# the halo of coarse nodes the 8-point interpolation reaches beyond the face
+const OPENBC_P = 3
+
+function OpenBoundaryPoisson(n, dx; threaded::Bool=true)
+    nn = _tuple3(n)
+    T = float(eltype(dx))
+    dxT = ntuple(d -> T(dx[d]), 3)
+    active = ntuple(d -> nn[d] > 1, 3)
+    D = count(active)
+    D >= 1 || throw(ArgumentError("a Poisson problem needs at least one direction with n > 1"))
+    nonper = (false, false, false)
+    # 1D: the boundary values are exact for an order-2 ghost (see the header), which an
+    # order-4 one would spoil wherever the source reaches the boundary.
+    inner = MultigridPoisson(nn, dxT; periodic=nonper, maxorder=D == 1 ? 2 : 4, threaded)
+    b = 8
+    if D == 3
+        all(d -> nn[d] % 8 == 0, 1:3) ||
+            throw(ArgumentError("isolated boundaries in 3D need every n[d] to be a multiple of 8 " *
+                                "(the blocks of the boundary moments, as in AMReX), got n = $nn"))
+        # AMReX's rule: double the block while the domain allows it and 4 b^2 <= N^(1/3)
+        n1d = round(Int, cbrt(prod(nn)))
+        while all(d -> nn[d] % (2b) == 0, 1:3) && 4 * (2b)^2 <= n1d
+            b *= 2
+        end
+    end
+    if D == 1
+        ngrow = (0, 0, 0)
+        outer = nothing
+    else
+        # The enlarged domain: the largest face diagonal of a cell, in cells, times b.
+        dmax = zero(T)
+        for d in 1:3, e in (d+1):3
+            active[d] && active[e] && (dmax = max(dmax, sqrt(dxT[d]^2 + dxT[e]^2)))
+        end
+        ngrow = ntuple(d -> active[d] ? ceil(Int, dmax / dxT[d] - sqrt(eps(T))) * b : 0, 3)
+        outer = MultigridPoisson(nn .+ 2 .* ngrow, dxT; periodic=nonper, maxorder=4, threaded)
+    end
+    nblocks = D == 3 ? sum(2 * (nn[_others(d)[1]] ÷ b) * (nn[_others(d)[2]] ÷ b) for d in 1:3) : 0
+    nodes = ntuple(3) do d
+        if D == 3
+            e1, e2 = _others(d)
+            sz = ((nn[e1] + 2ngrow[e1]) ÷ b + 2OPENBC_P + 2, (nn[e2] + 2ngrow[e2]) ÷ b + 2OPENBC_P + 2)
+            (zeros(T, sz), zeros(T, sz))
+        else
+            (zeros(T, 0, 0), zeros(T, 0, 0))
+        end
+    end
+    OpenBoundaryPoisson{T,typeof(outer)}(nn, dxT, active, inner, outer, ngrow, b,
+                                         zeros(T, OPENBC_NMOM, nblocks), zeros(T, 3, nblocks),
+                                         zeros(Int, nblocks), nodes,
+                                         _ghosted_zeros(T, nn, _ghosts(nn)))
+end
+
+"""
+    poisson_rhs(solver)
+
+The array whose interior is the right-hand side of `solver`, a
+[`MultigridPoisson`](@ref) or an [`OpenBoundaryPoisson`](@ref).
+"""
+poisson_rhs(mg::MultigridPoisson) = mg.rhs
+poisson_rhs(ob::OpenBoundaryPoisson) = ob.inner.rhs
+
+interior_ranges(ob::OpenBoundaryPoisson) = interior_ranges(ob.inner)
+
+# --- the surface charge --------------------------------------------------------
+
+# The outward normal derivative of the Dirichlet solution on face (d, side) at the
+# face cell with in-face indices (a, c) (1-based, interior), as AMReX's
+# `get_dpdn_on_domain_faces`: the ghost minus the boundary cell, over dx.
+@inline function _dpdn(phi::Array{T,3}, d::Int, side::Int, a::Int, c::Int, n, g, dx) where {T}
+    m_in = side == 1 ? 1 + g[d] : n[d] + g[d]
+    m_gh = side == 1 ? m_in - 1 : m_in + 1
+    e1, e2 = _others(d)
+    I = ntuple(q -> q == d ? m_in : q == e1 ? a + g[e1] : c + g[e2], 3)
+    G = ntuple(q -> q == d ? m_gh : I[q], 3)
+    @inbounds return (phi[G...] - phi[I...]) / dx[d]
+end
+
+# AMReX's `scale_moments`: moment (p, q) divided by p! q!, in the order
+# p fastest, q = 0 ... M.
+@inline function _scale_moments!(mom::AbstractVector{T}) where {T}
+    m = 0
+    for q in 0:OPENBC_M, p in 0:(OPENBC_M-q)
+        m += 1
+        mom[m] /= T(factorial(p) * factorial(q))
+    end
+    return mom
+end
+
+function _compute_moments!(ob::OpenBoundaryPoisson{T}) where {T}
+    n, dx, b = ob.n, ob.dx, ob.b
+    phi, g = ob.inner.phi, _ghosts(n)
+    # the list of blocks, face by face, in AMReX's order of faces
+    blocks = 0
+    for d in 1:3, side in 1:2
+        e1, e2 = _others(d)
+        for cb in 1:(n[e2]÷b), ab in 1:(n[e1]÷b)
+            blocks += 1
+            ob.facedir[blocks] = d
+            alo, clo = (ab - 1) * b, (cb - 1) * b
+            ob.centre[d, blocks] = side == 1 ? zero(T) : n[d] * dx[d]
+            ob.centre[e1, blocks] = (alo + b ÷ 2) * dx[e1]
+            ob.centre[e2, blocks] = (clo + b ÷ 2) * dx[e2]
+        end
+    end
+    threaded_chunks(blocks) do r
+        for blk in r
+            _block_moments!(view(ob.mom, :, blk), phi, ob.facedir[blk], blk, ob, n, g, dx, b)
+        end
+    end
+    return blocks
+end
+
+# The moments of one block: the charges dphi/dn dA at the face cells, about the
+# block centre, `p` powers of the first in-face offset and `q` of the second.
+function _block_moments!(mom, phi::Array{T,3}, d::Int, blk::Int, ob, n, g, dx, b) where {T}
+    e1, e2 = _others(d)
+    side = ob.centre[d, blk] == 0 ? 1 : 2
+    alo = round(Int, ob.centre[e1, blk] / dx[e1]) - b ÷ 2
+    clo = round(Int, ob.centre[e2, blk] / dx[e2]) - b ÷ 2
+    fill!(mom, zero(T))
+    area = dx[e1] * dx[e2]
+    @inbounds for cc in 0:(b-1), aa in 0:(b-1)
+        charge = _dpdn(phi, d, side, alo + aa + 1, clo + cc + 1, n, g, dx) * area
+        u = (aa - b ÷ 2 + T(0.5)) * dx[e1]
+        v = (cc - b ÷ 2 + T(0.5)) * dx[e2]
+        vpow = one(T)
+        m = 0
+        for q in 0:OPENBC_M
+            upow = one(T)
+            for p in 0:(OPENBC_M-q)
+                m += 1
+                mom[m] += charge * upow * vpow
+                upow *= u
+            end
+            vpow *= v
+        end
+    end
+    _scale_moments!(mom)
+    return nothing
+end
+
+# AMReX's `openbc::block_potential`: the potential at (xb, yb, zb) of one block's
+# expansion, term for term. `mom` is indexed from 1 here, from 0 there.
+@inline function _block_potential(mom::AbstractVector{T}, cx::T, cy::T, cz::T, d::Int,
+                                  xb::T, yb::T, zb::T) where {T}
+    oneover4pi = 1 / (4 * T(pi))
+    xb -= cx
+    yb -= cy
+    zb -= cz
+    ri = 1 / sqrt(xb * xb + yb * yb + zb * zb)
+    ri2 = ri * ri
+    ri3 = ri2 * ri
+    ri4 = ri3 * ri
+    if d == 1
+        xr, yr = yb * ri, zb * ri
+    elseif d == 2
+        xr, yr = xb * ri, zb * ri
+    else
+        xr, yr = xb * ri, yb * ri
+    end
+    xr2 = xr * xr
+    xr4 = xr2 * xr2
+    xr6 = xr4 * xr2
+    yr2 = yr * yr
+    yr4 = yr2 * yr2
+    yr6 = yr4 * yr2
+    m(i) = @inbounds mom[i+1]
+    phi = ri * m(0) +
+          ri2 * (xr * m(1) + yr * m(8)) +
+          ri3 * ((3xr2 - 1) * m(2) + (3xr * yr) * m(9) + (3yr2 - 1) * m(15)) +
+          ri4 * (xr * (15xr2 - 9) * m(3) + yr * (15xr2 - 3) * m(10) +
+                 xr * (15yr2 - 3) * m(16) + yr * (15yr2 - 9) * m(21)) +
+          ri4 * ri * ((105xr4 - 90xr2 + 9) * m(4) + (xr * yr * (105xr2 - 45)) * m(11) +
+                      (105xr2 * yr2 - 15xr2 - 15yr2 + 3) * m(17) +
+                      (xr * yr * (105yr2 - 45)) * m(22) + (105yr4 - 90yr2 + 9) * m(26)) +
+          ri4 * ri2 * (xr * (945xr4 - 1050xr2 + 225) * m(5) +
+                       yr * (945xr4 - 630xr2 + 45) * m(12) +
+                       xr * (945xr2 * yr2 - 105xr2 - 315yr2 + 45) * m(18) +
+                       yr * (945xr2 * yr2 - 315xr2 - 105yr2 + 45) * m(23) +
+                       xr * (945yr4 - 630yr2 + 45) * m(27) +
+                       yr * (945yr4 - 1050yr2 + 225) * m(30)) +
+          ri4 * ri3 * (45 * (231xr6 - 315xr4 + 105xr2 - 5) * m(6) +
+                       315xr * yr * (33xr4 - 30xr2 + 5) * m(13) +
+                       45 * (231xr4 * yr2 - 21xr4 - 126xr2 * yr2 + 14xr2 + 7yr2 - 1) * m(19) +
+                       945xr * yr * (11xr2 * yr2 - 3xr2 - 3yr2 + 1) * m(24) +
+                       45 * (231xr2 * yr4 - 126xr2 * yr2 + 7xr2 - 21yr4 + 14yr2 - 1) * m(28) +
+                       315xr * yr * (33yr4 - 30yr2 + 5) * m(31) +
+                       45 * (231yr6 - 315yr4 + 105yr2 - 5) * m(33)) +
+          ri4 * ri4 * (315xr * (429xr6 - 693xr4 + 315xr2 - 35) * m(7) +
+                       315yr * (429xr6 - 495xr4 + 135xr2 - 5) * m(14) +
+                       315xr * (429xr4 * yr2 - 33xr4 - 330xr2 * yr2 + 30xr2 + 45yr2 - 5) * m(20) +
+                       945yr * (143xr4 * yr2 - 33xr4 - 66xr2 * yr2 + 18xr2 + 3yr2 - 1) * m(25) +
+                       945xr * (143xr2 * yr4 - 66xr2 * yr2 + 3xr2 - 33yr4 + 18yr2 - 1) * m(29) +
+                       315yr * (429xr2 * yr4 - 330xr2 * yr2 + 45xr2 - 33yr4 + 30yr2 - 5) * m(32) +
+                       315xr * (429yr6 - 495yr4 + 135yr2 - 5) * m(34) +
+                       315yr * (429yr6 - 693yr4 + 315yr2 - 35) * m(35))
+    return -phi * oneover4pi
+end
+
+# --- the boundary values of the enlarged domain ----------------------------------
+
+# The potential of all blocks at the coarse nodes of each face of the enlarged
+# domain (AMReX's `compute_potential`). Node (I, J) of face (d, side) sits at the
+# face's normal coordinate and at in-face coordinates (I0 + I - 1) b dx, with
+# I0 = -ngrow / b - P - 1, so the 8-point stencils of every face cell fit.
+function _compute_node_potential!(ob::OpenBoundaryPoisson{T}, nblocks::Int) where {T}
+    n, dx, b, ng = ob.n, ob.dx, ob.b, ob.ngrow
+    mom, ctr, fd = ob.mom, ob.centre, ob.facedir
+    for d in 1:3, side in 1:2
+        e1, e2 = _others(d)
+        A = ob.nodes[d][side]
+        xd = side == 1 ? -ng[d] * dx[d] : (n[d] + ng[d]) * dx[d]
+        I0 = -ng[e1] ÷ b - OPENBC_P - 1
+        J0 = -ng[e2] ÷ b - OPENBC_P - 1
+        na = size(A, 1)
+        threaded_chunks(length(A)) do r
+            for lin in r
+                I, J = (lin - 1) % na + 1, (lin - 1) ÷ na + 1
+                pos = ntuple(q -> q == d ? xd : q == e1 ? (I0 + I - 1) * b * dx[e1] :
+                                  (J0 + J - 1) * b * dx[e2], 3)
+                s = zero(T)
+                for blk in 1:nblocks
+                    s += _block_potential(view(mom, :, blk), ctr[1, blk], ctr[2, blk], ctr[3, blk],
+                                          fd[blk], pos[1], pos[2], pos[3])
+                end
+                @inbounds A[I, J] = s
+            end
+        end
+    end
+    return nothing
+end
+
+# AMReX's `interp_coef`: the 8-point Lagrange weights on nodes -3 ... 4 at `x`.
+@inline function _interp8(x::T) where {T}
+    return ntuple(8) do a
+        xa = T(a - 4)
+        w = one(T)
+        for c in 1:8
+            c == a && continue
+            w *= (x - T(c - 4)) / (xa - T(c - 4))
+        end
+        w
+    end
+end
+
+# Face values of the enlarged domain from the node potentials (AMReX's
+# `interpolate_potential`), as a tensor product of the two 8-point interpolations.
+function _interpolate_potential!(ob::OpenBoundaryPoisson{T}) where {T}
+    n, b, ng = ob.n, ob.b, ob.ngrow
+    outer = ob.outer
+    for d in 1:3, side in 1:2
+        e1, e2 = _others(d)
+        A = ob.nodes[d][side]
+        F = outer.bval[d][side]
+        I0 = -ng[e1] ÷ b - OPENBC_P - 1
+        J0 = -ng[e2] ÷ b - OPENBC_P - 1
+        na = size(F, 1)
+        threaded_chunks(length(F)) do r
+            for lin in r
+                fa, fc = (lin - 1) % na + 1, (lin - 1) ÷ na + 1
+                a = fa - 1 - ng[e1]                # 0-based cell index, domain origin at 0
+                c = fc - 1 - ng[e2]
+                ia, ic = fld(a, b), fld(c, b)
+                wa = _interp8((a - ia * b + T(0.5)) / b)
+                wc = _interp8((c - ic * b + T(0.5)) / b)
+                s = zero(T)
+                @inbounds for q in 1:8, p in 1:8
+                    s += wa[p] * wc[q] * A[ia-3+p-I0, ic-3+q-J0]
+                end
+                @inbounds F[fa, fc] = s
+            end
+        end
+    end
+    return nothing
+end
+
+# 2D: the potential at every face centre of the enlarged domain, summed directly
+# from every face charge with the Green's function ln(r) / 2pi.
+function _direct_potential_2d!(ob::OpenBoundaryPoisson{T}) where {T}
+    n, dx, ng, g = ob.n, ob.dx, ob.ngrow, _ghosts(ob.n)
+    phi = ob.inner.phi
+    ad = Tuple(d for d in 1:3 if ob.active[d])
+    inv2pi = 1 / (2 * T(pi))
+    for d in ad, side in 1:2
+        e = ad[1] == d ? ad[2] : ad[1]           # the other active direction
+        F = ob.outer.bval[d][side]
+        xd = side == 1 ? -ng[d] * dx[d] : (n[d] + ng[d]) * dx[d]
+        # one of the two in-face directions is the inactive one, so F is a line
+        threaded_chunks(length(F)) do r
+            for fa in r
+                xe = (fa - 1 - ng[e] + T(0.5)) * dx[e]
+                s = zero(T)
+                for dq in ad, sq in 1:2
+                    eq = ad[1] == dq ? ad[2] : ad[1]
+                    xq = sq == 1 ? zero(T) : n[dq] * dx[dq]
+                    for a in 1:n[eq]
+                        ye = (a - T(0.5)) * dx[eq]
+                        q = _dpdn2(phi, dq, sq, a, n, g, dx, eq) * dx[eq]
+                        # distance from the charge at (dq = xq, eq = ye) to (d = xd, e = xe)
+                        Δd = dq == d ? xd - xq : xd - ye
+                        Δe = dq == d ? xe - ye : xe - xq
+                        s += q * log(sqrt(Δd * Δd + Δe * Δe))
+                    end
+                end
+                @inbounds F[fa] = s * inv2pi
+            end
+        end
+    end
+    return nothing
+end
+
+# The charge of 2D face (d, side) at in-face index `a` along the other active
+# direction `e` (the inactive one has index 1).
+@inline function _dpdn2(phi, d, side, a, n, g, dx, e)
+    e1, e2 = _others(d)
+    return e == e1 ? _dpdn(phi, d, side, a, 1, n, g, dx) : _dpdn(phi, d, side, 1, a, n, g, dx)
+end
+
+# 1D: the potential at the two faces, from the exact discrete Green's function.
+function _boundary_values_1d!(ob::OpenBoundaryPoisson{T}) where {T}
+    d = findfirst(ob.active)
+    n, dx, g = ob.n[d], ob.dx[d], _ghosts(ob.n)
+    rhs = ob.inner.rhs
+    L = n * dx
+    lo, hi = zero(T), zero(T)
+    @inbounds for m in 1:n
+        I = ntuple(q -> q == d ? m + g[d] : 1, 3)
+        x = (m - T(0.5)) * dx
+        lo += x * rhs[I...]
+        hi += (L - x) * rhs[I...]
+    end
+    ob.inner.bval[d][1][1, 1] = lo * dx / 2
+    ob.inner.bval[d][2][1, 1] = hi * dx / 2
+    return nothing
+end
+
+function poisson_solve!(ob::OpenBoundaryPoisson{T}; reltol::Real=1e-5, abstol::Real=0) where {T}
+    inner, outer = ob.inner, ob.outer
+    D = count(ob.active)
+    if D == 1
+        _boundary_values_1d!(ob)
+        st = poisson_solve!(inner; reltol, abstol)
+        copyto!(ob.phi, inner.phi)
+        return st
+    end
+    st1 = poisson_solve!(inner; reltol, abstol)
+    if D == 3
+        nb = _compute_moments!(ob)
+        _compute_node_potential!(ob, nb)
+        _interpolate_potential!(ob)
+    else
+        _direct_potential_2d!(ob)
+    end
+    # the source inside the original domain, nothing in the margin
+    ng, g = ob.ngrow, _ghosts(ob.n)
+    ir, jr, kr = interior_ranges(inner)
+    @inbounds for k in kr, j in jr, i in ir
+        outer.rhs[i+ng[1], j+ng[2], k+ng[3]] = inner.rhs[i, j, k]
+    end
+    st2 = poisson_solve!(outer; reltol, abstol)
+    # the domain and its ghost layer, which are cells of the enlarged solve
+    @inbounds for k in axes(ob.phi, 3), j in axes(ob.phi, 2), i in axes(ob.phi, 1)
+        ob.phi[i, j, k] = outer.phi[i+ng[1], j+ng[2], k+ng[3]]
+    end
+    return PoissonStats{T}(st1.cycles + st2.cycles, st2.res0, st2.res, st2.target,
+                           st1.bottom_failures + st2.bottom_failures)
+end

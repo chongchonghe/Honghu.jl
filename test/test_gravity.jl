@@ -129,3 +129,185 @@ end
         @test a.phi == b.phi
     end
 end
+
+# --- isolated boundaries -----------------------------------------------------------
+
+# A smooth compact sphere (disk in 2D) of radius R, f = (1 - r^2/R^2)^2, whose
+# isolated potential is a polynomial inside and the monopole outside.
+const _R = 0.3
+_bump(r) = r < _R ? (1 - (r / _R)^2)^2 : 0.0
+
+# An isolated solver on the unit box with rhs = f(x, y, z).
+function _ob_problem(f, n)
+    n = _H._tuple3(n)
+    dx = ntuple(d -> 1.0 / n[d], 3)
+    ob = _H.OpenBoundaryPoisson(n, dx)
+    g = _H._ghosts(n)
+    rhs = _H.poisson_rhs(ob)
+    ir, jr, kr = _H.interior_ranges(ob)
+    for k in kr, j in jr, i in ir
+        rhs[i, j, k] = f(_xc(i, 1, g, dx), _xc(j, 2, g, dx), _xc(k, 3, g, dx))
+    end
+    return ob
+end
+
+# The fraction of cell (x, y, z) of size h inside the uniform sphere, by 16^3
+# samples in the cells the surface crosses.
+function _sphere_fraction(x, y, z, h; c=0.5, ns=16)
+    r = sqrt((x - c)^2 + (y - c)^2 + (z - c)^2)
+    r < _R - 0.87h && return 1.0
+    r > _R + 0.87h && return 0.0
+    s = 0
+    for a in 1:ns, b in 1:ns, q in 1:ns
+        s += (x + ((a - 0.5) / ns - 0.5) * h - c)^2 + (y + ((b - 0.5) / ns - 0.5) * h - c)^2 +
+             (z + ((q - 0.5) / ns - 0.5) * h - c)^2 < _R^2
+    end
+    return s / ns^3
+end
+
+@testset "isolated: uniform sphere converges at second order in phi and g" begin
+    # L phi = 1 inside R: phi = r^2/6 - R^2/2 inside, -R^3/(3r) outside
+    phiex(r) = r < _R ? r^2 / 6 - _R^2 / 2 : -_R^3 / (3r)
+    gex(r) = r < _R ? r / 3 : _R^3 / (3r^2)
+    errs = map((16, 32)) do n
+        h = 1 / n
+        ob = _ob_problem((x, y, z) -> _sphere_fraction(x, y, z, h), (n, n, n))
+        _H.poisson_solve!(ob; reltol=1e-12)
+        p = ob.phi
+        ep = eg = 0.0
+        for k in 2:n+1, j in 2:n+1, i in 2:n+1
+            x, y, z = (i - 1.5) * h - 0.5, (j - 1.5) * h - 0.5, (k - 1.5) * h - 0.5
+            r = sqrt(x^2 + y^2 + z^2)
+            ep += abs(p[i, j, k] - phiex(r))
+            gx = (p[i+1, j, k] - p[i-1, j, k]) / 2h
+            gy = (p[i, j+1, k] - p[i, j-1, k]) / 2h
+            gz = (p[i, j, k+1] - p[i, j, k-1]) / 2h
+            eg += abs(sqrt(gx^2 + gy^2 + gz^2) - gex(r))
+        end
+        (ep / n^3, eg / n^3)
+    end
+    @test log2(errs[1][1] / errs[2][1]) > 1.8
+    @test log2(errs[1][2] / errs[2][2]) > 1.8
+end
+
+@testset "isolated: compact disk (2D) converges at second order" begin
+    Q = _R^2 / 6               # the integral of the source over the disk, over 2pi
+    function phiex(r)
+        s = r / _R
+        r >= _R && return Q * log(r)
+        Q * log(_R) - _R^2 * ((1 / 4 - 1 / 8 + 1 / 36) - (s^2 / 4 - s^4 / 8 + s^6 / 36))
+    end
+    errs = map((32, 64)) do n
+        ob = _ob_problem((x, y, z) -> _bump(hypot(x - 0.5, y - 0.5)), (n, n, 1))
+        _H.poisson_solve!(ob; reltol=1e-12)
+        h = 1 / n
+        maximum(abs(ob.phi[i, j, 1] - phiex(hypot((i - 1.5) * h - 0.5, (j - 1.5) * h - 0.5)))
+                for j in 2:n+1, i in 2:n+1)
+    end
+    @test log2(errs[1] / errs[2]) ≈ 2 atol = 0.1
+end
+
+@testset "isolated: 1D slab is the exact discrete Green's function sum" begin
+    n = 64
+    h = 1 / n
+    fs = [abs((i - 0.5) * h - 0.45) < 0.2 ? 1.0 + 0.3sin(9i * h) : 0.0 for i in 1:n]
+    ob = _ob_problem((x, y, z) -> 0.0, (n, 1, 1))
+    _H.poisson_rhs(ob)[2:n+1, 1, 1] .= fs
+    _H.poisson_solve!(ob; reltol=1e-12)
+    # the 3-point Laplacian's Green's function is |x|/2 at cell-centre separations,
+    # so the isolated solution is this sum, ghost cells included
+    exact = [h * sum(abs(i - j) * h / 2 * fs[j] for j in 1:n) for i in 0:n+1]
+    @test maximum(abs, ob.phi[:, 1, 1] .- exact) < 1e-9 * maximum(abs, exact)
+end
+
+# James's boundary step done by brute force: the potential of every face charge at
+# every face centre of the enlarged domain, with no moments and no interpolation.
+function _direct_boundary!(ob)
+    n, dx, ng, g = ob.n, ob.dx, ob.ngrow, _H._ghosts(ob.n)
+    charges = Tuple{NTuple{3,Float64},Float64}[]
+    for d in 1:3, side in 1:2
+        e1, e2 = _H._others(d)
+        for c in 1:n[e2], a in 1:n[e1]
+            q = _H._dpdn(ob.inner.phi, d, side, a, c, n, g, dx) * dx[e1] * dx[e2]
+            push!(charges, (ntuple(m -> m == d ? (side == 1 ? 0.0 : n[d] * dx[d]) :
+                                        m == e1 ? (a - 0.5)dx[e1] : (c - 0.5)dx[e2], 3), q))
+        end
+    end
+    for d in 1:3, side in 1:2
+        e1, e2 = _H._others(d)
+        F = ob.outer.bval[d][side]
+        xd = side == 1 ? -ng[d] * dx[d] : (n[d] + ng[d]) * dx[d]
+        Threads.@threads for lin in eachindex(F)
+            fa, fc = Tuple(CartesianIndices(F)[lin])
+            p = ntuple(m -> m == d ? xd : m == e1 ? (fa - 1 - ng[e1] + 0.5)dx[e1] :
+                                (fc - 1 - ng[e2] + 0.5)dx[e2], 3)
+            F[fa, fc] = -sum(q / (4pi * sqrt(sum(abs2, p .- x))) for (x, q) in charges)
+        end
+    end
+end
+
+@testset "isolated: James's multipole truncation alone" begin
+    # The block moments (order 7), the coarse nodes and the 8-point interpolation
+    # against the exact potential of the same face charges.
+    for n in (16, 32)
+        ob = _ob_problem((x, y, z) -> _bump(sqrt((x - 0.42)^2 + (y - 0.5)^2 + (z - 0.55)^2)), (n, n, n))
+        _H.poisson_solve!(ob; reltol=1e-12)
+        phiJ = copy(ob.phi)
+        _direct_boundary!(ob)
+        _H.poisson_solve!(ob.outer; reltol=1e-12)
+        phiD = ob.outer.phi[(1:n+2).+ob.ngrow[1], (1:n+2).+ob.ngrow[2], (1:n+2).+ob.ngrow[3]]
+        @test maximum(abs, phiJ .- phiD) < 1e-5 * maximum(abs, phiD)
+    end
+end
+
+# Hockney & Eastwood: the density zero-padded to 2n and convolved by FFT with the
+# continuum Green's function at cell-centre separations, the self term the cell
+# average of the Green's function.
+function _hockney_eastwood(f::Array{Float64,3}, h)
+    n = size(f)
+    D = count(>(1), n)
+    N = map(m -> m > 1 ? 2m : 1, n)
+    gr(r) = D == 3 ? -1 / (4pi * r) : log(r) / (2pi)
+    pts = [((a - 0.5) / 40 - 0.5) * h for a in 1:40]
+    self = D == 3 ? sum(gr(sqrt(x^2 + y^2 + z^2)) for x in pts, y in pts, z in pts) / 40^3 :
+           sum(gr(hypot(x, y)) for x in pts, y in pts) / 40^2
+    G = zeros(N)
+    for I in CartesianIndices(G)
+        r = sqrt(sum(q -> ((I[q] - 1 <= N[q] ÷ 2 ? I[q] - 1 : I[q] - 1 - N[q]) * h)^2, 1:3))
+        G[I] = r == 0 ? self : gr(r)
+    end
+    F = zeros(N)
+    F[1:n[1], 1:n[2], 1:n[3]] .= f
+    return (real(FFTW.ifft(FFTW.fft(G) .* FFTW.fft(F))).*h^D)[1:n[1], 1:n[2], 1:n[3]]
+end
+
+@testset "isolated: multigrid against the Hockney-Eastwood FFT solution" begin
+    # They solve different discretisations (the 7-point operator against the
+    # continuum Green's function), so they agree to O(dx^2), not to the tolerance;
+    # James's truncation, measured alone above, is far below that.
+    for (n1, n2) in (((16, 16, 16), (32, 32, 32)), ((32, 32, 1), (64, 64, 1)))
+        diffs = map((n1, n2)) do n
+            ob = _ob_problem((x, y, z) -> _bump(sqrt((x - 0.42)^2 + (y - 0.5)^2 +
+                                                     (n[3] > 1 ? (z - 0.55)^2 : 0.0))), n)
+            f = copy(_H.poisson_rhs(ob)[_H.interior_ranges(ob)...])
+            _H.poisson_solve!(ob; reltol=1e-12)
+            he = _hockney_eastwood(f, 1 / n[1])
+            _maxrel(ob.phi[_H.interior_ranges(ob)...], he)
+        end
+        @test log2(diffs[1] / diffs[2]) > 1.9
+        @test diffs[2] < 1e-2
+    end
+end
+
+@testset "isolated: a symmetric source gives a symmetric potential" begin
+    n = 16
+    ob = _ob_problem((x, y, z) -> _bump(sqrt((x - 0.5)^2 + (y - 0.5)^2 + (z - 0.5)^2)), (n, n, n))
+    _H.poisson_solve!(ob; reltol=1e-12)
+    p = ob.phi[2:n+1, 2:n+1, 2:n+1]
+    s = maximum(abs, p)
+    # not to the bit: red-black ordering and summation order are not mirror-symmetric
+    @test maximum(abs, p .- reverse(p, dims=1)) < 1e-10 * s
+    @test maximum(abs, p .- reverse(p, dims=3)) < 1e-10 * s
+    @test maximum(abs, p .- permutedims(p, (2, 1, 3))) < 1e-10 * s
+    @test maximum(abs, p .- permutedims(p, (3, 2, 1))) < 1e-10 * s
+end
