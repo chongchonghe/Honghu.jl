@@ -168,6 +168,45 @@ function _static_row(A::Array{T,4}, ::Val{R}) where {T,R}
     return StaticRows{R,T,Array{T,4}}(A, size(A), (0, 0, 0))
 end
 
+# --- particle kernels ------------------------------------------------------------
+
+"""
+    launch!(backend, range::UnitRange{Int}, f, args...)
+
+Call `f(p, args...)` once for every particle index `p` in `range`, on `backend`:
+the particle form of the cell launch, as AMReX's `ParallelFor(np, ...)` is of its
+box form. The calls may run in any order and concurrently, so `f` must write only
+to particle `p`'s own entries.
+"""
+function launch!(::CPUThreads, r::UnitRange{Int}, f::F, args::Vararg{Any,N}) where {F,N}
+    n = length(r)
+    nchunk = cld(n, PARTICLE_CHUNK)
+    if nchunk <= 1 || Threads.nthreads() == 1
+        _launch_particles!(r, f, args...)
+    else
+        ftz = get_zero_subnormals()
+        Threads.@threads for c in 1:nchunk
+            lo = first(r) + (c - 1) * PARTICLE_CHUNK
+            _with_ftz(_launch_particles!, ftz, lo:min(lo + PARTICLE_CHUNK - 1, last(r)), f, args...)
+        end
+    end
+    return nothing
+end
+
+launch!(::CPUSerial, r::UnitRange{Int}, f::F, args::Vararg{Any,N}) where {F,N} =
+    _launch_particles!(r, f, args...)
+
+function _launch_particles!(r::UnitRange{Int}, f::F, args::Vararg{Any,N}) where {F,N}
+    for p in r
+        f(p, args...)
+    end
+    return nothing
+end
+
+# Particles per task of a threaded particle launch: below two chunks the launch runs
+# on the calling thread, where a task would cost more than the work.
+const PARTICLE_CHUNK = 1024
+
 function launch!(b::KABackend, box::NTuple{3,UnitRange{Int}}, f, args...)
     error("KABackend($(b.backend)) needs KernelAbstractions: `using KernelAbstractions` " *
           "(and the package of the device, such as CUDA) loads the extension that runs it")
