@@ -36,6 +36,7 @@ const PAGES = [
                  "riemann/"]),
     "mhd" => ("Magnetohydrodynamics", ["magnetic_field.jl", "mhd_system.jl"]),
     "gravity" => ("Self-gravity", ["gravity.jl", "poisson.jl", "openbc.jl"]),
+    "particles" => ("Particles", ["particles.jl", "particle_mesh.jl"]),
     "radiation" => ("Radiation transport",
                     ["radiation_system.jl", "riemann_radiation.jl", "planck.jl", "opacity.jl"]),
     "rsla" => ("Reduced speed of light", ["rsla.jl"]),
@@ -53,7 +54,7 @@ const PAGES = [
 
 # Hand-written pages, in navigation order after the reference: the physics guides
 # first, then the notes.
-const NOTES = ["photochemistry.md", "mhd.md", "gravity.md",
+const NOTES = ["photochemistry.md", "mhd.md", "gravity.md", "particles.md",
                "coupling-new-method.md", "coupling-new-method-dust.md",
                "coupling-findings.md", "rsla-findings.md", "photoionization-findings.md",
                "parallel-findings.md",

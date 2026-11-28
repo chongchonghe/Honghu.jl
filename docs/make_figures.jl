@@ -601,6 +601,136 @@ function table_gravity_warm_start(nsteps=40)
     end
 end
 
+# --- Particles: the mesh force, the binary orbit, oscillation through a uniform body ---
+
+# The acceleration of a massless particle at `sepc` cells from a unit mass, along
+# `dir` ((1,0,0) an axis, (1,1,0) a face diagonal), against Newton's G m / d^2, in a
+# 3D isolated box of 32^3. The pair is centred on a cell corner.
+function _particle_force_error(sepc, dir; n=32)
+    pt = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+    sim = Simulation(n=(n, n, n), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0), hydro=false,
+                     gravity=SelfGravity(G=1.0, reltol=1e-10, abstol=0.0),
+                     boundaries=Boundaries(Outflow()), particles=(pt,))
+    set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), sim)
+    d = sepc * 2 / n
+    u = dir ./ sqrt(sum(abs2, dir))
+    add_particles!(sim, :p; x=[-d / 2, d / 2] .* u[1], y=[-d / 2, d / 2] .* u[2],
+                   z=[-d / 2, d / 2] .* u[3], mass=[1.0, 0.0])
+    Honghu.apply_gravity!(sim, 1.0)
+    s = sim.particles.p
+    a = -(s.vx[2] * u[1] + s.vy[2] * u[2] + s.vz[2] * u[3])
+    return a * d^2 - 1
+end
+
+# Run a binary_orbit for `orbits` periods; the phase error per orbit and the largest
+# relative changes of energy, angular momentum and separation.
+function _binary_errors(; n, dims, separation, orbits)
+    sim, tmax = P.binary_orbit(; n, dims, separation, orbits)
+    s0 = P.binary_state(sim)
+    prev, turns, dE, dL, dr = s0.angle, 0.0, 0.0, 0.0, 0.0
+    while sim.t < tmax
+        step!(sim, min(timestep(sim), tmax - sim.t))
+        s = P.binary_state(sim)
+        turns += rem2pi(s.angle - prev, RoundNearest)
+        prev = s.angle
+        dE = max(dE, abs(s.energy / s0.energy - 1))
+        dL = max(dL, abs(s.angular_momentum / s0.angular_momentum - 1))
+        dr = max(dr, abs(s.separation / s0.separation - 1))
+    end
+    return (phase=(turns / (2pi * orbits) - 1), dE=dE, dL=dL, dr=dr, steps=sim.step / orbits)
+end
+
+function figure_particles_binary(; seps=(4, 8, 16), orbits=10)
+    pf = plot(xscale=:log2, yscale=:log10, xlabel="separation / dx", ylabel="|a / a_Newton - 1|",
+              title="mesh force between two particles, 3D", legend=:bottomleft,
+              xticks=([2, 4, 8, 16], ["2", "4", "8", "16"]))
+    sf = [2, 4, 8, 16]
+    for (lbl, dir) in (("along an axis", (1.0, 0.0, 0.0)), ("along a face diagonal", (1.0, 1.0, 0.0)))
+        e = [_particle_force_error(sc, dir) for sc in sf]
+        for (sc, ei) in zip(sf, e)
+            @printf("  force at %2d cells %s: a/a_N - 1 = %+.3e\n", sc, lbl, ei)
+        end
+        plot!(pf, sf, abs.(e); marker=:circle, label=lbl)
+    end
+    plot!(pf, sf, 2 .* (1 ./ sf) .^ 2; ls=:dash, c=:black, label="2 (dx/d)^2")
+    po = plot(xscale=:log2, yscale=:log10, xlabel="separation / dx", ylabel="error",
+              title="circular binary, $orbits orbits", legend=:topright,
+              xticks=(collect(seps), string.(seps)))
+    for (dims, ls) in ((3, :solid), (2, :dash))
+        r = [_binary_errors(; n=32, dims, separation=sc, orbits) for sc in seps]
+        for (sc, ri) in zip(seps, r)
+            @printf("  binary %dD, %2d cells, %4.0f steps per orbit: phase per orbit %+.3e, max|dE/E| %.2e, max|dL/L| %.2e, max|dr/r| %.2e\n",
+                    dims, sc, ri.steps, ri.phase, ri.dE, ri.dL, ri.dr)
+        end
+        plot!(po, collect(seps), abs.(getfield.(r, :phase)); ls, marker=:circle, c=1, label="$(dims)D phase per orbit")
+        plot!(po, collect(seps), getfield.(r, :dE); ls, marker=:square, c=2, label="$(dims)D max |dE/E|")
+        plot!(po, collect(seps), getfield.(r, :dL); ls, marker=:diamond, c=3, label="$(dims)D max |dL/L|")
+    end
+    save(plot(pf, po; layout=(1, 2), size=(1000, 400), bottom_margin=5Plots.mm, left_margin=3Plots.mm),
+         "particles_binary.png")
+end
+
+# The 3D binary over three orbits with the Poisson solve started from the previous
+# potential (warm) and from zero (cold, the default with particles), at reltol 1e-5:
+# the change of energy and separation, and the V-cycles per solve.
+function table_particles_warm_start(; orbits=3)
+    for sep in (8, 16), warm in (true, false)
+        sim, tmax = P.binary_orbit(; n=32, dims=3, separation=sep, orbits,
+                                   gravity=SelfGravity(G=1.0, warm_start=warm))
+        s0 = P.binary_state(sim)
+        while sim.t < tmax
+            step!(sim, min(timestep(sim), tmax - sim.t))
+        end
+        s = P.binary_state(sim)
+        @printf("  binary 3D, %2d cells, %s: after %d orbits E/E0 - 1 = %+.2e, r/r0 - 1 = %+.2e, %.1f V-cycles per solve\n",
+                sep, warm ? "warm" : "cold", orbits, s.energy / s0.energy - 1,
+                s.separation / s0.separation - 1, sim.diag.gravity_cycles / sim.diag.gravity_solves)
+    end
+end
+
+# A massless particle through a uniform slab (1D), cylinder (2D) and sphere (3D), with
+# a fixed step of P/200 for three periods: the trajectory and the period error.
+function figure_particles_oscillation()
+    tight = SelfGravity(G=1.0, reltol=1e-12, abstol=0.0)
+    function run(dims, n; nstep=200, nper=3)
+        sim, Pd = P.oscillation_in_sphere(; n, dims, gravity=tight)
+        dt = Pd / nstep
+        ts, xs = [0.0], [0.0]
+        for _ in 1:nper*nstep
+            step!(sim, dt)
+            push!(ts, sim.t)
+            push!(xs, sim.particles.stars.x[1])
+        end
+        c = Float64[]
+        for i in 2:length(xs)
+            xs[i-1] < 0 <= xs[i] && push!(c, ts[i-1] + dt * (-xs[i-1]) / (xs[i] - xs[i-1]))
+        end
+        return ts ./ Pd, xs, (c[end] - c[1]) / (length(c) - 1) / Pd - 1
+    end
+    pt = plot(xlabel="t / P", ylabel="x / amplitude", title="trajectory", legend=:bottomleft)
+    tl = range(0, 3, length=400)
+    plot!(pt, tl, sin.(2pi .* tl); c=:black, lw=2, label="sin(2 pi t / P)")
+    pe = plot(xscale=:log2, yscale=:log10, xlabel="n", ylabel="|P_measured / P - 1|",
+              title="period error, step P/200", legend=:topright,
+              xticks=([16, 32, 64, 128], ["16", "32", "64", "128"]))
+    for (m, (dims, ns)) in enumerate(((1, (32, 64, 128)), (2, (32, 64, 128)), (3, (16, 32, 64))))
+        errs = Float64[]
+        for n in ns
+            t, x, e = run(dims, n)
+            push!(errs, e)
+            @printf("  oscillation %dD, n = %3d: period error %+.3e\n", dims, n, e)
+            n == ns[2] && scatter!(pt, t[m:12:end], x[m:12:end] ./ 0.25; ms=3, msw=0, c=m,
+                                   shape=(:circle, :diamond, :utriangle)[m],
+                                   label="$(dims)D, n = $n")
+        end
+        plot!(pe, collect(ns), abs.(errs); marker=:circle, c=m, label="$(dims)D")
+    end
+    w = 2pi / 200
+    hline!(pe, [w^2 / 24]; ls=:dash, c=:black, label="leapfrog, (omega dt)^2 / 24")
+    save(plot(pt, pe; layout=(1, 2), size=(1000, 400), bottom_margin=5Plots.mm, left_margin=3Plots.mm),
+         "particles_oscillation.png")
+end
+
 # Names on the command line select figures; none selects all of them.
 want(name) = isempty(ARGS) || name in ARGS
 
@@ -628,4 +758,9 @@ gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
+# `particles` makes both, `particles_<name>` one
+pwant(name) = want("particles") || "particles_$name" in ARGS
+pwant("binary") && figure_particles_binary()
+pwant("oscillation") && figure_particles_oscillation()
+pwant("warm") && table_particles_warm_start()
 println("done")
