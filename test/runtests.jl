@@ -8,8 +8,9 @@ using Honghu: SVec, dot, norm, minmod, limit, ppm_edges, eddington_factor,
 const P = Honghu.Problems
 
 # `test/ka` holds KernelAbstractions, which `test_portable.jl` needs and the
-# package only names as a weak dependency. Stacked here rather than skipped when
-# absent: a test that skips itself is a test most checkouts never run.
+# package only names as a weak dependency, and FFTW, the oracle of `test_gravity.jl`.
+# Stacked here rather than skipped when absent: a test that skips itself is a test
+# most checkouts never run.
 push!(LOAD_PATH, joinpath(@__DIR__, "ka"))
 
 # The default root-finder, `Brent`, and the alternatives the suite checks it
@@ -32,6 +33,7 @@ import BracketingNonlinearSolve
     include("test_chemistry.jl")
     include("test_stromgren.jl")
     include("test_mhd.jl")              # after test_chemistry.jl, whose helpers it borrows
+    include("test_gravity.jl")
     include("test_io.jl")
     include("test_plotting.jl")
     include("test_extensions.jl")

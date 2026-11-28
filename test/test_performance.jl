@@ -217,3 +217,27 @@ end
                                           X=(0.99, 0.01m[2] / m[1], 0.01m[3] / m[1]), Erad=1e-12), sim)
     @test bytes_per_cell(() -> Honghu.chemistry_step!(sim, 1e10, 0.0), sim) < 2048.0
 end
+
+@testset "multigrid Poisson solve does not allocate per cell" begin
+    # Serially a whole solve allocates nothing that scales with anything: every level,
+    # the bottom solver's vectors and the reduction buffers are built with the solver.
+    # Threaded, the launches allocate their tasks, which is per launch, not per cell.
+    for per in ((true, true, true), (true, false, false), (false, false, false))
+        f = (i, j, k) -> sin(0.3i) * cos(0.2j) + 0.1k
+        for threaded in (false, true)
+            mg = Honghu.MultigridPoisson((48, 48, 48), (1 / 48, 1 / 48, 1 / 48);
+                                         periodic=per, threaded)
+            ir, jr, kr = Honghu.interior_ranges(mg)
+            b = [f(i, j, k) for i in ir, j in jr, k in kr]
+            solve!() = (mg.rhs[ir, jr, kr] .= b; fill!(mg.phi, 0.0); Honghu.poisson_solve!(mg))
+            solve!()
+            # the broadcast into `rhs` allocates nothing; the rest is the solve
+            bytes = minimum(@allocated(solve!()) for _ in 1:3)
+            if threaded
+                @test bytes / 48^3 < 8.0
+            else
+                @test bytes < 1024
+            end
+        end
+    end
+end
