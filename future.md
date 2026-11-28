@@ -193,6 +193,16 @@ The MHD module (`src/magnetic_field.jl`, `src/mhd_system.jl`, `docs/mhd.md`) is 
 - **Tiling and the GPU.** The MHD sweep is one whole-grid box on `CPUThreads`: its faces reach into the ghost rows across the sweep, which `tile_boxes` does not cover, and `MagneticField` holds `Array`s.
 - **Resistivity** (an `eta j` term on the edges, and its energy flux), and **AMR** (refluxing of the EMFs).
 
+## Particles
+
+What `feat/particles` (phase 1: the framework and CIC dynamics) left for later phases, each a new physics module and its components:
+
+- **Sinks** (Quokka's `Sink` particles): accretion from the gas within a radius, angular momentum (`:acc_rate`, `:Lx`, `:Ly`, `:Lz`), merging. They need particle identities (`:id`), which phase 1 left out because removal keeps the order.
+- **Star formation** from the gas state (Quokka's `particle_creation.hpp`), with `:birth_time` and `:mass_at_birth`.
+- **Feedback**: supernovae, radiation (a `:luminosity` component of kind `:group`, deposited as a radiation source), early feedback and chemical yields. Quokka does its particle-mesh interactions after the closing kick; in Honghu's palindrome they would go there too, or be split symmetrically.
+- **A threaded deposit** (per-chunk buffers summed in chunk order) once particle counts grow, and the particle kernels on `KABackend` (the kick and the drift go through `launch!` already; the deposit would need atomics or the chunked sum).
+- **A VTK PolyData writer** for ParaView, if the text tables of `write_particles` are not enough.
+
 ## Self-gravity
 
 What `feat/self-gravity` left open. The HLLC and Quokka findings are under "To do: HLLC and possible Quokka bugs".
