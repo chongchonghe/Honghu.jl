@@ -46,6 +46,21 @@ end
     @test ps.x == [0.5]
 end
 
+@testset "warm_start = :auto: cold with particles, warm without" begin
+    # A warm-started solve drifts a particle orbit (docs/particles.md, section 2.2).
+    @test SelfGravity(G=1.0).warm_start === :auto
+    @test _nbody((8, 8, 8)).gw.params.warm_start === false
+    gas = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), boundaries=Boundaries(Periodic()))
+    @test gas.gw.params.warm_start === true
+    # a gas run with a particle type that does not gravitate is a gas run
+    tracer = ParticleType(:t; components=(:mass,))
+    @test Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(tracer,)).gw.params.warm_start === true
+    # explicit choices are honoured
+    @test _nbody((8, 8, 8); warm_start=true).gw.params.warm_start === true
+    @test Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0, warm_start=false)).gw.params.warm_start === false
+    @test_throws ArgumentError SelfGravity(G=1.0, warm_start=:hot)
+end
+
 @testset "CIC deposit: mass and transpose" begin
     Random.seed!(11)
     for (n, bc) in (((16, 16, 16), Periodic()), ((16, 16, 16), Outflow()),
@@ -131,9 +146,15 @@ end
     end
     @test sim.U == m0
     @test sim.diag.gravity_solves == 1           # a massless particle leaves the cache valid
-    # a gas run with an empty particle type is the gas run, to the bit
-    a, _ = P.jeans_wave(n=(32, 1, 1))
-    b, _ = P.jeans_wave(n=(32, 1, 1), particles=(_CICT,))
+    # a gas run with an empty particle type is the gas run, to the bit (with the
+    # same warm start: `:auto` would choose cold for the run with particles)
+    function jeans(parts)
+        sim = Simulation(n=(32, 1, 1), boundaries=Boundaries(Periodic()), particles=parts,
+                         gravity=SelfGravity(G=1.0, warm_start=true))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 1e-4 * cospi(2x), p=1.0), sim)
+        return sim
+    end
+    a, b = jeans(()), jeans((_CICT,))
     for _ in 1:5
         step!(a, 1e-3)
         step!(b, 1e-3)
@@ -215,12 +236,14 @@ end
 end
 
 @testset "binary orbit" begin
-    # Measured: in 3D at 8 cells the orbit runs 1.3% ahead in one period, because
-    # the mesh force is 2.7% too strong there (CIC with the 7-point Laplacian; it
-    # falls as (dx/d)^2); 2D, 2 orbits, phase 4e-4. Energy, angular momentum and
-    # separation stay within their measured bounds, about twice the values seen.
-    for (dims, orbits, tphase, tE, tL, tr) in ((2, 2, 1e-3, 1.2e-2, 2.5e-3, 9e-3),
-                                               (3, 1, 2.6e-2, 7.5e-3, 4e-3, 1.7e-2))
+    # Measured with the default cold start: in 3D at 8 cells the orbit runs 1.0%
+    # ahead in one period, because the mesh force is 2.7% too strong there (CIC with
+    # the 7-point Laplacian; it falls as (dx/d)^2), max |dE/E| 1.4e-3, |dL/L| 6.7e-4,
+    # |dr/r| 6.3e-3; in 2D over 2 orbits the phase is 8e-4, |dE/E| 2.0e-3, |dL/L|
+    # 3.9e-4, |dr/r| 5.1e-3. The bounds are about twice these. A warm start fails
+    # them (docs/particles.md, section 2.2).
+    for (dims, orbits, tphase, tE, tL, tr) in ((2, 2, 1.6e-3, 4e-3, 8e-4, 1e-2),
+                                               (3, 1, 2e-2, 3e-3, 1.4e-3, 1.3e-2))
         sim, tmax = P.binary_orbit(n=32, dims=dims, separation=8, orbits=orbits)
         s0 = P.binary_state(sim)
         prev, turns, dE, dL, dr = s0.angle, 0.0, 0.0, 0.0, 0.0

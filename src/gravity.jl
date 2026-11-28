@@ -18,7 +18,7 @@
 # source, but it is not kicked.
 
 """
-    SelfGravity(; G, reltol = 1e-5, abstol = 1e-5, maxorder = 3, warm_start = true)
+    SelfGravity(; G, reltol = 1e-5, abstol = 1e-5, maxorder = 3, warm_start = :auto)
 
 Self-gravity for [`Simulation`](@ref)`(gravity = SelfGravity(G = ...))`: the
 potential of `lap phi = 4 pi G rho` and the source `-rho grad phi` in the
@@ -40,17 +40,26 @@ perturbation go unresolved; Honghu scales it by the right-hand side it solves. `
 previous potential; `false` starts from zero every time, as Quokka does, which
 makes a run restarted from a checkpoint repeat an uninterrupted one to the bit
 (the warm start repeats it to the solver tolerance; the potential is not saved).
+The default, `:auto`, is cold in a simulation with gravitating particles and warm
+otherwise: a warm-started solve stops at the tolerance still holding part of the
+previous potential, an error of the same sign step after step, which made a
+particle binary drift by 1 to 7% in energy over three orbits, while particles
+that change cells every step leave a warm start almost nothing to save
+(`docs/particles.md`). The workspace's `params.warm_start` is the resolved
+choice.
 """
 struct SelfGravity{T<:AbstractFloat}
     G::T
     reltol::T
     abstol::T
     maxorder::Int
-    warm_start::Bool
+    warm_start::Union{Bool,Symbol}      # true, false, or :auto (resolved by the workspace)
 end
 
 function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::Integer=3,
-                     warm_start::Bool=true)
+                     warm_start::Union{Bool,Symbol}=:auto)
+    warm_start isa Bool || warm_start === :auto ||
+        throw(ArgumentError("warm_start must be true, false or :auto, got :$warm_start"))
     (isfinite(G) && G > 0) || throw(ArgumentError("SelfGravity needs a positive, finite G, got $G"))
     (reltol > 0 && abstol >= 0) ||
         throw(ArgumentError("SelfGravity needs reltol > 0 and abstol >= 0"))
@@ -112,7 +121,10 @@ end
 function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Boundaries;
                           gas::Bool=true, particles::Bool=false) where {T}
     per = gravity_boundaries(boundaries, grid)
-    params = SelfGravity{T}(T(p.G), T(p.reltol), T(p.abstol), p.maxorder, p.warm_start)
+    # `:auto`: cold with gravitating particles, whose warm-started solves drift an
+    # orbit (docs/particles.md), warm otherwise.
+    warm = p.warm_start === :auto ? !particles : p.warm_start
+    params = SelfGravity{T}(T(p.G), T(p.reltol), T(p.abstol), p.maxorder, warm)
     if any(per)
         solver = MultigridPoisson(grid.n, grid.dx; periodic=per, maxorder=p.maxorder)
         kind = all(d -> !grid.active[d] || per[d], 1:3) ? :periodic : :mixed
@@ -247,7 +259,7 @@ function _solve_potential!(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
     if gw.kind === :periodic
         rhsmin -= _sum(rhs, box, gw.rowbuf, true) / prod(length, box)
     end
-    p.warm_start || _reset_guess!(s)
+    p.warm_start === true || _reset_guess!(s)
     gw.last = poisson_solve!(s; reltol=p.reltol, abstol=p.abstol * abs(rhsmin))
     gw.solved = true
     return gw

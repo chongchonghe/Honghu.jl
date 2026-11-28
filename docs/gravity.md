@@ -51,7 +51,7 @@ Quokka's `applyPoissonGravityAtLevel`. It changes neither $\rho$ nor the interna
 
 $$K_{\Delta t/2}\;S^{\rm user}_{\Delta t/2}\;A_{\Delta t}\;S^{\rm user}_{\Delta t/2}\;K_{\Delta t/2},$$
 
-$A$ the advance of hydrodynamics and radiation and $S^{\rm user}$ the `strang_sources`, a palindrome and so second order. The kicks change no density, so the potential of the closing kick of one step is the potential of the opening kick of the next: the solver keeps the density it solved for and solves again only when the density differs, so a step costs one solve. By default a solve starts from the previous potential.
+$A$ the advance of hydrodynamics and radiation and $S^{\rm user}$ the `strang_sources`, a palindrome and so second order. The kicks change no density, so the potential of the closing kick of one step is the potential of the opening kick of the next: the solver keeps the density it solved for and solves again only when the density differs, so a step costs one solve. By default (`warm_start = :auto`) a solve starts from the previous potential, unless the simulation has gravitating particles, where it starts from zero ([Particles](particles.md), §2.2).
 
 Quokka solves once after the advance and kicks a full step, $K_{\Delta t}(\phi^{n+1})\,A_{\Delta t}$. Since $K_{\Delta t} = K_{\Delta t/2}K_{\Delta t/2}$ for a fixed density,
 
@@ -144,7 +144,7 @@ The potential of the initial state agrees with Quokka's to $2.2\times10^{-11}$, 
 
 ### 3.4 Cost of a solve
 
-The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default) and from zero (cold, Quokka's way), at $64^3$ on 8 threads (Apple M5 Max):
+The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (Apple M5 Max):
 
 | | warm: V-cycles | ms per solve | cold: V-cycles | ms per solve |
 |:---|---:|---:|---:|---:|
@@ -161,7 +161,7 @@ The unit tests check properties rather than tuned numbers:
 - second-order convergence for every boundary order $p$, the sphere, the 2D disk, the 1D slab equal to its discrete Green's function sum, and a symmetric source giving a symmetric potential;
 - the kick changes only momentum and kinetic energy (density, scalars, field and pressure untouched), and on a periodic box conserves momentum to the solver's residual;
 - one solve per step, and a new one after any change of density between steps, a floor included;
-- a restart from a checkpoint repeats an uninterrupted run to the bit with `warm_start = false` and to the tolerance with the default;
+- a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one;
 - the Jeans wave against linear theory, second order in time, and the collapsing sphere's centre against free fall;
 - the comparisons with Quokka of section 3.3, and allocation per cell in every new kernel.
 
@@ -169,7 +169,7 @@ The unit tests check properties rather than tuned numbers:
 
 - **CPU only.** The kernels go through `launch!`, but the solver runs on the CPU threads.
 - **Sizes.** A grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
-- **No gravitational time-step limit** (Quokka has none either), and no particles.
+- **No gravitational time-step limit** (Quokka has none either). Particles are in their own guide, [Particles](particles.md).
 
 ## References
 
