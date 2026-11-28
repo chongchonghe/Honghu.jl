@@ -54,6 +54,7 @@ include("radiation.jl")
 include("stromgren.jl")
 include("mhd.jl")
 include("gravity.jl")
+include("particles.jl")
 include("metrics.jl")     # needs the problem functions it dispatches on
 
 export sod_shock_tube, smooth_advection, kelvin_helmholtz, sedov_blast
@@ -63,6 +64,7 @@ export marshak_vaytet, radhydro_pulse_dyn, total_erad
 export stromgren_iliev, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
 export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
 export jeans_wave, jeans_amplitude, spherical_collapse
+export binary_orbit, binary_state, oscillation_in_sphere, oscillation_omega2
 export rad_dust_reference, sod_exact, diffusion_exact, radhydro_shock_exact, interpolate_to
 
 end # module Problems

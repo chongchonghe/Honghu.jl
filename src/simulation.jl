@@ -38,6 +38,9 @@ them with [`reset_diagnostics!`](@ref).
 | `chem_failures` | cells whose chemistry solve did not converge |
 | `gravity_solves` | Poisson solves for the gravitational potential ([`SelfGravity`](@ref)) |
 | `gravity_cycles` | multigrid V-cycles summed over those solves |
+| `particles_lost` | particles removed at an [`Outflow`](@ref) boundary |
+| `particle_mass_lost` | their mass |
+| `particle_momentum_lost` | their momentum, three components |
 
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
@@ -62,9 +65,13 @@ mutable struct Diagnostics
     chem_failures::Int
     gravity_solves::Int
     gravity_cycles::Int
+    particles_lost::Int
+    particle_mass_lost::Float64
+    particle_momentum_lost::NTuple{3,Float64}
 end
 
-Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0,
+                            (0.0, 0.0, 0.0))
 
 """
     reset_diagnostics!(sim) -> Diagnostics
@@ -79,6 +86,9 @@ function reset_diagnostics!(sim)
     d.newton_cells = d.newton_iterations = d.newton_max = d.newton_failures = 0
     d.chem_cells = d.chem_steps = d.chem_max = d.chem_failures = 0
     d.gravity_solves = d.gravity_cycles = 0
+    d.particles_lost = 0
+    d.particle_mass_lost = 0.0
+    d.particle_momentum_lost = (0.0, 0.0, 0.0)
     return d
 end
 
@@ -115,6 +125,8 @@ function Base.show(io::IO, d::Diagnostics)
     d.gravity_solves > 0 &&
         @printf(io, ", gravity = %d solves / %.1f cycles", d.gravity_solves,
                 d.gravity_cycles / d.gravity_solves)
+    d.particles_lost > 0 &&
+        @printf(io, ", particles lost = %d (mass %.6g)", d.particles_lost, d.particle_mass_lost)
     print(io, ")")
 end
 
@@ -213,7 +225,10 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `radiation = nothing` : a [`RadiationPhysics`](@ref) to enable the
     two-moment radiation module.
   - `hydro = true` : evolve the Euler equations. Set to `false` for static
-    radiation tests; this also freezes the gas momentum in the coupling.
+    radiation tests; this also freezes the gas momentum in the coupling. With
+    `gravity` the frozen gas still gravitates (it is in the Poisson source) but is
+    not kicked; a pure N-body run is `hydro = false` with zero gas density, which
+    no floor raises (the gas floors act only with `hydro = true`).
   - `source = nothing` : callable `source(x, y, z, t)` returning a *radiation*
     energy source density (energy per volume per time), applied inside the
     implicit coupling. For anything else -- driving, cooling, an external
@@ -224,7 +239,16 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `gravity = nothing` : a [`SelfGravity`](@ref) to add the gas's own gravity:
     the potential of `lap phi = 4 pi G rho`, solved on this grid with boundaries
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
-    after the advance, outside `strang_sources`. Needs `hydro = true`.
+    after the advance, outside `strang_sources`. Needs `hydro = true`, or
+    particles.
+  - `particles = ()` : a tuple of [`ParticleType`](@ref)s. Each becomes a
+    [`ParticleSet`](@ref), `sim.particles.<name>`, empty until
+    [`add_particles!`](@ref). A type with [`CICGravity`](@ref) needs `gravity`;
+    its particles add their mass to the Poisson source, are kicked with the gas
+    and drift over the advance (kick-drift-kick), and follow the hydrodynamic
+    boundaries, which must then be [`Periodic`](@ref), [`Outflow`](@ref) or
+    [`Reflecting`](@ref) (see [`apply_particle_boundaries!`](@ref)). The step is
+    limited by `cfl_particles` (below).
   - `floors = Floors()` : positivity floors.
   - `nscalars = 0` : number of passive mass scalars, stored as the conserved
     `rho * X_s` in rows `NHYDRO + 1 : NHYDRO + nscalars` of `sim.U` (see
@@ -260,7 +284,9 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     with `mhd = true` an MHD solver, [`HLLD`](@ref) (the default), [`HLLMHD`](@ref) or [`LLFMHD`](@ref).
   - `integrator = SSPRK2()`  : explicit integrator for the hydro subsystem.
   - `boundaries = Boundaries(Outflow())`, `radiation_boundaries = boundaries`.
-  - `cfl = 0.4`, `cfl_radiation = 0.3`.
+  - `cfl = 0.4`, `cfl_radiation = 0.3`, `cfl_particles = 0.5` (Quokka's
+    `particle_cfl`: no moving particle crosses more than that fraction of the
+    smallest cell in a step).
   - `max_radiation_substeps = 10` : if the hydro step would need more radiation
     substeps than this, the hydro step is shortened instead.
 
@@ -301,7 +327,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,GW}
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,GW,PS<:NamedTuple}
     const grid::CartesianGrid{T}
     const eos::E
     const radiation::RP
@@ -317,6 +343,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const floors::Floors{T}
     const cfl::T
     const cfl_radiation::T
+    const cfl_particles::T
     const max_radiation_substeps::Int
     const hydro_enabled::Bool
     const nscalars::Int
@@ -328,6 +355,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const cw::CW
     const mw::MW
     const gw::GW
+    const particles::PS
     const diag::Diagnostics
     const flush_subnormals::Bool
     t::T
@@ -349,23 +377,34 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     integrator::AbstractIntegrator=SSPRK2(),
                     boundaries::Boundaries=Boundaries(Outflow()),
                     radiation_boundaries::Boundaries=boundaries,
-                    cfl=0.4, cfl_radiation=0.3,
+                    cfl=0.4, cfl_radiation=0.3, cfl_particles=0.5,
                     max_radiation_substeps::Integer=10,
                     nscalars::Integer=0,
                     chemistry=nothing,
                     gravity=nothing,
+                    particles::Tuple=(),
                     tile::Union{Symbol,Nothing,NTuple{3,Int}}=:auto,
                     flush_subnormals::Bool=true,
                     T::Type{<:AbstractFloat}=Float64)
-    hydro || radiation !== nothing ||
-        throw(ArgumentError("nothing to evolve: enable hydro, radiation, or both"))
+    for pt in particles
+        pt isa ParticleType ||
+            throw(ArgumentError("`particles` must be a tuple of ParticleType, got $(typeof(pt))"))
+    end
+    pnames = map(pt -> pt.name, particles)
+    allunique(pnames) || throw(ArgumentError("two particle types share a name: $pnames"))
+    hydro || radiation !== nothing || !isempty(particles) ||
+        throw(ArgumentError("nothing to evolve: enable hydro, radiation, particles, or a combination"))
     nscalars >= 0 || throw(ArgumentError("nscalars must be non-negative, got $nscalars"))
     chemistry === nothing || _check_chemistry(chemistry, radiation, eos, nscalars, T)
     mhd && check_mhd_boundaries(boundaries)
     gravity === nothing || gravity isa SelfGravity ||
         throw(ArgumentError("`gravity` must be a SelfGravity, got $(typeof(gravity))"))
-    gravity !== nothing && !hydro &&
-        throw(ArgumentError("self-gravity acts on the gas: it needs hydro = true"))
+    gravity !== nothing && !hydro && isempty(particles) &&
+        throw(ArgumentError("self-gravity acts on the gas or on particles: it needs hydro = true or particles"))
+    for pt in particles
+        gravity === nothing && any(m -> m isa CICGravity, pt.physics) &&
+            throw(ArgumentError("particle type :$(pt.name) has CICGravity, which needs `gravity`"))
+    end
     mhd && !(reconstruction isa Union{PCM,PLM,PPM}) &&
         throw(ArgumentError("MHD needs PCM, PLM or PPM reconstruction, got " *
                             "$(nameof(typeof(reconstruction)))"))
@@ -398,12 +437,17 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     mw = mhd ? MHDWorkspace(grid, B) : nothing
     # the MHD sweep is untiled: its faces reach into the ghost rows across it
     mhd && (tile = nothing)
-    gw = gravity === nothing ? nothing : GravityWorkspace(gravity, grid, boundaries)
+    psets = NamedTuple{pnames}(map(pt -> ParticleSet(pt, T, radiation === nothing ? 0 :
+                                                              ngroups(radiation)), particles))
+    any(_moves, values(psets)) && _check_particle_boundaries(boundaries, grid)
+    gw = gravity === nothing ? nothing :
+         GravityWorkspace(gravity, grid, boundaries; gas=hydro,
+                          particles=any(_deposits, values(psets)))
     Simulation(grid, eos, radiation, reconstruction, radiation_reconstruction,
                riemann, integrator, boundaries,
                radiation_boundaries, source, strang_sources, chemistry, fl, T(cfl),
-               T(cfl_radiation), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing), rw, cw, mw, gw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing), rw, cw, mw, gw, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
 end
 
 # What a chemistry run needs of the rest of the simulation (see `Photochemistry`): the
@@ -505,6 +549,9 @@ function Base.show(io::IO, sim::Simulation{T}) where {T}
                 nameof(typeof(sim.chemistry.solver)))
     sim.gw === nothing ||
         println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries")
+    for ps in values(sim.particles)
+        println(io, "  particles      : ", ps)
+    end
     print(io, "  t = ", sim.t, ", step = ", sim.step)
 end
 
@@ -1003,6 +1050,11 @@ function timestep(sim::Simulation{T}) where {T}
             dt = sim.max_radiation_substeps * dtr
         end
     end
+    if has_particles(sim)
+        dt = min(dt, particle_timestep(sim, dt))
+        isfinite(dt) || throw(ErrorException("timestep is not finite: no physics limits the " *
+                                             "step (are all particles at rest?); pass dt to step!"))
+    end
     isfinite(dt) || throw(ErrorException("timestep is not finite; the state may be corrupt"))
     return dt
 end
@@ -1039,6 +1091,9 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     apply_strang_sources!(sim, sim.t, half, SourceForward)
     sim.hydro_enabled && advance_hydro!(sim, dtT)
     has_radiation(sim) && advance_radiation!(sim, dtT)
+    # The drift belongs to the advance: nothing in it reads the particles, so it
+    # commutes with the rest, and the closing kick sees the moved particles.
+    has_particles(sim) && drift_particles!(sim, dtT)
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
     has_gravity(sim) && apply_gravity!(sim, half)
     enforce_state!(sim)
@@ -1147,7 +1202,8 @@ Integrate to `tmax`.
   - `dtout`    : if given (together with `outdir`), write a snapshot every
     `dtout` of simulation time; the step size is trimmed to land exactly on the
     output times.
-  - `outdir`   : directory for VTK output; created if needed.
+  - `outdir`   : directory for VTK output (and the particle tables of
+    [`write_particles`](@ref)); created if needed.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
     stop early.
 
@@ -1162,7 +1218,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        write_vtk(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
         nout += 1
     end
     tout = writing ? sim.t + T(dtout) : tend
@@ -1179,7 +1235,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
             @printf("  step %6d   t = %-12.6g dt = %-12.6g\n", sim.step, sim.t, sim.dt)
         end
         if writing && sim.t >= tout - 8 * eps(tout)
-            write_vtk(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+            _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
             nout += 1
             tout += T(dtout)
         end
@@ -1189,10 +1245,17 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         end
     end
     if outdir !== nothing && !writing
-        write_vtk(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
     end
     verbose && _print_summary(sim, time() - t0)
     return sim
+end
+
+# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables.
+function _write_snapshot(sim::Simulation, path)
+    write_vtk(sim, path)
+    has_particles(sim) && write_particles(sim, path)
+    return nothing
 end
 
 function _print_summary(sim::Simulation, elapsed)

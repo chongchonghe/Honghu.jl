@@ -677,7 +677,14 @@ end
             step!(sim)
         end
         f = save_checkpoint(sim, joinpath(dir, "ot"))
-        @test read(f)[1:8] == b"HONGHU\x00\x03"
+        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        # format 3, the same without the particle block, still loads
+        raw = read(f)
+        v3 = joinpath(dir, "ot3.honghu")
+        write(v3, vcat(b"HONGHU\x00\x03", raw[9:end-8]))
+        sim3 = orszag_tang(n=16)
+        load_checkpoint!(sim3, v3)
+        @test sim3.U == sim.U && all(sim3.B[d] == sim.B[d] for d in 1:3)
         sim2 = orszag_tang(n=16)
         load_checkpoint!(sim2, f)
         @test sim2.U == sim.U

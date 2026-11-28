@@ -123,7 +123,9 @@ include("networks/hydrogen_iliev1.jl")  # ... and the networks JAFF generates (n
 include("networks/hydrogen_iliev2.jl")
 include("chemistry_step.jl")       # ... and the grid driver that runs a network in a simulation
 include("integrators.jl")
+include("particles.jl")           # particle types, components and physics modules; the drift
 include("gravity.jl")             # self-gravity: the potential of the gas and its kick
+include("particle_mesh.jl")       # ... and of the particles: CIC deposit and kick
 include("simulation.jl")
 include("output.jl")
 include("plotting.jl")
@@ -144,6 +146,8 @@ export IdealGas, cv_from_mu, RadiationPhysics, Floors
 export ConstantOpacity, PowerLawOpacity, UserOpacity, FrequencyOpacity
 export LevermoreClosure, EddingtonClosure
 export SelfGravity, gravitational_potential
+export ParticleType, ParticleSet, AbstractParticlePhysics, CICGravity, PARTICLE_COMPONENTS
+export required_components, add_particles!, remove_particles!, particle_totals
 
 # multigroup radiation
 export RadiationGroups, ngroups, planck_integral, planck_fractions
@@ -167,7 +171,7 @@ export ForwardEuler, SSPRK2, SSPRK3
 export Boundaries, Periodic, Outflow, Reflecting, Fixed, FunctionBC
 
 # output
-export write_vtk, write_line, save_checkpoint, load_checkpoint!
+export write_vtk, write_line, write_particles, save_checkpoint, load_checkpoint!
 
 # metrics and comparison
 export relative_l1, relative_l2, default_metrics

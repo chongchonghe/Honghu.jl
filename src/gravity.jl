@@ -11,6 +11,11 @@
 # is the density at the opening kick of the next, and a step costs one solve: the
 # workspace keeps the density its phi was solved for and solves again only when the
 # density differs, bit for bit, whatever changed it.
+#
+# With particles (`particle_mesh.jl`) the density is the total one, gas plus the
+# particles' cloud-in-cell deposit: a drift, an added or removed particle, a change of
+# mass are detected the same way. With `hydro = false` the gas is frozen: it is in the
+# source, but it is not kicked.
 
 """
     SelfGravity(; G, reltol = 1e-5, abstol = 1e-5, maxorder = 3, warm_start = true)
@@ -54,20 +59,39 @@ function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::
 end
 
 """
+    ParticleMesh{T}
+
+The grid arrays of the particles' gravity, in the index space of the potential
+(interior and one ghost layer per active direction): `rhop`, the particles'
+cloud-in-cell density, and `acc`, the cell-centred acceleration `(3, i, j, k)`
+interpolated back to them. `periodic` says, per direction, whether the ghost layer
+wraps (periodic) or folds onto the adjacent interior cell.
+"""
+struct ParticleMesh{T<:AbstractFloat}
+    rhop::Array{T,3}
+    acc::Array{T,4}
+    periodic::NTuple{3,Bool}
+end
+
+"""
     GravityWorkspace
 
 What a simulation with [`SelfGravity`](@ref) keeps between steps: the Poisson
 solver (whose `phi` is the potential, interior and one ghost layer), the interior
-density that potential was solved for, and whether there is one yet. `kind` is
-`:periodic`, `:mixed` or `:isolated`.
+density that potential was solved for (gas plus particles), and whether there is
+one yet. `kind` is `:periodic`, `:mixed` or `:isolated`; `kick_gas` is false with
+`hydro = false`, where the gas gravitates but does not move; `pm` is the
+[`ParticleMesh`](@ref), or `nothing` without gravitating particles.
 """
-mutable struct GravityWorkspace{T<:AbstractFloat,S}
+mutable struct GravityWorkspace{T<:AbstractFloat,S,PM}
     const params::SelfGravity{T}
     const solver::S
     const kind::Symbol
     const rho_solved::Array{T,3}
     const offset::NTuple{3,Int}     # hydro index minus potential index, per direction
     const rowbuf::Vector{T}
+    const kick_gas::Bool
+    const pm::PM
     solved::Bool
     last::PoissonStats{T}
 end
@@ -85,7 +109,8 @@ function gravity_boundaries(b::Boundaries, g::CartesianGrid)
     return ntuple(d -> g.active[d] && bcs[d][1] isa Periodic && bcs[d][2] isa Periodic, 3)
 end
 
-function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Boundaries) where {T}
+function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Boundaries;
+                          gas::Bool=true, particles::Bool=false) where {T}
     per = gravity_boundaries(boundaries, grid)
     params = SelfGravity{T}(T(p.G), T(p.reltol), T(p.abstol), p.maxorder, p.warm_start)
     if any(per)
@@ -96,9 +121,12 @@ function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Bo
         kind = :isolated
     end
     g = _ghosts(grid.n)
-    GravityWorkspace{T,typeof(solver)}(params, solver, kind, zeros(T, grid.n), grid.ng .- g,
-                                       zeros(T, grid.n[2] * grid.n[3]), false,
-                                       PoissonStats{T}(0, zero(T), zero(T), zero(T), 0))
+    np = grid.n .+ 2 .* g
+    pm = particles ? ParticleMesh{T}(zeros(T, np), zeros(T, 3, np...), per) : nothing
+    GravityWorkspace{T,typeof(solver),typeof(pm)}(params, solver, kind, zeros(T, grid.n),
+                                                  grid.ng .- g, zeros(T, grid.n[2] * grid.n[3]),
+                                                  gas, pm, false,
+                                                  PoissonStats{T}(0, zero(T), zero(T), zero(T), 0))
 end
 
 has_gravity(sim) = sim.gw !== nothing
@@ -141,17 +169,26 @@ end
 
 _potential(gw::GravityWorkspace) = gw.solver.phi
 
-# Whether the interior density differs, bit for bit, from the one the potential was
-# solved for.
+# The particles' density at a cell of the potential's index space; `false`, a zero of
+# every float type (`x + false === x`), without particles, so the gas-only numbers
+# are those of a simulation that has never heard of particles.
+@inline _particle_density(::Nothing, i, j, k) = false
+@inline _particle_density(pm::ParticleMesh, i, j, k) = @inbounds pm.rhop[i, j, k]
+
+# Whether the interior density, gas plus particles, differs bit for bit from the one
+# the potential was solved for.
 function _density_changed(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
     off = gw.offset
     g = _ghosts(n)
     rs = gw.rho_solved
+    pm = gw.pm
     box = (1:n[1], 1:n[2], 1:n[3])
     d = _reduce_rows(max, gw.rowbuf, box, true) do j, k
         s = zero(T)
         @inbounds for i in 1:n[1]
-            s = max(s, T(!isequal(U[IRHO, i+off[1]+g[1], j+off[2]+g[2], k+off[3]+g[3]], rs[i, j, k])))
+            ip, jp, kp = i + g[1], j + g[2], k + g[3]
+            rho = U[IRHO, ip+off[1], jp+off[2], kp+off[3]] + _particle_density(pm, ip, jp, kp)
+            s = max(s, T(!isequal(rho, rs[i, j, k])))
         end
         s
     end
@@ -170,6 +207,7 @@ function update_potential!(sim)
     gw = sim.gw
     gw === nothing && throw(ArgumentError("the simulation has no self-gravity"))
     n = sim.grid.n
+    gw.pm === nothing || deposit_particles!(gw.pm, sim)
     gw.solved && !_density_changed(gw, sim.U, n) && return sim
     _solve_potential!(gw, sim.U, n)
     sim.diag.gravity_solves += 1
@@ -185,10 +223,11 @@ function _solve_potential!(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
     fourpiG = 4 * T(pi) * p.G
     off = gw.offset
     rs = gw.rho_solved
+    pm = gw.pm
     # the right-hand side, and the density it is built from for the cache
     threaded_jk(box[2], box[3]) do j, k
         @inbounds for i in box[1]
-            rho = U[IRHO, i+off[1], j+off[2], k+off[3]]
+            rho = U[IRHO, i+off[1], j+off[2], k+off[3]] + _particle_density(pm, i, j, k)
             rhs[i, j, k] = fourpiG * rho
             rs[i-g[1], j-g[2], k-g[3]] = rho
         end
@@ -217,8 +256,9 @@ end
 """
     apply_gravity!(sim, dt) -> sim
 
-Kick the gas by the gravitational acceleration over `dt`, solving for the
-potential first if the density has changed since the last solve. [`step!`](@ref)
+Kick the gas (unless `hydro = false`) and the gravitating particles by the
+gravitational acceleration over `dt`, solving for the potential first if the
+density, gas plus particles, has changed since the last solve. [`step!`](@ref)
 calls it with `dt/2` before the advance and after it.
 """
 function apply_gravity!(sim, dt)
@@ -226,8 +266,10 @@ function apply_gravity!(sim, dt)
     update_potential!(sim)
     gw, g = sim.gw, sim.grid
     inv2dx = ntuple(d -> g.active[d] ? 1 / (2g.dx[d]) : zero(T), 3)
-    launch!(CPUThreads(), interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
-            inv2dx, gw.offset, Val(g.active))
+    gw.kick_gas &&
+        launch!(CPUThreads(), interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
+                inv2dx, gw.offset, Val(g.active))
+    gw.pm === nothing || kick_particles!(gw.pm, sim, T(dt))
     return sim
 end
 

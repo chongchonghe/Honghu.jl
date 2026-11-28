@@ -34,6 +34,7 @@ import BracketingNonlinearSolve
     include("test_stromgren.jl")
     include("test_mhd.jl")              # after test_chemistry.jl, whose helpers it borrows
     include("test_gravity.jl")
+    include("test_particles.jl")
     include("test_io.jl")
     include("test_plotting.jl")
     include("test_extensions.jl")

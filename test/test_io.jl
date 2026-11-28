@@ -5,7 +5,7 @@
         f = save_checkpoint(sim, joinpath(dir, "chk"))
         @test isfile(f)
         @test endswith(f, ".honghu")
-        @test read(f)[1:8] == b"HONGHU\x00\x03"
+        @test read(f)[1:8] == b"HONGHU\x00\x04"
 
         sim2, _ = P.sod_shock_tube(nx=64)
         load_checkpoint!(sim2, f)
@@ -47,6 +47,65 @@ end
     end
 end
 
+@testset "format-3 checkpoints still load" begin
+    # format 3 is format 4 without the particle block, here its count of types
+    mktempdir() do dir
+        sim, _ = P.sod_shock_tube(nx=32)
+        run!(sim; tmax=0.02, verbose=false)
+        raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
+        v3 = joinpath(dir, "v3.honghu")
+        write(v3, vcat(b"HONGHU\x00\x03", raw[9:end-8]))
+        sim2, _ = P.sod_shock_tube(nx=32)
+        load_checkpoint!(sim2, v3)
+        @test sim2.U == sim.U
+        # it holds no particles, so a simulation with particle types refuses it
+        b, _ = P.binary_orbit(n=16)
+        @test_throws ErrorException load_checkpoint!(b, v3)
+    end
+end
+
+@testset "checkpoints with particles" begin
+    mktempdir() do dir
+        # a restart repeats the uninterrupted run to the bit (with a cold start
+        # of the Poisson solver, as for gas)
+        cold = SelfGravity(G=1.0, warm_start=false)
+        a, _ = P.binary_orbit(n=16, separation=4, gravity=cold)
+        for _ in 1:10
+            step!(a)
+        end
+        f = save_checkpoint(a, joinpath(dir, "bin"))
+        for _ in 1:5
+            step!(a)
+        end
+        b, _ = P.binary_orbit(n=16, separation=4, gravity=cold)
+        add_particles!(b, :stars; x=0.0, y=0.0, z=0.0, mass=5.0)    # replaced by the file's
+        load_checkpoint!(b, f)
+        @test length(b.particles.stars) == 2
+        for _ in 1:5
+            step!(b)
+        end
+        @test b.particles.stars.data == a.particles.stars.data
+        @test (b.t, b.step) == (a.t, a.step)
+        # types that do not match are refused before anything is read
+        c = Simulation(n=(16, 16, 16), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0), hydro=false,
+                       gravity=SelfGravity(G=1.0), boundaries=Boundaries(Outflow()),
+                       particles=(ParticleType(:other; components=(:mass, :vx, :vy, :vz),
+                                               physics=(CICGravity(),)),))
+        t0 = c.t
+        @test_throws ErrorException load_checkpoint!(c, f)
+        @test c.t == t0 && length(c.particles.other) == 0
+        nopart, _ = P.sod_shock_tube(nx=32)
+        @test_throws ErrorException load_checkpoint!(nopart, f)
+        # the particle tables
+        paths = write_particles(a, joinpath(dir, "snap"))
+        @test paths == [joinpath(dir, "snap_stars.txt")]
+        lines = readlines(paths[1])
+        @test lines[1] == "# x y z mass vx vy vz"
+        @test length(lines) == 3
+        @test parse.(Float64, split(lines[2])) == [a.particles.stars.data[q][1] for q in 1:7]
+    end
+end
+
 @testset "checkpoints written as Hydro3D still load" begin
     # The package was called Hydro3D, and wrote `.h3d` files that began with the
     # magic `HYDRO3D\x01`; the bytes after it are laid out as format 1, that is
@@ -74,7 +133,7 @@ end
         # works: the path is kept as given, and the file is in the new format
         f = save_checkpoint(sim, joinpath(dir, "run.h3d"))
         @test f == joinpath(dir, "run.h3d")
-        @test read(f)[1:8] == b"HONGHU\x00\x03"
+        @test read(f)[1:8] == b"HONGHU\x00\x04"
         sim3, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim3, joinpath(dir, "run.h3d"))
         @test sim3.U == sim.U

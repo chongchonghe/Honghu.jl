@@ -183,13 +183,61 @@ function write_line(sim::Simulation{T}, path::AbstractString; dir::Int=1, at=not
     return path
 end
 
+"""
+    write_particles(sim, path) -> Vector{String}
+
+Write each particle type of `sim` as a whitespace-separated text table,
+`<path>_<name>.txt`: a header line of component names (`# x y z mass ...`, a
+component with one value per radiation group expanded as `name_1 ... name_NG`),
+then one row per particle. Returns the paths written. [`run!`](@ref) calls it
+next to every VTK snapshot when the simulation has particles.
+"""
+function write_particles(sim::Simulation, path::AbstractString)
+    paths = String[]
+    for ps in values(sim.particles)
+        fn = string(path, "_", ps.name, ".txt")
+        open(fn, "w") do f
+            print(f, "#")
+            for c in components(ps)
+                w = _values_per_particle(getproperty(ps, c))
+                if PARTICLE_COMPONENTS[c][1] === :group
+                    for gr in 1:w
+                        print(f, " ", c, "_", gr)
+                    end
+                else
+                    print(f, " ", c)
+                end
+            end
+            println(f)
+            for p in 1:length(ps)
+                lead = ""
+                for c in components(ps)
+                    v = getproperty(ps, c)[p]
+                    for x in (v isa SVec ? Tuple(v) : (v,))
+                        print(f, lead)
+                        x isa Integer ? print(f, x) : @printf(f, "%.17g", x)
+                        lead = " "
+                    end
+                end
+                println(f)
+            end
+        end
+        push!(paths, fn)
+    end
+    return paths
+end
+
 # --- checkpoints -------------------------------------------------------------
 
+# Format 4 appends the particles: the number of types, and per type its name, its
+# particle count and its components (name, kind, values per particle) followed by
+# their values. Formats 1 to 3 hold no particles.
+const _CHECKPOINT_MAGIC = b"HONGHU\x00\x04"
 # Format 3 adds a flag for the magnetic field after the row counts, and after `R`
 # the three face-centred arrays of `sim.B`, ghost faces included, so that an MHD
 # run restarts with its field and a file with a field is not read into a
 # simulation without one (or the reverse).
-const _CHECKPOINT_MAGIC = b"HONGHU\x00\x03"
+const _CHECKPOINT_MAGIC_V3 = b"HONGHU\x00\x03"
 # Format 2: the row counts of `U` and `R` after the radiation flag, so that a
 # file written with mass scalars cannot be read into a simulation without them
 # (or the reverse) and come out as shifted garbage. No magnetic field.
@@ -210,16 +258,18 @@ the state is the cell-centred `U` and the face-centred field `sim.B`, ghost
 faces included. The file extension `.honghu` is added unless the path already
 ends in `.honghu`, or in `.h3d`, the extension from the package's old name: a
 script that saves to and loads from a fixed `.h3d` path keeps working. The file
-is written in the current format either way, format 3:
+is written in the current format either way, format 4:
 
 | bytes | content |
 |:---|:---|
-| 8 | the magic `HONGHU\x00\x03` |
+| 8 | the magic `HONGHU\x00\x04` |
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
 | 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
+| 8 | the number of particle types (`Int64`) |
+| per type | its name (`Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
 """
 function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
     fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
@@ -244,8 +294,73 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
                 write(f, sim.B.b[d])
             end
         end
+        write(f, Int64(length(sim.particles)))
+        for ps in values(sim.particles)
+            _write_name(f, ps.name)
+            write(f, Int64(length(ps)), Int64(length(components(ps))))
+            for c in components(ps)
+                _write_name(f, c)
+                write(f, Int64(_kind_code(c)), Int64(_values_per_particle(getproperty(ps, c))))
+            end
+            for c in components(ps)
+                write(f, getproperty(ps, c))
+            end
+        end
     end
     return fn
+end
+
+_write_name(f, s::Symbol) = (b = codeunits(String(s)); write(f, Int64(length(b))); write(f, b))
+_read_name(f) = Symbol(String(read(f, Int(read(f, Int64)))))
+_kind_code(c::Symbol) = (k = PARTICLE_COMPONENTS[c][1]; k === :real ? 0 : k === :int ? 1 : 2)
+_values_per_particle(::Vector{T}) where {T} = 1
+_values_per_particle(::Vector{SVec{N,T}}) where {N,T} = N
+
+# The particle header of a format-4 file, checked against the simulation's types,
+# skipping the values: returns the particle count of each type, or throws.
+function _read_particle_header(f, sim)
+    nt = Int(read(f, Int64))
+    nt == length(sim.particles) ||
+        error("checkpoint has $nt particle types, the simulation has $(length(sim.particles))")
+    counts = Int[]
+    for ps in values(sim.particles)
+        name = _read_name(f)
+        name == ps.name ||
+            error("checkpoint particle type :$name where the simulation has :$(ps.name)")
+        np, nc = Int(read(f, Int64)), Int(read(f, Int64))
+        comps = components(ps)
+        nc == length(comps) ||
+            error("checkpoint particle type :$name has $nc components, the simulation's $(length(comps))")
+        for c in comps
+            cn, kind, w = _read_name(f), Int(read(f, Int64)), Int(read(f, Int64))
+            (cn == c && kind == _kind_code(c) && w == _values_per_particle(getproperty(ps, c))) ||
+                error("checkpoint particle type :$name has component :$cn (kind $kind, width $w) " *
+                      "where the simulation has :$c")
+        end
+        push!(counts, np)
+        skip(f, np * sum(c -> sizeof(eltype(getproperty(ps, c))), comps; init=0))
+    end
+    return counts
+end
+
+# Read the particles of a format-4 file, whose header `_read_particle_header` has
+# already checked: each component resized to its count and read.
+function _read_particles!(f, sim, counts)
+    read(f, Int64)
+    for (ps, np) in zip(values(sim.particles), counts)
+        _read_name(f)
+        read(f, Int64)
+        for _ in 1:Int(read(f, Int64))
+            _read_name(f)
+            read(f, Int64)
+            read(f, Int64)
+        end
+        for c in components(ps)
+            v = getproperty(ps, c)
+            resize!(v, np)
+            read!(f, v)
+        end
+    end
 end
 
 """
@@ -258,14 +373,18 @@ match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step`
 or the state. A checkpoint of format 2 holds no magnetic field, so it loads only
 into a simulation without MHD; one of format 1 and a `.h3d` checkpoint, written
 when the package was called Hydro3D, carry no variable counts either, so they
-load only into a simulation without MHD and with `nscalars == 0`.
+load only into a simulation without MHD and with `nscalars == 0`. With particles
+the types must match by name and by components, in order; a checkpoint of format
+1 to 3 holds no particles, so it loads only into a simulation without particle
+types.
 """
 function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     g = sim.grid
     open(path, "r") do f
         magic = read(f, length(_CHECKPOINT_MAGIC))
-        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V2, _CHECKPOINT_MAGIC_V1,
-                  _CHECKPOINT_MAGIC_HYDRO3D) || error("$path is not a Honghu checkpoint")
+        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2,
+                  _CHECKPOINT_MAGIC_V1, _CHECKPOINT_MAGIC_HYDRO3D) ||
+            error("$path is not a Honghu checkpoint")
         read(f, Int64) == sizeof(T) || error("checkpoint precision does not match the simulation")
         for d in 1:3
             read(f, Int64) == g.n[d] || error("checkpoint grid size does not match the simulation")
@@ -281,7 +400,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         hasrad = read(f, Int64) == 1
         hasrad == has_radiation(sim) ||
             error("checkpoint radiation setting does not match the simulation")
-        if magic == _CHECKPOINT_MAGIC || magic == _CHECKPOINT_MAGIC_V2
+        if magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2)
             nu, nr = read(f, Int64), read(f, Int64)
             nu == size(sim.U, 1) ||
                 error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
@@ -291,10 +410,22 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
             sim.nscalars == 0 ||
                 error("checkpoint has no variable counts (format 1), so it cannot be read into a simulation with $(sim.nscalars) mass scalars")
         end
-        hasmhd = magic == _CHECKPOINT_MAGIC && read(f, Int64) == 1
+        hasmhd = magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3) && read(f, Int64) == 1
         hasmhd == has_mhd(sim) ||
             error(hasmhd ? "checkpoint holds a magnetic field, the simulation has mhd = false" :
                   "checkpoint holds no magnetic field, the simulation has mhd = true")
+        # The particle header follows the grid data: check it before reading anything.
+        counts = Int[]
+        if magic == _CHECKPOINT_MAGIC
+            start = position(f)
+            skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
+                    (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
+            counts = _read_particle_header(f, sim)
+            seek(f, start)
+        elseif has_particles(sim)
+            error("checkpoint of format $(Int(magic[end])) holds no particles, and the " *
+                  "simulation has particle types $(keys(sim.particles))")
+        end
         read!(f, sim.U)
         hasrad && read!(f, sim.R)
         if hasmhd
@@ -302,6 +433,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
                 read!(f, sim.B.b[d])
             end
         end
+        magic == _CHECKPOINT_MAGIC && _read_particles!(f, sim, counts)
         sim.t, sim.dt, sim.step = t, dt, step
     end
     return sim
