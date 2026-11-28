@@ -123,6 +123,7 @@ include("networks/hydrogen_iliev1.jl")  # ... and the networks JAFF generates (n
 include("networks/hydrogen_iliev2.jl")
 include("chemistry_step.jl")       # ... and the grid driver that runs a network in a simulation
 include("integrators.jl")
+include("gravity.jl")             # self-gravity: the potential of the gas and its kick
 include("simulation.jl")
 include("output.jl")
 include("plotting.jl")
@@ -142,6 +143,7 @@ export SourceOrder, SourceForward, SourceReverse
 export IdealGas, cv_from_mu, RadiationPhysics, Floors
 export ConstantOpacity, PowerLawOpacity, UserOpacity, FrequencyOpacity
 export LevermoreClosure, EddingtonClosure
+export SelfGravity, gravitational_potential
 
 # multigroup radiation
 export RadiationGroups, ngroups, planck_integral, planck_fractions

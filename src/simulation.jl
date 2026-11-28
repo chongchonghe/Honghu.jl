@@ -36,6 +36,8 @@ them with [`reset_diagnostics!`](@ref).
 | `chem_steps` | chemistry solver steps summed over those cells (Newton iterations for [`BackwardEulerChem`](@ref)) |
 | `chem_max` | worst-case chemistry steps in any one cell |
 | `chem_failures` | cells whose chemistry solve did not converge |
+| `gravity_solves` | Poisson solves for the gravitational potential ([`SelfGravity`](@ref)) |
+| `gravity_cycles` | multigrid V-cycles summed over those solves |
 
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
@@ -58,9 +60,11 @@ mutable struct Diagnostics
     chem_steps::Int
     chem_max::Int
     chem_failures::Int
+    gravity_solves::Int
+    gravity_cycles::Int
 end
 
-Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 """
     reset_diagnostics!(sim) -> Diagnostics
@@ -74,6 +78,7 @@ function reset_diagnostics!(sim)
     d.floors_presolve = d.repairs_postsolve = 0
     d.newton_cells = d.newton_iterations = d.newton_max = d.newton_failures = 0
     d.chem_cells = d.chem_steps = d.chem_max = d.chem_failures = 0
+    d.gravity_solves = d.gravity_cycles = 0
     return d
 end
 
@@ -107,6 +112,9 @@ function Base.show(io::IO, d::Diagnostics)
         @printf(io, ", chemistry = %.2f mean / %d max", d.chem_steps / d.chem_cells, d.chem_max)
         d.chem_failures > 0 && print(io, ", ", d.chem_failures, " FAILURES")
     end
+    d.gravity_solves > 0 &&
+        @printf(io, ", gravity = %d solves / %.1f cycles", d.gravity_solves,
+                d.gravity_cycles / d.gravity_solves)
     print(io, ")")
 end
 
@@ -208,11 +216,15 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     radiation tests; this also freezes the gas momentum in the coupling.
   - `source = nothing` : callable `source(x, y, z, t)` returning a *radiation*
     energy source density (energy per volume per time), applied inside the
-    implicit coupling. For anything else -- gravity, driving, cooling -- use
-    `strang_sources`.
+    implicit coupling. For anything else -- driving, cooling, an external
+    gravitational field -- use `strang_sources`; the gas's own gravity is `gravity`.
   - `strang_sources = nothing` : callable `f(sim, t, dt, order)` applied at
     `dt/2` before the advance and `dt/2` after it, mutating `sim.U` and `sim.R`
     in place. See [`SourceOrder`](@ref).
+  - `gravity = nothing` : a [`SelfGravity`](@ref) to add the gas's own gravity:
+    the potential of `lap phi = 4 pi G rho`, solved on this grid with boundaries
+    chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
+    after the advance, outside `strang_sources`. Needs `hydro = true`.
   - `floors = Floors()` : positivity floors.
   - `nscalars = 0` : number of passive mass scalars, stored as the conserved
     `rho * X_s` in rows `NHYDRO + 1 : NHYDRO + nscalars` of `sim.U` (see
@@ -289,7 +301,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW}
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,GW}
     const grid::CartesianGrid{T}
     const eos::E
     const radiation::RP
@@ -315,6 +327,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const rw::RW
     const cw::CW
     const mw::MW
+    const gw::GW
     const diag::Diagnostics
     const flush_subnormals::Bool
     t::T
@@ -340,6 +353,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     max_radiation_substeps::Integer=10,
                     nscalars::Integer=0,
                     chemistry=nothing,
+                    gravity=nothing,
                     tile::Union{Symbol,Nothing,NTuple{3,Int}}=:auto,
                     flush_subnormals::Bool=true,
                     T::Type{<:AbstractFloat}=Float64)
@@ -348,6 +362,10 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     nscalars >= 0 || throw(ArgumentError("nscalars must be non-negative, got $nscalars"))
     chemistry === nothing || _check_chemistry(chemistry, radiation, eos, nscalars, T)
     mhd && check_mhd_boundaries(boundaries)
+    gravity === nothing || gravity isa SelfGravity ||
+        throw(ArgumentError("`gravity` must be a SelfGravity, got $(typeof(gravity))"))
+    gravity !== nothing && !hydro &&
+        throw(ArgumentError("self-gravity acts on the gas: it needs hydro = true"))
     mhd && !(reconstruction isa Union{PCM,PLM,PPM}) &&
         throw(ArgumentError("MHD needs PCM, PLM or PPM reconstruction, got " *
                             "$(nameof(typeof(reconstruction)))"))
@@ -380,11 +398,12 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     mw = mhd ? MHDWorkspace(grid, B) : nothing
     # the MHD sweep is untiled: its faces reach into the ghost rows across it
     mhd && (tile = nothing)
+    gw = gravity === nothing ? nothing : GravityWorkspace(gravity, grid, boundaries)
     Simulation(grid, eos, radiation, reconstruction, radiation_reconstruction,
                riemann, integrator, boundaries,
                radiation_boundaries, source, strang_sources, chemistry, fl, T(cfl),
                T(cfl_radiation), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing), rw, cw, mw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing), rw, cw, mw, gw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
 end
 
 # What a chemistry run needs of the rest of the simulation (see `Photochemistry`): the
@@ -484,6 +503,8 @@ function Base.show(io::IO, sim::Simulation{T}) where {T}
     sim.chemistry === nothing ||
         println(io, "  chemistry      : ", nameof(typeof(sim.chemistry.network)), ", ",
                 nameof(typeof(sim.chemistry.solver)))
+    sim.gw === nothing ||
+        println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries")
     print(io, "  t = ", sim.t, ", step = ", sim.step)
 end
 
@@ -1010,10 +1031,16 @@ end
 
 function _step!(sim::Simulation{T}, dtT::T) where {T}
     half = dtT / 2
+    # Self-gravity outside the user's sources, so the sequence is a palindrome
+    # (second order whether or not the two commute), and the closing solve sees any
+    # density a user source changed. A kick changes no density, so the opening kick
+    # reuses the potential of the last step's closing one.
+    has_gravity(sim) && apply_gravity!(sim, half)
     apply_strang_sources!(sim, sim.t, half, SourceForward)
     sim.hydro_enabled && advance_hydro!(sim, dtT)
     has_radiation(sim) && advance_radiation!(sim, dtT)
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
+    has_gravity(sim) && apply_gravity!(sim, half)
     enforce_state!(sim)
     sim.t += dtT
     sim.dt = dtT
@@ -1052,8 +1079,10 @@ end
 Simulation(n = (64, 64, 1), strang_sources = gravity!)
 ```
 
-Nothing is implemented on top of this hook: no gravity, no cooling, no driving.
-It exists so that adding one does not mean editing `step!`.
+Nothing is implemented on top of this hook: no cooling, no driving. It exists so
+that adding one does not mean editing `step!`. Self-gravity ([`SelfGravity`](@ref))
+is not a user source: its kicks come before the forward call and after the reverse
+one.
 """
 @inline function apply_strang_sources!(sim::Simulation{T}, t::T, dt::T,
                                        order::SourceOrder) where {T}

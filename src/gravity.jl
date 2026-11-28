@@ -1,0 +1,257 @@
+# Self-gravity: the Poisson equation `lap phi = 4 pi G rho` solved on the
+# simulation's grid, and the momentum and energy kicks `-rho grad phi`.
+#
+# The solver is chosen from the hydro boundaries as Quokka chooses it
+# (`calculateGpotAllLevels`): a periodic direction makes it multigrid, periodic
+# there and phi = 0 elsewhere; no periodic direction makes it James's method. The
+# kick is Quokka's `applyPoissonGravityAtLevel`. Where it is applied is not: Quokka
+# solves once after the step and kicks a full dt, Honghu kicks dt/2 before the
+# advance and dt/2 after it (Strang), around the user's `strang_sources`. A kick
+# leaves rho, and so phi, unchanged, so the density at the closing solve of one step
+# is the density at the opening kick of the next, and a step costs one solve: the
+# workspace keeps the density its phi was solved for and solves again only when the
+# density differs, bit for bit, whatever changed it.
+
+"""
+    SelfGravity(; G, reltol = 1e-5, abstol = 1e-5, maxorder = 3, warm_start = true)
+
+Self-gravity for [`Simulation`](@ref)`(gravity = SelfGravity(G = ...))`: the
+potential of `lap phi = 4 pi G rho` and the source `-rho grad phi` in the
+momentum, `-rho v . grad phi` in the energy, as two half-step kicks around the
+rest of the step.
+
+`G` is required, in the simulation's units (`Honghu.CGS.G_grav` in CGS). The
+boundaries follow the hydro ones, as in Quokka: with any periodic direction the
+potential is periodic there and zero on the other faces (on a fully periodic box
+the source is `4 pi G (rho - mean rho)` and `phi` has zero mean); with none it is
+the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
+
+The solve stops when the max-norm residual is below
+`max(abstol * |min f|, reltol * |f|)`, `f = 4 pi G rho` (minus its mean on a
+periodic box), Quokka's defaults and AMReX's rule. Quokka scales `abstol` by the
+minimum of `4 pi G rho` on a periodic box too, which there lets a small density
+perturbation go unresolved; Honghu scales it by the right-hand side it solves. `maxorder` is the polynomial order of the ghost cells on faces with
+`phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
+previous potential; `false` starts from zero every time, as Quokka does, which
+makes a run restarted from a checkpoint repeat an uninterrupted one to the bit
+(the warm start repeats it to the solver tolerance; the potential is not saved).
+"""
+struct SelfGravity{T<:AbstractFloat}
+    G::T
+    reltol::T
+    abstol::T
+    maxorder::Int
+    warm_start::Bool
+end
+
+function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::Integer=3,
+                     warm_start::Bool=true)
+    (isfinite(G) && G > 0) || throw(ArgumentError("SelfGravity needs a positive, finite G, got $G"))
+    (reltol > 0 && abstol >= 0) ||
+        throw(ArgumentError("SelfGravity needs reltol > 0 and abstol >= 0"))
+    T = float(promote_type(typeof(G), typeof(reltol), typeof(abstol)))
+    SelfGravity{T}(T(G), T(reltol), T(abstol), Int(maxorder), warm_start)
+end
+
+"""
+    GravityWorkspace
+
+What a simulation with [`SelfGravity`](@ref) keeps between steps: the Poisson
+solver (whose `phi` is the potential, interior and one ghost layer), the interior
+density that potential was solved for, and whether there is one yet. `kind` is
+`:periodic`, `:mixed` or `:isolated`.
+"""
+mutable struct GravityWorkspace{T<:AbstractFloat,S}
+    const params::SelfGravity{T}
+    const solver::S
+    const kind::Symbol
+    const rho_solved::Array{T,3}
+    const offset::NTuple{3,Int}     # hydro index minus potential index, per direction
+    const rowbuf::Vector{T}
+    solved::Bool
+    last::PoissonStats{T}
+end
+
+"""
+    gravity_boundaries(boundaries, grid) -> NTuple{3,Bool}
+
+Which active directions the potential is periodic in: those whose two hydro
+boundaries are both [`Periodic`](@ref). Quokka's rule: if any is, the solve is
+multigrid with `phi = 0` on the other faces; if none is, the boundaries are
+isolated.
+"""
+function gravity_boundaries(b::Boundaries, g::CartesianGrid)
+    bcs = (b.x, b.y, b.z)
+    return ntuple(d -> g.active[d] && bcs[d][1] isa Periodic && bcs[d][2] isa Periodic, 3)
+end
+
+function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Boundaries) where {T}
+    per = gravity_boundaries(boundaries, grid)
+    params = SelfGravity{T}(T(p.G), T(p.reltol), T(p.abstol), p.maxorder, p.warm_start)
+    if any(per)
+        solver = MultigridPoisson(grid.n, grid.dx; periodic=per, maxorder=p.maxorder)
+        kind = all(d -> !grid.active[d] || per[d], 1:3) ? :periodic : :mixed
+    else
+        solver = OpenBoundaryPoisson(grid.n, grid.dx)
+        kind = :isolated
+    end
+    g = _ghosts(grid.n)
+    GravityWorkspace{T,typeof(solver)}(params, solver, kind, zeros(T, grid.n), grid.ng .- g,
+                                       zeros(T, grid.n[2] * grid.n[3]), false,
+                                       PoissonStats{T}(0, zero(T), zero(T), zero(T), 0))
+end
+
+has_gravity(sim) = sim.gw !== nothing
+
+# --- kernels -------------------------------------------------------------------
+
+# Quokka's `applyPoissonGravityAtLevel`: g = -grad phi by central differences,
+# rho v += dt rho g, E += the change of the kinetic energy. The internal energy and,
+# with MHD, the field and its energy are untouched.
+@inline function _gravity_kick_cell!(i, j, k, U::AbstractArray{T,4}, phi, dt::T,
+                                     inv2dx::NTuple{3,T}, off, ::Val{A}) where {T,A}
+    @inbounds begin
+        ip, jp, kp = i - off[1], j - off[2], k - off[3]
+        rho = U[IRHO, i, j, k]
+        px, py, pz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
+        ke_old = (px * px + py * py + pz * pz) / (2rho)
+        gx = A[1] ? -(phi[ip+1, jp, kp] - phi[ip-1, jp, kp]) * inv2dx[1] : zero(T)
+        gy = A[2] ? -(phi[ip, jp+1, kp] - phi[ip, jp-1, kp]) * inv2dx[2] : zero(T)
+        gz = A[3] ? -(phi[ip, jp, kp+1] - phi[ip, jp, kp-1]) * inv2dx[3] : zero(T)
+        px += dt * rho * gx
+        py += dt * rho * gy
+        pz += dt * rho * gz
+        ke_new = (px * px + py * py + pz * pz) / (2rho)
+        U[IMX, i, j, k] = px
+        U[IMY, i, j, k] = py
+        U[IMZ, i, j, k] = pz
+        U[IEGAS, i, j, k] += ke_new - ke_old
+    end
+    return nothing
+end
+
+# --- the potential and the kick ------------------------------------------------
+
+_reset_guess!(s::MultigridPoisson) = fill!(s.phi, zero(eltype(s.phi)))
+function _reset_guess!(s::OpenBoundaryPoisson)
+    fill!(s.inner.phi, zero(eltype(s.phi)))
+    s.outer === nothing || fill!(s.outer.phi, zero(eltype(s.phi)))
+    return s
+end
+
+_potential(gw::GravityWorkspace) = gw.solver.phi
+
+# Whether the interior density differs, bit for bit, from the one the potential was
+# solved for.
+function _density_changed(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
+    off = gw.offset
+    g = _ghosts(n)
+    rs = gw.rho_solved
+    box = (1:n[1], 1:n[2], 1:n[3])
+    d = _reduce_rows(max, gw.rowbuf, box, true) do j, k
+        s = zero(T)
+        @inbounds for i in 1:n[1]
+            s = max(s, T(!isequal(U[IRHO, i+off[1]+g[1], j+off[2]+g[2], k+off[3]+g[3]], rs[i, j, k])))
+        end
+        s
+    end
+    return d > 0
+end
+
+"""
+    update_potential!(sim) -> sim
+
+Solve for the gravitational potential of the current density, unless the
+workspace already holds it (the density it was solved for is the current one, bit
+for bit). [`step!`](@ref) calls this; a diagnostic that reads the potential does
+too, which may solve but never changes the state.
+"""
+function update_potential!(sim)
+    gw = sim.gw
+    gw === nothing && throw(ArgumentError("the simulation has no self-gravity"))
+    n = sim.grid.n
+    gw.solved && !_density_changed(gw, sim.U, n) && return sim
+    _solve_potential!(gw, sim.U, n)
+    sim.diag.gravity_solves += 1
+    sim.diag.gravity_cycles += gw.last.cycles
+    return sim
+end
+
+function _solve_potential!(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
+    s, p = gw.solver, gw.params
+    rhs = poisson_rhs(s)
+    box = interior_ranges(s)
+    g = _ghosts(n)
+    fourpiG = 4 * T(pi) * p.G
+    off = gw.offset
+    rs = gw.rho_solved
+    # the right-hand side, and the density it is built from for the cache
+    threaded_jk(box[2], box[3]) do j, k
+        @inbounds for i in box[1]
+            rho = U[IRHO, i+off[1], j+off[2], k+off[3]]
+            rhs[i, j, k] = fourpiG * rho
+            rs[i-g[1], j-g[2], k-g[3]] = rho
+        end
+    end
+    rhsmin = -_reduce_rows(max, gw.rowbuf, box, true) do j, k
+        m = typemin(T)
+        @inbounds for i in box[1]
+            m = max(m, -rhs[i, j, k])
+        end
+        m
+    end
+    # Quokka scales abstol by |min 4 pi G rho|. On a periodic box the equation solved
+    # is for 4 pi G (rho - mean rho), and against the background density that scale
+    # lets a small perturbation go unsolved: for a 1e-4 Jeans wave it allowed a
+    # residual of a tenth of the right-hand side. So there the scale is the minimum
+    # of the right-hand side actually solved.
+    if gw.kind === :periodic
+        rhsmin -= _sum(rhs, box, gw.rowbuf, true) / prod(length, box)
+    end
+    p.warm_start || _reset_guess!(s)
+    gw.last = poisson_solve!(s; reltol=p.reltol, abstol=p.abstol * abs(rhsmin))
+    gw.solved = true
+    return gw
+end
+
+"""
+    apply_gravity!(sim, dt) -> sim
+
+Kick the gas by the gravitational acceleration over `dt`, solving for the
+potential first if the density has changed since the last solve. [`step!`](@ref)
+calls it with `dt/2` before the advance and after it.
+"""
+function apply_gravity!(sim, dt)
+    T = eltype(sim.U)
+    update_potential!(sim)
+    gw, g = sim.gw, sim.grid
+    inv2dx = ntuple(d -> g.active[d] ? 1 / (2g.dx[d]) : zero(T), 3)
+    launch!(CPUThreads(), interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
+            inv2dx, gw.offset, Val(g.active))
+    return sim
+end
+
+"""
+    gravitational_potential(sim) -> Array
+
+The gravitational potential over the interior, as a fresh `(nx, ny, nz)` array,
+solved for the current density if the workspace does not already hold it.
+"""
+function gravitational_potential(sim)
+    update_potential!(sim)
+    phi = _potential(sim.gw)
+    return phi[interior_ranges(sim.gw.solver)...]
+end
+
+# The acceleration -grad phi along `d` over the interior, by the kick's central
+# differences.
+function _gravitational_acceleration(sim, d::Int)
+    update_potential!(sim)
+    phi, g = _potential(sim.gw), sim.grid
+    g.active[d] || return zeros(eltype(phi), g.n)
+    gh = _ghosts(g.n)
+    e = ntuple(q -> q == d ? 1 : 0, 3)
+    return [-(phi[i+gh[1]+e[1], j+gh[2]+e[2], k+gh[3]+e[3]] -
+              phi[i+gh[1]-e[1], j+gh[2]-e[2], k+gh[3]-e[3]]) / (2g.dx[d])
+            for i in 1:g.n[1], j in 1:g.n[2], k in 1:g.n[3]]
+end

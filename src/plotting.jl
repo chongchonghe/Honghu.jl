@@ -37,11 +37,15 @@ that is not there.
 A run with mass scalars also lists `:X_1`, ..., `:X_ns`, the mass fraction of
 each scalar, and a run with MHD lists `:bx`, `:by`, `:bz`, the cell-centred field
 (the average of each cell's two faces), and `:magnetic_pressure`, `|b|^2 / 2`.
+A run with [`SelfGravity`](@ref) lists `:phi`, the gravitational potential, and
+`:gx`, `:gy`, `:gz`, the acceleration `-grad phi` the kick applies; reading them
+solves for the potential if the density has changed, and changes no state.
 """
 function available_fields(sim::Simulation)
     hydro = (:density, :vx, :vy, :vz, :speed, :pressure, :temperature,
              :internal_energy, :mach, ntuple(s -> Symbol(:X_, s), sim.nscalars)...,
-             (has_mhd(sim) ? (:bx, :by, :bz, :magnetic_pressure) : ())...)
+             (has_mhd(sim) ? (:bx, :by, :bz, :magnetic_pressure) : ())...,
+             (has_gravity(sim) ? (:phi, :gx, :gy, :gz) : ())...)
     has_radiation(sim) || return hydro
     rad = (:Erad, :Fx, :Fy, :Fz, :Trad, :reduced_flux)
     ng = ngroups(sim.radiation)
@@ -92,6 +96,11 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
             return dropdims(sum(abs2, b; dims=1); dims=1) ./ 2, "magnetic pressure"
         d = name === :bx ? 1 : name === :by ? 2 : 3
         return b[d, :, :, :], "$(String(name)[2]) magnetic field"
+    elseif name in (:phi, :gx, :gy, :gz)
+        has_gravity(sim) || throw(ArgumentError("field $name needs a simulation with gravity"))
+        name === :phi && return gravitational_potential(sim), "gravitational potential"
+        d = name === :gx ? 1 : name === :gy ? 2 : 3
+        return _gravitational_acceleration(sim, d), "$(String(name)[2]) gravitational acceleration"
     elseif name === :Trad
         _require_radiation(sim, name)
         return radiation_temperature(sim), "radiation temperature"

@@ -311,3 +311,181 @@ end
     @test maximum(abs, p .- permutedims(p, (2, 1, 3))) < 1e-10 * s
     @test maximum(abs, p .- permutedims(p, (3, 2, 1))) < 1e-10 * s
 end
+
+# --- self-gravity in a simulation --------------------------------------------------
+
+const _PG = Honghu.Problems
+
+# Cold uniform-sphere free fall: r = r0 cos^2 b, t = (b + sin b cos b) / sqrt(2 G M / r0^3).
+function _freefall_density(t; rho0=10.0, G=1.0)
+    w = sqrt(2G * (4 / 3) * pi * rho0)
+    b = 0.0
+    for _ in 1:50
+        b -= ((b + sin(b) * cos(b)) / w - t) / ((1 + cos(2b)) / w)
+    end
+    return rho0 / cos(b)^6
+end
+
+# A lumpy periodic state, at rest or moving, with scalars.
+function _lumpy(; n=(16, 16, 16), kw...)
+    sim = Simulation(; n, boundaries=Boundaries(Periodic()), kw...)
+    set_initial_conditions!(sim) do x, y, z
+        (rho=1 + 0.5 * sinpi(2x) * cospi(2y) + 0.3 * cospi(2z), vx=0.1 * sinpi(2y),
+         vy=-0.2 * cospi(2z), vz=0.05, p=1.0 + 0.2 * sinpi(2x + 2z))
+    end
+    return sim
+end
+
+@testset "gravity: construction and its errors" begin
+    @test_throws UndefKeywordError SelfGravity()
+    @test_throws ArgumentError SelfGravity(G=0.0)
+    @test_throws ArgumentError SelfGravity(G=-1.0)
+    @test_throws ArgumentError Simulation(n=16, hydro=false, radiation=RadiationPhysics(c=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0)),
+                                          gravity=SelfGravity(G=1.0))
+    @test_throws ArgumentError Simulation(n=12, gravity=SelfGravity(G=1.0))   # isolated 3D: n % 8
+    # Quokka's rule over the active directions
+    per = Boundaries((Periodic(), Periodic()), (Outflow(), Outflow()), (Outflow(), Outflow()))
+    @test Simulation(n=16, boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0)).gw.kind === :periodic
+    @test Simulation(n=16, boundaries=per, gravity=SelfGravity(G=1.0)).gw.kind === :mixed
+    @test Simulation(n=16, gravity=SelfGravity(G=1.0)).gw.kind === :isolated
+    @test Simulation(n=(16, 16, 1), boundaries=per, gravity=SelfGravity(G=1.0)).gw.kind === :mixed
+    @test Simulation(n=(32, 1, 1), boundaries=per, gravity=SelfGravity(G=1.0)).gw.kind === :periodic
+end
+
+@testset "gravity: the kick changes momentum and kinetic energy only" begin
+    for mhd in (false, true)
+        sim = if mhd
+            s = Simulation(n=(16, 16, 1), boundaries=Boundaries(Periodic()), mhd=true,
+                           gravity=SelfGravity(G=1.0))
+            set_initial_conditions!(s) do x, y, z
+                (rho=1 + 0.5 * sinpi(2x) * cospi(2y), vx=0.1, p=1.0, bx=0.3, by=0.2 * sinpi(2x))
+            end
+            s
+        else
+            _lumpy(nscalars=2, gravity=SelfGravity(G=1.0))
+        end
+        U0 = copy(sim.U)
+        B0 = mhd ? deepcopy(sim.B.b) : nothing
+        p0 = primitives(sim)
+        Honghu.apply_gravity!(sim, 0.05)
+        @test sim.U[Honghu.IRHO, :, :, :] == U0[Honghu.IRHO, :, :, :]
+        @test sim.U[Honghu.NHYDRO+1:end, :, :, :] == U0[Honghu.NHYDRO+1:end, :, :, :]
+        @test sim.U[Honghu.IMX:Honghu.IMZ, :, :, :] != U0[Honghu.IMX:Honghu.IMZ, :, :, :]
+        mhd && @test sim.B.b == B0
+        # the pressure is the internal energy's, untouched up to round-off
+        @test primitives(sim)[Honghu.IPRE, :, :, :] ≈ p0[Honghu.IPRE, :, :, :] rtol = 1e-12
+    end
+end
+
+@testset "gravity: a periodic box conserves momentum" begin
+    # sum (L phi)(D phi) = 0 for the circulant Laplacian and central difference, so
+    # a kick conserves momentum up to the solver's residual, whatever the density
+    for tol in (1e-6, 1e-12)
+        sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()),
+                         gravity=SelfGravity(G=2.0, reltol=tol, abstol=0.0))
+        set_initial_conditions!(sim) do x, y, z
+            (rho=1.2 + 0.3sin(7x + 3y^2 + 5z) + 0.2cos(11x * y) + 0.1z, p=1.0)
+        end
+        U0 = copy(sim.U)
+        Honghu.apply_gravity!(sim, 1.0)
+        for d in 1:3
+            dP = sim.U[1+d, :, :, :] .- U0[1+d, :, :, :]
+            @test abs(sum(dP)) < 100tol * sum(abs, dP)
+        end
+        @test abs(sum(gravitational_potential(sim))) < 1e-13 * sum(abs, gravitational_potential(sim))
+    end
+end
+
+@testset "gravity: one solve per step, and a new one when the density changes" begin
+    sim = _lumpy(gravity=SelfGravity(G=1.0))
+    for _ in 1:4
+        step!(sim)
+    end
+    @test sim.diag.gravity_solves == 5            # one at the start, one per step
+    U0 = copy(sim.U)
+    phi, _ = field(sim, :phi)                     # a read changes nothing, solves nothing
+    @test sim.U == U0
+    @test sim.diag.gravity_solves == 5
+    sim.U[Honghu.IRHO, 5, 6, 7] *= 1.01           # any edit between steps
+    step!(sim)
+    @test sim.diag.gravity_solves == 7
+    sim.U[Honghu.IRHO, 5, 6, 7] = -1.0            # ... and a floor, which changes it too
+    Honghu.enforce_state!(sim)
+    step!(sim)
+    @test sim.diag.gravity_solves == 9
+end
+
+@testset "gravity: restart from a checkpoint" begin
+    for warm in (false, true)
+        mk() = _lumpy(gravity=SelfGravity(G=1.0, warm_start=warm))
+        a = mk()
+        for _ in 1:3
+            step!(a, 0.01)
+        end
+        path = tempname()
+        save_checkpoint(a, path)
+        for _ in 1:3
+            step!(a, 0.01)
+        end
+        b = mk()
+        load_checkpoint!(b, path * ".honghu")
+        for _ in 1:3
+            step!(b, 0.01)
+        end
+        if warm
+            # the restart solves from zero, the run from its last potential: equal to
+            # the tolerance, not to the bit
+            @test b.U ≈ a.U rtol = 1e-7
+            @test b.U != a.U
+        else
+            @test b.U == a.U
+        end
+    end
+end
+
+@testset "gravity: isolated solver, the same bits on one thread and many" begin
+    f = (x, y, z) -> _bump(sqrt((x - 0.42)^2 + (y - 0.5)^2 + (z - 0.55)^2))
+    a, b = _ob_problem(f, (32, 32, 32)), _ob_problem(f, (32, 32, 32))
+    b = let ob = _H.OpenBoundaryPoisson((32, 32, 32), (1 / 32, 1 / 32, 1 / 32); threaded=false)
+        _H.poisson_rhs(ob) .= _H.poisson_rhs(a)
+        ob
+    end
+    _H.poisson_solve!(a)
+    _H.poisson_solve!(b)
+    @test a.phi == b.phi
+end
+
+@testset "gravity: Jeans wave against linear theory" begin
+    # oscillating (kJ/k = 1/2, half a period) and growing (kJ/k = 2, to gamma t = 2);
+    # without gravity the first would end at -0.886 A and the second at A
+    for (r, tol) in ((0.5, 1e-3), (2.0, 2e-3)), n in (64, (32, 32, 1))
+        sim, tmax = _PG.jeans_wave(; n, kJ_over_k=r)
+        run!(sim; tmax, verbose=false)
+        m, l = _PG.jeans_amplitude(sim; kJ_over_k=r)
+        @test abs(m - l) < (n isa Integer ? tol : 5tol) * abs(l)
+    end
+end
+
+@testset "gravity: second order in time" begin
+    # fixed grid, so the spatial error is the same in every run; dt against dt/16
+    amp(nsteps) = begin
+        sim, tmax = _PG.jeans_wave(n=32, kJ_over_k=2.0)
+        for _ in 1:nsteps
+            step!(sim, tmax / nsteps)
+        end
+        _PG.jeans_amplitude(sim; kJ_over_k=2.0)[1]
+    end
+    ref = amp(256)
+    e = [abs(amp(m) - ref) for m in (16, 32)]
+    @test log2(e[1] / e[2]) > 1.9
+end
+
+@testset "gravity: the sphere falls freely" begin
+    # Quokka's SphericalCollapse at 16^3 to t = 0.01; its core is uniform and its
+    # pressure negligible, so the central density follows cold free fall
+    sim, _ = _PG.spherical_collapse(n=16)
+    run!(sim; tmax=0.01, verbose=false)
+    rho, _ = field(sim, :density)
+    @test sum(rho[8:9, 8:9, 8:9]) / 8 ≈ _freefall_density(sim.t) rtol = 1e-4
+    @test nrepaired(sim) == 0
+end

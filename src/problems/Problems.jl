@@ -15,7 +15,8 @@ of the two-moment system in turn: free streaming, static diffusion, stiff
 matter coupling, dust-gas coupling, a Marshak wave, a shadow, and the Mach 3 radiative shock.
 The photoionization problem is the Stromgren sphere of Iliev et al. (2006), Tests 1 and 2.
 The MHD problems are the Brio-Wu and Ryu-Jones 2a shock tubes, the Orszag-Tang
-vortex and an oblique circularly polarised Alfven wave.
+vortex and an oblique circularly polarised Alfven wave. The self-gravity problems
+are a Jeans wave and Quokka's pressureless spherical collapse.
 
 # Varying a problem
 
@@ -52,6 +53,7 @@ include("hydro.jl")
 include("radiation.jl")
 include("stromgren.jl")
 include("mhd.jl")
+include("gravity.jl")
 include("metrics.jl")     # needs the problem functions it dispatches on
 
 export sod_shock_tube, smooth_advection, kelvin_helmholtz, sedov_blast
@@ -60,6 +62,7 @@ export marshak_wave, radiation_shadow, radhydro_shock, radhydro_shock_super
 export marshak_vaytet, radhydro_pulse_dyn, total_erad
 export stromgren_iliev, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
 export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
+export jeans_wave, jeans_amplitude, spherical_collapse
 export rad_dust_reference, sod_exact, diffusion_exact, radhydro_shock_exact, interpolate_to
 
 end # module Problems
