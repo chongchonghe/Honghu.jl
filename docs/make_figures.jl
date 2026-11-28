@@ -370,6 +370,237 @@ function figure_mhd_orszag_tang(n=256)
     save(plot(panels...; layout=(1, 3), size=(1300, 400)), "mhd_orszag_tang.png")
 end
 
+# --- Self-gravity: analytic potentials, the Jeans wave, the collapse against Quokka ---
+
+include(joinpath(@__DIR__, "..", "test", "quokka_hllc.jl"))   # Quokka's current HLLC
+
+# L1 errors of phi and |g| (central differences) of a solver's answer against `phi_ex`
+# and `g_ex` of the distance r from the centre (or of x in 1D).
+function _gravity_errors(s, n, dx, coord, phi_ex, g_ex)
+    p = s.phi
+    g = Honghu._ghosts(n)
+    ep = eg = 0.0
+    for k in 1:n[3], j in 1:n[2], i in 1:n[1]
+        I = (i + g[1], j + g[2], k + g[3])
+        r = coord(i, j, k)
+        ep += abs(p[I...] - phi_ex(r))
+        gs = 0.0
+        for d in 1:3
+            n[d] > 1 || continue
+            e = ntuple(q -> q == d ? 1 : 0, 3)
+            gs += ((p[(I .+ e)...] - p[(I .- e)...]) / (2dx[d]))^2
+        end
+        eg += abs(sqrt(gs) - g_ex(r))
+    end
+    return ep / prod(n), eg / prod(n)
+end
+
+# The three analytic potentials of the tests, each against resolution: a periodic
+# sinusoid (3D, along the diagonal), the isolated uniform sphere (3D, volume
+# fractions) and the isolated uniform slab (1D). L f = 4 pi G rho with 4 pi G rho = 1.
+function figure_gravity_convergence()
+    cases = Dict{String,Vector{NTuple{3,Float64}}}()
+    # periodic: f = -3 (2 pi)^2 sin(2 pi (x + y + z)), phi = that sinusoid
+    for n in (16, 32, 64)
+        h = 1 / n
+        mg = Honghu.MultigridPoisson((n, n, n), (h, h, h); periodic=(true, true, true))
+        s3(i, j, k) = sin(2pi * ((i - 0.5) + (j - 0.5) + (k - 0.5)) * h)
+        for k in 1:n, j in 1:n, i in 1:n
+            mg.rhs[i+1, j+1, k+1] = -3 * (2pi)^2 * s3(i, j, k)
+        end
+        Honghu.poisson_solve!(mg; reltol=1e-12)
+        # phi and |g| along the diagonal wave, as functions of the cell
+        ep = sum(abs(mg.phi[i+1, j+1, k+1] - s3(i, j, k)) for k in 1:n, j in 1:n, i in 1:n) / n^3
+        gex(i, j, k) = 2pi * sqrt(3) * abs(cos(2pi * ((i - 0.5) + (j - 0.5) + (k - 0.5)) * h))
+        p = mg.phi
+        eg = sum(abs(sqrt(sum(((p[(i+1, j+1, k+1) .+ e...] - p[(i+1, j+1, k+1) .- e...]) / 2h)^2
+                              for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1)))) - gex(i, j, k))
+                 for k in 1:n, j in 1:n, i in 1:n) / n^3
+        push!(get!(cases, "periodic sinusoid (3D)", NTuple{3,Float64}[]), (n, ep, eg))
+    end
+    # isolated uniform sphere of radius 0.3
+    R = 0.3
+    function frac(x, y, z, h; ns=16)
+        r = sqrt((x - 0.5)^2 + (y - 0.5)^2 + (z - 0.5)^2)
+        r < R - 0.87h && return 1.0
+        r > R + 0.87h && return 0.0
+        c = 0
+        for a in 1:ns, b in 1:ns, q in 1:ns
+            c += (x + ((a - 0.5) / ns - 0.5) * h - 0.5)^2 + (y + ((b - 0.5) / ns - 0.5) * h - 0.5)^2 +
+                 (z + ((q - 0.5) / ns - 0.5) * h - 0.5)^2 < R^2
+        end
+        return c / ns^3
+    end
+    for n in (16, 32, 64)
+        h = 1 / n
+        ob = Honghu.OpenBoundaryPoisson((n, n, n), (h, h, h))
+        rhs = Honghu.poisson_rhs(ob)
+        Threads.@threads for k in 1:n
+            for j in 1:n, i in 1:n
+                rhs[i+1, j+1, k+1] = frac((i - 0.5)h, (j - 0.5)h, (k - 0.5)h, h)
+            end
+        end
+        Honghu.poisson_solve!(ob; reltol=1e-12)
+        ep, eg = _gravity_errors(ob, (n, n, n), (h, h, h),
+                                 (i, j, k) -> sqrt(((i - 0.5)h - 0.5)^2 + ((j - 0.5)h - 0.5)^2 + ((k - 0.5)h - 0.5)^2),
+                                 r -> r < R ? r^2 / 6 - R^2 / 2 : -R^3 / (3r), r -> r < R ? r / 3 : R^3 / (3r^2))
+        push!(get!(cases, "isolated uniform sphere (3D)", NTuple{3,Float64}[]), (n, ep, eg))
+    end
+    # isolated uniform slab of half-width a = 1/4, its edges on cell faces:
+    # phi = (x^2 + a^2)/2 inside, a|x| outside
+    a = 0.25
+    for n in (16, 32, 64, 128)
+        h = 1 / n
+        ob = Honghu.OpenBoundaryPoisson((n, 1, 1), (h, 1.0, 1.0))
+        rhs = Honghu.poisson_rhs(ob)
+        for i in 1:n
+            lo, hi = (i - 1) * h - 0.5, i * h - 0.5
+            rhs[i+1, 1, 1] = max(0.0, min(hi, a) - max(lo, -a)) / h
+        end
+        Honghu.poisson_solve!(ob; reltol=1e-12)
+        ep, eg = _gravity_errors(ob, (n, 1, 1), (h, 1.0, 1.0), (i, j, k) -> abs((i - 0.5)h - 0.5),
+                                 x -> x < a ? (x^2 + a^2) / 2 : a * x, x -> x < a ? x : a)
+        push!(get!(cases, "isolated uniform slab (1D)", NTuple{3,Float64}[]), (n, ep, eg))
+    end
+    pl = plot(xscale=:log10, yscale=:log10, xlabel="cells per side", ylabel="L1 error",
+              legend=:outerright, title="potential (solid) and acceleration (dashed)")
+    for (m, name) in enumerate(sort(collect(keys(cases))))
+        v = cases[name]
+        ns = [x[1] for x in v]
+        println("  ", name, ": ", join((@sprintf("n=%d phi %.2e g %.2e", x...) for x in v), ", "),
+                "; orders phi ", join((@sprintf("%.2f", log2(v[i][2] / v[i+1][2])) for i in 1:length(v)-1), ", "),
+                ", g ", join((@sprintf("%.2f", log2(v[i][3] / v[i+1][3])) for i in 1:length(v)-1), ", "))
+        plot!(pl, ns, [x[2] for x in v]; marker=:o, c=m, label=name)
+        # the slab's g is exact to round-off (the central difference of the discrete
+        # Green's function sum), so it has no place on a log axis
+        maximum(x[3] for x in v) > 1e-9 && plot!(pl, ns, [x[3] for x in v]; marker=:o, ls=:dash, c=m, label="")
+    end
+    plot!(pl, [16, 128], 1e-2 .* ([16, 128] ./ 16) .^ -2; c=:gray, ls=:dot, label="second order")
+    save(plot(pl; size=(820, 420)), "gravity_convergence.png")
+end
+
+# The Jeans wave, oscillating (kJ/k = 1/2) and growing (kJ/k = 2), in 1D and along the
+# diagonal of a 2D box: the mode amplitude against linear theory.
+function figure_gravity_jeans()
+    panels = map((0.5, 2.0)) do r
+        pl = plot(xlabel=r < 1 ? "omega t" : "gamma t", ylabel="amplitude / A",
+                  title=r < 1 ? "kJ/k = 1/2: oscillation" : "kJ/k = 2: growth")
+        for (m, n) in enumerate((32, 128, (64, 64, 1)))
+            sim, tmax = P.jeans_wave(; n, kJ_over_k=r)
+            rate = sqrt(abs(1 - r^2)) * 2pi * sqrt(count(>(1), sim.grid.n))   # omega or gamma
+            ts, as = [0.0], [1.0]
+            while sim.t < tmax * (1 - 1e-12)
+                step!(sim, min(timestep(sim), tmax - sim.t))
+                push!(ts, sim.t)
+                push!(as, P.jeans_amplitude(sim; kJ_over_k=r)[1] / 1e-4)
+            end
+            mm, l = P.jeans_amplitude(sim; kJ_over_k=r)
+            lbl = n isa Integer ? "1D, $n cells" : "2D oblique, $(n[1])^2"
+            @printf("  Jeans kJ/k = %.1f, %s: amplitude %.6e, linear %.6e, relative error %.1e\n",
+                    r, lbl, mm, l, abs(mm - l) / abs(l))
+            scatter!(pl, rate .* ts[1:max(1, length(ts) ÷ 25):end], as[1:max(1, length(ts) ÷ 25):end];
+                     ms=2.5, msw=0, c=m, label=lbl)
+        end
+        tl = range(0, r < 1 ? pi : 2, length=200)
+        plot!(pl, tl, r < 1 ? cos.(tl) : cosh.(tl); c=:black, label="linear theory")
+    end
+    save(plot(panels...; layout=(1, 2), size=(1000, 380), bottom_margin=5Plots.mm), "gravity_jeans.png")
+end
+
+# Quokka's SphericalCollapse at 32^3 to t = 0.05 against Quokka's run (test/data/quokka):
+# the line through the centre with Honghu's HLLC and with Quokka's, and the difference
+# of the Strang kicks from Quokka's ordering at 16^3 for three steps.
+function figure_gravity_collapse()
+    ref(dt) = readline_quokka("collapse32_t0.05_dt$(dt).txt")
+    function line(dt, riemann, order)
+        sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+        for _ in 1:round(Int, 0.05 / dt)
+            order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
+        end
+        return hcat(first(field(sim, :density))[:, 16, 16], first(field(sim, :vx))[:, 16, 16],
+                    first(field(sim, :phi))[:, 16, 16]), sim
+    end
+    rel(m, q, w=2:31) = [maximum(abs, m[w, c] .- q[w, c+1]) / maximum(abs, q[w, c+1]) for c in 1:3]
+    q = ref("5e-5")
+    q0 = readline_quokka("collapse32_init.txt")
+    s0, _ = P.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+    @printf("  collapse 32^3, initial potential: max relative difference from Quokka %.1e\n",
+            maximum(abs, gravitational_potential(s0)[:, 16, 16] .- q0[:, 4]) / maximum(abs, q0[:, 4]))
+    hh, sim = line(5e-5, HLLC(), :strang)
+    hq, _ = line(5e-5, QuokkaHLLC(), :strang)
+    oq, _ = line(5e-5, QuokkaHLLC(), :quokka)
+    c = 16
+    rc = sum(first(field(sim, :density))[c:c+1, c:c+1, c:c+1]) / 8
+    w = sqrt(2 * (4 / 3) * pi * 10)
+    b = 0.0
+    for _ in 1:50
+        b -= ((b + sin(b) * cos(b)) / w - sim.t) / ((1 + cos(2b)) / w)
+    end
+    @printf("  collapse 32^3, t = 0.05: central density %.6f, cold free fall %.6f\n", rc, 10 / cos(b)^6)
+    for (lbl, m) in (("Strang, Honghu's HLLC", hh), ("Strang, Quokka's HLLC", hq), ("Quokka's order and HLLC", oq))
+        d = rel(m, q)
+        @printf("  %-24s max relative difference from Quokka (x cells 2-31): rho %.1e, vx %.1e, phi %.1e\n",
+                lbl, d...)
+    end
+    # the ordering alone: Strang against Quokka at 16^3, t = 0.004, three steps
+    ds = map(("1e-4", "5e-5", "2.5e-5")) do t
+        dt = parse(Float64, t)
+        sim, _ = P.spherical_collapse(; n=16, reconstruction=PCM(), integrator=SSPRK2(), riemann=QuokkaHLLC(),
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+        for _ in 1:round(Int, 0.004 / dt)
+            step!(sim, dt)
+        end
+        r = readline_quokka("collapse16_t0.004_dt$(t).txt")
+        vx = first(field(sim, :vx))[:, 8, 8]
+        (t, maximum(abs, vx[2:15] .- r[2:15, 3]) / maximum(abs, r[2:15, 3]))
+    end
+    println("  Strang vs Quokka at 16^3, t = 0.004, vx: ", join((@sprintf("dt=%s %.2e", t, d) for (t, d) in ds), ", "),
+            "; ratios ", join((@sprintf("%.2f", ds[i][2] / ds[i+1][2]) for i in 1:2), ", "))
+    x = q[:, 1]
+    names = ("density", "x velocity", "potential")
+    panels = map(1:3) do k
+        pl = plot(x, q[:, k+1]; lw=1.5, c=:black, label=k == 1 ? "Quokka" : "", xlabel="x", ylabel=names[k])
+        scatter!(pl, x, hq[:, k]; ms=2.5, msw=0, c=1, label=k == 1 ? "Honghu, Quokka's HLLC" : "")
+        scatter!(pl, x, hh[:, k]; ms=2.5, msw=0, c=2, marker=:diamond, label=k == 1 ? "Honghu's HLLC" : "")
+    end
+    save(plot(panels...; layout=(1, 3), size=(1200, 340), bottom_margin=6Plots.mm, left_margin=5Plots.mm,
+              plot_title="spherical collapse, 32^3, t = 0.05", plot_titlevspan=0.1),
+         "gravity_collapse.png")
+end
+
+# Warm and cold starts on the same sequence of densities: V-cycles and wall time per
+# solve, on the Jeans wave (periodic) and the collapse (isolated), 64^3.
+function table_gravity_warm_start(nsteps=40)
+    function measure(mk)
+        sim = mk(true)
+        states = [copy(sim.U)]
+        for _ in 1:nsteps
+            step!(sim)
+            push!(states, copy(sim.U))
+        end
+        map((true, false)) do warm
+            s = mk(warm)
+            Honghu.update_potential!(s)
+            cyc, t = 0, 0.0
+            for U in states[2:end]
+                copyto!(s.U, U)
+                c0 = s.diag.gravity_cycles
+                t += @elapsed Honghu.update_potential!(s)
+                cyc += s.diag.gravity_cycles - c0
+            end
+            (cyc / nsteps, 1e3 * t / nsteps)
+        end
+    end
+    G = (2 * 2pi * sqrt(3))^2 / (4pi)
+    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, gravity=SelfGravity(; G, warm_start=w)))),
+                      ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w)))))
+        (wc, wt), (cc, ct) = measure(mk)
+        @printf("  %-26s warm %.1f cycles %.1f ms, cold %.1f cycles %.1f ms per solve (%d threads)\n",
+                lbl, wc, wt, cc, ct, Threads.nthreads())
+    end
+end
+
 # Names on the command line select figures; none selects all of them.
 want(name) = isempty(ARGS) || name in ARGS
 
@@ -391,4 +622,10 @@ if want("mhd")            # `mhd` makes all four
     figure_mhd_alfven()
     figure_mhd_orszag_tang()
 end
+# `gravity` makes all three and the warm-start table, `gravity_<name>` one of them
+gwant(name) = want("gravity") || "gravity_$name" in ARGS
+gwant("convergence") && figure_gravity_convergence()
+gwant("jeans") && figure_gravity_jeans()
+gwant("collapse") && figure_gravity_collapse()
+gwant("warm") && table_gravity_warm_start()
 println("done")

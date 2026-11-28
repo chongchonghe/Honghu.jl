@@ -514,6 +514,13 @@ end
 
 _reldiff(m, ref, w=axes(m, 1)) = [maximum(abs, m[w, c] .- ref[w, c+1]) / maximum(abs, ref[w, c+1]) for c in 1:3]
 
+@testset "gravity: the initial potential of SphericalCollapse is Quokka's" begin
+    # James's method transliterated: block moments, margin, interpolation, maxorder 4
+    sim, _ = _PG.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+    ref = _read_quokka("collapse32_init")
+    @test maximum(abs, gravitational_potential(sim)[:, 16, 16] .- ref[:, 4]) < 1e-10 * maximum(abs, ref[:, 4])
+end
+
 @testset "gravity: Quokka's order reproduces Quokka's SphericalCollapse" begin
     # The solve, the boundaries of James's method and the kick are Quokka's: in Quokka's
     # order (advance, solve, kick dt) the two codes agree to round-off over 10 steps.

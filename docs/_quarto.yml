@@ -10,6 +10,7 @@ project:
     - reference/*.qmd
     - photochemistry.md
     - mhd.md
+    - gravity.md
     - coupling-new-method.md
     - coupling-new-method-dust.md
     - coupling-findings.md
@@ -34,6 +35,7 @@ website:
           - reference/simulation.qmd
           - reference/hydro.qmd
           - reference/mhd.qmd
+          - reference/gravity.qmd
           - reference/radiation.qmd
           - reference/rsla.qmd
           - reference/coupling.qmd
@@ -47,6 +49,7 @@ website:
         menu:
           - photochemistry.md
           - mhd.md
+          - gravity.md
       - text: Notes
         menu:
           - coupling-new-method.md

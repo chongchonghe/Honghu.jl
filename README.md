@@ -10,7 +10,7 @@ Honghu is named after 鸿鹄 (hóng hú), an ancient Chinese term for the large,
 
 Honghu ([He 2026](https://doi.org/10.5281/zenodo.23569082)) solves the Euler equations, or the equations of ideal MHD, coupled to the two-moment (M1) radiation transport equations (grey or multigroup) in one, two, or three dimensions on a uniform Cartesian grid. It implements the algorithms of [Quokka](https://github.com/quokka-astro/quokka), a GPU code for astrophysical radiation hydrodynamics ([Wibking & Krumholz 2022](https://scixplorer.org/abs/2022MNRAS.512.1430W/abstract); [He, Wibking & Krumholz 2024a](https://scixplorer.org/abs/2024MNRAS.531.1228H/abstract), [2024b](https://scixplorer.org/abs/2024MNRAS.535.3059H/abstract); [He et al. 2026](https://scixplorer.org/abs/2026OJAp....959235H/abstract)), in compact, readable Julia so that students can study them and developers can test changes quickly.
 
-Documentation: <https://chongchonghe.github.io/Honghu.jl/> holds this README, a reference built from every docstring, a guide to the physics, numerics and code design of each physics module (so far photochemistry and MHD), and the technical notes in `docs/`. Each page is also published as Markdown, and `honghu-docs.md` holds all of them in one file.
+Documentation: <https://chongchonghe.github.io/Honghu.jl/> holds this README, a reference built from every docstring, a guide to the physics, numerics and code design of each physics module (so far photochemistry, MHD and self-gravity), and the technical notes in `docs/`. Each page is also published as Markdown, and `honghu-docs.md` holds all of them in one file.
 
 ## Speed against Athena++
 
@@ -56,6 +56,8 @@ with an ideal-gas equation of state.
 
 **Magnetohydrodynamics.** With `Simulation(mhd = true)`, the equations of ideal MHD, with the field face-centred and advanced by constrained transport, so that $\nabla\cdot\mathbf{b}$ stays at round-off. The scheme is Quokka's: the HLLD Riemann solver, the Q26 EMF and [Londrillo & Del Zanna (2004)](https://scixplorer.org/abs/2004JCoPh.195...17L/abstract) averaging; with piecewise-constant reconstruction it reproduces Quokka's shock tubes to round-off. Radiation and photochemistry run on a magnetised gas.
 
+**Self-gravity.** With `Simulation(gravity = SelfGravity(G = ...))`, the gas's own gravity: $\nabla^2\phi = 4\pi G\rho$ is solved by geometric multigrid, periodic, with $\phi = 0$ on non-periodic faces, or with isolated boundaries by James's method as in Quokka, chosen from the hydro boundaries as Quokka chooses them, and the gas is kicked by $-\rho\nabla\phi$ for half a step before and after the advance. One Poisson solve per step, in 1D, 2D and 3D; the site's guide to self-gravity has the method and its tests.
+
 **Radiation.** The first two angular moments of the radiative transfer equation, closed with the [Levermore (1984)](https://scixplorer.org/abs/1984JQSRT..31..149L/abstract) M1 closure,
 
 $$\partial_t E_r + \frac{\hat{c}}{c}\nabla\cdot\mathbf{F}_r = S, \qquad \partial_t \mathbf{F}_r + \hat{c}\,c\,\nabla\cdot(\mathbb{T}E_r) = \mathbf{S}_F,$$
@@ -75,6 +77,7 @@ Space and time are separated by the method of lines: a spatial operator $L(U) = 
 | MHD | `HLLD` (default; [Miyoshi & Kusano 2005](https://scixplorer.org/abs/2005JCoPh.208..315M/abstract) with the [Minoshima & Miyoshi 2021](https://scixplorer.org/abs/2021JCoPh.44610639M/abstract) corrections), `LLFMHD` or `HLLMHD`; constrained transport with the Q26 EMF and LD04 averaging |
 | Radiation Riemann solver | `HLL` on the M1 system with frozen-Eddington-tensor wave speeds ([Skinner & Ostriker 2013](https://scixplorer.org/abs/2013ApJS..206...21S/abstract); [Balsara 1999](https://scixplorer.org/abs/1999JQSRT..61..617B/abstract)) |
 | Hydro time integration | SSP Runge-Kutta, first to third order (`ForwardEuler`, `SSPRK2` (default), `SSPRK3`) |
+| Self-gravity | cell-centred geometric multigrid (V-cycles of red-black Gauss-Seidel, BiCGStab at the bottom); isolated boundaries by [James (1977)](https://scixplorer.org/abs/1977JCoPh..25...71J/abstract) as AMReX's `OpenBCSolver`; Strang half-kicks |
 | Radiation time integration | IMEX PD-ARS: transport explicit, stiff matter coupling implicit; second order and asymptotic-preserving |
 | Matter-radiation coupling, grey | 2×2 Newton-Raphson per cell in $(E_\mathrm{int}, R)$, with an analytic flux/momentum update and a lagged outer iteration for the $\mathbf{v}\cdot\mathbf{F}$ work term |
 | Matter-radiation coupling, $N_g$ groups | a $(1+N_g)$-dimensional implicit solve per cell, by one of three interchangeable [coupling solvers](#matter-radiation-coupling-solvers) |
@@ -546,7 +549,7 @@ Single-group runs without dust bypass `coupling` and use the inline 2×2 Newton 
 
 `source = f(x, y, z, t)` specifies a volumetric radiation energy source and is folded into the implicit matter-radiation coupling step, which keeps stiff emission terms stable.
 
-`strang_sources = f(sim, t, dt, order)` is a general operator-split hook called for $\Delta t/2$ before the time step and $\Delta t/2$ after it, mutating `sim.U` and `sim.R` in place. It matches Quokka's `addStrangSplitSources` and is where external forces such as gravity, driving, or optically thin cooling can be attached. Applying two half-steps gives second-order accuracy in time (the trapezoid rule, which integrates linear-in-time sources exactly).
+`strang_sources = f(sim, t, dt, order)` is a general operator-split hook called for $\Delta t/2$ before the time step and $\Delta t/2$ after it, mutating `sim.U` and `sim.R` in place. It matches Quokka's `addStrangSplitSources` and is where external forces such as an external gravitational field, driving, or optically thin cooling can be attached. Applying two half-steps gives second-order accuracy in time (the trapezoid rule, which integrates linear-in-time sources exactly).
 
 ```julia
 function gravity!(sim, t, dt, order)
@@ -562,7 +565,7 @@ end
 Simulation(n = (64, 64, 1), strang_sources = gravity!)
 ```
 
-Honghu does not ship built-in gravity, cooling, or driving modules; `strang_sources` provides the hook to add them without modifying `step!`. The `order` argument (`SourceForward` or `SourceReverse`) lets you reverse the sequence of multiple non-commuting operators between the two half-steps.
+Self-gravity is built in (`gravity`, whose half-kicks come before and after the user's); Honghu does not ship cooling or driving modules, and `strang_sources` provides the hook to add them without modifying `step!`. The `order` argument (`SourceForward` or `SourceReverse`) lets you reverse the sequence of multiple non-commuting operators between the two half-steps.
 
 ## Units
 
@@ -581,7 +584,7 @@ See `examples/radiating_blast_3d.jl` for an example that checks both ratios at s
 ## Limitations
 
 - Uniform Cartesian grids on a single shared-memory node (no adaptive mesh refinement or MPI).
-- No self-gravity.
+- Self-gravity runs on the CPU only, and adds no time-step limit of its own (Quokka has none either).
 - Multigroup opacity is piecewise constant within each group. Power-law in-group profiles (which separate the Planck, energy, and flux group means in Quokka) and direct group-to-group coupling terms such as Compton redistribution are not implemented.
 - Lowering $\hat{c}$ below $c$ rescales the static radiation diffusion coefficient by $\hat{c}/c$.
 - **The hydrodynamics-radiation split is first order in time.** Each subsystem is second order on its own (SSP-RK2 by default for hydrodynamics and IMEX PD-ARS for radiation), while `step!` advances hydrodynamics and then radiation via first-order Lie splitting, as in Quokka. In typical runs where radiation subcycles many times per hydro step, the splitting error stays well below the spatial discretisation error. User source terms passed via [`strang_sources`](#source-terms) are Strang-split to second order.
