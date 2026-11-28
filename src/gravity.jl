@@ -255,3 +255,20 @@ function _gravitational_acceleration(sim, d::Int)
               phi[i+gh[1]-e[1], j+gh[2]-e[2], k+gh[3]-e[3]]) / (2g.dx[d])
             for i in 1:g.n[1], j in 1:g.n[2], k in 1:g.n[3]]
 end
+
+# One step in Quokka's order, for comparing with Quokka only: the advance, then a
+# solve for the new density and a kick over the whole step (Quokka's
+# `ellipticSolveAllLevels`, called after `timeStepWithSubcycling`). `step!` kicks a
+# half step either side instead; N steps of this are the Strang sequence without its
+# first half-kick and with an extra one at the end (docs/gravity.md).
+function _step_quokka_order!(sim, dt)
+    T = eltype(sim.U)
+    advance_hydro!(sim, T(dt))
+    apply_gravity!(sim, T(dt))
+    enforce_state!(sim)
+    sim.t += T(dt)
+    sim.dt = T(dt)
+    sim.step += 1
+    sim.diag.steps += 1
+    return sim
+end

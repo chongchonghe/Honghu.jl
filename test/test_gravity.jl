@@ -489,3 +489,50 @@ end
     @test sum(rho[8:9, 8:9, 8:9]) / 8 ≈ _freefall_density(sim.t) rtol = 1e-4
     @test nrepaired(sim) == 0
 end
+
+# --- against Quokka's SphericalCollapse ----------------------------------------------
+
+include("quokka_hllc.jl")
+
+_read_quokka(name) = permutedims(reduce(hcat, [parse.(Float64, split(l))
+                                               for l in eachline(joinpath(@__DIR__, "data", "quokka", name * ".txt"))
+                                               if !startswith(l, "#")]))
+
+# Quokka's collapse at 16^3 with PCM, RK2 and Quokka's HLLC, run `nsteps` of `dt` in
+# Quokka's order or with Strang kicks; the x line through y = z = -0.0375.
+function _collapse_line(dt, nsteps, order)
+    sim, _ = _PG.spherical_collapse(n=16, reconstruction=PCM(), integrator=SSPRK2(),
+                                    riemann=QuokkaHLLC(),
+                                    gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+    for _ in 1:nsteps
+        order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
+    end
+    @test nrepaired(sim) == 0
+    return hcat(field(sim, :density)[1][:, 8, 8], field(sim, :vx)[1][:, 8, 8],
+                field(sim, :phi)[1][:, 8, 8])
+end
+
+_reldiff(m, ref, w=axes(m, 1)) = [maximum(abs, m[w, c] .- ref[w, c+1]) / maximum(abs, ref[w, c+1]) for c in 1:3]
+
+@testset "gravity: Quokka's order reproduces Quokka's SphericalCollapse" begin
+    # The solve, the boundaries of James's method and the kick are Quokka's: in Quokka's
+    # order (advance, solve, kick dt) the two codes agree to round-off over 10 steps.
+    # Later a difference starts in the near-vacuum cells at the walls and grows there
+    # (to 7e-7 in vx by step 100, on this line), not from the gravity: it is absent
+    # for 10 steps although the kick acts from the first, and a 1e-15 perturbation of
+    # Honghu's own run stays below 1e-12.
+    d = _reldiff(_collapse_line(1e-4, 10, :quokka), _read_quokka("collapse16_10steps"))
+    @test all(d .< 1e-11)
+    d = _reldiff(_collapse_line(1e-4, 100, :quokka), _read_quokka("collapse16_t0.01_dt1e-4"))
+    @test d[1] < 1e-8 && d[2] < 2e-6 && d[3] < 1e-5
+end
+
+@testset "gravity: Strang kicks differ from Quokka at first order in dt" begin
+    # N Quokka steps are the Strang sequence without its first half-kick and with an
+    # extra one at the end, so the difference is O(dt) and does not accumulate
+    d = [_reldiff(_collapse_line(dt, round(Int, 0.004 / dt), :strang),
+                  _read_quokka("collapse16_t0.004_dt" * tag), 2:15)[2]
+         for (dt, tag) in ((1e-4, "1e-4"), (5e-5, "5e-5"), (2.5e-5, "2.5e-5"))]
+    @test d[1] / d[2] ≈ 2 atol = 0.2
+    @test d[2] / d[3] ≈ 2 atol = 0.2
+end
