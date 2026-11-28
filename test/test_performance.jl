@@ -279,3 +279,35 @@ end
         @test step_bytes(32, bc) < 4 * step_bytes(16, bc) + 200_000
     end
 end
+
+using Random
+
+@testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin
+    Random.seed!(5)
+    pt = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+    function psim(np; bc=Periodic())
+        s = Simulation(n=(16, 16, 16), hydro=false, boundaries=Boundaries(bc),
+                       gravity=SelfGravity(G=1.0), particles=(pt,))
+        set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), s)
+        add_particles!(s, :p; x=rand(np), y=rand(np), z=rand(np), mass=rand(np),
+                       vx=randn(np), vy=randn(np), vz=randn(np))
+        return s
+    end
+    per_particle(f, s) = (f(); @allocated(f()) / length(s.particles.p))
+    s = psim(5000)
+    pm = s.gw.pm
+    Honghu.update_potential!(s)
+    @test per_particle(() -> Honghu.deposit_particles!(pm, s), s) < 8.0
+    @test bytes_per_cell(() -> Honghu.particle_acceleration!(pm, s), s) < 8.0
+    @test per_particle(() -> Honghu.kick_particles!(pm, s, 1e-4), s) < 8.0
+    @test per_particle(() -> Honghu.drift_particles!(s, 1e-4), s) < 8.0     # with the boundaries
+    @test per_particle(() -> Honghu.particle_timestep(s, Inf), s) < 8.0
+    @test per_particle(() -> particle_totals(s), s) < 8.0
+    # removal at an outflow face compacts in place
+    o = psim(5000; bc=Outflow())
+    Honghu.drift_particles!(o, 0.0)
+    @test per_particle(() -> Honghu.drift_particles!(o, 1e-3), o) < 8.0
+    # what a step allocates does not grow with the number of particles
+    step_bytes(np) = (s = psim(np); step!(s); minimum(@allocated(step!(s)) for _ in 1:3))
+    @test step_bytes(20_000) < step_bytes(2_000) + 50_000
+end

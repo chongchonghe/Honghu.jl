@@ -202,3 +202,32 @@ end
     @test auto((1024, 1024, 1), 64) === nothing
     @test auto((1, 256, 256), 32) == Honghu.DEFAULT_TILE        # x inactive: 256 one-row boxes per sweep
 end
+
+_markp!(p, A) = (A[p] += 1; nothing)
+
+@testset "particle launches: every particle once, the same bits on any thread count" begin
+    for backend in (Honghu.CPUThreads(), Honghu.CPUSerial()), r in (1:0, 3:7, 1:5000)
+        A = zeros(Int, 5000)
+        Honghu.launch!(backend, r, _markp!, A)
+        @test A == [p in r ? 1 : 0 for p in 1:5000]
+    end
+    # the kick and the drift over enough particles to be split into tasks
+    pt = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+    s = Simulation(n=(16, 16, 16), hydro=false, boundaries=Boundaries(Periodic()),
+                   gravity=SelfGravity(G=1.0), particles=(pt,))
+    set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), s)
+    np = 5000
+    add_particles!(s, :p; x=rand(np), y=rand(np), z=rand(np), mass=rand(np), vx=randn(np))
+    Honghu.update_potential!(s)
+    acc = Honghu.particle_acceleration!(s.gw.pm, s)
+    geom = Honghu._cic_geometry(s.grid)
+    ps = s.particles.p
+    out = map((Honghu.CPUThreads(), Honghu.CPUSerial())) do backend
+        v = (copy(ps.vx), copy(ps.vy), copy(ps.vz))
+        x = (copy(ps.x), copy(ps.y), copy(ps.z))
+        Honghu.launch!(backend, 1:np, Honghu._cic_kick_particle!, v..., x..., acc, 0.1, geom...)
+        Honghu.launch!(backend, 1:np, Honghu._drift_particle!, x..., v..., 0.1, Val(s.grid.active))
+        (v, x)
+    end
+    @test out[1] == out[2]
+end
