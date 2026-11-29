@@ -284,7 +284,7 @@ using Random
 
 @testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin
     Random.seed!(5)
-    pt = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+    pt = Gravitating(name=:p)
     function psim(np; bc=Periodic())
         s = Simulation(n=(16, 16, 16), hydro=false, boundaries=Boundaries(bc),
                        gravity=SelfGravity(G=1.0), particles=(pt,))

@@ -1,6 +1,6 @@
 # Particles
 
-The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). The way a particle type is declared is Honghu's own, and later phases (sinks, star formation, feedback) build on it. The functions and types are documented on the reference page [Particles](reference/particles.qmd).
+The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles), and the type defines its own components and physics; later phases (sinks, star formation, feedback) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd).
 
 ## 1. Governing equations
 
@@ -56,32 +56,46 @@ With `hydro = false` the gas does not evolve and is not kicked, but it still gra
 
 ## 3. Particle types, components and physics modules
 
-A particle type is a name, a selection of components and a selection of physics modules:
+A user picks particle types; each type defines in the source what its particles store and what acts on them:
 
 ```julia
-stars = ParticleType(:stars; components = (:mass, :vx, :vy, :vz), physics = (CICGravity(),))
-sim = Simulation(n = 64, gravity = SelfGravity(G = 1.0), particles = (stars,))
-add_particles!(sim, :stars; x = [0.4, 0.6], y = 0.5, z = 0.5, mass = 1.0, vy = [-0.1, 0.1])
-sim.particles.stars.mass[2]
+sim = Simulation(n = 64, gravity = SelfGravity(G = 1.0), particles = (Gravitating(),))
+add_particles!(sim, :gravitating; x = [0.4, 0.6], y = 0.5, z = 0.5, mass = 1.0, vy = [-0.1, 0.1])
+sim.particles.gravitating.mass[2]
 ```
 
-- **Components** come from one fixed vocabulary, [`PARTICLE_COMPONENTS`](reference/particles.qmd#PARTICLE_COMPONENTS), with a kind and a meaning for each name. The positions `:x`, `:y`, `:z` belong to every type. A component's kind is one real number, one integer, or one real number per radiation group. A new physics module that needs a new quantity adds one line to the vocabulary.
+- **A type** is a struct, a subtype of [`AbstractParticleType`](reference/particles.qmd#AbstractParticleType), whose fields are a `name` and the type's physical parameters. The name keys `sim.particles`, `add_particles!`, the output and the checkpoint; it is the type's name in lower case by default, and two populations of one type get two names, `(Gravitating(), Gravitating(name = :dark))`.
+- **Components** come from one fixed vocabulary, [`PARTICLE_COMPONENTS`](reference/particles.qmd#PARTICLE_COMPONENTS), with a kind and a meaning for each name: one real number, one integer, or one real number per radiation group. A type lists its own with [`particle_components`](reference/particles.qmd#particle_components); the positions `:x`, `:y`, `:z` belong to every type.
 - **Storage** is a `NamedTuple` of vectors keyed by the component names, so `ps.mass[i]` is resolved when the code compiles. There is no table of component indices to keep by hand, which is the difference from Quokka's per-type `AMREX_ENUM` indices.
-- **Physics modules** declare the components they need ([`required_components`](reference/particles.qmd#required_components)), and building a type without them is an error. A module acts through hooks (deposit mass, kick, drift), each with a no-op default, so a new module changes no existing one. [`CICGravity`](reference/particles.qmd#CICGravity) is the only module so far.
-- **A simulation holds a tuple of types**, `sim.particles`, so the code over all types is unrolled and dispatched statically. Particles are added with [`add_particles!`](reference/particles.qmd#add_particles-bang) and removed with [`remove_particles!`](reference/particles.qmd#remove_particles-bang), which keeps their order.
+- **Physics** is composed of internal modules ([`particle_physics`](reference/particles.qmd#particle_physics)), each declaring the components it needs ([`required_components`](reference/particles.qmd#required_components)); a type whose components lack them is refused when the simulation is built. A module acts through hooks (deposit mass, kick, drift), each with a no-op default, so gravity, written once as [`CICGravity`](reference/particles.qmd#CICGravity), serves every type that gravitates, and a new module changes no existing one.
+- **A simulation holds a tuple of particle sets**, `sim.particles`, so the code over all of them is unrolled and dispatched statically. Particles are added with [`add_particles!`](reference/particles.qmd#add_particles-bang) and removed with [`remove_particles!`](reference/particles.qmd#remove_particles-bang), which keeps their order.
 
-Later phases declare their types in the same way, for example
+A later phase adds a type as one struct and two methods:
 
 ```julia
-sinks = ParticleType(:sinks; components = (:mass, :vx, :vy, :vz, :acc_rate),
-                     physics = (CICGravity(), SinkAccretion()))
-stars = ParticleType(:stars; components = (:mass, :vx, :vy, :vz, :birth_time, :luminosity),
-                     physics = (CICGravity(), StellarRadiation()))
+struct Sink{T} <: AbstractParticleType
+    name::Symbol
+    r_acc::T                                   # accretion radius, in cells
+end
+Sink(; name = :sink, r_acc = 4) = Sink(name, r_acc)
+particle_components(::Type{<:Sink}) = (:mass, :vx, :vy, :vz, :acc_rate, :Lx, :Ly, :Lz)
+particle_physics(s::Sink) = (CICGravity(), Accretion(s.r_acc))
 ```
 
-with `:acc_rate`, `:birth_time` and `:luminosity` (one value per group) added to the vocabulary and the modules written against the hooks.
+with any new component (here `:acc_rate`, `:Lx`, `:Ly`, `:Lz`) added to the vocabulary. The list of types is open: a user can define one the same way outside the package, from the components of the vocabulary. Types are named for what the particle is, not for the scheme; each type's docstring gives its Quokka name:
 
-Particles are written by [`write_particles`](reference/output.qmd#write_particles), one text table per type, next to each VTK snapshot of `run!`, and checkpoints (format 4) hold every type with its components; a checkpoint written before particles existed loads only into a simulation without particle types.
+| Honghu type | Quokka | |
+|:---|:---|:---|
+| `Gravitating` | `CIC` | this version |
+| `Radiating` | `Rad` | planned: luminosity per group, birth and death times, no mass |
+| `GravitatingRadiating` | `CICRad` | planned: `Gravitating` and `Radiating` together |
+| `Sink` | `Sink` | planned: accretion |
+| `Star` | `Star` | planned: a star with a stellar-evolution model |
+| `StellarPopulation` | `StochasticStellarPop` | planned: a sampled stellar population |
+
+Quokka's `Test` type, every feature at once, has no counterpart. The planned names are proposals until their phase.
+
+Particles are written by [`write_particles`](reference/output.qmd#write_particles), one text table per set, next to each VTK snapshot of `run!`, and checkpoints (format 4) hold every set with its name, its type and its components; a checkpoint written before particles existed loads only into a simulation without particles.
 
 ## 4. Test problems
 
@@ -93,7 +107,7 @@ The force between two particles against Newton's, and two equal masses on a circ
 
 | Setup | |
 |:---|:---|
-| Physics | particles with `CICGravity`, frozen gas of zero density (`hydro = false`), $G = 1$ |
+| Physics | `Gravitating` particles, frozen gas of zero density (`hydro = false`), $G = 1$ |
 | Domain | $[-1, 1]^3$ or $[-1, 1]^2$, $32^3$ or $32^2$ cells; isolated boundaries |
 | Initial condition | force: a unit mass and a massless particle, $d$ apart along an axis or a face diagonal; binary: two unit masses at $x = \pm d/2$ moving along $\pm y$ on a circular orbit, the pair centred on a cell corner |
 | Evolution | binary: 10 orbits, $C_p = 0.5$ (25 to 100 steps per orbit); Poisson solve started from zero (the default with particles), `reltol = 1e-5` |
@@ -124,7 +138,7 @@ A massless particle oscillates through a uniform body held static (frozen gas): 
 
 | Setup | |
 |:---|:---|
-| Physics | one massless particle with `CICGravity`, frozen gas (`hydro = false`), $G = 1$ |
+| Physics | one massless `Gravitating` particle, frozen gas (`hydro = false`), $G = 1$ |
 | Domain | $[-1, 1]^D$, $n^D$ cells; isolated boundaries |
 | Initial condition | $\rho = 1$ in a sphere (3D), cylinder (2D) or slab (1D) of radius $1/2$ about the centre, a cell belonging to it if its centre does, $\rho = 0$ outside; the particle at the centre, moving along $x$ at $\omega A$, $A = 1/4$ |
 | Evolution | three periods in fixed steps of $P/200$; `reltol = 1e-12` |
@@ -149,11 +163,12 @@ The unit tests check properties rather than tuned numbers:
 - interpolation is the transpose of deposition: $\sum_p m_p\,\mathbf g(\mathbf x_p) = \sum_{\rm cells}\rho_p\,\mathbf g\,\Delta V$ for a random field $\mathbf g$;
 - on a periodic box a lone particle stays at rest to $10^{-12}$, and gas and particles together conserve momentum to $10^{-11}$ of the mass over 20 steps, one solve per step;
 - zero gas density with `hydro = false` stays zero, and the Poisson source then integrates to $4\pi G\sum m_p$;
-- frozen gas is not kicked, and a gas run with an empty particle type is the gas run to the bit;
+- frozen gas is not kicked, and a gas run with an empty particle set is the gas run to the bit;
+- every built-in type stores what its physics needs, a user-defined type works like a built-in one, and types that break the vocabulary or their modules' needs are refused;
 - each boundary: a wrapped, a mirrored and a removed particle, with the loss counted;
 - the time step, the oscillation and the binary of §4;
 - `warm_start = :auto` resolves to a cold start with gravitating particles and a warm one without, and explicit choices are kept;
-- a restart from a checkpoint repeats the run to the bit (with the cold start), and checkpoints with other particle types, or without any, are refused;
+- a restart from a checkpoint repeats the run to the bit (with the cold start), and checkpoints with other particle sets, another type under the same name, or no particles, are refused;
 - allocation per particle in every new kernel, and the same bits from threaded and serial particle launches.
 
 ## 6. Limitations

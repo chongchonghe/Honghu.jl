@@ -607,7 +607,7 @@ end
 # `dir` ((1,0,0) an axis, (1,1,0) a face diagonal), against Newton's G m / d^2, in a
 # 3D isolated box of 32^3. The pair is centred on a cell corner.
 function _particle_force_error(sepc, dir; n=32)
-    pt = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+    pt = Gravitating(name=:p)
     sim = Simulation(n=(n, n, n), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0), hydro=false,
                      gravity=SelfGravity(G=1.0, reltol=1e-10, abstol=0.0),
                      boundaries=Boundaries(Outflow()), particles=(pt,))
@@ -699,7 +699,7 @@ function figure_particles_oscillation()
         for _ in 1:nper*nstep
             step!(sim, dt)
             push!(ts, sim.t)
-            push!(xs, sim.particles.stars.x[1])
+            push!(xs, sim.particles.gravitating.x[1])
         end
         c = Float64[]
         for i in 2:length(xs)

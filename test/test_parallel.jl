@@ -212,7 +212,7 @@ _markp!(p, A) = (A[p] += 1; nothing)
         @test A == [p in r ? 1 : 0 for p in 1:5000]
     end
     # the kick and the drift over enough particles to be split into tasks
-    pt = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+    pt = Gravitating(name=:p)
     s = Simulation(n=(16, 16, 16), hydro=false, boundaries=Boundaries(Periodic()),
                    gravity=SelfGravity(G=1.0), particles=(pt,))
     set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), s)

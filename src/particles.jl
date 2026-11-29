@@ -1,8 +1,9 @@
 # Particles: what a particle type is made of, and what moves them.
 #
-# A particle type is a name, a selection of components from one fixed vocabulary,
-# and a selection of physics modules, each of which declares the components it
-# needs. Its storage is a `NamedTuple` of `Vector`s keyed by the component names,
+# The user picks particle types (`Gravitating()`, later sinks and stars); each type
+# defines in the source its components, taken from one fixed vocabulary, and its
+# physics, composed of internal modules that declare the components they need. Its
+# storage is a `NamedTuple` of `Vector`s keyed by the component names,
 # so `ps.mass[i]` is resolved when the code compiles: the compiler assigns each
 # type's "index" of a component, and nothing keeps index tables by hand. This is
 # where Honghu departs from Quokka on purpose (`particle_types.hpp` keeps an
@@ -12,8 +13,8 @@
 """
     PARTICLE_COMPONENTS
 
-The vocabulary of particle components: every name a [`ParticleType`](@ref) may
-list, with its kind and meaning. The kind says what one particle stores: `:real`
+The vocabulary of particle components: every name a particle type
+([`AbstractParticleType`](@ref)) may store, with its kind and meaning. The kind says what one particle stores: `:real`
 one number of the simulation's float type, `:int` one `Int32`, `:group` one
 number per radiation group (an `SVec` of them). A component that a new physics
 module needs is added here, one line, before any type can use it.
@@ -38,31 +39,34 @@ const _POSITIONS = (:x, :y, :z)
 """
     AbstractParticlePhysics
 
-A physics module of a particle type: what acts on its particles and what they do
-to the grid. A module declares the components it reads and writes with
+A physics module, the internal building block of a particle type's physics
+([`particle_physics`](@ref)): what acts on its particles and what they do to the
+grid. A module declares the components it reads and writes with
 [`required_components`](@ref), and implements the hooks it takes part in
 (`deposits_mass`, `moves_particles`, the kick and the drift); every hook has a
-no-op fallback, so a new module touches no existing one.
+no-op fallback, so a new module touches no existing one, and one module (gravity)
+serves every type that gravitates.
 """
 abstract type AbstractParticlePhysics end
 
 """
     required_components(module) -> Tuple{Vararg{Symbol}}
 
-The components a [`ParticleType`](@ref) must have for `module` to act on it,
-positions aside (every type has them). Building a type without them is an
-`ArgumentError`.
+The components a particle type must have for `module` to act on it, positions
+aside (every type has them). A [`Simulation`](@ref) with a type whose
+[`particle_components`](@ref) lack them is an `ArgumentError`.
 """
 required_components(::AbstractParticlePhysics) = ()
 
 """
     CICGravity()
 
-Gravitating particles, as Quokka's CIC particles: their mass is deposited into
-the right-hand side of the Poisson equation by cloud-in-cell weights, the
+The physics of gravitating particles: their mass is deposited into the
+right-hand side of the Poisson equation by cloud-in-cell weights, the
 acceleration `-grad phi` is interpolated back to them by the same weights, and
 they move by kick-drift-kick. Needs `:mass`, `:vx`, `:vy`, `:vz`, and a
-[`SelfGravity`](@ref) in the simulation.
+[`SelfGravity`](@ref) in the simulation. Internal: users pick a type such as
+[`Gravitating`](@ref).
 """
 struct CICGravity <: AbstractParticlePhysics end
 required_components(::CICGravity) = (:mass, :vx, :vy, :vz)
@@ -74,48 +78,83 @@ moves_particles(::AbstractParticlePhysics) = false
 moves_particles(::CICGravity) = true
 
 """
-    ParticleType(name; components = (), physics = ())
+    AbstractParticleType
 
-The declaration of a particle type: a name, the components each particle
-carries (names from [`PARTICLE_COMPONENTS`](@ref); the positions `:x`, `:y`,
-`:z` are always added) and the physics modules that act on it. Passed to
-[`Simulation`](@ref)`(particles = (...))`, which builds its storage, a
-[`ParticleSet`](@ref). Throws an `ArgumentError` for a name outside the
-vocabulary, a component listed twice, a module listed twice, or a component a
-module requires and the list lacks.
+A kind of particle, the thing a user picks: `Simulation(particles = (Gravitating(),))`.
+A type is a struct with a `name::Symbol` field (the key of `sim.particles`, the
+lower-case type name by default) and its physical parameters, and two methods:
+[`particle_components`](@ref) on the type, the components each particle stores
+beyond its position, and [`particle_physics`](@ref) on the instance, the modules
+that act on it. The list is open: a type defined this way outside the package
+works as a built-in one, but its components must come from
+[`PARTICLE_COMPONENTS`](@ref).
 
 ```julia
-stars = ParticleType(:stars; components = (:mass, :vx, :vy, :vz), physics = (CICGravity(),))
+struct Tracer <: Honghu.AbstractParticleType
+    name::Symbol
+end
+Tracer(; name = :tracer) = Tracer(name)
+Honghu.particle_components(::Type{Tracer}) = (:mass,)
 ```
 """
-struct ParticleType{P<:Tuple}
-    name::Symbol
-    components::Tuple{Vararg{Symbol}}
-    physics::P
-end
+abstract type AbstractParticleType end
 
-function ParticleType(name::Symbol; components=(), physics=())
-    comps = Tuple(Symbol.(components))
-    phys = Tuple(physics)
+"""
+    particle_components(T::Type{<:AbstractParticleType}) -> Tuple{Vararg{Symbol}}
+
+The components a particle of type `T` stores beyond its position (`:x`, `:y`,
+`:z`, which every type has), names from [`PARTICLE_COMPONENTS`](@ref). Every type
+defines it; `particle_components(Gravitating)` is `(:mass, :vx, :vy, :vz)`.
+"""
+function particle_components end
+
+"""
+    particle_physics(t::AbstractParticleType) -> Tuple
+
+The physics modules ([`AbstractParticlePhysics`](@ref)) that act on particles of
+type `t`, which may depend on its parameters. None by default: such particles
+only sit where they are put.
+"""
+particle_physics(::AbstractParticleType) = ()
+
+"""
+    Gravitating(; name = :gravitating)
+
+Particles that gravitate with the gas, Quokka's CIC particles: point masses whose
+mass enters the Poisson equation and which move in its potential (cloud-in-cell
+deposit and interpolation, kick-drift-kick). Components `mass`, `vx`, `vy`, `vz`.
+Needs a [`SelfGravity`](@ref) in the simulation. `name` keys `sim.particles`;
+give two sets different names to have two populations.
+"""
+struct Gravitating <: AbstractParticleType
+    name::Symbol
+end
+Gravitating(; name::Symbol=:gravitating) = Gravitating(name)
+particle_components(::Type{Gravitating}) = (:mass, :vx, :vy, :vz)
+particle_physics(::Gravitating) = (CICGravity(),)
+
+# The components of a type, checked: in the vocabulary, none twice, and covering
+# every module's needs. Positions first, for every type.
+function _checked_components(pt::AbstractParticleType)
+    name = pt.name
+    comps = Tuple(particle_components(typeof(pt)))
     for c in comps
+        c in _POSITIONS && throw(ArgumentError("particle type $(nameof(typeof(pt))): positions " *
+                                               "are not listed in particle_components"))
         haskey(PARTICLE_COMPONENTS, c) ||
-            throw(ArgumentError("particle type :$name: :$c is not in PARTICLE_COMPONENTS " *
-                                "(known: $(join(keys(PARTICLE_COMPONENTS), ", ")))"))
+            throw(ArgumentError("particle type $(nameof(typeof(pt))): :$c is not in " *
+                                "PARTICLE_COMPONENTS (known: $(join(keys(PARTICLE_COMPONENTS), ", ")))"))
     end
     allunique(comps) ||
-        throw(ArgumentError("particle type :$name lists a component twice: $comps"))
-    for m in phys
-        m isa AbstractParticlePhysics ||
-            throw(ArgumentError("particle type :$name: $m is not an AbstractParticlePhysics"))
-    end
+        throw(ArgumentError("particle type $(nameof(typeof(pt))) lists a component twice: $comps"))
+    phys = particle_physics(pt)
     allunique(map(typeof, phys)) ||
-        throw(ArgumentError("particle type :$name lists a physics module twice"))
-    full = (_POSITIONS..., filter(c -> !(c in _POSITIONS), comps)...)
+        throw(ArgumentError("particle type $(nameof(typeof(pt))) has a physics module twice"))
     for m in phys, c in required_components(m)
-        c in full || throw(ArgumentError("particle type :$name: $(nameof(typeof(m))) needs " *
-                                         "the component :$c"))
+        c in comps || throw(ArgumentError("particle type $(nameof(typeof(pt))): " *
+                                          "$(nameof(typeof(m))) needs the component :$c"))
     end
-    return ParticleType{typeof(phys)}(name, full, phys)
+    return (_POSITIONS..., comps...)
 end
 
 """
@@ -124,12 +163,14 @@ end
 The particles of one type in a simulation: `sim.particles.<name>`. Each component
 is a `Vector`, read as a property: `ps.mass[i]` is the mass of particle `i`,
 `ps.x` the vector of `x` positions. `length(ps)` is the number of particles.
-Built by [`Simulation`](@ref) from a [`ParticleType`](@ref); particles are added
-with [`add_particles!`](@ref) and removed with [`remove_particles!`](@ref).
+`ps.type` is the type it was built from, with its parameters, and `ps.name` its
+name. Built by [`Simulation`](@ref) from a particle type
+([`AbstractParticleType`](@ref)); particles are added with [`add_particles!`](@ref)
+and removed with [`remove_particles!`](@ref).
 """
-struct ParticleSet{T<:AbstractFloat,D<:NamedTuple,P<:Tuple}
+struct ParticleSet{T<:AbstractFloat,PT<:AbstractParticleType,D<:NamedTuple}
     name::Symbol
-    physics::P
+    type::PT
     data::D
 end
 
@@ -140,28 +181,29 @@ function _component_eltype(c::Symbol, ::Type{T}, ng::Int) where {T}
     return SVec{ng,T}
 end
 
-function ParticleSet(pt::ParticleType, ::Type{T}, ngroups::Integer) where {T}
-    for c in pt.components
+function ParticleSet(pt::AbstractParticleType, ::Type{T}, ngroups::Integer) where {T}
+    comps = _checked_components(pt)
+    for c in comps
         PARTICLE_COMPONENTS[c][1] === :group && ngroups < 1 &&
-            throw(ArgumentError("particle type :$(pt.name): the component :$c has one value " *
-                                "per radiation group, and the simulation has no radiation"))
+            throw(ArgumentError("particle type $(nameof(typeof(pt))): the component :$c has one " *
+                                "value per radiation group, and the simulation has no radiation"))
     end
-    vecs = map(c -> Vector{_component_eltype(c, T, Int(ngroups))}(), pt.components)
-    data = NamedTuple{pt.components}(vecs)
-    return ParticleSet{T,typeof(data),typeof(pt.physics)}(pt.name, pt.physics, data)
+    vecs = map(c -> Vector{_component_eltype(c, T, Int(ngroups))}(), comps)
+    data = NamedTuple{comps}(vecs)
+    return ParticleSet{T,typeof(pt),typeof(data)}(pt.name, pt, data)
 end
 
 @inline function Base.getproperty(ps::ParticleSet, s::Symbol)
-    (s === :name || s === :physics || s === :data) && return getfield(ps, s)
+    (s === :name || s === :type || s === :data) && return getfield(ps, s)
     return getfield(getfield(ps, :data), s)
 end
-Base.propertynames(ps::ParticleSet) = (:name, :physics, :data, keys(getfield(ps, :data))...)
+Base.propertynames(ps::ParticleSet) = (:name, :type, :data, keys(getfield(ps, :data))...)
 Base.length(ps::ParticleSet) = length(getfield(ps, :data).x)
 components(ps::ParticleSet) = keys(getfield(ps, :data))
 
 function Base.show(io::IO, ps::ParticleSet)
-    print(io, "ParticleSet(:", ps.name, ", ", length(ps), " particles, components = ",
-          components(ps), ", physics = (", join(map(m -> nameof(typeof(m)), ps.physics), ", "), "))")
+    print(io, "ParticleSet(:", ps.name, ", ", ps.type, ", ", length(ps), " particles, components = ",
+          components(ps), ")")
 end
 
 # `f` for each element of a tuple, unrolled, so that each call dispatches statically
@@ -170,8 +212,9 @@ end
 @inline _foreach(f::F, t::Tuple) where {F} = (f(first(t)); _foreach(f, Base.tail(t)))
 
 has_particles(sim) = !isempty(sim.particles)
-_moves(ps::ParticleSet) = any(moves_particles, ps.physics)
-_deposits(ps::ParticleSet) = any(deposits_mass, ps.physics)
+_physics(ps::ParticleSet) = particle_physics(ps.type)
+_moves(ps::ParticleSet) = any(moves_particles, _physics(ps))
+_deposits(ps::ParticleSet) = any(deposits_mass, _physics(ps))
 
 """
     add_particles!(sim, name; x, y, z, kwargs...) -> ParticleSet
@@ -271,7 +314,7 @@ radiation advance.
 function drift_particles!(sim, dt)
     T = eltype(sim.U)
     _foreach(values(sim.particles)) do ps
-        _foreach(m -> drift_particles!(ps, m, sim, T(dt)), ps.physics)
+        _foreach(m -> drift_particles!(ps, m, sim, T(dt)), _physics(ps))
         _moves(ps) && apply_particle_boundaries!(ps, sim)
     end
     return sim

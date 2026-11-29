@@ -78,19 +78,18 @@ end
             step!(a)
         end
         b, _ = P.binary_orbit(n=16, separation=4, gravity=cold)
-        add_particles!(b, :stars; x=0.0, y=0.0, z=0.0, mass=5.0)    # replaced by the file's
+        add_particles!(b, :gravitating; x=0.0, y=0.0, z=0.0, mass=5.0)    # replaced by the file's
         load_checkpoint!(b, f)
-        @test length(b.particles.stars) == 2
+        @test length(b.particles.gravitating) == 2
         for _ in 1:5
             step!(b)
         end
-        @test b.particles.stars.data == a.particles.stars.data
+        @test b.particles.gravitating.data == a.particles.gravitating.data
         @test (b.t, b.step) == (a.t, a.step)
         # types that do not match are refused before anything is read
         c = Simulation(n=(16, 16, 16), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0), hydro=false,
                        gravity=SelfGravity(G=1.0), boundaries=Boundaries(Outflow()),
-                       particles=(ParticleType(:other; components=(:mass, :vx, :vy, :vz),
-                                               physics=(CICGravity(),)),))
+                       particles=(Gravitating(name=:other),))
         t0 = c.t
         @test_throws ErrorException load_checkpoint!(c, f)
         @test c.t == t0 && length(c.particles.other) == 0
@@ -98,11 +97,11 @@ end
         @test_throws ErrorException load_checkpoint!(nopart, f)
         # the particle tables
         paths = write_particles(a, joinpath(dir, "snap"))
-        @test paths == [joinpath(dir, "snap_stars.txt")]
+        @test paths == [joinpath(dir, "snap_gravitating.txt")]
         lines = readlines(paths[1])
         @test lines[1] == "# x y z mass vx vy vz"
         @test length(lines) == 3
-        @test parse.(Float64, split(lines[2])) == [a.particles.stars.data[q][1] for q in 1:7]
+        @test parse.(Float64, split(lines[2])) == [a.particles.gravitating.data[q][1] for q in 1:7]
     end
 end
 

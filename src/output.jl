@@ -229,7 +229,7 @@ end
 
 # --- checkpoints -------------------------------------------------------------
 
-# Format 4 appends the particles: the number of types, and per type its name, its
+# Format 4 appends the particles: the number of sets, and per set its name, its type, its
 # particle count and its components (name, kind, values per particle) followed by
 # their values. Formats 1 to 3 hold no particles.
 const _CHECKPOINT_MAGIC = b"HONGHU\x00\x04"
@@ -269,7 +269,7 @@ is written in the current format either way, format 4:
 | 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
-| per type | its name (`Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
+| per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
 """
 function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
     fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
@@ -297,6 +297,7 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
         write(f, Int64(length(sim.particles)))
         for ps in values(sim.particles)
             _write_name(f, ps.name)
+            _write_name(f, nameof(typeof(ps.type)))
             write(f, Int64(length(ps)), Int64(length(components(ps))))
             for c in components(ps)
                 _write_name(f, c)
@@ -326,7 +327,11 @@ function _read_particle_header(f, sim)
     for ps in values(sim.particles)
         name = _read_name(f)
         name == ps.name ||
-            error("checkpoint particle type :$name where the simulation has :$(ps.name)")
+            error("checkpoint particle set :$name where the simulation has :$(ps.name)")
+        tn = _read_name(f)
+        tn == nameof(typeof(ps.type)) ||
+            error("checkpoint particle set :$name holds $tn particles, the simulation's " *
+                  "$(nameof(typeof(ps.type)))")
         np, nc = Int(read(f, Int64)), Int(read(f, Int64))
         comps = components(ps)
         nc == length(comps) ||
@@ -348,6 +353,7 @@ end
 function _read_particles!(f, sim, counts)
     read(f, Int64)
     for (ps, np) in zip(values(sim.particles), counts)
+        _read_name(f)
         _read_name(f)
         read(f, Int64)
         for _ in 1:Int(read(f, Int64))

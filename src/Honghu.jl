@@ -146,8 +146,8 @@ export IdealGas, cv_from_mu, RadiationPhysics, Floors
 export ConstantOpacity, PowerLawOpacity, UserOpacity, FrequencyOpacity
 export LevermoreClosure, EddingtonClosure
 export SelfGravity, gravitational_potential
-export ParticleType, ParticleSet, AbstractParticlePhysics, CICGravity, PARTICLE_COMPONENTS
-export required_components, add_particles!, remove_particles!, particle_totals
+export AbstractParticleType, Gravitating, ParticleSet, PARTICLE_COMPONENTS, particle_components
+export add_particles!, remove_particles!, particle_totals
 
 # multigroup radiation
 export RadiationGroups, ngroups, planck_integral, planck_fractions

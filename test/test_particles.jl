@@ -4,7 +4,24 @@
 
 using Random
 
-const _CICT = ParticleType(:p; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
+const _CICT = Gravitating(name=:p)
+
+# Types defined as a user outside the package would define them: one that works,
+# and three that break a rule (a name outside the vocabulary, a component twice, a
+# module whose components are missing).
+struct _Tracer <: Honghu.AbstractParticleType
+    name::Symbol
+end
+_Tracer(; name=:tracer) = _Tracer(name)
+Honghu.particle_components(::Type{_Tracer}) = (:mass,)
+for (T, comps) in ((:_Unknown, (:mass, :charge)), (:_Twice, (:mass, :mass)),
+                   (:_Short, (:mass, :vx, :vy)))
+    @eval struct $T <: Honghu.AbstractParticleType
+        name::Symbol
+    end
+    @eval Honghu.particle_components(::Type{$T}) = $comps
+end
+Honghu.particle_physics(::_Short) = (Honghu.CICGravity(),)
 
 # A simulation of particles alone: frozen gas of zero density, unit G.
 function _nbody(n; bc=Outflow(), xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0), gas=(x, y, z) -> 0.0,
@@ -16,20 +33,30 @@ function _nbody(n; bc=Outflow(), xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0), gas=(
 end
 
 @testset "particle types" begin
-    t = ParticleType(:s; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
-    @test t.components == (:x, :y, :z, :mass, :vx, :vy, :vz)
-    @test ParticleType(:s; components=(:x, :mass)).components == (:x, :y, :z, :mass)
-    @test required_components(CICGravity()) == (:mass, :vx, :vy, :vz)
-    @test_throws ArgumentError ParticleType(:s; components=(:mass, :charge))
-    @test_throws ArgumentError ParticleType(:s; components=(:mass, :mass))
-    @test_throws ArgumentError ParticleType(:s; components=(:mass, :vx, :vy), physics=(CICGravity(),))
-    @test_throws ArgumentError ParticleType(:s; components=(:mass, :vx, :vy, :vz),
-                                            physics=(CICGravity(), CICGravity()))
+    g = Gravitating()
+    @test g.name === :gravitating && Gravitating(name=:dark).name === :dark
+    @test particle_components(Gravitating) == (:mass, :vx, :vy, :vz)
+    # every built-in type stores what its physics needs
+    for T in (Gravitating,), m in Honghu.particle_physics(T()), c in Honghu.required_components(m)
+        @test c in particle_components(T)
+    end
+    ps = ParticleSet(g, Float64, 0)
+    @test Honghu.components(ps) == (:x, :y, :z, :mass, :vx, :vy, :vz) && ps.type === g
+    # a user-defined type works like a built-in one, without physics it only sits
+    t = Simulation(n=(8, 8, 1), particles=(_Tracer(),))
+    add_particles!(t, :tracer; x=0.5, y=0.5, mass=3.0)
+    @test t.particles.tracer.mass == [3.0] && isempty(Honghu.particle_physics(_Tracer()))
+    for T in (_Unknown, _Twice, _Short)
+        @test_throws ArgumentError ParticleSet(T(:s), Float64, 0)
+    end
     # the simulation: gravity required, unique names, supported boundaries
-    @test_throws ArgumentError Simulation(n=8, particles=(t,))
-    @test_throws ArgumentError Simulation(n=8, gravity=SelfGravity(G=1.0), particles=(t, t))
-    @test_throws ArgumentError Simulation(n=8, gravity=SelfGravity(G=1.0), particles=(t,),
+    @test_throws ArgumentError Simulation(n=8, particles=(g,))
+    @test_throws ArgumentError Simulation(n=8, gravity=SelfGravity(G=1.0), particles=(g, g))
+    @test Simulation(n=8, gravity=SelfGravity(G=1.0),
+                     particles=(g, Gravitating(name=:dark))).particles.dark isa ParticleSet
+    @test_throws ArgumentError Simulation(n=8, gravity=SelfGravity(G=1.0), particles=(g,),
                                           boundaries=Boundaries(Fixed((1.0, 0.0, 0.0, 0.0, 1.0))))
+    @test_throws ArgumentError Simulation(n=8, gravity=SelfGravity(G=1.0), particles=(:gravitating,))
     @test_throws ArgumentError Simulation(n=8, gravity=SelfGravity(G=1.0), hydro=false)
     # storage: names resolve to typed vectors, unset components are zero
     sim = _nbody((8, 8, 1))
@@ -46,6 +73,20 @@ end
     @test ps.x == [0.5]
 end
 
+@testset "checkpoints know the particle type" begin
+    mktempdir() do dir
+        a = _nbody((8, 8, 8))
+        add_particles!(a, :p; x=0.5, y=0.5, z=0.5, mass=1.0)
+        f = save_checkpoint(a, joinpath(dir, "a"))
+        # a set of the same name and another type is refused
+        b = Simulation(n=(8, 8, 8), hydro=false, gravity=SelfGravity(G=1.0),
+                       boundaries=Boundaries(Outflow()), particles=(_Tracer(name=:p),))
+        set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), b)
+        @test_throws ErrorException load_checkpoint!(b, f)
+        @test length(b.particles.p) == 0
+    end
+end
+
 @testset "warm_start = :auto: cold with particles, warm without" begin
     # A warm-started solve drifts a particle orbit (docs/particles.md, section 2.2).
     @test SelfGravity(G=1.0).warm_start === :auto
@@ -53,8 +94,7 @@ end
     gas = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), boundaries=Boundaries(Periodic()))
     @test gas.gw.params.warm_start === true
     # a gas run with a particle type that does not gravitate is a gas run
-    tracer = ParticleType(:t; components=(:mass,))
-    @test Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(tracer,)).gw.params.warm_start === true
+    @test Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(_Tracer(),)).gw.params.warm_start === true
     # explicit choices are honoured
     @test _nbody((8, 8, 8); warm_start=true).gw.params.warm_start === true
     @test Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0, warm_start=false)).gw.params.warm_start === false
@@ -87,7 +127,7 @@ end
         end
         ps = sim.particles.p
         v0 = (copy(ps.vx), copy(ps.vy), copy(ps.vz))
-        Honghu.kick_particles!(ps, CICGravity(), acc, Honghu._cic_geometry(sim.grid), 1.0)
+        Honghu.kick_particles!(ps, Honghu.CICGravity(), acc, Honghu._cic_geometry(sim.grid), 1.0)
         for (c, v) in enumerate((ps.vx, ps.vy, ps.vz))
             @test isapprox(sum(ps.mass .* (v .- v0[c])), sum(pm.rhop .* acc[c, :, :, :]) * dV;
                            rtol=1e-13)
@@ -214,7 +254,7 @@ end
     err = 0.0
     for k in 1:3nstep
         step!(sim, dt)
-        err = max(err, abs(sim.particles.stars.x[1] - x1 * sin(k * θ) / sin(θ)))
+        err = max(err, abs(sim.particles.gravitating.x[1] - x1 * sin(k * θ) / sin(θ)))
     end
     @test err < 1e-9         # the solver's residual (reltol 1e-12) gives 2e-10
     @test abs(θ / (w * dt) - 1) < 5e-5           # the leapfrog's period error, (omega dt)^2 / 24
@@ -226,7 +266,7 @@ end
         for _ in 1:3nstep
             step!(sim, dt)
             push!(ts, sim.t)
-            push!(xs, sim.particles.stars.x[1])
+            push!(xs, sim.particles.gravitating.x[1])
         end
         c = _crossings(ts, xs)
         @test abs((c[end] - c[1]) / (length(c) - 1) / Pd - 1) < tol
@@ -260,6 +300,6 @@ end
         @test dE < tE
         @test dL < tL
         @test dr < tr
-        @test length(sim.particles.stars) == 2
+        @test length(sim.particles.gravitating) == 2
     end
 end

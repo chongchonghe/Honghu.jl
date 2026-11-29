@@ -70,7 +70,7 @@ function deposit_particles!(pm::ParticleMesh{T}, sim) where {T}
     fill!(rhop, zero(T))
     geom = _cic_geometry(sim.grid)
     _foreach(values(sim.particles)) do ps
-        _foreach(m -> deposit_mass!(rhop, ps, m, geom), ps.physics)
+        _foreach(m -> deposit_mass!(rhop, ps, m, geom), _physics(ps))
     end
     n, g = sim.grid.n, _ghosts(sim.grid.n)
     for d in 1:3
@@ -199,7 +199,7 @@ function kick_particles!(pm::ParticleMesh{T}, sim, dt::T) where {T}
     acc = particle_acceleration!(pm, sim)
     geom = _cic_geometry(sim.grid)
     _foreach(values(sim.particles)) do ps
-        _foreach(m -> kick_particles!(ps, m, acc, geom, dt), ps.physics)
+        _foreach(m -> kick_particles!(ps, m, acc, geom, dt), _physics(ps))
     end
     return sim
 end

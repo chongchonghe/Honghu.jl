@@ -241,9 +241,10 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
     after the advance, outside `strang_sources`. Needs `hydro = true`, or
     particles.
-  - `particles = ()` : a tuple of [`ParticleType`](@ref)s. Each becomes a
-    [`ParticleSet`](@ref), `sim.particles.<name>`, empty until
-    [`add_particles!`](@ref). A type with [`CICGravity`](@ref) needs `gravity`;
+  - `particles = ()` : a tuple of particle types ([`AbstractParticleType`](@ref)),
+    such as `(Gravitating(),)`. Each becomes a [`ParticleSet`](@ref),
+    `sim.particles.<name>`, empty until [`add_particles!`](@ref). A
+    [`Gravitating`](@ref) type needs `gravity`;
     its particles add their mass to the Poisson source, are kicked with the gas
     and drift over the advance (kick-drift-kick), and follow the hydrodynamic
     boundaries, which must then be [`Periodic`](@ref), [`Outflow`](@ref) or
@@ -387,8 +388,9 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     flush_subnormals::Bool=true,
                     T::Type{<:AbstractFloat}=Float64)
     for pt in particles
-        pt isa ParticleType ||
-            throw(ArgumentError("`particles` must be a tuple of ParticleType, got $(typeof(pt))"))
+        pt isa AbstractParticleType ||
+            throw(ArgumentError("`particles` must be a tuple of particle types, such as " *
+                                "(Gravitating(),), got $(typeof(pt))"))
     end
     pnames = map(pt -> pt.name, particles)
     allunique(pnames) || throw(ArgumentError("two particle types share a name: $pnames"))
@@ -402,8 +404,9 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     gravity !== nothing && !hydro && isempty(particles) &&
         throw(ArgumentError("self-gravity acts on the gas or on particles: it needs hydro = true or particles"))
     for pt in particles
-        gravity === nothing && any(m -> m isa CICGravity, pt.physics) &&
-            throw(ArgumentError("particle type :$(pt.name) has CICGravity, which needs `gravity`"))
+        gravity === nothing && any(m -> m isa CICGravity, particle_physics(pt)) &&
+            throw(ArgumentError("particle type $(nameof(typeof(pt))) (:$(pt.name)) gravitates, " *
+                                "which needs `gravity`"))
     end
     mhd && !(reconstruction isa Union{PCM,PLM,PPM}) &&
         throw(ArgumentError("MHD needs PCM, PLM or PPM reconstruction, got " *

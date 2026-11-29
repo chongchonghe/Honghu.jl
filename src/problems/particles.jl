@@ -1,7 +1,5 @@
 # Particle problems: gravitating CIC particles with analytic orbits.
 
-# A function, not a constant: the package exports these names after it includes Problems.
-_cic_type() = ParticleType(:stars; components=(:mass, :vx, :vy, :vz), physics=(CICGravity(),))
 
 _dims_n(n, dims) = dims == 3 ? (n, n, n) : dims == 2 ? (n, n, 1) : (n, 1, 1)
 
@@ -24,11 +22,11 @@ function binary_orbit(; n::Integer=32, dims::Integer=3, separation::Real=8, orbi
     dims in (2, 3) || throw(ArgumentError("binary_orbit is 2D or 3D, got dims = $dims"))
     sim = Simulation(; n=_dims_n(n, dims), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0),
                      hydro=false, gravity=SelfGravity(G=1.0), boundaries=Boundaries(Outflow()),
-                     particles=(_cic_type(),), kwargs...)
+                     particles=(Gravitating(),), kwargs...)
     set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), sim)
     d = separation * 2 / n
     v, P = _binary_speed_period(d, dims)
-    add_particles!(sim, :stars; x=[-d / 2, d / 2], y=0.0, z=0.0, mass=1.0, vy=[-v, v])
+    add_particles!(sim, :gravitating; x=[-d / 2, d / 2], y=0.0, z=0.0, mass=1.0, vy=[-v, v])
     return sim, orbits * P
 end
 
@@ -48,7 +46,7 @@ mesh's) potential energy of the pair, `-G m^2 / r` in 3D and `2 G (m / L_z) m ln
 in 2D, and its angular momentum about the centre of mass, along `z`.
 """
 function binary_state(sim)
-    s = sim.particles.stars
+    s = sim.particles.gravitating
     dx, dy = s.x[2] - s.x[1], s.y[2] - s.y[1]
     r = hypot(dx, dy)
     xc, yc = (s.x[1] + s.x[2]) / 2, (s.y[1] + s.y[2]) / 2
@@ -76,14 +74,14 @@ function oscillation_in_sphere(; n::Integer=32, dims::Integer=3, radius::Real=0.
                                amplitude::Real=0.25, kwargs...)
     sim = Simulation(; n=_dims_n(n, dims), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0),
                      hydro=false, gravity=SelfGravity(G=1.0), boundaries=Boundaries(Outflow()),
-                     particles=(_cic_type(),), kwargs...)
+                     particles=(Gravitating(),), kwargs...)
     act = sim.grid.active
     set_initial_conditions!(sim) do x, y, z
         r2 = x^2 + (act[2] ? y^2 : 0.0) + (act[3] ? z^2 : 0.0)
         (rho=r2 < radius^2 ? 1.0 : 0.0, p=1.0)
     end
     omega = sqrt(oscillation_omega2(dims))
-    add_particles!(sim, :stars; x=0.0, y=0.0, z=0.0, mass=0.0, vx=omega * amplitude)
+    add_particles!(sim, :gravitating; x=0.0, y=0.0, z=0.0, mass=0.0, vx=omega * amplitude)
     return sim, 2pi / omega
 end
 
