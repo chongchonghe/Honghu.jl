@@ -1,6 +1,6 @@
 #!/usr/bin/env julia
 #
-# Regenerate the verification figures embedded in README.md and in the physics guides.
+# Regenerate the verification figures embedded in the verification pages of the site (docs/verification.md).
 #
 #   julia --project=. -t auto docs/make_figures.jl              # all of them
 #   julia --project=. -t auto docs/make_figures.jl stromgren    # only the named ones
@@ -25,6 +25,15 @@ save(p, name) = (savefig(p, joinpath(OUT, name)); println("  wrote $name"))
 
 # --- 1. Sod shock tube vs the exact Riemann solution ------------------------
 function figure_sod(nx=256)
+    l1 = default_metrics(P.sod_shock_tube).l1_density
+    for n in (64, 128, 256)
+        s, t = P.sod_shock_tube(; n)
+        run!(s; tmax=t, verbose=false)
+        @printf("  sod n = %d: L1 density error %.3e, floor repairs %d\n", n, l1(s), nrepaired(s))
+    end
+    s, t = P.sod_shock_tube(; n=256, riemann=LLF())
+    run!(s; tmax=t, verbose=false)
+    @printf("  sod n = 256 with LLF: L1 density error %.3e\n", l1(s))
     sim, tmax = P.sod_shock_tube(; nx)
     run!(sim; tmax, verbose=false)
     pr = primitives(sim)
@@ -67,6 +76,8 @@ function figure_convergence(ns=(16, 32, 64, 128, 256))
             push!(errs, l1(sim))
         end
         slope = log2(errs[end-1] / errs[end])
+        println("  convergence $name: ", join((@sprintf("n = %d: %.3e", n, e) for (n, e) in zip(ns, errs)), ", "),
+                @sprintf("; last slope %.2f", slope))
         plot!(pl, collect(ns), errs; marker=:circle, ms=4, c=i, lw=2,
               label=@sprintf("%s  (measured %.2f)", name, slope))
     end
@@ -94,6 +105,8 @@ function figure_diffusion()
         g = sim.grid
         E, _ = field(sim, :Erad)
         scatter!(pl, coordinates(g, 1), vec(E); ms=3, msw=0, c=i, label="$nx cells")
+        @printf("  diffusion n = %d: relative L1 error in E %.3e\n", nx,
+                default_metrics(P.radiation_diffusion).l1_Erad(sim))
     end
     save(plot(pl; xlims=(0.2, 0.8), size=(700, 500)), "diffusion.png")
 end
@@ -124,7 +137,10 @@ function figure_radshock(nx=256)
     x = coordinates(g, 1)
     Tg = gas_temperature(sim)[:, 1, 1]
     Tr = radiation_temperature(sim)[:, 1, 1]
-    err = default_metrics(P.radhydro_shock).l1_Trad(sim)
+    m = default_metrics(P.radhydro_shock)
+    err = m.l1_Trad(sim)
+    @printf("  radshock n = %d: relative L1 error in T_rad %.4f%%, spike %.3f, floor repairs %d\n",
+            nx, 100err, m.spike(sim), nrepaired(sim))
 
     full = plot(xe, Tme; lw=2, c=:black, label="T_matter, semi-analytic",
                 xlabel="x", ylabel="temperature", legend=:topleft)
@@ -162,6 +178,11 @@ function figure_shadow()
     th = range(0, 2pi; length=200)
     plot!(pl, 0.25 .+ 0.10 .* cos.(th), 0.06 .* sin.(th); c=:cyan, lw=1.5, label="")
 
+    for xq in (0.5, 0.75, 1.0)
+        i = clamp(round(Int, xq * g.n[1]), 1, g.n[1])
+        @printf("  shadow x = %.2f: E behind the clump / E in the beam = %.2e\n", xq,
+                E[i, cld(g.n[2], 2), 1] / E[i, 3, 1])
+    end
     cut = plot(coordinates(g, 1), E[:, cld(g.n[2], 2), 1]; lw=2, c=1, label="behind clump (y = 0)",
                yscale=:log10, xlabel="x", ylabel="radiation energy", legend=:bottomleft)
     plot!(cut, coordinates(g, 1), E[:, 3, 1]; lw=2, c=2, label="unobstructed beam")
@@ -187,6 +208,8 @@ end
 function figure_sedov(n=96)
     sim, tmax = P.sedov_blast(; n)
     run!(sim; tmax, verbose=false)
+    @printf("  sedov n = %d: relative error of the shock radius %.3e, floor repairs %d\n", n,
+            default_metrics(P.sedov_blast).radius_error(sim), nrepaired(sim))
     g = sim.grid
     rho, _ = field(sim, :density)
     ic = cld(n, 2)
@@ -232,7 +255,7 @@ function radial_average(sim, q; nb=32)
 end
 
 # The radius history against the two references, and spherically averaged profiles. Prints
-# the radii at the paper's output times, which the photochemistry guide tabulates; for Test 2
+# the radii at the paper's output times, which the photochemistry verification page tabulates; for Test 2
 # also the median temperature of the ionized gas (x_HII > 0.9). Test 2 has no analytic
 # solution, and its reference curves are Test 1's, for scale.
 function figure_stromgren(test; n=32, chat_factor=1e-3, snaps=(10, 100, 500))

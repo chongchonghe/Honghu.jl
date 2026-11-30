@@ -1,0 +1,180 @@
+# How to run and analyse a simulation
+
+This guide shows how to run a simulation fast, write and read its output, plot it, compare numerical schemes, and reproduce the numbers of the documentation and of the papers. [How to set up a simulation](howto-setup.md) shows how to build one.
+
+## Run on many threads
+
+Honghu runs as one process and spreads its loops over cells across Julia's threads. The number of threads is fixed when Julia starts:
+
+```bash
+julia --project=. -t 6 script.jl                  # 6 threads
+julia --project=. -t auto script.jl               # as many threads as Julia counts cores
+JULIA_NUM_THREADS=6 julia --project=. script.jl   # the same as -t 6
+julia -t auto script.jl                           # with Honghu installed as a package
+```
+
+`Threads.nthreads()` gives the number in a running session, and the summary `run!` prints at the end says how many threads the run used. The loops are over rows of cells, so a 1D run uses one thread whatever `-t` asks for.
+
+### On a compute node
+
+From 8 threads on, the hydrodynamic sweeps work on boxes of cells that fit in cache, which lets them scale after the memory bandwidth saturates; this is the default, `Simulation(tile = :auto)`, and it is off on Apple Silicon, where it was slower. When a job has the whole node, pin one thread to each physical core:
+
+```bash
+JULIA_EXCLUSIVE=1 julia --project=. -t 32 script.jl   # on a 32-core node whose CPUs 0 to 31 are the physical cores
+```
+
+`lscpu -e` shows which CPUs are the physical cores. Pinning gains about 10% at 32 threads. Do not pin a job that uses part of the node: pinned to CPUs 0 to 15, a 16-thread run uses only two of the four L3 caches and is 20% slower than unpinned. Hyperthreads (`-t 64` on that node) add about 5%. [Performance](performance.md) has the measured scaling and the memory a run needs.
+
+## Write output and restart
+
+`run!` writes a VTK snapshot every `dtout` into `outdir`, and shortens the steps so that it lands exactly on the output times:
+
+```julia
+using Honghu
+sim, tmax = Honghu.Problems.kelvin_helmholtz(n = 128)
+run!(sim; tmax = 0.5, outdir = "kh", dtout = 0.1)   # kh/data_00000.vti ... data_00005.vti
+```
+
+ParaView, VisIt and yt open the `.vti` files directly, and read a numbered series as a time series. The particles of a simulation, if it has any, are written as a text table next to each snapshot. Single files are written with:
+
+```julia
+write_vtk(sim, "kh/final")                       # one VTK file, kh/final.vti
+write_line(sim, "kh/cut_x.txt"; dir = 1)         # a text table along x through the middle
+save_checkpoint(sim, "kh/restart")               # kh/restart.honghu, the whole state
+```
+
+A checkpoint restores a simulation built with the same grid and physics, and the run continues to the bit:
+
+```julia
+sim2, _ = Honghu.Problems.kelvin_helmholtz(n = 128)
+load_checkpoint!(sim2, "kh/restart.honghu")
+run!(sim2; tmax = 1.0)
+```
+
+## Plot and animate
+
+`field(sim, name)` returns any named quantity as a plain `(nx, ny, nz)` array, with its label, and needs no plotting package:
+
+```julia
+rho, label = field(sim2, :density)
+available_fields(sim2)   # :density, :vx, :speed, :pressure, :temperature, :mach, ...
+```
+
+With radiation the list includes `:Erad`, `:Trad`, `:Fx` and the reduced flux, and with groups each group has its own entry, such as `:Erad_2`. Loading Plots adds the plotting functions. They choose the form from the dimension: a line in 1D, a map in 2D, a slice through the middle in 3D.
+
+```julia
+using Plots
+plot(sim2)                                          # a Plots recipe, so plot and plot! work
+plotstate(sim2, var = :pressure, logscale = true)   # one quantity
+plotpanels(sim2)                                    # density, speed, pressure, temperature, and radiation if present
+savefig(plotstate(sim2), "kh.png")
+```
+
+Before Plots is loaded, these functions print how to load it. `animate_run` takes the place of `run!`: it runs to `tmax`, draws a frame at `nframes` evenly spaced times, and writes a GIF, with no snapshots on disk. Its other keywords go to `plotstate`:
+
+```julia
+sim, tmax = Honghu.Problems.kelvin_helmholtz(n = 128)
+animate_run(sim; tmax = 2.0, nframes = 40, var = :density, fps = 20,
+            filename = "kh.gif", c = :magma)
+```
+
+In the REPL or VS Code, `display(p)` opens a figure in a window. A script run as `julia script.jl` exits when it ends, which closes the window: add `readline()` after `display`, or save the figure with `savefig`. The scripts in `examples/` set `ENV["GKSwstype"] = "100"`, which draws off-screen; set it to `"gksqt"` to see their windows.
+
+## Compare schemes
+
+`compare` runs a problem with several schemes at several resolutions, scores each run with the problem's metrics, prints a table with the convergence rates, and writes it to a file stamped with the git commit. To sweep one keyword of `Simulation`, name it and give the values:
+
+```julia
+using Honghu
+const P = Honghu.Problems
+compare(P.sod_shock_tube, :riemann, (HLLC(), LLF()); sizes = (64, 128, 256, 512))
+```
+
+The REPL shows the returned table, which ends:
+
+```
+  variant        size       cells       steps      wall_s  l1_density
+  HLLC             64          64          69    0.001562     0.01003
+  HLLC            128         128         139    0.001239    0.004786
+  ...
+  LLF             512         512         563     0.01424    0.001765
+  (zero for every run: floors, newton_mean, newton_max, newton_failures)
+  convergence rate, -dlog(metric)/dlog(size):
+  variant  l1_density
+  HLLC           0.94
+  LLF            0.98
+```
+
+Each row also holds the steps, the wall time, the floor repairs and the Newton iterations, so a lower error can be traced to a smaller step or to the floors. The first run of each variant is a warm-up and is not timed. When a variant changes several keywords, give a `NamedTuple` per variant:
+
+```julia
+compare(P.radhydro_shock, (P1 = (closure = EddingtonClosure(),),
+                           M1 = (closure = LevermoreClosure(),)); sizes = (64, 128))
+```
+
+When variants differ in anything else, such as the initial condition, give each one as a function from the resolution to `(sim, tmax)`, and the metrics explicitly:
+
+```julia
+compare(["small" => n -> P.smooth_advection(; n, amplitude = 0.1),
+         "large" => n -> P.smooth_advection(; n, amplitude = 0.5)];
+        sizes = (64, 128, 256), metrics = default_metrics(P.smooth_advection))
+```
+
+A problem with a reference solution has `default_metrics`; for any other, pass `metrics = (; name = sim -> number)`. Simulations already built run at their one resolution, so they give no convergence rate, and need `tmax`:
+
+```julia
+a, _ = P.sod_shock_tube(n = 256, riemann = HLLC())
+b, _ = P.sod_shock_tube(n = 256, riemann = LLF())
+compare("HLLC" => a, "LLF" => b; tmax = 0.2, metrics = default_metrics(P.sod_shock_tube))
+```
+
+`plotcompare` draws the error against resolution from the written tables, so a figure can be redrawn without running anything. With several tables it puts the same schemes on different problems side by side:
+
+```julia
+using Plots
+compare(P.smooth_advection, :riemann, (HLLC(), LLF()); sizes = (64, 128, 256))
+plotcompare("sod_shock_tube_riemann_compare.txt", "smooth_advection_riemann_compare.txt")
+```
+
+[`examples/compare_schemes.jl`](https://github.com/chongchonghe/Honghu.jl/blob/main/examples/compare_schemes.jl) compares the Riemann solvers and the reconstructions on a shock tube and a smooth wave.
+
+## Run the tests and the benchmarks
+
+From a clone, install the test environment once, then run the suite, about 2650 tests in about 3.5 minutes on 4 threads:
+
+```bash
+julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'   # once: KernelAbstractions and FFTW
+julia --project=. -t 4 test/runtests.jl
+julia --project=. -t auto test/runtests.jl --figures         # also redraw the figures of the site
+```
+
+The benchmarks are not part of the suite. The first prints the cost per cell and per kernel of [Performance](performance.md), on one thread; the second times one thread count of the scaling with threads:
+
+```bash
+julia --project=. -t 1 test/benchmarks.jl            # 128^3; an argument sets n
+julia --project=. -t 8 test/benchmarks_parallel.jl   # run once per thread count
+```
+
+## Reproduce published results
+
+Every figure and number on the verification and physics pages is made by `docs/make_figures.jl`, which runs only the figures named on its command line and prints the numbers it plots. All of them take about 20 minutes on 18 threads, most of it the Stromgren spheres and the gravitational collapse:
+
+```bash
+julia --project=. -t auto docs/make_figures.jl                    # all figures
+julia --project=. -t auto docs/make_figures.jl sod radshock mhd   # some of them
+julia --project=. -t auto docs/make_animations.jl kh              # an animation of the front page
+```
+
+The adaptive reduced speed of light paper (He, Krumholz & Wibking 2026) has every number and data file of its Section 5 in two scripts, which write CSV files into `--outdir`. All sections take about 8 minutes on 4 threads, and a section name runs one section:
+
+```bash
+julia --project=. -t 4 examples/irsla_paper.jl --outdir=arsa                 # all sections
+julia --project=. -t 4 examples/irsla_paper.jl --outdir=arsa checkerboard    # one section
+julia --project=. -t 4 examples/linear_waves_rhd.jl --outdir=arsa            # the linear waves
+```
+
+The design notes say which script makes each of their numbers; [The matter-radiation coupling](coupling-findings.md) has its tables made by:
+
+```bash
+julia --project=. -t 4 docs/coupling-experiments/coupling_study.jl
+```

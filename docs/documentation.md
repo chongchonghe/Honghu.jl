@@ -1,16 +1,17 @@
-# How this documentation is built
+# The documentation
 
-This page explains how the documentation site of Honghu.jl is made, where each page comes from, and what to edit to change it. It is written for anyone who changes the code or the documentation, coding agents included.
+This page explains how the documentation site of Honghu.jl is made, where each page comes from, how to change each kind of page, and why it is built this way. It is written for anyone who changes the code or the documentation, coding agents included.
 
 ## What the site contains
 
 | Part | Source | How it gets onto the site |
 |:---|:---|:---|
 | Home page | `README.md` | copied to `docs/index.qmd` by `docs/make.jl`, with a few links rewritten |
-| Reference | the docstrings in `src/` | written to `docs/reference/*.qmd` by `docs/make.jl` |
-| Physics guides | `docs/*.md` listed in the Physics menu: one per physics module, such as `photochemistry.md` | rendered as they are |
-| Notes | `docs/*.md` listed in the Notes menu: the technical notes and this page | rendered as they are |
+| Getting started, How-to guides, Physics, Notes | `docs/*.md`, listed by menu in `SECTIONS` of `docs/make.jl` | rendered as they are |
+| Reference | the docstrings in `src/`, and the hand-written pages listed under "Reference" in `SECTIONS` | docstrings written to `docs/reference/*.qmd` by `docs/make.jl`; hand-written pages rendered as they are |
 | Figures | `docs/figures/` | made by `docs/make_figures.jl` and `docs/make_animations.jl`, except the logo images `honghu-*.png`, which no script makes |
+
+The navbar has five menus after Home: Getting started, How-to guides, Physics, Reference and Notes. A menu of one page is a link in the navbar; a menu of several pages has its own sidebar. The pages are few and long, and the table of contents on the right of each page guides the reader through it.
 
 Every page is published twice, from the same source and in the same build: as HTML, and as Markdown. The Markdown copy of `x.html` is `x.md` in the same folder, and the line "Markdown: this page" at the top of each HTML page links to it. The copy is the page's source itself. The only change is that links to other pages point at their `.md` copies instead of their `.qmd` sources. Two more files sit at the site root: `honghu-docs.md`, which holds all pages in one file in navigation order, and `llms.txt`, an index of the Markdown pages in the llms.txt format. Both exist so that a person or a coding agent can read the whole documentation as plain text. Each page links to its own copy and to the bundle; `llms.txt` is not linked from the pages, because it is the same site-wide index everywhere and agents look for it at `/llms.txt` by convention.
 
@@ -21,14 +22,14 @@ Every page is published twice, from the same source and in the same build: as HT
 `julia --project=. docs/make.jl` does five things, in this order.
 
 1. **Collect the docstrings.** It loads Honghu and reads every docstring in `Honghu`, `Honghu.Problems` and `Honghu.CGS` through `Docs.meta`. Each documented name becomes one entry, on the reference page its source file belongs to; the `PAGES` table at the top of `docs/make.jl` assigns files to pages. On each page, exported names come first, under "Exported", and documented names that are not exported come after, under "Internals". The constants in `CGS` count as public, because that module exports nothing by design. A name without a docstring does not appear at all.
-2. **Write the pages.** Each docstring is copied as written, with five small changes (see [A docstring](#a-docstring) below). The script also writes `docs/reference/index.qmd`, which holds the `Honghu` module docstring and a list of all pages with their exported names, and `docs/index.qmd` from the README.
-3. **Render.** `quarto render docs` turns the pages into HTML in `docs/_site/`. The Quarto project is `docs/_quarto.yml`. Its `render:` list says which files are pages, so the scripts and the internal notes elsewhere in `docs/` stay off the site. The Lua filter `docs/source-links.lua` adds the Markdown links to the top of every page, and makes the leading `# Title` of a note its page title.
+2. **Write the pages.** Each docstring is copied as written, with five small changes (see [A docstring](#a-docstring)). Each reference page opens with a line from `INTROS`, linking the module's explanation and verification pages. The script also writes `docs/reference/index.qmd`, which holds the `Honghu` module docstring and a list of all pages with their exported names, and `docs/index.qmd` from the README.
+3. **Render.** `quarto render docs` turns the pages into HTML in `docs/_site/`. The Quarto project is `docs/_quarto.yml`. Its `render:` list says which files are pages, so the scripts and the internal notes elsewhere in `docs/` stay off the site. The Lua filter `docs/source-links.lua` adds the Markdown links to the top of every page, and makes the leading `# Title` of a hand-written page its page title.
 4. **Write the Markdown copies,** the bundle `honghu-docs.md` and `llms.txt` into `docs/_site/`.
 5. **Check,** and fail on any problem listed in [What fails the build](#what-fails-the-build).
 
 After Honghu is precompiled, a full build takes about 15 seconds. It runs no simulation, and no code block in a docstring or a page is ever executed.
 
-## Building and previewing locally
+## Build and preview locally
 
 You need Julia, with the project's own environment (there is no separate docs environment), and Quarto 1.9 or newer on the `PATH`. CI uses Quarto 1.9.38.
 
@@ -39,9 +40,9 @@ quarto preview docs                             # live preview, after --generate
 python3 -m http.server -d docs/_site            # serve a full build at http://localhost:8000
 ```
 
-`quarto preview` updates the HTML when a README-derived page or a note is saved, but not when a docstring changes. The reference pages are written from the docstrings, so re-run `docs/make.jl --generate-only` after editing one. The Markdown copies, the bundle and the link check exist only in a full build. Run one before you commit.
+`quarto preview` updates the HTML when the README or a hand-written page is saved, but not when a docstring changes. The reference pages are written from the docstrings, so re-run `docs/make.jl --generate-only` after editing one. The Markdown copies, the bundle and the link check exist only in a full build. Run one before you commit.
 
-## How to update
+## Update a page
 
 ### A docstring
 
@@ -66,25 +67,41 @@ Add an entry `"name" => ("Title", ["file.jl", ...])` to `PAGES`, and add `refere
 
 Edit `README.md`. The build copies it to `docs/index.qmd`. It drops the first line, `# Honghu.jl`, which becomes the page title, and it rewrites the links that are written for GitHub's view of the repository: `docs/figures/...` becomes `figures/...`, in Markdown links and in HTML `src` attributes, and the link to `future.md` becomes a GitHub URL (`write_index` in `docs/make.jl`). Any other relative link in the README must point at something on the site, or the link check fails. To link to another file in the repository, use its full GitHub URL.
 
-### A note
+### A hand-written page
 
-The notes are plain Markdown files in `docs/` that also read well on GitHub. To add one:
+The hand-written pages are plain Markdown files in `docs/` that also read well on GitHub. To add one:
 
 1. Write `docs/name.md`. Begin it with `# Title`, which becomes the page title, and give it no YAML front matter. Use `$...$` and `$$...$$` for math. MathJax renders it on the site, and the Markdown copy keeps it exactly as written.
-2. Add `name.md` to `NOTES` in `docs/make.jl`. This gives it a Markdown copy and a place in the bundle and in `llms.txt`.
-3. Add `name.md` to the `render:` list and to the Notes menu in `docs/_quarto.yml`.
+2. Add `name.md` to its menu in `SECTIONS` in `docs/make.jl`. This gives it a Markdown copy and a place in the bundle and in `llms.txt`.
+3. Add `name.md` to the `render:` list and to its menu's sidebar in `docs/_quarto.yml` (or to the navbar, for a menu of one page).
 
-The build checks that every name in `NOTES` and every reference page also appears in `docs/_quarto.yml`. If you miss step 3, the build fails instead of leaving the page off the site.
+The build checks that every page in `SECTIONS` and every reference page also appears in `docs/_quarto.yml`. If you miss step 3, the build fails instead of leaving the page off the site.
 
-To link from one note to another, use a relative link to its `.md` file, such as `[the findings](rsla-findings.md)`. Quarto turns it into a link to the HTML page, and the Markdown copy keeps it, where it points at the other copy. Images go in `docs/figures/` and are linked as `figures/name.png`. A link to a file that is not on the site, such as a script in `examples/`, must be a full GitHub URL.
+To link from one page to another, use a relative link to its `.md` file, such as `[the findings](rsla-findings.md)`. Quarto turns it into a link to the HTML page, and the Markdown copy keeps it, where it points at the other copy. Images go in `docs/figures/` and are linked as `figures/name.png`. A link to a file that is not on the site, such as a script in `examples/`, must be a full GitHub URL.
 
-### A physics guide
+### Which page a text goes in
 
-A physics guide is a note that explains one physics module from the ground up. It starts with the governing equations, then gives the numerical method at the level of techniques (operator splitting, the method of lines, the time integrators and why they were chosen), and ends with the module's limitations. Which file or type does what, and the details of an implementation, belong to the reference page, not to the guide. `docs/photochemistry.md` is the first. It is added like any other note, except that step 3 puts it in the Physics menu instead of the Notes menu, and `NOTES` lists the guides before the notes. A guide does not repeat what the docstrings say. It links into the module's reference page instead, with a link to the generated page and the anchor of the entry, such as `[HydrogenIliev2](reference/chemistry.qmd#HydrogenIliev2)` (see the end of [What fails the build](#what-fails-the-build) for how anchors are formed). Those pages exist only after a build, so the links resolve on the site and in its Markdown copies, but not in GitHub's view of the repository. The link check of the build catches a wrong page or anchor.
+Prefer a new section of an existing page to a new page: a reader finds a section through the page's table of contents, and a short page is one more place to look. Each page has one purpose, after [Diataxis](https://diataxis.fr/), and holds nothing that serves another; where it needs another kind of text, it links to it.
+
+- **Getting started** (`getting-started.md`) is the tutorial: a lesson for a new user, learning by doing. It starts with installing Honghu, follows one path, and every step runs as written, with a visible result early and little explanation. Every step is run before it is committed.
+- **How-to guides** (`howto-setup.md`, `howto-run.md`) give the steps for a task a user already knows they want, one task per section. They assume competence, give conditionals ("if the run is multigroup, ..."), and link to the reference and the physics rather than repeating them.
+- **Physics** holds the equations and numerical methods, one page per physics module, plus `overview.md` for what spans them. A module's page starts with the governing equations, then gives the numerical method at the level of techniques (operator splitting, the method of lines, the time integrators and why they were chosen), and ends with the module's limitations. No usage and no implementation detail.
+- **Reference** holds facts to look up while working: the API generated from the docstrings, [test problems and verification](verification.md), and [performance](performance.md). It describes and does not instruct.
+- **Notes** holds what is not physics: the design notes and measurements (`*-findings.md`, `coupling-new-method*.md`), which keep their numbers as they were taken, and this page.
+
+### A physics module
+
+A physics module has three places, and a change to its physics or algorithm changes all three in the same commit:
+
+- its page in Physics, `docs/<module>.md` (`docs/photochemistry.md` is the model);
+- its section of [test problems and verification](verification.md): its rows of the problem table, its test problems in the template of [A test problem](#a-test-problem), then the properties the unit tests check;
+- a section of `docs/howto-setup.md` on how to set it up.
+
+None of them repeats what the docstrings say. They link into the module's reference page instead, with a link to the generated page and the anchor of the entry, such as `[HydrogenIliev2](reference/chemistry.qmd#HydrogenIliev2)` (see the end of [What fails the build](#what-fails-the-build) for how anchors are formed). Those pages exist only after a build, so the links resolve on the site and in its Markdown copies, but not in GitHub's view of the repository. The link check of the build catches a wrong page or anchor. Add the module's line to `INTROS` in `docs/make.jl`, so its reference page links back to its physics page and its section of the verification page.
 
 ### A test problem
 
-Each test problem is documented in the Test problems section of its physics guide, as one subsection in this form:
+Each test problem is documented in its module's section of `docs/verification.md`, as one subsection in this form:
 
 ````markdown
 ### N.M Name of the problem
@@ -113,7 +130,7 @@ A problem that differs little from the one before it may write "as ..., but ..."
 
 ### The navigation and the look
 
-`docs/_quarto.yml` holds the navbar, the menus and the theme, and names the navbar icon and the favicon. It is written by hand and no script regenerates it.
+`docs/_quarto.yml` holds the navbar, the sidebars and the theme, and names the navbar icon and the favicon. It is written by hand and no script regenerates it.
 
 ## What fails the build
 
@@ -123,7 +140,7 @@ The build stops with an error, and writes nothing to deploy, in each of these ca
 |:---|:---|:---|
 | `no reference page for these files; add them to PAGES` | a file in `src/` has docstrings but no page | add it to `PAGES` in `docs/make.jl` |
 | `@ref links with no docstring behind them` | a `` [`name`](@ref) `` whose `name` has no docstring, or an unsupported `@ref` form | write the docstring, or correct the name |
-| `not in docs/_quarto.yml` | a note or reference page that `docs/_quarto.yml` does not list | add it to the `render:` list and the menu |
+| `not in docs/_quarto.yml` | a hand-written or reference page that `docs/_quarto.yml` does not list | add it to the `render:` list and its sidebar |
 | `duplicate anchors` | two entries would get the same anchor | rename one of them, or refine `slug` in `docs/make.jl` |
 | `quarto warned` | any warning from `quarto render` | read the warning; usually a link to a `.qmd` or `.md` that does not exist |
 | `quarto render failed` | Quarto itself stopped | read Quarto's output above the error |
@@ -137,7 +154,7 @@ The anchor of an entry is its name, with `!` written as `-bang` and every other 
 
 ## Why it is built this way
 
-- **Quarto and a script in the repository, not Documenter or QuartoDocBuilder.jl.** The site needs HTML and Markdown from one source, and Documenter's Markdown backend is no longer maintained. QuartoDocBuilder.jl was examined and rejected. It is not registered, it leaves Documenter's `@ref` links broken (the docstrings have 258 of them), it cannot put several names on one page, and it rewrites `_quarto.yml` on every build. `docs/make.jl` is about 420 lines and does only what this package needs.
+- **Quarto and a script in the repository, not Documenter or QuartoDocBuilder.jl.** The site needs HTML and Markdown from one source, and Documenter's Markdown backend is no longer maintained. QuartoDocBuilder.jl was examined and rejected. It is not registered, it leaves Documenter's `@ref` links broken (the docstrings have about 480 of them), it cannot put several names on one page, and it rewrites `_quarto.yml` on every build. `docs/make.jl` is about 470 lines and does only what this package needs.
 - **The Markdown copy is the source, published as `.md`.** GitHub Pages serves `.qmd` files as downloads and `.md` files as text. Publishing the source itself, rather than rendering a second output format, means the copy cannot drift from the HTML, and the math stays exactly as written.
 - **No Quarto `llms-txt`.** In Quarto 1.9 the Markdown it produces garbles math, and the fix is only in the 1.11 pre-releases. `docs/make.jl` writes `llms.txt` itself. A Quarto release with the fix could take over that file, but the bundle and the per-page links would still be needed.
 - **A link check of its own.** Quarto warns about some missing links and has no strict mode, so `docs/make.jl` checks every link and anchor in the rendered site.

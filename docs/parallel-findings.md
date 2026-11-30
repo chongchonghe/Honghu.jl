@@ -100,7 +100,7 @@ All within the noise. The passes are bound by memory traffic, not by the schedul
 | 32 | 132, 131 ms | 119, 119 ms | 10% |
 | 64 | 129–139 ms | 123 ms | |
 
-No code change. The README recommends it. Two caveats: it assumes the job has the whole node, or at least CPUs `0:N-1`, because a batch system that hands out other CPUs needs its own binding (`taskset`, or `srun --cpu-bind=cores`); and on a node with more than one NUMA domain the first-touch placement of the arrays would also matter, which this single-domain node cannot measure.
+No code change. [How to run and analyse a simulation](howto-run.md#on-a-compute-node) recommends it. Two caveats: it assumes the job has the whole node, or at least CPUs `0:N-1`, because a batch system that hands out other CPUs needs its own binding (`taskset`, or `srun --cpu-bind=cores`); and on a node with more than one NUMA domain the first-touch placement of the arrays would also matter, which this single-domain node cannot measure.
 
 ### 7. The tiled hydrodynamic sweep
 

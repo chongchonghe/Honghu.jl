@@ -6,11 +6,11 @@ Things worth doing, with enough detail to start. Nothing here is committed to �
 
 ### `QuokkaCoupling` fails to converge on a steeply falling opacity from a hot start
 
-**What happens.** In code units (`rho = cv = c = chat = a_rad = k_B = 1`, `dt = 1e-3`), a cell opened at `Tgas = 1.3`, `Trad = 0.5` with `PowerLawOpacity(kappa0 = 1e9, n = -3)` runs the **default** coupling solver to its hundred-iteration cap and returns `Tgas = 0.46388`, below the radiation temperature it started from, having lost 63% of the cell's energy. The right answer is `0.84724` — the radiative equilibrium temperature of the cell, `T + T^4 = E_0 = 1.3625` — which `DirectCoupling` reaches in nine iterations and `AdaptiveCoupling` confirms to every digit printed.
+**What happens.** In code units (`rho = cv = c = chat = a_rad = k_B = 1`, `dt = 1e-3`), a cell opened at `Tgas = 1.3`, `Trad = 0.5` with `PowerLawOpacity(kappa0 = 1e9, n = -3)` runs `QuokkaCoupling` to its hundred-iteration cap and returns `Tgas = 0.46388`, below the radiation temperature it started from, having lost 63% of the cell's energy. The right answer is `0.84724` — the radiative equilibrium temperature of the cell, `T + T^4 = E_0 = 1.3625` — which `BracketedCoupling`, the default, reaches in three iterations and `AdaptiveCoupling` in 23, both to every digit printed.
 
 It reports `converged = false`, so it lands in `newton_failures` and in the `run!` summary rather than passing silently. The cell is still wrong.
 
-The blast radius is multigroup runs and anything calling `solve_coupling` directly: at one group `radiation_source_step!` dispatches to the grey driver and no `AbstractCoupling` is consulted at all.
+The blast radius is multigroup runs that choose `coupling = QuokkaCoupling()`, and anything calling `solve_coupling(QuokkaCoupling(), …)` directly: at one group `radiation_source_step!` dispatches to the grey driver and no `AbstractCoupling` is consulted at all.
 
 **Reproduce.**
 
@@ -22,12 +22,14 @@ groups = RadiationGroups(0.1, 20.0, 4)
 Trad, Tgas = 0.5, 1.3
 Erad = Trad^4 * planck_fractions(groups, Trad, 1.0)
 z = zero(SVec{4,Float64})
+chat = SVec{4,Float64}(1.0, 1.0, 1.0, 1.0)            # one reduced speed of light per group
 s = CouplingState{4,5,Float64,PowerLawOpacity{Float64}}(
         Tgas, Erad, z, z, 1.0, 1.0, PowerLawOpacity(kappa0 = 1e9, n = -3.0),
-        1e-3, 1.0, 1.0, 1.0, 1.0, groups, 1e-10, 1e-30)
+        1e-3, 1.0, chat, 1.0, 1.0, groups, 1e-10, 1e-30)
 
-solve_coupling(QuokkaCoupling(), s)    # converged = false, 100 iterations, Egas = 0.46388
-solve_coupling(DirectCoupling(), s)    # converged = true,    9 iterations, Egas = 0.84724
+solve_coupling(QuokkaCoupling(), s)      # converged = false, 100 iterations, Egas = 0.46388
+solve_coupling(BracketedCoupling(), s)   # converged = true,    3 iterations, Egas = 0.84724
+solve_coupling(AdaptiveCoupling(), s)    # converged = true,   23 iterations, Egas = 0.84724
 ```
 
 `cell_state` in `test/test_radiation_multigroup.jl` builds the same thing, and the comment above `ref_cell` in `test/test_coupling_adaptive.jl` records that its `Tgas = 1.0, Trad = 0.3` is chosen to stay clear of this: from there the same configuration converges.
@@ -46,7 +48,7 @@ solve_coupling(DirectCoupling(), s)    # converged = true,    9 iterations, Egas
 - a large optical depth — `kappa0 = 1e3` converges, `1e5` and above do not;
 - a gas hotter than the radiation by enough — at `Trad = 0.5` it converges up to `Tgas = 1.2` and fails from `1.3`; at `Tgas = 1.3` it converges again once `Trad >= 0.7`. The energy lost grows with the mismatch: 63% at `Tgas = 1.3`, 88% at `Tgas = 2`.
 
-**The leading hypothesis, and the experiment that supports it.** The two solvers that converge — `DirectCoupling` and the grey driver — differ from `QuokkaCoupling` in exactly one place that these three conditions all point at: the `dkappa/dT` term in its hand-derived `dF_g/dE_gas`,
+**The leading hypothesis, and the experiment that supports it.** The grey driver, which converges, differs from `QuokkaCoupling` in exactly one place that these three conditions all point at: the `dkappa/dT` term in its hand-derived `dF_g/dE_gas`,
 
 ```
 Jg0 = (kappa_P/kappa_E * dB_g/dT + (dkappa_P B_g - dkappa_E E_g) / kappa_E) / cv
@@ -60,9 +62,9 @@ The experiment: run the *same* law with the derivative withheld, so that `dkappa
 UserOpacity(planck = (rho, T) -> 1e9 * max(T, 0.0)^-3.0)   # no dplanck_dT
 ```
 
-It converges in six iterations to `0.8472403`. So the trigger is that term, in this formulation — not the term itself, which `DirectCoupling` also carries through `coupling_jacobian` and converges with.
+It converges in six iterations to `0.8472403`. So the trigger is that term, in this formulation — not the term itself, which `AdaptiveCoupling` also carries through `coupling_jacobian` and converges with. (`DirectCoupling`, the unreduced Newton in the natural variables, carried it too and converged in nine iterations; it has since been deleted.)
 
-**Where to start.** Instrument the guard first: count how often `dEgas / cv > max(Tgas, Trad)` trips across the hundred iterations, and print the iterate. If it trips most of them the diagnosis above is right, and the fix is a globalisation that makes progress — a damped or line-searched step — rather than a jump that throws the Newton step away. Do not simply drop the `dkappa/dT` term: it is exact, it is what `coupling_jacobian` supplies to the other two solvers, and CLAUDE.md's 25–40% iteration saving is measured. Whatever the fix, `DirectCoupling` and `AdaptiveCoupling` already answer this cell correctly and are the oracle for it.
+**Where to start.** Instrument the guard first: count how often `dEgas / cv > max(Tgas, Trad)` trips across the hundred iterations, and print the iterate. If it trips most of them the diagnosis above is right, and the fix is a globalisation that makes progress — a damped or line-searched step — rather than a jump that throws the Newton step away. Do not simply drop the `dkappa/dT` term: it is exact, it is what `coupling_jacobian` supplies to `AdaptiveCoupling`, and CLAUDE.md's 25–40% iteration saving is measured. Whatever the fix, `BracketedCoupling` and `AdaptiveCoupling` already answer this cell correctly and are the oracle for it.
 
 The regression test to add is a `cell_state` at these temperatures. Note that "one group reproduces the grey driver" in `test/test_radiation_multigroup.jl` sweeps the power law only to `kappa0 = 1e3` — one decade below where this starts — and does it on a Marshak-wave state rather than a hot start, which is why the suite is green with this in the tree.
 
@@ -178,7 +180,7 @@ Considered and consciously postponed, with the reason:
 | Strang splitting of hydro against radiation | Currently Lie, and documented as such. Source terms are already Strang-split. |
 | Renaming `source` to `radiation_source` | Clearer now that there are two source kinds, but it breaks callers to fix a documentation problem. |
 
-**Multigroup radiation** was on that list and has since been built (`src/planck.jl`, `src/coupling*.jl`, and the README's *Multigroup radiation* section). The estimate held exactly: transport generalised for free, and every difficulty was in the coupling — which is why there are now three interchangeable solvers for it, two backward-Euler steppers inside one of them, and a pluggable linear solve inside two. What the entry got wrong is that the conditioning argument for the replaced base variables survived intact; it is `DirectCoupling`, in the natural variables, whose achievable tolerance degrades with the optical depth, which is the measurement of what the replacement buys.
+**Multigroup radiation** was on that list and has since been built (`src/planck.jl`, `src/coupling*.jl`, and `docs/radiation.md`). The estimate held exactly: transport generalised for free, and every difficulty was in the coupling — which is why there are now three interchangeable solvers for it, and a pluggable linear solve inside `QuokkaCoupling`. What the entry got wrong is that the conditioning argument for the replaced base variables survived intact; it was `DirectCoupling`, in the natural variables and since deleted, whose achievable tolerance degraded with the optical depth, which is the measurement of what the replacement buys (`docs/coupling-findings.md`).
 
 ## MHD
 

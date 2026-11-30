@@ -1,0 +1,88 @@
+# Performance
+
+The speed of Honghu against Athena++, the cost of one step per cell and per kernel, its scaling with threads, and its memory. [Shared-memory parallelism: what the measurements say](parallel-findings.md) records how these numbers were reached.
+
+## Speed against Athena++
+
+Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at **91% of Athena++'s speed**. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
+
+| Code | Build | Mcell-updates/s |
+|:---|:---|---:|
+| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
+| **Honghu** | Julia 1.13 | **2.64** |
+
+Honghu does no reassociation and no approximate division, so Athena++ is built with IEEE-precise floating point too: both codes then do the arithmetic the source says. The schemes are close but not the same: Athena++'s VL2 predictor is a first-order half step, cheaper than the first of Honghu's two PLM stages of SSP-RK2, Honghu's HLLD carries the Minoshima & Miyoshi (2021) low-Mach and carbuncle terms, and its constrained transport is Q26 with LD04 averaging rather than Gardiner & Stone's. The builds and the flags tried are in [`notes/performance-findings.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/performance-findings.md). Honghu's side of the table:
+
+```bash
+julia --project=. -t 1 notes/performance-experiments/athena_blast.jl 128 40
+```
+
+## Cost per cell and per kernel
+
+The cost of one step, per cell and per CPU core, for the same 3D blast wave at $128^3$ in three forms: the Sedov blast of `Honghu.Problems.sedov_blast`; the same blast with grey M1 radiation coupled to the gas ($\kappa = 100$, about one optical depth per cell, one radiation substep per step); and the same blast in a uniform magnetic field ($\beta = 1$ in the ambient gas). All three use PLM and SSP-RK2, with HLLC for the hydrodynamics and HLLD with constrained transport for MHD. One thread on a laptop (Apple M5 Max), Julia 1.13, `Float64`, measured 2026-11-28:
+
+| | Hydrodynamics (blast wave) | Radiation hydrodynamics (blast wave + grey M1) | Magnetohydrodynamics (magnetised blast wave) |
+|:---|---:|---:|---:|
+| **Mcell-updates per CPU-second** | **8.32** | **3.34** | **3.38** |
+| **CPU-ns per cell-update** | **120** | **299** | **296** |
+| reconstruction (PLM) | 16 | 17 | 28 |
+| Riemann solver (HLLC, HLLD) | 84 | 84 | 170 |
+| flux divergence and stage update | 10 | 10 | 11 |
+| EMF and induction (constrained transport) | — | — | 49 |
+| radiation transport (HLL) | — | 112 | — |
+| matter-radiation coupling (implicit) | — | 53 | — |
+| conversions and floors | 6 | 11 | 13 |
+| ghost cells | 0.4 | 0.4 | 11 |
+| time step | 1 | 1 | 3 |
+| other (copies, combines) | 4 | 11 | 10 |
+
+The rows below the totals are CPU-ns per cell-update and add up to the total: a profile of whole steps assigns each sample to the kernel it was in, and the radiation rows hold everything under the transport operator and the coupling solve, ghost cells and floors included. A radiation run with more substeps per step pays the two radiation rows once per substep. With radiation, reconstruction and the Riemann solver cost what they cost without it, and MHD costs 2.5 times hydrodynamics, mostly in the HLLD solver and the edge-centred EMFs. To measure it on your machine:
+
+```bash
+julia --project=. -t 1 test/benchmarks.jl        # prints this table; an argument sets n
+```
+
+Allocation per step is flat in the grid size (152 KiB for hydrodynamics, 284 KiB with radiation, all of it threading overhead), and `test/test_performance.jl` asserts that every hot kernel stays below 8 bytes per cell to guard against closure-boxing regressions.
+
+## Threads
+
+The 3D Sedov blast at $128^3$, `Honghu.Problems.sedov_blast(n = 128, reconstruction = PLM())` with SSP-RK2, the default, 20 steps after one warm-up step, Apple M5 Max, Julia 1.13, measured 2026-11-28:
+
+| Threads | 20 steps | per step | throughput |
+|:---|---:|---:|---:|
+| 1 | 5.11 s | 0.256 s | 8.21 Mcell-updates/s |
+| 4 | 1.83 s | 0.091 s | 22.9 Mcell-updates/s |
+
+Four threads are 2.8 times faster than one. To measure it on your machine, save this as `sedov_timing.jl` and run it with `-t 1` and with `-t 4`:
+
+```julia
+using Honghu
+sim, _ = Honghu.Problems.sedov_blast(n = 128, reconstruction = PLM())
+step!(sim)                                         # warm-up: compiles the step
+t = @elapsed for _ in 1:20; step!(sim); end
+println(Threads.nthreads(), " threads: ", t / 20, " s per step")
+```
+
+```bash
+julia --project=. -t 1 sedov_timing.jl
+julia --project=. -t 4 sedov_timing.jl
+```
+
+## On a compute node
+
+On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), the Sedov blast with PPM and SSP-RK3, the defaults before 2026-11-27, measured with `test/benchmarks_parallel.jl`:
+
+| threads | $128^3$ per step | $256^3$ per step |
+|---:|---:|---:|
+| 1 | 1.20 s | 9.5 s |
+| 8 | 0.20 s | 1.63 s |
+| 16 | 0.115 s | 0.88 s |
+| 32, pinned | 0.082 s | 0.67 s |
+| 64, pinned | 0.078 s | 0.64 s |
+
+
+[Shared-memory parallelism](parallel-findings.md) records the full measurements.
+
+## Memory
+
+**Memory.** Buffers scale as roughly `72 * ncells * 8` bytes when grey radiation is enabled and `35 * ncells * 8` without, where `ncells` includes ghost cells. A $128^3$ radiation-hydrodynamics run uses about 1.4 GB; pure hydrodynamics at $128^3$ uses about 0.7 GB. Every radiation buffer has `4 * ngroups` components per cell, so the radiation half of that footprint scales linearly with the number of frequency groups.

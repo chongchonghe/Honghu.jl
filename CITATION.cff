@@ -24,9 +24,10 @@ abstract: >-
   (HLLC or LLF Riemann solvers, PCM, PLM or PPM reconstruction) coupled to
   two-moment (M1) radiation transport, grey or in frequency groups, with an HLL
   solver, an IMEX PD-ARS time integrator and an implicit matter-radiation
-  coupling. It includes the adaptive reduced speed of light approximation and
-  dust-gas thermal coupling, and serves as a test bed for algorithms developed
-  for the Quokka code.
+  coupling. It includes the adaptive reduced speed of light approximation,
+  dust-gas thermal coupling, self-gravity by geometric multigrid, gravitating
+  particles and photoionization chemistry, and serves as a test bed for
+  algorithms developed for the Quokka code.
 keywords:
   - radiation hydrodynamics
   - magnetohydrodynamics
@@ -34,4 +35,5 @@ keywords:
   - M1 closure
   - reduced speed of light approximation
   - finite-volume methods
+  - self-gravity
   - Julia

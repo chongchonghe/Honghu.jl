@@ -1,6 +1,6 @@
-# Dust-gas thermal coupling with the one-variable method: implementation plan
+# Dust-gas thermal coupling with the one-variable method
 
-Status: **implemented, 2026-09-28.** All five recommendations in §8 were accepted as written. §9 says what was built and what it measured. The math in §2–§5 was first checked by a prototype, `docs/coupling-experiments/dust_prototype.jl`, and §6 gives its numbers.
+Status: **implemented, 2026-09-28.** §1–§6 give the method and the prototype that checked it. §7–§9, under "Implementation record", are the plan as it was written, the five decisions taken on it (all recommendations accepted as written), and what was built and measured. The math in §2–§5 was first checked by a prototype, `docs/coupling-experiments/dust_prototype.jl`, and §6 gives its numbers.
 
 Scope: the thermal coupling of gas, dust and multigroup radiation, with the Bate & Keto (2015) dust model as used in the draft `external/quokka-dust-gas-tex/main.tex` §2.1 and in Quokka's `SolveGasDustRadiationEnergyExchange`. Photoelectric heating, cosmic-ray heating and line cooling are out of scope. The numerical method is **not** the draft's: the draft (and Quokka) runs a $(1+N_G)$ Newton iteration in $(E_{\rm gas}, R_g)$ with a regime switch between "well-coupled" and "decoupled" dust. This plan reduces the step to one scalar equation in the dust temperature, solved inside a bracket, in the same way `BracketedCoupling` reduces the dust-free step to one equation in $E_{\rm gas}$ (`docs/coupling-new-method.md`).
 
@@ -121,7 +121,9 @@ The first two rows are first order in $\Delta t$. At $10^{-9}$ the $3\times10^4$
 
 **Limits.** At $\Delta t K / c_V = 10^{12}$, the dust solve reproduces the dust-free `BracketedCoupling` result to $6\times10^{-13}$ in $E_{\rm gas}$, with $|T_d/T - 1| \le 6\times10^{-13}$. At $K = 0$ the gas energy is unchanged to $6\times10^{-13}$. Both hold for $N_G = 1$ and $4$ and for constant and $\kappa \propto T^{-3/2}$ opacity.
 
-## 7. Implementation plan
+## Implementation record
+
+### 7. Implementation plan
 
 About 250 lines in `src/` and 200 in `test/`. About half a day, including the test problem.
 
@@ -163,7 +165,7 @@ About 250 lines in `src/` and 200 in `test/`. About half a day, including the te
 
 **Not planned:** photoelectric heating, cosmic-ray heating, line cooling; gas and dust opacity at the same time (§8, decision 3); storing $T_d$ between steps (§8, decision 5).
 
-## 8. Decisions (all five recommendations accepted)
+### 8. Decisions (all five recommendations accepted)
 
 1. **The API shape.** Recommended: `RadiationPhysics(…; dust = BateKetoDust(coefficient = 1e6))`. Dust is part of the physics, not the solver, and `coupling = BracketedCoupling()` stays the solver choice. The alternative, a separate `DustCoupling <: AbstractCoupling`, would mix physics and solver in one type.
 2. **The other two solvers.** Recommended: dust is supported by `BracketedCoupling` only, and the constructor refuses the other combinations. `QuokkaCoupling` with dust would mean porting Quokka's two-regime Newton, which this plan exists to replace. `AdaptiveCoupling` with dust would need an inner $T_d$ solve inside every right-hand-side evaluation, plus its implicit-function Jacobian. That is a useful reference, but the test can build its own reference, as §6 does.
@@ -171,7 +173,7 @@ About 250 lines in `src/` and 200 in `test/`. About half a day, including the te
 4. **The `RadDust` reference.** Quokka's test replaces $B = aT^4$ by $B = aT$, so that its exact solution can be written down. Honghu has no hook to override the emission law. Recommended: keep $aT^4$ and use the `Rodas5P` reference of §6, which the test can compute in a few seconds. The alternative is an emission-law hook, which is a new API for one test.
 5. **The initial guess for $T_d$.** Recommended: $T^0$, as Quokka does. Storing $T_d$ as a diagnostic field would give a better starting point, and root continuity across steps in the multi-root case, but it adds a field to the state arrays.
 
-## 9. Implementation and results
+### 9. Implementation and results
 
 The code follows §7. The only difference from the plan is in method dispatch. The dust-free `solve_coupling` methods of all three solvers are now written for `CouplingState{…,NoDust}`, and one fallback `solve_coupling(::AbstractCoupling, ::CouplingState{…,<:BateKetoDust})` throws `ArgumentError`. With the methods left general, Julia reported the `BracketedCoupling` dust method as ambiguous. A hand-built dust state handed to `QuokkaCoupling` or `AdaptiveCoupling` now fails loudly; it cannot be solved as if there were no dust.
 

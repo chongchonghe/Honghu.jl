@@ -17,8 +17,14 @@ is solved implicitly, the two being combined by the second-order,
 asymptotic-preserving IMEX PD-ARS scheme. Radiation subcycles inside each hydro
 step at the reduced speed of light.
 
+Self-gravity is solved by geometric multigrid, with isolated boundaries by
+James's method, and kicks the gas for half a step either side of the advance.
+Gravitating particles are deposited onto the grid and interpolated back by
+cloud-in-cell weights, and move by kick-drift-kick. A chemical network generated
+by JAFF evolves the species and the ionizing photons in every cell.
+
 The algorithms follow Quokka (Wibking & Krumholz 2022; He, Wibking & Krumholz
-2024).
+2024a, b).
 
 # Getting started
 
@@ -36,8 +42,8 @@ run!(sim, tmax = 0.2)
 or start from one of the built-in problems:
 
 ```julia
-sim = Honghu.Problems.kelvin_helmholtz(n = 256)
-run!(sim, tmax = 2.0, outdir = "kh", dtout = 0.02)
+sim, tmax = Honghu.Problems.kelvin_helmholtz(n = 256)
+run!(sim; tmax, outdir = "kh", dtout = 0.2)
 ```
 """
 module Honghu

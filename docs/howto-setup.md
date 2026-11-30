@@ -1,0 +1,358 @@
+# How to set up a simulation
+
+This guide shows how to build a [`Simulation`](reference/simulation.qmd#Simulation): from a built-in problem, or from your own grid, initial conditions and boundaries, and then how to add each piece of physics. Every block runs as written after `using Honghu`. The equations and methods behind each option are on the Physics pages, starting from the [Overview of the methods](overview.md).
+
+## Run a built-in problem or an example
+
+Every function in `Honghu.Problems` returns `(sim, tmax)`: a simulation with its initial conditions set, and the end time of the test. Keywords other than the problem's own go to `Simulation`, so any numerical option can be changed:
+
+```julia
+using Honghu
+sim, tmax = Honghu.Problems.sod_shock_tube(n = 512, riemann = LLF(), reconstruction = PLM())
+run!(sim; tmax)
+```
+
+[Test problems and verification](verification.md) lists every problem with what it tests. The scripts in [`examples/`](https://github.com/chongchonghe/Honghu.jl/tree/main/examples) run these problems and post-process them. From a clone of the repository:
+
+```bash
+julia --project=. -t auto examples/sod_1d.jl              # writes sod.png, sod.txt and sod_exact.txt
+julia --project=. -t auto examples/sod_1d.jl 1024         # positional arguments, here the resolution
+julia --project=. -t auto examples/sod_1d.jl --no-plot    # data only, for batch jobs
+julia --project=. -t auto examples/sod_1d.jl --outdir=run # write everything into run/
+```
+
+An example writes a figure when Plots can be loaded, and its data files in any case.
+
+## Set up your own problem
+
+### The grid and the numerical method
+
+`n` is the number of cells along each direction, and a direction with one cell is inactive, so a 2D problem is `n = (nx, ny, 1)`. The box runs from `xlo` to `xhi`. The numerical method is chosen by keywords, each with a default:
+
+```julia
+using Honghu
+sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
+                 eos = IdealGas(gamma = 1.4),
+                 boundaries = Boundaries(Periodic()),
+                 reconstruction = PLM(VanLeer()),   # PCM(), PLM(limiter) or PPM() (the default)
+                 riemann = HLLC(),                  # HLLC() (the default) or LLF()
+                 integrator = SSPRK2(),             # ForwardEuler(), SSPRK2() (the default) or SSPRK3()
+                 cfl = 0.4)
+```
+
+### The initial conditions
+
+[`set_initial_conditions!`](reference/simulation.qmd#set_initial_conditions-bang) calls a function of the cell centre that returns the primitive variables as a `NamedTuple`. `rho` and one of `p` or `T` are required; the velocity defaults to zero:
+
+```julia
+set_initial_conditions!(sim) do x, y, z
+    r2 = (x - 0.5)^2 + (y - 0.5)^2
+    (rho = r2 < 0.01 ? 10.0 : 1.0, p = 1.0, vx = 1.0)
+end
+run!(sim; tmax = 0.5)
+```
+
+The other keys are `Erad` or `Trad` and `Fx`, `Fy`, `Fz` for radiation, `X` for passive scalars, and `bx`, `by`, `bz` for a magnetic field; the reference entry lists them with their defaults.
+
+### Boundary conditions
+
+`Boundaries(bc)` puts one condition on all six faces; `Boundaries(x, y, z)` takes a `(low, high)` pair per direction. The conditions are `Periodic()`, `Outflow()` (a copy of the adjacent cell), `Reflecting()`, `Fixed(state)` and `FunctionBC(f)`. `Fixed` and `FunctionBC` take the *conserved* state, $(\rho, \rho v_x, \rho v_y, \rho v_z, E)$ for the gas. A supersonic inflow from the left:
+
+```julia
+rho, v, p, gamma = 1.0, 3.0, 1.0, 1.4
+inflow = Fixed((rho, rho * v, 0.0, 0.0, p / (gamma - 1) + rho * v^2 / 2))
+sim = Simulation(n = (128, 64, 1), xhi = (2.0, 1.0, 1.0), eos = IdealGas(; gamma),
+                 boundaries = Boundaries((inflow, Outflow()), (Reflecting(), Reflecting()),
+                                         (Outflow(), Outflow())))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1.0, p = 1.0)
+end
+run!(sim; tmax = 0.2)
+```
+
+The radiation has its own conditions, `radiation_boundaries`, which default to `boundaries`.
+
+### Units
+
+Honghu has no built-in units: every constant is given by you. Work in code units, as most built-in problems do, or in CGS with the constants of `Honghu.CGS`. In CGS, the specific heat of an ideal gas of mean molecular weight $\mu$ is `cv_from_mu`:
+
+```julia
+const CGS = Honghu.CGS
+eos = IdealGas(gamma = 5/3, cv = cv_from_mu(0.6, 5/3))   # erg g^-1 K^-1, for mu = 0.6
+CGS.c_light, CGS.a_rad, CGS.k_B, CGS.G_grav              # the constants are in CGS.*
+```
+
+## Add radiation
+
+### A grey run
+
+Pass a [`RadiationPhysics`](reference/radiation.qmd#RadiationPhysics) with the speed of light `c`, the reduced speed of light `chat`, the radiation constant `a_rad` and an opacity law. The initial radiation energy defaults to $a_r T^4$, in equilibrium with the gas. A 3D run in CGS that writes snapshots for ParaView:
+
+```julia
+using Honghu
+const CGS = Honghu.CGS
+rad = RadiationPhysics(c = CGS.c_light, chat = 1e-2 * CGS.c_light, a_rad = CGS.a_rad,
+                       opacity = ConstantOpacity(0.4))
+sim = Simulation(n = (32, 32, 32), xhi = (1e15, 1e15, 1e15),
+                 eos = IdealGas(gamma = 5/3, cv = cv_from_mu(0.6, 5/3)),
+                 radiation = rad, boundaries = Boundaries(Outflow()))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1e-20, T = 10.0)
+end
+run!(sim; tmax = 1e5, outdir = "out", dtout = 2e4)
+```
+
+The opacity laws are `ConstantOpacity`, `PowerLawOpacity` ($\kappa \propto \rho^m T^n$), `UserOpacity` (any function of $\rho$ and $T$) and, for groups, `FrequencyOpacity`. `ConstantOpacity(planck = ..., energy = ..., flux = ...)` sets the three means separately; a pure scatterer has zero Planck and energy means.
+
+### Frequency groups
+
+Pass `groups`, a [`RadiationGroups`](reference/radiation.qmd#RadiationGroups) of $N_g + 1$ increasing edges, and `k_B` in the units of the problem. `energy_unit` turns an edge into an energy: `CGS.h_planck` for edges in Hz, or `1` for edges in units of $k_B T$, as in the unit-free problems.
+
+```julia
+RadiationGroups([0.1, 1.0, 5.0, 20.0])                                # three groups, edges in units of k_B T
+RadiationGroups(6e10, 6e14, 4; energy_unit = Honghu.CGS.h_planck)     # four log-spaced groups, edges in Hz
+RadiationGroups(6e10, 6e14, 4; spacing = :linear)                     # linear spacing; :log is the default
+```
+
+The outermost edges are integration limits: the first group takes everything below `edges[1]` and the last everything above `edges[end]`. A frequency-dependent opacity is a `FrequencyOpacity` of $(\nu, \rho, T)$, evaluated at the geometric mean of each group's edges:
+
+```julia
+using Honghu
+const CGS = Honghu.CGS
+groups = RadiationGroups(6e10, 6e14, 4; energy_unit = CGS.h_planck)
+rad = RadiationPhysics(c = CGS.c_light, a_rad = CGS.a_rad, k_B = CGS.k_B,
+                       groups = groups, beta_order = 0,
+                       opacity = FrequencyOpacity((nu, rho, T) -> 2000.0 * (nu / 4e13)^-2))
+sim = Simulation(n = (64, 1, 1), xhi = (20.0, 1.0, 1.0), radiation = rad, hydro = false,
+                 eos = IdealGas(gamma = 5/3, cv = 1.0), boundaries = Boundaries(Outflow()))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1e-3, T = 300.0, Erad = CGS.a_rad * 300.0^4)
+end
+run!(sim; tmax = 1e-8)
+field(sim, :Erad_2)    # the second group; field(sim, :Erad) is the sum over the groups
+```
+
+A scalar `Erad` in the initial conditions is the total, split over the groups by a Planck spectrum at $T_\mathrm{rad} = (E/a_r)^{1/4}$. A `Fixed` radiation boundary is the one place where all $4N_g$ components are written out, $(E_1, F_{x,1}, F_{y,1}, F_{z,1}, E_2, \dots)$; [`marshak_vaytet`](reference/problems.qmd#marshak_vaytet) builds one with `planck_fractions`.
+
+### Choose the reduced speed of light
+
+Two ratios say whether a setup is in the regime the equations describe ([Radiation transport](radiation.md#the-reduced-speed-of-light)):
+
+- **$\hat c/\max(|v| + c_s)$.** The reduced speed of light must still outrun every fluid signal, by a factor of about 20. A lower $\hat c$ allows a longer radiation step, but it slows dynamic diffusion by $\hat c/c$. Use $\hat c = c$ where a diffusion time matters.
+- **$a_r T^4/(\rho c_v T)$**, radiation energy over gas energy. The equations are first order in $v/c$, and a radiation field that dominates the gas by many orders of magnitude accelerates it beyond what they describe. The ratio grows as $T^3/\rho$: at $10^5$ K the gas dominates only above $\rho \approx 4\times10^{-8}$ g cm$^{-3}$.
+
+A hydrodynamic step takes at most `max_radiation_substeps` radiation substeps (10 by default) and is shortened if it would need more. [`examples/radiating_blast_3d.jl`](https://github.com/chongchonghe/Honghu.jl/blob/main/examples/radiating_blast_3d.jl) checks both ratios at start-up.
+
+### Use the adaptive reduced speed of light
+
+Give `chat` as the global reduction $\phi_0 c$ and add `chat_limiter = StabilityBound()`. Each cell and group then runs at the largest $\phi$ that is stable, and the time step stays that of $\phi_0$:
+
+```julia
+using Honghu
+sim, tmax = Honghu.Problems.radhydro_shock(n = 128, chat_limiter = StabilityBound())
+run!(sim; tmax)
+```
+
+`StabilityBound(energy_step = true)` also shortens the step where the heat capacity of the radiation caps $\phi$, never below the Courant step at $\hat c = c$; it buys accuracy, not stability. The limiter does not combine with `wavespeed_correction = true` or with photochemistry.
+
+### Choose a coupling solver
+
+With $N_g \ge 2$ groups, `coupling` selects the solver of the implicit exchange ([Matter-radiation coupling](radiation.md#matter-radiation-coupling)). The default, `BracketedCoupling()`, is the one to use. `QuokkaCoupling()` is Quokka's Newton iteration, and `AdaptiveCoupling()` is an error-controlled reference that is 12 to several hundred times slower:
+
+```julia
+using Honghu
+groups = RadiationGroups([0.1, 1.0, 5.0, 20.0])
+rad = RadiationPhysics(c = 1.0, a_rad = 1.0, opacity = ConstantOpacity(1e3),
+                       groups = groups, coupling = QuokkaCoupling())
+```
+
+A cell whose solve reaches `max_iterations` is counted as a Newton failure in the summary `run!` prints, and in `sim.diag`, and the run goes on. A grey run without dust uses its own $2\times2$ Newton iteration and ignores `coupling`.
+
+### Couple the radiation to dust
+
+`dust = BateKetoDust(coefficient = ...)` couples the radiation to dust at its own temperature, and the dust to the gas by collisions. The opacity is then the dust's, the gas has none, and the coupling solver must be the default. [`rad_dust`](reference/problems.qmd#rad_dust) is Quokka's test, in CGS:
+
+```julia
+using Honghu
+sim, tmax = Honghu.Problems.rad_dust()
+run!(sim; tmax)
+```
+
+## Add a magnetic field
+
+`mhd = true` evolves ideal MHD with constrained transport. The boundaries must be periodic or outflow, and the reconstruction PCM, PLM or PPM. The field is in units in which the magnetic pressure is $|\mathbf{b}|^2/2$. Set it with the keys `bx`, `by`, `bz`, which are exactly divergence-free when each component is constant along its own direction (a uniform field, for example). Any other field should come from a vector potential, whose discrete curl is divergence-free to round-off. A field loop advected across a periodic box:
+
+```julia
+using Honghu
+sim = Simulation(n = (64, 64, 1), xlo = (-1.0, -0.5, 0.0), xhi = (1.0, 0.5, 1.0),
+                 eos = IdealGas(gamma = 5/3), mhd = true, boundaries = Boundaries(Periodic()))
+A(x, y, z) = (0.0, 0.0, 1e-3 * max(0.3 - sqrt(x^2 + y^2), 0.0))
+set_initial_conditions!(sim; vector_potential = A) do x, y, z
+    (rho = 1.0, p = 1.0, vx = 2.0, vy = 1.0)
+end
+run!(sim; tmax = 0.5)
+maximum(abs, Honghu.divergence_b(sim))   # stays at round-off
+```
+
+The Riemann solver is `HLLD()` by default; `LLFMHD()` and `HLLMHD()` are the alternatives. `field(sim, :bx)` and `field(sim, :magnetic_pressure)` read the field.
+
+## Add self-gravity and particles
+
+### Self-gravity
+
+`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. In 3D an isolated potential needs every `n` to be a multiple of 8. A cold sphere collapsing in an isolated box:
+
+```julia
+using Honghu
+sim = Simulation(n = 32, xlo = (-1.0, -1.0, -1.0), xhi = (1.0, 1.0, 1.0),
+                 gravity = SelfGravity(G = 1.0), boundaries = Boundaries(Outflow()))
+set_initial_conditions!(sim) do x, y, z
+    (rho = sqrt(x^2 + y^2 + z^2) < 0.5 ? 1.0 : 1e-3, p = 1e-3)
+end
+run!(sim; tmax = 0.3)        # the free-fall time is 0.54
+phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
+```
+
+The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
+
+### Particles
+
+Particles are added by type. `Gravitating()` is a point mass that gravitates with the gas (Quokka's CIC particle); it needs self-gravity, and periodic, outflow or reflecting boundaries. Its components are `mass`, `vx`, `vy` and `vz`, and a keyword of [`add_particles!`](reference/particles.qmd#add_particles-bang) is one value for all the new particles or one per particle:
+
+```julia
+using Honghu
+sim = Simulation(n = 32, xlo = (-1.0, -1.0, -1.0), xhi = (1.0, 1.0, 1.0),
+                 gravity = SelfGravity(G = 1.0), particles = (Gravitating(),),
+                 boundaries = Boundaries(Outflow()))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1e-3, p = 1e-3)
+end
+add_particles!(sim, :gravitating; x = [-0.25, 0.25], y = 0.0, z = 0.0, mass = 1.0, vy = [-1.0, 1.0])
+run!(sim; tmax = 0.2, outdir = "nbody", dtout = 0.1)   # a particle table next to each snapshot
+sim.particles.gravitating.x
+```
+
+With `hydro = false` the gas does not move but still gravitates; with zero density as well, the run is pure N-body, as in [`binary_orbit`](reference/problems.qmd#binary_orbit). Two populations of one type need two names, `particles = (Gravitating(), Gravitating(name = :dark))`.
+
+## Add photoionization chemistry
+
+`chemistry = Photochemistry(network; emission)` evolves a chemical network in every cell after each radiation substep, with the ionizing photons in the first radiation band. The species are passive scalars, set with the key `X` in the order of the network's species. The networks' rates are in CGS, and a simulation with chemistry needs the standard reduced speed of light, `beta_order = 0`, zero thermal opacity, and $\gamma = 5/3$; it refuses anything else. Set `Erad = 0` in the initial conditions, or the default $a_r T^4$ fills the box with ionizing photons. The emission is a function of position and time, in photons per cm$^3$ per second, and is called from several threads, so it must not change any shared state. An H II region around a point source in an octant, Test 1 of Iliev et al. (2006), at low resolution:
+
+```julia
+using Honghu
+const CGS = Honghu.CGS
+net = HydrogenIliev1(photon_energy = 13.6 * CGS.eV, isothermal = 1e4)
+L, n, nH = 6.6e3 * CGS.parsec, 16, 1e-3
+dx = L / n
+s = 1.5 * dx                                                   # width of the source
+q0 = 5e48 / (2pi * s^2)^1.5             # 5e48 photons/s at the origin; the octant holds an eighth
+emission(x, y, z, t) = q0 * exp(-(x^2 + y^2 + z^2) / (2 * s^2))
+rad = RadiationPhysics(c = CGS.c_light, chat = 1e-3 * CGS.c_light, a_rad = CGS.a_rad, k_B = CGS.k_B,
+                       opacity = ConstantOpacity(0.0), beta_order = 0)
+bc = Boundaries((Reflecting(), Outflow()), (Reflecting(), Outflow()), (Reflecting(), Outflow()))
+sim = Simulation(n = n, xhi = (L, L, L), hydro = false, radiation = rad,
+                 eos = IdealGas(gamma = 5/3, cv = cv_from_mu(1.0, 5/3)),
+                 boundaries = bc, radiation_boundaries = bc,
+                 chemistry = Photochemistry(net; emission))
+m = Honghu.species_masses(net)                                 # H, H+, e-
+x0 = 1.2e-3
+set_initial_conditions!(sim) do x, y, z
+    (rho = nH * m[1], T = 1e4, X = (1 - x0, x0 * m[2] / m[1], x0 * m[3] / m[1]), Erad = 0.0)
+end
+run!(sim; tmax = 30e6 * CGS.year)
+Honghu.Problems.ionized_radius(sim, x0 = x0) / (1e3 * CGS.parsec)   # the radius of the H II region, in kpc
+```
+
+[`stromgren_iliev`](reference/problems.qmd#stromgren_iliev) builds this problem, and Test 2, with a source spread over a few cells.
+
+### A new network
+
+Networks are generated by [JAFF](https://github.com/jaff-chemistry/jaff) with its `honghu` template, never written by hand. To add one:
+
+1. Make a folder `networks/<name>/` with the reactions, `<name>.jet` (a photoreaction is marked `PHOTO` with its threshold in eV), the rest of the physics, `<name>.jet.jfunc` (cross-sections, the energy each reaction gives the gas, custom rates and cooling), and a `jaffgen.toml` that names the network and sets its bands. The folders of the built-in networks are the templates.
+2. Add the line `"<name>:src/networks/<name>.jl"` to `TARGETS` in `networks/regenerate.sh`.
+3. Generate the Julia code with a JAFF checkout that has the `honghu` template (until it is merged, the branch `feature/honghu-template`). The script regenerates every network, and the existing ones come out unchanged:
+
+   ```bash
+   networks/regenerate.sh --jaff-path path/to/jaff
+   ```
+
+4. Add `include("networks/<name>.jl")` after the other networks in `src/Honghu.jl`, and export the network's name.
+
+The mean photon energy of a band is given when the network is built, `photon_energy`, and the heating per ionization in the `.jfunc` must agree with it by hand.
+
+## Add a source term
+
+There are two hooks. `source = f(x, y, z, t)` is a radiation energy source, in energy per volume per time, such as the luminosity of a star spread over some cells. It is part of the implicit coupling, so a stiff emission stays stable:
+
+```julia
+using Honghu
+rad = RadiationPhysics(c = 1.0, chat = 1.0, a_rad = 1.0, opacity = ConstantOpacity(1.0))
+star(x, y, z, t) = (x - 0.5)^2 + (y - 0.5)^2 < 0.01 ? 10.0 : 0.0
+sim = Simulation(n = (64, 64, 1), radiation = rad, hydro = false, source = star)
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1.0, T = 0.1)
+end
+run!(sim; tmax = 0.2)
+```
+
+`strang_sources = f(sim, t, dt, order)` is any other source: an external field, driving, cooling. It is applied for $\Delta t/2$ before the step and $\Delta t/2$ after it, the trapezoid rule, so it is second order in time. It changes `sim.U` (and `sim.R`) in place, interior cells only. A uniform gravitational field along $y$:
+
+```julia
+using Honghu
+function uniform_gravity!(sim, t, dt, order)
+    g = sim.grid
+    for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        rho = sim.U[Honghu.IRHO, i, j, k]
+        dp = -1.0 * rho * dt                                     # g = 1 along -y
+        sim.U[Honghu.IEGAS, i, j, k] += dp * (sim.U[Honghu.IMY, i, j, k] + dp / 2) / rho
+        sim.U[Honghu.IMY, i, j, k] += dp
+    end
+end
+sim = Simulation(n = (64, 64, 1), strang_sources = uniform_gravity!,
+                 boundaries = Boundaries((Periodic(), Periodic()), (Reflecting(), Reflecting()),
+                                         (Periodic(), Periodic())))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1.0, p = 2.0 - y)
+end
+run!(sim; tmax = 0.5)
+```
+
+With several operators that do not commute, use `order`: it is `SourceForward` before the step and `SourceReverse` after it, so the second half can apply them in the reverse order. Self-gravity is built in and needs no hook.
+
+## Add your own physics
+
+The physics is built on small interfaces: a new piece is a type and a few methods. An opacity law, for example, needs its three means:
+
+```julia
+using Honghu
+struct KramersOpacity <: Honghu.AbstractOpacity end
+Honghu.planck_opacity(::KramersOpacity, rho, T) = 4e25 * rho * T^-3.5
+Honghu.flux_mean_opacity(op::KramersOpacity, rho, T) = Honghu.planck_opacity(op, rho, T)
+Honghu.energy_mean_opacity(op::KramersOpacity, rho, T) = Honghu.planck_opacity(op, rho, T)
+rad = RadiationPhysics(c = 1.0, a_rad = 1.0, opacity = KramersOpacity())
+```
+
+The same works for `AbstractEOS`, `AbstractLimiter`, `AbstractReconstruction`, `AbstractIntegrator`, `AbstractRiemannSolver`, `AbstractClosure` and `BoundaryCondition`. [`test/test_extensions.jl`](https://github.com/chongchonghe/Honghu.jl/blob/main/test/test_extensions.jl) defines a small subtype of each of them and runs a simulation with it, so it shows which methods each interface needs.
+
+A particle type is a struct with a `name` and its parameters, a list of components, and the physics modules that act on it. A planet that gravitates like `Gravitating`, under its own name:
+
+```julia
+using Honghu
+struct Planet <: Honghu.AbstractParticleType
+    name::Symbol
+end
+Planet(; name = :planet) = Planet(name)
+Honghu.particle_components(::Type{<:Planet}) = (:mass, :vx, :vy, :vz)
+Honghu.particle_physics(::Planet) = (Honghu.CICGravity(),)
+
+sim = Simulation(n = 16, gravity = SelfGravity(G = 1.0), particles = (Planet(),),
+                 boundaries = Boundaries(Periodic()))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1.0, p = 1.0)
+end
+add_particles!(sim, :planet; x = 0.3, y = 0.5, z = 0.5, mass = 0.1)
+run!(sim; tmax = 0.1)
+```
+
+The components come from the fixed vocabulary `Honghu.PARTICLE_COMPONENTS`; a new quantity is a line there. [Particles](particles.md#particle-types-components-and-physics-modules) explains the design.

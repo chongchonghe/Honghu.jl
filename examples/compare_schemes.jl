@@ -108,7 +108,7 @@ Summary
 
   Convergence rates: about 1 for both solvers on the shock tube, since a
   discontinuity caps the order whatever the scheme, and 1 / 2 / 2.3 for
-  PCM / PLM / PPM on the smooth problem (see README.md for why PPM stops
+  PCM / PLM / PPM on the smooth problem (see docs/verification.md for why PPM stops
   short of 3).
 
   Smoothing the shock tube's initial jump over two cells costs a factor of

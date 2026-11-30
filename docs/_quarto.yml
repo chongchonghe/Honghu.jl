@@ -8,10 +8,18 @@ project:
   render:
     - index.qmd
     - reference/*.qmd
-    - photochemistry.md
+    - getting-started.md
+    - howto-setup.md
+    - howto-run.md
+    - overview.md
+    - hydrodynamics.md
+    - radiation.md
     - mhd.md
     - gravity.md
     - particles.md
+    - photochemistry.md
+    - verification.md
+    - performance.md
     - coupling-new-method.md
     - coupling-new-method-dust.md
     - coupling-findings.md
@@ -30,42 +38,68 @@ website:
     left:
       - href: index.qmd
         text: Home
-      - text: Reference
-        menu:
-          - reference/index.qmd
-          - reference/simulation.qmd
-          - reference/hydro.qmd
-          - reference/mhd.qmd
-          - reference/gravity.qmd
-          - reference/particles.qmd
-          - reference/radiation.qmd
-          - reference/rsla.qmd
-          - reference/coupling.qmd
-          - reference/chemistry.qmd
-          - reference/output.qmd
-          - reference/problems.qmd
-          - reference/utilities.qmd
-      # One guide per physics module: its physics, numerical method and code design,
-      # linking into the module's reference page.
-      - text: Physics
-        menu:
-          - photochemistry.md
-          - mhd.md
-          - gravity.md
-          - particles.md
-      - text: Notes
-        menu:
-          - coupling-new-method.md
-          - coupling-new-method-dust.md
-          - coupling-findings.md
-          - rsla-findings.md
-          - photoionization-findings.md
-          - parallel-findings.md
-          - text: "---"
-          - documentation.md
+      - href: getting-started.md
+        text: Getting started
+      - sidebar:howto
+      - sidebar:physics
+      - sidebar:reference
+      - sidebar:notes
     right:
       - icon: github
         href: https://github.com/chongchonghe/Honghu.jl
+
+  # One sidebar per menu with more than one page; the navbar opens its first page.
+  # docs/make.jl lists the same pages, in the same order, in SECTIONS.
+  sidebar:
+    - id: howto
+      title: How-to guides
+      contents:
+        - howto-setup.md
+        - howto-run.md
+    - id: physics
+      title: Physics
+      contents:
+        - overview.md
+        - hydrodynamics.md
+        - radiation.md
+        - mhd.md
+        - gravity.md
+        - particles.md
+        - photochemistry.md
+    - id: reference
+      title: Reference
+      contents:
+        - section: API
+          contents:
+            - reference/index.qmd
+            - reference/simulation.qmd
+            - reference/hydro.qmd
+            - reference/mhd.qmd
+            - reference/gravity.qmd
+            - reference/particles.qmd
+            - reference/radiation.qmd
+            - reference/rsla.qmd
+            - reference/coupling.qmd
+            - reference/chemistry.qmd
+            - reference/output.qmd
+            - reference/problems.qmd
+            - reference/utilities.qmd
+        - verification.md
+        - performance.md
+    - id: notes
+      title: Notes
+      contents:
+        - section: Design notes and measurements
+          contents:
+            - coupling-new-method.md
+            - coupling-new-method-dust.md
+            - coupling-findings.md
+            - rsla-findings.md
+            - photoionization-findings.md
+            - parallel-findings.md
+        - section: The documentation
+          contents:
+            - documentation.md
 
 format:
   html:

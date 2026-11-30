@@ -19,7 +19,7 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run the test suite and, if you changed docstrings or documentation, the documentation build (see below).
-4. Open a pull request that refers to the issue. CI runs the test suite on Julia 1.10 and 1.12 and builds the documentation site; both must pass.
+4. Open a pull request that refers to the issue. CI runs the test suite on Julia 1.10 and 1.13 and builds the documentation site; both must pass.
 
 What a change is expected to include:
 
@@ -33,22 +33,23 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 ## Running the tests
 
 ```bash
-julia --project=. -e 'using Pkg; Pkg.instantiate()'   # once
-julia --project=. -t 4 test/runtests.jl               # the full suite, about 80 s
+julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once
+julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'     # once: KernelAbstractions and FFTW for the suite
+julia --project=. -t 4 test/runtests.jl                       # the full suite, about 3.5 min
 ```
 
 The suite is run directly rather than through `Pkg.test`, because `Pkg.test` turns bounds checking on, and that changes what the allocation tests measure.
 
 ## Building the documentation
 
-The site is built from the docstrings, the README and the notes in `docs/` with [Quarto](https://quarto.org/) 1.9 or newer:
+The site is built from the docstrings, the README and the hand-written pages in `docs/` with [Quarto](https://quarto.org/) 1.9 or newer:
 
 ```bash
 julia --project=. docs/make.jl                  # full build into docs/_site
 julia --project=. docs/make.jl --generate-only  # write the pages only, then `quarto preview docs`
 ```
 
-The build is strict: an unresolved ``[`name`](@ref)``, a source file with docstrings but no reference page, or a broken link fails it. [How this documentation is built](https://chongchonghe.github.io/Honghu.jl/documentation.html) explains the system and how to update each kind of page.
+The build is strict: an unresolved ``[`name`](@ref)``, a source file with docstrings but no reference page, or a broken link fails it. [The documentation](https://chongchonghe.github.io/Honghu.jl/documentation.html) explains the system and how to update each kind of page.
 
 ## License
 

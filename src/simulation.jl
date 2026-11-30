@@ -1067,9 +1067,13 @@ end
 
 Advance the simulation by one step. Returns the step size taken.
 
-The hydrodynamic and radiation subsystems are advanced in sequence, which is
-Lie (first-order) operator splitting -- see the note on splitting error in the
-README. The step ends by projecting the state back onto the admissible set, so
+A step is a palindrome: the gravity half-kick, the user's `strang_sources` for
+half a step, the advance (hydrodynamics, then the radiation substeps with the
+chemistry after each, then the particle drift), the user's sources again, and
+the second gravity half-kick. Hydrodynamics and radiation are therefore
+Lie-split, which is first order in time, and the rest Strang-split, which is
+second order; the limitations on the site's "Overview of the methods" page say
+what that costs. The step ends by projecting the state back onto the admissible set, so
 that between steps `sim.U` and `sim.R` are always physical and every diagnostic
 can read them without repairing anything.
 """

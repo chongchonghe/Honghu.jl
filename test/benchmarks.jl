@@ -1,7 +1,7 @@
 #!/usr/bin/env julia
 #
 # The cost of a step, per cell and per CPU, and where it goes. Not part of the
-# test suite: run directly, on one thread, and paste the table into README.md.
+# test suite: run directly, on one thread, and paste the table into docs/performance.md.
 #
 #   julia --project=. -t 1 test/benchmarks.jl [n]
 #

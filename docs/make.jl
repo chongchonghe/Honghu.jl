@@ -52,13 +52,36 @@ const PAGES = [
     "utilities" => ("Utilities and constants", ["staticvec.jl", "constants.jl"]),
 ]
 
-# Hand-written pages, in navigation order after the reference: the physics guides
-# first, then the notes.
-const NOTES = ["photochemistry.md", "mhd.md", "gravity.md", "particles.md",
-               "coupling-new-method.md", "coupling-new-method-dust.md",
-               "coupling-findings.md", "rsla-findings.md", "photoionization-findings.md",
-               "parallel-findings.md",
-               "documentation.md"]
+# One line under the title of a reference page: where its physics is explained,
+# or how it is used. Links are relative to docs/reference/.
+const INTROS = Dict(
+    "simulation" => "How a step is built is explained in the [Overview](../overview.md); [How to set up a simulation](../howto-setup.md#set-up-your-own-problem) shows how to use these.",
+    "hydro" => "The equations and the method are explained in [Hydrodynamics](../hydrodynamics.md), and tested in [Test problems and verification](../verification.md#hydrodynamics).",
+    "mhd" => "The equations and the method are explained in [Magnetohydrodynamics](../mhd.md), and tested in [Test problems and verification](../verification.md#magnetohydrodynamics).",
+    "gravity" => "The equations and the method are explained in [Self-gravity](../gravity.md), and tested in [Test problems and verification](../verification.md#self-gravity).",
+    "particles" => "The equations and the method are explained in [Particles](../particles.md), and tested in [Test problems and verification](../verification.md#particles).",
+    "radiation" => "The equations and the method are explained in [Radiation transport](../radiation.md), and tested in [Test problems and verification](../verification.md#radiation); [How to set up a simulation](../howto-setup.md#add-radiation) shows how to use these.",
+    "rsla" => "The measurements behind the reduced speed of light are in [Standard and adaptive reduced speed of light approximations](../rsla-findings.md).",
+    "coupling" => "The method is explained in [Radiation transport](../radiation.md#matter-radiation-coupling) and derived in [The production matter-radiation coupling](../coupling-new-method.md).",
+    "chemistry" => "The equations and the method are explained in [Photochemistry](../photochemistry.md), and tested in [Test problems and verification](../verification.md#photochemistry).",
+    "output" => "[How to run and analyse a simulation](../howto-run.md) shows how to use these.",
+    "problems" => "[Test problems and verification](../verification.md) lists every problem with what it tests and its reference solution, and gives the results.",
+)
+
+# Hand-written pages, by navbar menu, in navigation order. A menu of one page is
+# a navbar link; a menu of several has its own sidebar in docs/_quarto.yml. The
+# reference pages written from the docstrings come first in the Reference menu.
+const SECTIONS = [
+    "Getting started" => ["getting-started.md"],
+    "How-to guides" => ["howto-setup.md", "howto-run.md"],
+    "Physics" => ["overview.md", "hydrodynamics.md", "radiation.md", "mhd.md", "gravity.md",
+                  "particles.md", "photochemistry.md"],
+    "Reference" => ["verification.md", "performance.md"],
+    "Notes" => ["coupling-new-method.md", "coupling-new-method-dust.md",
+                "coupling-findings.md", "rsla-findings.md", "photoionization-findings.md",
+                "parallel-findings.md", "documentation.md"],
+]
+const NOTES = reduce(vcat, last.(SECTIONS))
 
 const MODULES = (Honghu, Honghu.Problems, Honghu.CGS)
 
@@ -224,6 +247,7 @@ function write_reference(entries, moddocs, refmap, sha)
     for (page, (title, files)) in PAGES
         open(joinpath(dir, page * ".qmd"), "w") do io
             println(io, "---\ntitle: \"", title, "\"\n---\n")
+            haskey(INTROS, page) && println(io, INTROS[page], "\n")
             println(io, "Docstrings from ", join(("`src/$f`" for f in files), ", "), ".\n")
             here = filter(e -> e.page == page, entries)
             for (heading, sel) in (("Exported", true), ("Internals", false))
@@ -250,19 +274,30 @@ function write_reference(entries, moddocs, refmap, sha)
 end
 
 # The README is the front page. Its links are written for GitHub's view of the
-# repository root and are rewritten for the site's view from docs/.
+# repository root and are rewritten for the site's view from docs/: a figure or
+# a page in docs/ loses its `docs/`.
 function write_index()
     s = read(joinpath(ROOT, "README.md"), String)
     s = replace(s, r"\A# Honghu\.jl\s*\n" => "")
     s = replace(s, "](docs/figures/" => "](figures/", "src=\"docs/figures/" => "src=\"figures/",
-                "](future.md)" => "]($REPO/blob/main/future.md)")
+                "](future.md)" => "]($REPO/blob/main/future.md)",
+                r"\]\(docs/([\w-]+\.md)" => s"](\1")
     write(joinpath(DOCS, "index.qmd"), "---\ntitle: \"Honghu.jl\"\n---\n\n" * s)
 end
 
 # --- render, twins, bundle ----------------------------------------------------
 
-# Every rendered source, in navigation order, as a path under docs/.
-sources() = ["index.qmd"; "reference/index.qmd"; ["reference/$p.qmd" for (p, _) in PAGES]; NOTES]
+const APIPAGES = ["reference/index.qmd"; ["reference/$p.qmd" for (p, _) in PAGES]]
+
+# Every rendered source, grouped by section in navigation order, as paths under docs/.
+function source_groups()
+    groups = Pair{String,Vector{String}}["Home" => ["index.qmd"]]
+    for (section, pages) in SECTIONS
+        push!(groups, section => section == "Reference" ? [APIPAGES; pages] : pages)
+    end
+    return filter(g -> !isempty(last(g)), groups)
+end
+sources() = reduce(vcat, last.(source_groups()))
 
 function render()
     rm(SITE; recursive=true, force=true)
@@ -322,12 +357,10 @@ function write_twins_and_bundle(sha)
                 "equations and two-moment (M1) radiation, grey or multigroup, with an IMEX ",
                 "PD-ARS integrator. The documentation, page by page, in Markdown.\n")
         println(io, "- [All pages in one file](", BUNDLE, ")\n")
-        groups = (("Overview", 1:1), ("Reference", 2:length(PAGES)+2),
-                  ("Notes", length(PAGES)+3:length(sources())))
-        for (heading, r) in groups
+        for (heading, srcs) in source_groups()
             println(io, "## ", heading, "\n")
-            for k in r
-                println(io, "- [", titles[k], "](", mdpath(sources()[k]), ")")
+            for src in srcs
+                println(io, "- [", titles[findfirst(==(src), sources())], "](", mdpath(src), ")")
             end
             println(io)
         end
@@ -392,15 +425,17 @@ function check_markdown()
 end
 
 # A page this script writes or copies must also be one Quarto renders and the
-# navbar lists, which docs/_quarto.yml says by hand: a note needs its name in the
-# render list and in the menu, a reference page in the menu.
+# site lists, which docs/_quarto.yml says by hand: a hand-written page needs its
+# name in the render list and in its section's sidebar, a reference page in the
+# Reference sidebar.
 function check_config()
     yml = read(joinpath(DOCS, "_quarto.yml"), String)
-    missing = [f for f in ["reference/index.qmd"; ["reference/$p.qmd" for (p, _) in PAGES]]
-               if !occursin(f, yml)]
-    append!(missing, filter(f -> count(f, yml) < 2, NOTES))
+    missing = [f for f in APIPAGES if !occursin(f, yml)]
+    # Whole names only: `mhd.md` must not be found inside `reference/mhd.qmd` or a longer name.
+    listed(f) = count(Regex("(?<![\\w/.-])" * replace(f, "." => "\\.") * "(?![\\w.-])"), yml)
+    append!(missing, filter(f -> listed(f) < 2, NOTES))
     isempty(missing) ||
-        error("not in docs/_quarto.yml (render list and Notes or Reference menu):\n  " *
+        error("not in docs/_quarto.yml (render list and section sidebar):\n  " *
               join(missing, "\n  "))
 end
 
