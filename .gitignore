@@ -14,3 +14,4 @@ Manifest.toml
 /docs/_site/
 /docs/reference/
 /docs/index.qmd
+site_libs/

@@ -599,7 +599,7 @@ The unit tests check properties rather than tuned numbers:
 - Brio, M. & Wu, C. C. 1988, J. Comput. Phys., 75, 400.
 - Felker, K. G. & Stone, J. M. 2018, J. Comput. Phys., 375, 1365.
 - Gardiner, T. A. & Stone, J. M. 2005, J. Comput. Phys., 205, 509.
-- Kriel, N., et al., in preparation (Quokka's MHD module).
+- Kriel, N., Cole-Kodikara, E., Wibking, B., Krumholz, M. R., He, C.-C., Sarkar, A. & Li, P. S. 2026, arXiv:2609.10816 (Quokka's MHD module).
 - Londrillo, P. & Del Zanna, L. 2004, J. Comput. Phys., 195, 17.
 - Mignone, A. & Del Zanna, L. 2021, J. Comput. Phys., 424, 109748.
 - Minoshima, T. & Miyoshi, T. 2021, J. Comput. Phys., 446, 110639.

@@ -408,7 +408,7 @@ Two properties the tests pin, and that a change here must keep:
 
 ## Magnetohydrodynamics
 
-`Simulation(mhd = true)` evolves ideal MHD with constrained transport, Quokka's scheme (Kriel et al., in preparation): `HLLD` (the default), `LLFMHD` or `HLLMHD` (for benchmarking; not in Quokka), the Q26 EMF and LD04 averaging. `docs/mhd.md` is the Physics page, its tests are in `docs/verification.md`, and `agent-chats/20261120-mhd-minimal-plan.md` the plan it was built from. Things that are not obvious from the code:
+`Simulation(mhd = true)` evolves ideal MHD with constrained transport, Quokka's scheme (Kriel et al. 2026, arXiv:2609.10816): `HLLD` (the default), `LLFMHD` or `HLLMHD` (for benchmarking; not in Quokka), the Q26 EMF and LD04 averaging. `docs/mhd.md` is the Physics page, its tests are in `docs/verification.md`, and `agent-chats/20261120-mhd-minimal-plan.md` the plan it was built from. Things that are not obvious from the code:
 
 - **The EMF has Quokka's sign, `eps = u x b`**, the opposite of Ohm's law in the papers, so that every line of `mhd_system.jl` matches a line of `mhd_system.hpp`, and the induction update is `d b/dt = curl eps`.
 - **The total energy holds `|b_cc|^2/2`**, `b_cc` the average of a cell's two faces. Every read of the internal energy subtracts `magnetic_energy(bfield, i, j, k)` and every write adds it back: `cons2prim!`, `enforce_floors!`, both coupling drivers, `combine_gas!`, the chemistry step, the `chat` limiters, `floor_rad_energy!`, `gas_temperature`. A new site that writes `eint + ekin` deletes the field's energy without a word. Without MHD the helper returns `false`, a zero of every float type (`x - false === x`), so the hydrodynamic numbers are unchanged; pass it as the `bfield` keyword.

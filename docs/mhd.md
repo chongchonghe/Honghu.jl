@@ -1,6 +1,6 @@
 # Magnetohydrodynamics
 
-The MHD module evolves the equations of ideal MHD with constrained transport, so that the discrete divergence of the magnetic field stays at round-off. It is Quokka's scheme (Kriel et al., in preparation): the HLLD Riemann solver, the Q26 EMF and the averaging of Londrillo & Del Zanna (2004), in one, two or three dimensions. The functions and types are documented on the reference page [Magnetohydrodynamics](reference/mhd.qmd), and the Riemann solvers on [Hydrodynamics](reference/hydro.qmd). Its test problems and what the unit tests check are on [Test problems and verification](verification.md#magnetohydrodynamics).
+The MHD module evolves the equations of ideal MHD with constrained transport, so that the discrete divergence of the magnetic field stays at round-off. It is Quokka's scheme ([Kriel et al. 2026](https://scixplorer.org/abs/2026arXiv260910816K/abstract)): the HLLD Riemann solver, the Q26 EMF and the averaging of Londrillo & Del Zanna (2004), in one, two or three dimensions. The functions and types are documented on the reference page [Magnetohydrodynamics](reference/mhd.qmd), and the Riemann solvers on [Hydrodynamics](reference/hydro.qmd). Its test problems and what the unit tests check are on [Test problems and verification](verification.md#magnetohydrodynamics).
 
 ## 1. Governing equations
 
@@ -75,7 +75,7 @@ The matter-radiation coupling and the chemistry change the internal energy $e = 
 - Brio, M. & Wu, C. C. 1988, J. Comput. Phys., 75, 400.
 - Felker, K. G. & Stone, J. M. 2018, J. Comput. Phys., 375, 1365.
 - Gardiner, T. A. & Stone, J. M. 2005, J. Comput. Phys., 205, 509.
-- Kriel, N., et al., in preparation (Quokka's MHD module).
+- Kriel, N., Cole-Kodikara, E., Wibking, B., Krumholz, M. R., He, C.-C., Sarkar, A. & Li, P. S. 2026, arXiv:2609.10816 (Quokka's MHD module).
 - Londrillo, P. & Del Zanna, L. 2004, J. Comput. Phys., 195, 17.
 - Mignone, A. & Del Zanna, L. 2021, J. Comput. Phys., 424, 109748.
 - Minoshima, T. & Miyoshi, T. 2021, J. Comput. Phys., 446, 110639.
