@@ -3,7 +3,7 @@
 # induction update of the face-centred field. The Julia counterpart of the MHD
 # path of Quokka's `computeHydroFluxes` and of `src/hydro/mhd_system.hpp`, with
 # one EMF scheme, Quokka2026 (Q26), and one averaging, Londrillo & Del Zanna
-# (2004) (LD04).
+# (2004) (LD04). The scheme is described by Kriel et al. (2026, arXiv:2609.10816).
 #
 # Sign convention, Quokka's (mhd_system.hpp:34-36): the EMF here is
 # eps = u x b, the opposite of Ohm's law eps = -u x b in the papers, and every
@@ -33,7 +33,7 @@
 How many rows of faces beyond the interior, across the sweep direction, the MHD
 sweep solves Riemann problems on: the Q26 EMF reconstructs the face velocity
 `u*` along each transverse direction to the edges, and a reconstruction of the
-edges of the interior reads that many faces past them (paper Sec. 2.3.1: 1 for
+edges of the interior reads that many faces past them (Kriel et al. 2026, Sec. 2.3.1: 1 for
 PCM, 2 for PLM, 3 for PPM). It is Quokka's `MinimumHydroRiemannGhost`, which
 takes 3 for Q26 whatever the order. The simulation's ghost width is one more,
 for the carbuncle input of the outermost of those faces.
@@ -231,7 +231,7 @@ end
 # cyclic, and the edge is the low corner of cell `(i, j, k)` across `d0` and `d1`.
 # Quokka's `ComputeEMF_Quokka2026` and `EMFAverage_LondrilloDelZanna2004`, fused:
 #
-#   - Q26 (paper Sec. 2.3.1): `b0` and `u*0` of the faces normal to `d0`
+#   - Q26 (Kriel et al. 2026, Sec. 2.3.1): `b0` and `u*0` of the faces normal to `d0`
 #     (`Ba`, `ua`) are reconstructed along `d1` to the edge, from below (B) and
 #     above (T); `b1` and `u*1` of the faces normal to `d1` (`Bb`, `ub`) along `d0`,
 #     from the left (L) and the right (R); the four corner EMFs are

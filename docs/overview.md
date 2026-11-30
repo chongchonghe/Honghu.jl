@@ -7,7 +7,7 @@ Honghu solves hydrodynamics or ideal MHD, coupled to radiation transport, self-g
 | Module | Equations | Method | Page |
 |:---|:---|:---|:---|
 | Hydrodynamics | the Euler equations of an ideal gas, with passive scalars | finite volumes, PCM, PLM or PPM, HLLC or LLF, SSP Runge-Kutta | [Hydrodynamics](hydrodynamics.md) |
-| Magnetohydrodynamics | ideal MHD | HLLD, constrained transport with the Q26 EMF and LD04 averaging | [Magnetohydrodynamics](mhd.md) |
+| Magnetohydrodynamics | ideal MHD | HLLD, constrained transport with the Q26 EMF and LD04 averaging (Kriel et al. 2026) | [Magnetohydrodynamics](mhd.md) |
 | Radiation | the M1 moment equations, grey or in $N_g$ groups, with a reduced speed of light | HLL transport, implicit coupling, IMEX PD-ARS | [Radiation transport](radiation.md) |
 | Self-gravity | $\nabla^2\phi = 4\pi G\rho$ | geometric multigrid, isolated boundaries by James's method, Strang half-kicks | [Self-gravity](gravity.md) |
 | Particles | point masses that gravitate with the gas | cloud-in-cell deposit and interpolation, kick-drift-kick | [Particles](particles.md) |
