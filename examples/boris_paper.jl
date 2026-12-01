@@ -1,6 +1,16 @@
 # Every number and data file behind the numerical tests of the adaptive Boris correction
 # paper (He, in preparation).
 #
+# This script reproduces the paper's results bit for bit, except stability, the tube profiles,
+# tube_res, the vortex table, pulse, jump, standing and rempel, which agree within 1e-3, and
+# loop_sweep, whose errors in Fig. 5 agree within 3.6%. The differences come from commit 59336ed,
+# which vectorised the CPU kernels (SIMD loops, HLLD multiplying by reciprocals instead of dividing,
+# subnormals flushed to zero) and so changed the floating-point rounding. Measured at a69bbe8
+# against the paper's tables (loop and strat not rerun): 1e-3 is relative, and the largest change
+# is 7.6e-4, in standing. Values that are themselves roundoff (~1e-12) differ more, and one peak
+# position in jump moves by one cell. In loop_sweep the ideal-MHD runs take 0.4% more steps
+# (rho_c = 1e-3) and 1.5% fewer (rho_c = 1e-4), so single table columns change by up to 32%.
+#
 #     julia --project=. -t 8 examples/boris_paper.jl --outdir=DIR [--quick] [section ...]
 #
 # The script prints one line per run (mode, cells, end time, steps, wall time) and the time of each
