@@ -15,6 +15,7 @@ project:
     - hydrodynamics.md
     - radiation.md
     - mhd.md
+    - boris.md
     - gravity.md
     - particles.md
     - photochemistry.md
@@ -63,6 +64,7 @@ website:
         - hydrodynamics.md
         - radiation.md
         - mhd.md
+        - boris.md
         - gravity.md
         - particles.md
         - photochemistry.md

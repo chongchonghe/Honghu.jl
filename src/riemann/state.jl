@@ -99,9 +99,15 @@ abstract type AbstractMHDRiemannSolver <: AbstractRiemannSolver end
 
 """
     mhd_flux(solver, sL, sR, gamma, bx, dw) -> (F::SVec{5}, am, ap)
+    mhd_flux(solver, sL, sR, gamma, bx, dw, rhoA_L, rhoA_R) -> (F::SVec{5}, am, ap)
 
 The conservative flux across one interface in canonical form, for an
-[`AbstractMHDRiemannSolver`](@ref), and the bounding speeds of the fan.
+[`AbstractMHDRiemannSolver`](@ref), and the bounding speeds of the fan. The
+eight-argument form is the flux of the time-weighted Boris system between two cells of
+extra inertia `rhoA_L` and `rhoA_R` (see [`AdaptiveBoris`](@ref)): each side keeps the
+inertia of its own cell, in its Boris-conserved state and in its characteristic speeds,
+the fluxes are those of ideal MHD, and a uniform state gives the physical flux for any
+pair of inertias. With no inertia on either side it returns the six-argument flux.
 """
 function mhd_flux end
 

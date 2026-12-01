@@ -65,7 +65,7 @@ The matter-radiation coupling and the chemistry change the internal energy $e = 
 ## 3. Limitations
 
 - **One EMF scheme.** Q26 with LD04; not Quokka's B25b averaging or FS18 and B25a EMFs, and no EMF consistent with HLLD (UCT-HLLD, Mignone & Del Zanna 2021), so rotational discontinuities smear (section 2.3).
-- **No first-order flux correction and no shock flattening,** both of which Quokka has.
+- **No first-order flux correction,** which Quokka has; its shock flattening is available as `flattening = true` (off by default) and keeps PPM positive where a light, magnetised gas meets a dense one across a cell.
 - **No dual energy.** The internal energy is $E - \rho u^2/2 - b^2/2$, accurate only to the round-off of $b^2/2$ at low plasma $\beta$ (Quokka evolves it separately as well).
 - **Boundaries:** periodic and outflow (Quokka's diode condition for outflowing gas, applied whatever the direction of the flow) only.
 - **No resistivity, AMR or tiling;** the MHD sweep runs on the CPU only.

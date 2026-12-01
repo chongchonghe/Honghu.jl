@@ -194,14 +194,14 @@ function hydro_sweep!(dU::AbstractArray{T,4}, prim::AbstractArray{T,4}, scratch:
                       recon::AbstractReconstruction, eos::AbstractEOS,
                       solver::AbstractRiemannSolver, ::Val{D}, g::CartesianGrid{T},
                       nvar::Int, nscalars::Int, overwrite::Bool, update,
-                      backend::AbstractBackend, tiles::Union{Nothing,HydroTiles}) where {T,D}
+                      backend::AbstractBackend, tiles::Union{Nothing,HydroTiles}, chi=nothing) where {T,D}
     # `overwrite` becomes a type here, so that no kernel tests it per cell
     if overwrite
         _hydro_sweep!(dU, prim, scratch, recon, eos, solver, Val(D), g, nvar, nscalars,
-                      Val(true), update, backend, tiles)
+                      Val(true), update, backend, tiles, chi)
     else
         _hydro_sweep!(dU, prim, scratch, recon, eos, solver, Val(D), g, nvar, nscalars,
-                      Val(false), update, backend, tiles)
+                      Val(false), update, backend, tiles, chi)
     end
     return nothing
 end
@@ -212,7 +212,7 @@ _uses_tiles(tiles, recon::AbstractReconstruction, backend::AbstractBackend) =
     tiles !== nothing && has_tiled_method(recon) && backend isa CPUThreads
 
 function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::CartesianGrid{T},
-                       nvar, nscalars, ow::Val, update, backend, tiles) where {T,D}
+                       nvar, nscalars, ow::Val, update, backend, tiles, chi=nothing) where {T,D}
     gam = T(adiabatic_index(eos))
     act1 = g.active[_tdir1(Val(D))]
     act2 = g.active[_tdir2(Val(D))]
@@ -221,7 +221,7 @@ function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::Carte
         nch = min(length(tiles.scratch), length(tiles.boxes[D]))
         if nch <= 1
             _sweep_chunk!(dU, prim, tiles, 1, 1, recon, eos, solver, Val(D), g, gam, act1,
-                          act2, invdx, Val(nvar), nscalars, ow, update)
+                          act2, invdx, Val(nvar), nscalars, ow, update, chi)
         else
             # Each task picks its scratch and its boxes from its chunk number `c`, the
             # loop variable, which is a fresh binding per iteration. Destructuring the
@@ -231,20 +231,20 @@ function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::Carte
             @sync for c in 1:nch
                 Threads.@spawn _with_ftz(_sweep_chunk!, ftz, dU, prim, tiles, c, nch, recon,
                                          eos, solver, Val(D), g, gam, act1, act2, invdx,
-                                         Val(nvar), nscalars, ow, update)
+                                         Val(nvar), nscalars, ow, update, chi)
             end
         end
     else
         qL, qR, fl = scratch
         _sweep_box!(backend, interior_box(g), qL, qR, fl, dU, prim, recon, eos, solver,
-                    Val(D), g, gam, act1, act2, invdx, nvar, nscalars, ow, update)
+                    Val(D), g, gam, act1, act2, invdx, nvar, nscalars, ow, update, chi)
     end
     return nothing
 end
 
 function _sweep_chunk!(dU, prim, tiles::HydroTiles, c::Int, nch::Int, recon, eos, solver,
                        ::Val{D}, g, gam, act1, act2, invdx, nv::Val{NV}, nscalars, ow::Val,
-                       update) where {D,NV}
+                       update, chi=nothing) where {D,NV}
     qL, qR, fl = tiles.scratch[c]
     boxes = tiles.boxes[D]
     dims = tiles.dims[D]
@@ -257,7 +257,7 @@ function _sweep_chunk!(dU, prim, tiles::HydroTiles, c::Int, nch::Int, recon, eos
         _sweep_box!(CPUSerial(), box, _static_tile(qL, dims, off, nv),
                     _static_tile(qR, dims, off, nv), _static_tile(fl, dims, off, nv), dUs,
                     prims, recon, eos, solver, Val(D), g, gam, act1, act2, invdx, nv,
-                    nscalars, ow, updates)
+                    nscalars, ow, updates, chi)
     end
     return nothing
 end
@@ -276,14 +276,15 @@ faces `lo:hi+1` along `D` (as [`face_ranges`](@ref)), and the divergence over
 """
 function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL, qR, fl, dU,
                      prim, recon, eos, solver, ::Val{D}, g, gam, act1, act2, invdx, nvar,
-                     nscalars, ow::Val, update) where {D}
+                     nscalars, ow::Val, update, chi=nothing) where {D}
+    cr = ntuple(d -> d == D ? ((first(box[d]) - 1):(last(box[d]) + 1)) : box[d], Val(3))
     if has_tiled_method(recon)
-        cr = ntuple(d -> d == D ? ((first(box[d]) - 1):(last(box[d]) + 1)) : box[d], Val(3))
         launch!(backend, cr, _reconstruct_cell!, qL, qR, prim, recon, Val(D), _val(nvar))
     else
         # no cell kernel: the reconstruction's own whole-grid sweep (never tiled)
         reconstruct!(qL, qR, prim, recon, Val(D), g, _count(nvar))
     end
+    _flatten!(backend, cr, qL, qR, prim, chi, Val(D), nvar)
     fr = ntuple(d -> d == D ? (first(box[d]):(last(box[d]) + 1)) : box[d], Val(3))
     launch!(backend, fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam, act1,
             act2)

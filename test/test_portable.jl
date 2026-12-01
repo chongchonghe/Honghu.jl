@@ -28,6 +28,7 @@ end
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         "scalars" => () -> _portable_blast(),
         "plm" => () -> P.sedov_blast(; n=16, reconstruction=PLM())[1],
+        "flattening" => () -> P.sedov_blast(; n=20, flattening=true)[1],
     ]
     for (name, mk) in makers
         a, b = mk(), mk()

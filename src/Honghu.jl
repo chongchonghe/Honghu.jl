@@ -111,12 +111,15 @@ include("boundary.jl")
 include("magnetic_field.jl")       # the face-centred field of MHD, and its magnetic energy
 include("limiters.jl")
 include("reconstruction.jl")
+include("flattening.jl")           # Quokka's shock flattening of the reconstructed states
 include("riemann/state.jl")
+include("boris.jl")               # the Boris correction: characteristic speeds and the rule for gamma_A
 include("riemann/hllc.jl")
 include("riemann/llf.jl")
 include("riemann/llf_mhd.jl")
 include("riemann/hll_mhd.jl")
 include("riemann/hlld.jl")
+include("riemann/hlld_boris.jl")
 include("riemann_radiation.jl")
 include("hydro_system.jl")
 include("tiling.jl")             # the cache-blocked hydro sweep, on the kernels above
@@ -170,6 +173,7 @@ export AbstractJacobianSolve, DenseSolve, ArrowheadSolve
 export PCM, PLM, PPM
 export HLLC, LLF, HydroState, AbstractRiemannSolver, riemann_flux
 export LLFMHD, HLLMHD, HLLD, AbstractMHDRiemannSolver, MagneticField
+export AbstractBorisCorrection, GlobalBoris, AdaptiveBoris, RempelBoris
 export MinMod, MonotonizedCentral, VanLeer, Sweby
 export ForwardEuler, SSPRK2, SSPRK3
 

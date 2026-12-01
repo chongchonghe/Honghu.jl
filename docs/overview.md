@@ -7,7 +7,7 @@ Honghu solves hydrodynamics or ideal MHD, coupled to radiation transport, self-g
 | Module | Equations | Method | Page |
 |:---|:---|:---|:---|
 | Hydrodynamics | the Euler equations of an ideal gas, with passive scalars | finite volumes, PCM, PLM or PPM, HLLC or LLF, SSP Runge-Kutta | [Hydrodynamics](hydrodynamics.md) |
-| Magnetohydrodynamics | ideal MHD | HLLD, constrained transport with the Q26 EMF and LD04 averaging (Kriel et al. 2026) | [Magnetohydrodynamics](mhd.md) |
+| Magnetohydrodynamics | ideal MHD | HLLD, constrained transport with the Q26 EMF and LD04 averaging (Kriel et al. 2026); the global and adaptive Boris corrections | [Magnetohydrodynamics](mhd.md), [Boris correction](boris.md) |
 | Radiation | the M1 moment equations, grey or in $N_g$ groups, with a reduced speed of light | HLL transport, implicit coupling, IMEX PD-ARS | [Radiation transport](radiation.md) |
 | Self-gravity | $\nabla^2\phi = 4\pi G\rho$ | geometric multigrid, isolated boundaries by James's method, Strang half-kicks | [Self-gravity](gravity.md) |
 | Particles | point masses that gravitate with the gas | cloud-in-cell deposit and interpolation, kick-drift-kick | [Particles](particles.md) |
@@ -45,7 +45,7 @@ Self-gravity adds no limit of its own, and neither does Quokka's. Without hydrod
 |:---|:---|
 | Reconstruction | piecewise constant (PCM), piecewise linear (PLM, four limiters), piecewise parabolic (PPM, the default) |
 | Hydrodynamic Riemann solver | HLLC (the default) with the wave speeds of Batten et al. (1997), the correction of Rider (1999), and the carbuncle cure and low-dissipation pressure of Minoshima & Miyoshi (2021); or LLF |
-| MHD | HLLD (the default; Miyoshi & Kusano 2005, with the corrections of Minoshima & Miyoshi 2021), LLF or HLL; constrained transport with the Q26 EMF and the averaging of Londrillo & Del Zanna (2004) |
+| MHD | HLLD (the default; Miyoshi & Kusano 2005, with the corrections of Minoshima & Miyoshi 2021), LLF or HLL; constrained transport with the Q26 EMF and the averaging of Londrillo & Del Zanna (2004); the global and adaptive Boris corrections (`boris = AdaptiveBoris(c_B0)`) |
 | Hydrodynamic time integration | SSP Runge-Kutta, first to third order; SSPRK2 by default |
 | Radiation Riemann solver | HLL on the M1 system, with frozen-Eddington-tensor wave speeds (Skinner & Ostriker 2013; Balsara 1999) |
 | Radiation time integration | IMEX PD-ARS: transport explicit, coupling implicit; second order and asymptotic-preserving |

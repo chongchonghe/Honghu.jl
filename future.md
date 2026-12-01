@@ -68,6 +68,12 @@ It converges in six iterations to `0.8472403`. So the trigger is that term, in t
 
 The regression test to add is a `cell_state` at these temperatures. Note that "one group reproduces the grey driver" in `test/test_radiation_multigroup.jl` sweeps the power law only to `kappa0 = 1e3` — one decade below where this starts — and does it on a Marshak-wave state rather than a hot start, which is why the suite is green with this in the tree.
 
+
+### `strang_sources` can invalidate the step it is given
+
+`step!` takes the step from the state before the first half-step of `strang_sources` (`src/simulation.jl`, the call of `timestep` before `apply_strang_sources!`). A strong source can then raise the speeds before the flux update starts: a constant acceleration at a requested `cfl = 0.3` reached an advective Courant number of 2.81 after the half-kick and amplified density noise elevenfold in one update (review of 2026-11-23). This predates the Boris correction, and the Boris paper's runs use an after-step hook, not this path.
+
+**Where to start.** Check the Courant number of the state after the first half-step and, if it exceeds the requested one, shorten the step and redo the half-step; Quokka's `addStrangSplitSources` has the same order, so compare with what it does before changing it.
 ---
 
 ## To do: HLLC and possible Quokka bugs
@@ -188,12 +194,12 @@ The MHD module (`src/magnetic_field.jl`, `src/mhd_system.jl`, `docs/mhd.md`) is 
 
 - **An EMF consistent with HLLD.** LD04 is the HLL flux of the transverse field along one direction, so the field gets HLL-level dissipation whatever the Riemann solver, and a stationary rotational discontinuity smears even though HLLD's own flux resolves it (`test_mhd.jl`, "LD04 is the HLL flux of b_t in 1D"). The UCT-HLLD scheme of Mignone & Del Zanna (2021, J. Comput. Phys. 424, 109748) builds the EMF from HLLD's states and would keep it sharp.
 - **First-order flux correction (FOFC).** Quokka caches LLF fluxes and EMFs and falls back to them in cells a high-order stage leaves invalid (Kriel et al. 2026, Sec. 2.5). Here a bad cell is only floored.
-- **Shock flattening.** Quokka flattens the reconstructed states at shocks (Miller & Colella 2002) with every reconstruction, which is the whole of the PLM and PPM difference from Quokka on the shock tubes.
 - **B25b averaging, the FS18 and B25a EMFs, PPM-EP.** Quokka's other choices (Kriel et al. 2026, Secs. 2.3.1 and 2.3.2), whose pairings the paper compares in Sec. 3.
 - **More boundary conditions.** Only periodic and outflow faces are defined, the latter as Quokka's diode condition for outflowing gas (div-free normal ghost faces, ghost energies at the source's pressure) whatever the flow direction; Quokka's inflow branch mirrors the transverse field instead. A reflecting wall flips the normal field's ghost faces and a fixed state needs face values.
 - **Dual energy.** At low plasma beta the internal energy is the round-off of `E - E_kin - E_mag`; the floors keep it positive (`_floored_energy`) but not accurate. Quokka evolves the internal energy as well.
 - **Tiling and the GPU.** The MHD sweep is one whole-grid box on `CPUThreads`: its faces reach into the ghost rows across the sweep, which `tile_boxes` does not cover, and `MagneticField` holds `Array`s.
 - **Resistivity** (an `eta j` term on the edges, and its energy flux), and **AMR** (refluxing of the EMFs).
+- **Rename `gamma_A` to `mu_A`.** The Boris paper calls the inertia factor $1+\rho_A/\rho$ $\mu_A$ and keeps $\gamma_A$ for MMT19's $\mu_A^{-1/2}$, the factor by which waves at rest are slowed; Honghu still calls $1+\rho_A/\rho$ `gamma_A`. Rename the accessor `field(sim, :gamma_A)` and its docstrings (`src/boris.jl`, `src/plotting.jl`, `src/output.jl`, `src/Honghu.jl`), the problems (`src/problems/boris.jl`), `test/test_boris.jl`, `docs/boris.md` and `examples/boris_paper.jl`, whose output columns `gamma_A*` are read by `honghu/figures/*.py` in the paper's project, so rename those columns there too or keep the old names in the result files.
 
 ## Particles
 

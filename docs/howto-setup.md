@@ -37,8 +37,11 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
                  reconstruction = PLM(VanLeer()),   # PCM(), PLM(limiter) or PPM() (the default)
                  riemann = HLLC(),                  # HLLC() (the default) or LLF()
                  integrator = SSPRK2(),             # ForwardEuler(), SSPRK2() (the default) or SSPRK3()
+                 flattening = false,                # true: Quokka's shock flattening (PLM and PPM)
                  cfl = 0.4)
 ```
+
+`flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka.
 
 ### The initial conditions
 
@@ -195,6 +198,36 @@ maximum(abs, Honghu.divergence_b(sim))   # stays at round-off
 ```
 
 The Riemann solver is `HLLD()` by default; `LLFMHD()` and `HLLMHD()` are the alternatives. `field(sim, :bx)` and `field(sim, :magnetic_pressure)` read the field.
+
+`reconstruct_eint = true` reconstructs the specific internal energy instead of the pressure, as Quokka does by default. Together with `flattening = true` it makes PLM and PPM agree with Quokka to round-off, and it damps a grid-scale checkerboard that the pressure reconstruction lets grow at a strong, unresolved contact.
+
+### Use the Boris correction
+
+Where a strong field threads light gas, the Alfvén speed there sets the step of the whole grid. `boris = AdaptiveBoris(c_B0)` adds an extra inertia only in the cells whose signal speed does not fit the step that a global correction with speed $c_{B0}$ would allow, so the step grows to that of the global correction and the rest of the grid still evolves by ideal MHD. `GlobalBoris(c_B0)`, the classical correction in every cell, and `RempelBoris(c_B0)` are there for comparison, and `GlobalBoris(Inf)` is ideal MHD with the same rule for the step. A dense gas beside a light, magnetised one, where ideal MHD at the same Courant number would need about fifty times more steps:
+
+```julia
+using Honghu
+sim = Simulation(n = (512, 1, 1), xhi = (2.0, 1.0, 1.0), eos = IdealGas(gamma = 5/3),
+                 mhd = true, boris = AdaptiveBoris(2.0),
+                 reconstruct_eint = true, flattening = true,
+                 boundaries = Boundaries(Outflow()))
+set_initial_conditions!(sim) do x, y, z
+    (rho = x < 1 ? 1.0 : 1e-4, p = 0.006, bx = 1.0, vy = 1e-3 * exp(-((x - 0.5) / 0.05)^2))
+end
+run!(sim; tmax = 0.3)
+gA, _ = field(sim, :gamma_A)      # 1 in the dense gas, above 1 in the light gas
+```
+
+- With a correction `cfl` defaults to `0.9/D`, `D` the number of active directions: the step is one bound over all directions, and HLLD with SSP-RK2 grows a grid-scale checkerboard once the sum of the directional Courant numbers exceeds 1.
+- Where a light, corrected gas meets a dense one across a cell, set `reconstruct_eint = true` and `flattening = true`, as in the example; without them PPM can grow a checkerboard at the contact and lose the pressure of a cell there.
+- `field(sim, :gamma_A)` is $1 + \rho_A/\rho$, with the $\rho_A$ of the last step. A checkpoint does not hold $\rho_A$, so after `load_checkpoint!` the field is NaN until the next step sets it; the run continues as if it had not stopped.
+- The correction does not run with radiation, chemistry, self-gravity or `strang_sources`.
+
+The test problems of the Boris paper, each against ideal MHD on the same grid, run with
+
+```bash
+julia --project=. -t 8 examples/boris_paper.jl --outdir=DIR [section ...]
+```
 
 ## Add self-gravity and particles
 

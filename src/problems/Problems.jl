@@ -53,6 +53,7 @@ include("hydro.jl")
 include("radiation.jl")
 include("stromgren.jl")
 include("mhd.jl")
+include("boris.jl")
 include("gravity.jl")
 include("particles.jl")
 include("metrics.jl")     # needs the problem functions it dispatches on
@@ -63,6 +64,8 @@ export marshak_wave, radiation_shadow, radhydro_shock, radhydro_shock_super
 export marshak_vaytet, radhydro_pulse_dyn, total_erad
 export stromgren_iliev, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
 export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
+export boris_wave, boris_pulse, orszag_tang_mmt19, jump_exact
+export coronal_loop, loop_measures, stratified_layer, strat_driver
 export jeans_wave, jeans_amplitude, spherical_collapse
 export binary_orbit, binary_state, oscillation_in_sphere, oscillation_omega2
 export rad_dust_reference, sod_exact, diffusion_exact, radhydro_shock_exact, interpolate_to

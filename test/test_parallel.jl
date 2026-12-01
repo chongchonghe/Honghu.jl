@@ -110,6 +110,8 @@ end
         "kh 2D" => kw -> P.kelvin_helmholtz(; n=40, kw...)[1],
         "sod 1D" => kw -> P.sod_shock_tube(; n=64, kw...)[1],
         "scalars" => kw -> scalar_blast(; kw...),
+        # shock flattening: the coefficients of the whole grid, read by every tile
+        "sedov flattened" => kw -> P.sedov_blast(; n=37, flattening=true, kw...)[1],
     ]
     for (name, mk) in makers, recon in (PCM(), PLM(), PPM()), tile in ((4, 5, 3), Honghu.DEFAULT_TILE)
         a = mk((; reconstruction=recon, tile))
@@ -123,6 +125,7 @@ end
         ok = a.U == b.U
         ok || @info "tiled and untiled differ" name recon tile maximum(abs, a.U .- b.U)
         @test ok
+        a.hw.chi === nothing || @test minimum(a.hw.chi) < 1     # flattening acted
     end
     # `:auto` tiles from `TILE_MIN_THREADS` threads, and is untiled below and on Apple Silicon
     auto = P.sedov_blast(; n=12)[1]

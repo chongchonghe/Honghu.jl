@@ -56,7 +56,11 @@ Scratch arrays of the MHD step, built with the simulation:
     `(alpha^+ u_L + alpha^- u_R) / (alpha^+ + alpha^-)` (Quokka's `facevel`);
   - `emf[w]`: `(1, edges along w)`, the EMF on each edge along `w`, with one more
     edge than cells along each active direction across `w`;
-  - `B0[d]`: the field at the start of the step, for the Runge-Kutta stages.
+  - `B0[d]`: the field at the start of the step, for the Runge-Kutta stages;
+  - `eint`: whether the sweep reconstructs the specific internal energy instead of the
+    pressure (`Simulation(reconstruct_eint = true)`);
+  - `rhoA`: with a Boris correction, `(1, i, j, k)`, the extra inertia of every cell,
+    ghosts included, frozen for the step ([`Honghu.boris_inertia!`](@ref)); `nothing` without.
 
 The face arrays are whole-grid and kept between the sweeps, because the EMF of an
 edge reads the faces of two directions. Along an inactive direction `d`,
@@ -64,7 +68,7 @@ edge reads the faces of two directions. Along an inactive direction `d`,
 speeds, and when the two sides of every face along `d` are equal the corners pair
 up and the speeds along `d` cancel, exactly for one.
 """
-struct MHDWorkspace{T<:AbstractFloat}
+struct MHDWorkspace{T<:AbstractFloat,RA}
     bcc::Array{T,4}
     bL::Array{T,4}
     bR::Array{T,4}
@@ -72,15 +76,18 @@ struct MHDWorkspace{T<:AbstractFloat}
     ustar::NTuple{3,Array{T,4}}
     emf::NTuple{3,Array{T,4}}
     B0::NTuple{3,Array{T,4}}
+    eint::Bool
+    rhoA::RA
 end
 
-function MHDWorkspace(g::CartesianGrid{T}, B::MagneticField{T}) where {T}
+function MHDWorkspace(g::CartesianGrid{T}, B::MagneticField{T}, boris=nothing; eint::Bool=false) where {T}
     faces(d, n) = (n, size(B.b[d])[2:4]...)
     fspd = ntuple(d -> g.active[d] ? zeros(T, faces(d, 2)...) : ones(T, faces(d, 2)...), 3)
     ustar = ntuple(d -> zeros(T, faces(d, 1)...), 3)
     emf = ntuple(w -> zeros(T, 1, ntuple(e -> g.dims[e] + (e != w && g.active[e]), 3)...), 3)
     B0 = ntuple(d -> zero(B.b[d]), 3)
-    return MHDWorkspace{T}(allocate(g, 3), allocate(g, 3), allocate(g, 3), fspd, ustar, emf, B0)
+    rhoA = boris === nothing ? nothing : allocate(g, 1)
+    return MHDWorkspace(allocate(g, 3), allocate(g, 3), allocate(g, 3), fspd, ustar, emf, B0, eint, rhoA)
 end
 
 # --- cell-centred quantities ------------------------------------------------------
@@ -107,9 +114,43 @@ end
 # never from a reconstruction; the transverse field is the cell-centred field
 # reconstructed with the gas. An inadmissible reconstructed state falls back to
 # the adjoining cell, field included.
+# The pressure of an interface state: the reconstructed pressure, or, when the sweep reconstructs
+# the specific internal energy (`eint`), `(gamma - 1) rho eps` from the reconstructed density and
+# specific internal energy, as Quokka does with `reconstruct_eint` (hydro_system.hpp).
+@inline _face_pressure(::Val{false}, rho, p, gam) = p
+@inline _face_pressure(::Val{true}, rho, eps, gam) = (gam - 1) * rho * eps
+
+"""
+    pressure_to_eint!(prim, eos, grid)
+
+Replace the pressure row of the primitive array by the specific internal energy
+`p / ((gamma - 1) rho)`, in every cell, for a sweep that reconstructs it
+(`Simulation(mhd = true, reconstruct_eint = true)`). Quokka reconstructs this quantity by default
+(`reconstruct_eint`); at a strong contact it adds pressure errors that damp the grid-scale
+checkerboard the pressure reconstruction leaves alone, and it does not keep a perturbed contact
+at rest.
+"""
+function pressure_to_eint!(prim::Array{T,4}, eos::AbstractEOS, g::CartesianGrid{T}) where {T}
+    gm1 = T(adiabatic_index(eos)) - 1
+    threaded_jk(1:g.dims[2], 1:g.dims[3]) do j, k
+        @inbounds for i in 1:g.dims[1]
+            prim[IPRE, i, j, k] /= gm1 * prim[IRHO, i, j, k]
+        end
+    end
+    return nothing
+end
+
+# The interface flux of an MHD face: the ideal solver without a Boris correction, and with
+# one the two-inertia solver with the frozen inertia of the cell on each side of the face.
+@inline _cell_mhd_flux(solver, sL, sR, gam, bx, dw, ::Nothing, im, jm, km, i, j, k) =
+    mhd_flux(solver, sL, sR, gam, bx, dw)
+@inline _cell_mhd_flux(solver, sL, sR, gam, bx, dw, rhoA::AbstractArray, im, jm, km, i, j, k) =
+    @inbounds mhd_flux(solver, sL, sR, gam, bx, dw, rhoA[1, im, jm, km], rhoA[1, i, j, k])
+
 @inline function _mhd_flux_cell!(i, j, k, flux, fspd, ustar, qL, qR, bL, bR, prim, bcc, Bn,
                                  eos::AbstractEOS, solver::AbstractMHDRiemannSolver, ::Val{D},
-                                 gam::T, act1::Bool, act2::Bool) where {D,T}
+                                 gam::T, act1::Bool, act2::Bool, rhoA,
+                                 ::Val{EINT}) where {D,T,EINT}
     e1, e2, e3 = _shift(Val(D))
     iu = D + 1
     iv = _tdir1(Val(D)) + 1
@@ -122,10 +163,13 @@ end
 
         # The fallback is a select, not a branch: both candidates are loaded, so the
         # loop over a row is straight-line code that LLVM can vectorise. Every index
-        # read is inside the arrays whichever side is taken.
+        # read is inside the arrays whichever side is taken. With `EINT` the reconstructed
+        # row `IPRE` holds the specific internal energy, and `_face_pressure` turns it into
+        # a pressure; its sign is the pressure's, so the test is the same.
         okL = (qL[IRHO, i, j, k] > 0) & (qL[IPRE, i, j, k] > 0)
         rhoL = ifelse(okL, qL[IRHO, i, j, k], prim[IRHO, im, jm, km])
-        pL = ifelse(okL, qL[IPRE, i, j, k], prim[IPRE, im, jm, km])
+        pL = ifelse(okL, _face_pressure(Val(EINT), qL[IRHO, i, j, k], qL[IPRE, i, j, k], gam),
+                    _face_pressure(Val(EINT), prim[IRHO, im, jm, km], prim[IPRE, im, jm, km], gam))
         uL = ifelse(okL, qL[iu, i, j, k], prim[iu, im, jm, km])
         vL = ifelse(okL, qL[iv, i, j, k], prim[iv, im, jm, km])
         wL = ifelse(okL, qL[iw, i, j, k], prim[iw, im, jm, km])
@@ -134,7 +178,8 @@ end
 
         okR = (qR[IRHO, i, j, k] > 0) & (qR[IPRE, i, j, k] > 0)
         rhoR = ifelse(okR, qR[IRHO, i, j, k], prim[IRHO, i, j, k])
-        pR = ifelse(okR, qR[IPRE, i, j, k], prim[IPRE, i, j, k])
+        pR = ifelse(okR, _face_pressure(Val(EINT), qR[IRHO, i, j, k], qR[IPRE, i, j, k], gam),
+                    _face_pressure(Val(EINT), prim[IRHO, i, j, k], prim[IPRE, i, j, k], gam))
         uR = ifelse(okR, qR[iu, i, j, k], prim[iu, i, j, k])
         vR = ifelse(okR, qR[iv, i, j, k], prim[iv, i, j, k])
         wR = ifelse(okR, qR[iw, i, j, k], prim[iw, i, j, k])
@@ -153,7 +198,7 @@ end
 
         sL = HydroState(rhoL, uL, vL, wL, pL, csL, EL, byL, bzL)
         sR = HydroState(rhoR, uR, vR, wR, pR, csR, ER, byR, bzR)
-        F, am, ap = mhd_flux(solver, sL, sR, gam, bx, dw)
+        F, am, ap = _cell_mhd_flux(solver, sL, sR, gam, bx, dw, rhoA, im, jm, km, i, j, k)
 
         flux[IRHO, i, j, k] = F[1]
         flux[iu, i, j, k] = F[2]
@@ -186,17 +231,19 @@ function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update) where {D}
     faces = ntuple(d -> d == D ? (g.lo[d]:(g.hi[d] + 1)) : across[d], Val(3))
     be = CPUThreads()
     launch!(be, cells, _reconstruct_cell!, hw.qL, hw.qR, hw.prim, recon, Val(D), Val(nvar))
+    _flatten!(be, cells, hw.qL, hw.qR, hw.prim, hw.chi, Val(D), nvar)   # the gas only, as Quokka
     launch!(be, cells, _reconstruct_cell!, mw.bL, mw.bR, mw.bcc, recon, Val(D), Val(3))
     launch!(be, faces, _mhd_flux_cell!, hw.flux, mw.fspd[D], mw.ustar[D], hw.qL, hw.qR, mw.bL,
             mw.bR, hw.prim, mw.bcc, sim.B.b[D], sim.eos, sim.riemann, Val(D),
-            T(adiabatic_index(sim.eos)), g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))])
+            T(adiabatic_index(sim.eos)), g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))],
+            mw.rhoA, Val(mw.eint))
     # The passive scalars in a kernel of their own: an inner loop over them would
     # keep LLVM from vectorising the Riemann solver's loop over the row.
     sim.nscalars > 0 &&
         launch!(be, faces, _scalar_flux_cell!, hw.flux, hw.qL, hw.qR, hw.prim, Val(D),
                 sim.nscalars)
     launch!(be, interior_box(g), _divergence_cell!, dU, hw.flux, Val(D), one(T) / g.dx[D], Val(nvar),
-            ow, update)
+            ow, update, mw.rhoA)
     return nothing
 end
 

@@ -164,14 +164,17 @@ mutable struct HydroWorkspace{T<:AbstractFloat}
     const U0::Array{T,4}
     const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
+    const chi::Union{Nothing,Array{T,3}}         # shock flattening: the coefficient of each cell
+    const chid::Union{Nothing,Array{T,4}}        # ... and along each direction
 end
 
 function HydroWorkspace(g::CartesianGrid{T}, nvar::Integer=NHYDRO;
                         tile::Union{Nothing,NTuple{3,Int}}=nothing,
-                        backend::AbstractBackend=CPUThreads()) where {T}
+                        backend::AbstractBackend=CPUThreads(), flattening::Bool=false) where {T}
     HydroWorkspace(allocate(g, nvar), allocate(g, nvar), allocate(g, nvar),
                    allocate(g, nvar), allocate(g, nvar), allocate(g, nvar),
-                   tile === nothing ? nothing : HydroTiles(g, nvar, tile), backend)
+                   tile === nothing ? nothing : HydroTiles(g, nvar, tile), backend,
+                   flattening ? ones(T, g.dims...) : nothing, flattening ? ones(T, 3, g.dims...) : nothing)
 end
 
 # Whether this workspace's sweeps run tiled with `reconstruction`.
@@ -262,6 +265,22 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     [`set_initial_conditions!`](@ref), and its energy is part of the total
     energy in `sim.U`. Only [`Periodic`](@ref) and [`Outflow`](@ref) boundaries
     are supported with it; any other is an `ArgumentError`.
+  - `boris = nothing` : with `mhd = true`, a Boris correction, [`GlobalBoris`](@ref),
+    [`AdaptiveBoris`](@ref) or [`RempelBoris`](@ref): an extra inertia `rho_A`, frozen
+    within each step, that slows the waves where the field is strong and the gas
+    light; the step then comes from the scalar bound of the correction. Not with
+    radiation, chemistry, self-gravity or `strang_sources`: none of them acts on the gas
+    with its extra inertia.
+  - `reconstruct_eint = false` : with `mhd = true`, reconstruct the specific internal
+    energy instead of the pressure and take the face pressure from it, as Quokka does
+    by default. It damps a grid-scale checkerboard at a strong unresolved contact that
+    the pressure reconstruction leaves undamped, at the price of not keeping a
+    perturbed contact at rest.
+  - `flattening = false` : shock flattening of the reconstructed gas states (Miller &
+    Colella 2002), as Quokka always applies it; see [`flattening_coefficients!`](@ref).
+    A cell in a converging flow across a strong, steep pressure jump falls back toward
+    first order. It keeps PPM and PLM positive where a light, corrected gas meets a dense
+    one across a cell, and makes them agree with Quokka. No effect with PCM.
   - `chemistry = nothing` : a [`Photochemistry`](@ref) to evolve a chemical
     network, with its ionizing photons, inside every radiation substep. It sets
     `nscalars` to the number of species (an explicit `nscalars` must equal it)
@@ -287,7 +306,9 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `boundaries = Boundaries(Outflow())`, `radiation_boundaries = boundaries`.
   - `cfl = 0.4`, `cfl_radiation = 0.3`, `cfl_particles = 0.5` (Quokka's
     `particle_cfl`: no moving particle crosses more than that fraction of the
-    smallest cell in a step).
+    smallest cell in a step). With a Boris correction `cfl` defaults to `0.9/D`, `D` the
+    number of active directions: its step is the scalar bound `C h / max S`, whose directional
+    Courant sum reaches `D C`, and HLLD with SSP-RK2 grows a grid checkerboard above a sum of 1.
   - `max_radiation_substeps = 10` : if the hydro step would need more radiation
     substeps than this, the hydro step is shortened instead.
 
@@ -328,7 +349,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,GW,PS<:NamedTuple}
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,PS<:NamedTuple}
     const grid::CartesianGrid{T}
     const eos::E
     const radiation::RP
@@ -355,6 +376,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const rw::RW
     const cw::CW
     const mw::MW
+    const boris::BO
     const gw::GW
     const particles::PS
     const diag::Diagnostics
@@ -378,10 +400,13 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     integrator::AbstractIntegrator=SSPRK2(),
                     boundaries::Boundaries=Boundaries(Outflow()),
                     radiation_boundaries::Boundaries=boundaries,
-                    cfl=0.4, cfl_radiation=0.3, cfl_particles=0.5,
+                    cfl=nothing, cfl_radiation=0.3, cfl_particles=0.5,
                     max_radiation_substeps::Integer=10,
                     nscalars::Integer=0,
                     chemistry=nothing,
+                    boris::Union{Nothing,AbstractBorisCorrection}=nothing,
+                    reconstruct_eint::Bool=false,
+                    flattening::Bool=false,
                     gravity=nothing,
                     particles::Tuple=(),
                     tile::Union{Symbol,Nothing,NTuple{3,Int}}=:auto,
@@ -415,12 +440,19 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
         throw(ArgumentError(mhd ? "mhd = true needs an MHD Riemann solver (HLLD, HLLMHD or LLFMHD), got " *
                                   "$(nameof(typeof(riemann)))" :
                             "$(nameof(typeof(riemann))) is an MHD Riemann solver: pass mhd = true"))
+    boris === nothing || _check_boris(boris, mhd, radiation, gravity, strang_sources)
+    reconstruct_eint && !mhd &&
+        throw(ArgumentError("reconstruct_eint is implemented for the MHD sweep only: pass mhd = true"))
     nscalars = chemistry === nothing ? Int(nscalars) : nspecies(chemistry.network)
     # MHD solves Riemann problems `mhd_riemann_ghosts` rows into the ghosts, and the
     # carbuncle input of the outermost reads one cell further.
+    # Flattening reads the pressure two cells beyond the coefficients it uses, which reach one cell
+    # beyond the reconstructed ones; with PCM it changes nothing and is skipped.
+    flattening = flattening && !(reconstruction isa PCM)
     ng = max(required_ghosts(reconstruction),
              radiation === nothing ? 0 : required_ghosts(radiation_reconstruction),
-             mhd ? mhd_riemann_ghosts(reconstruction) + 1 : 0)
+             mhd ? mhd_riemann_ghosts(reconstruction) + 1 : 0,
+             !flattening ? 0 : mhd ? mhd_riemann_ghosts(reconstruction) + 3 : 4)
     grid = CartesianGrid(; n, xlo, xhi, nghost=ng, T)
     nvar = NHYDRO + nscalars
     U = allocate(grid, nvar)
@@ -436,8 +468,9 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     # loop in `chemistry_step!` has one to itself.
     cw = chemistry === nothing ? nothing :
          chem_row_workspaces(chemistry, T, grid.n[2] * grid.n[3])
+    cfl === nothing && (cfl = boris === nothing ? 0.4 : 0.9 / count(grid.active))
     B = mhd ? MagneticField(grid) : nothing
-    mw = mhd ? MHDWorkspace(grid, B) : nothing
+    mw = mhd ? MHDWorkspace(grid, B, boris; eint=reconstruct_eint) : nothing
     # the MHD sweep is untiled: its faces reach into the ghost rows across it
     mhd && (tile = nothing)
     psets = NamedTuple{pnames}(map(pt -> ParticleSet(pt, T, radiation === nothing ? 0 :
@@ -450,7 +483,27 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                riemann, integrator, boundaries,
                radiation_boundaries, source, strang_sources, chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing), rw, cw, mw, gw, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+end
+
+# What the Boris correction needs: a magnetic field, and no radiation (the paper does not
+# cover the radiation force on a gas with extra inertia; chemistry needs radiation, so it is
+# refused with it), and no self-gravity or `strang_sources` (a kick adds rho g dt to rho u and
+# its kinetic energy to E without the extra inertia; the paper does not cover a gravitating gas
+# or an operator-split source either).
+# `c_B0 = Inf` is allowed: it gives rho_A = 0, ideal MHD with the step of the correction.
+function _check_boris(boris::AbstractBorisCorrection, mhd, radiation, gravity=nothing,
+                      strang_sources=nothing)
+    mhd || throw(ArgumentError("the Boris correction needs mhd = true"))
+    radiation === nothing ||
+        throw(ArgumentError("the Boris correction does not run with radiation or chemistry"))
+    gravity === nothing ||
+        throw(ArgumentError("the Boris correction does not run with self-gravity"))
+    strang_sources === nothing ||
+        throw(ArgumentError("the Boris correction does not run with strang_sources: a source " *
+                            "acts on the physical state, without the extra inertia"))
+    boris.c > 0 || throw(ArgumentError("the Boris correction needs c_B0 > 0, got $(boris.c)"))
+    return nothing
 end
 
 # What a chemistry run needs of the rest of the simulation (see `Photochemistry`): the
@@ -515,6 +568,9 @@ Whether the simulation evolves a magnetic field (a compile-time property of the
 type): `sim.B` is then a [`MagneticField`](@ref), and `nothing` otherwise.
 """
 @inline has_mhd(sim::Simulation) = sim.B !== nothing
+
+"Whether the simulation runs with a Boris correction (`boris` set)."
+@inline has_boris(sim::Simulation) = sim.boris !== nothing
 
 """
     nhydrovars(sim) -> Int
@@ -749,7 +805,7 @@ function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
     hw = sim.hw
     hydro_sweep!(dU, hw.prim, (hw.qL, hw.qR, hw.flux), sim.reconstruction, sim.eos,
                  sim.riemann, Val(D), sim.grid, nhydrovars(sim), sim.nscalars, overwrite,
-                 update, hw.backend, hw.tiling)
+                 update, hw.backend, hw.tiling, hw.chi)
     return nothing
 end
 
@@ -778,6 +834,9 @@ function hydro_rhs!(dU::Array{T,4}, U::Array{T,4}, sim::Simulation{T};
                                              bfield=sim.B)
     sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing)
     cons2prim!(sim.hw.prim, U, sim.eos, g, sim.nscalars; bfield=sim.B)
+    has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g)
+    sim.hw.chi === nothing ||
+        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g, Val(has_mhd(sim) && sim.mw.eint))
     has_mhd(sim) && mhd_prepare!(sim)
     # The first active direction overwrites `dU` rather than adding to it, which
     # saves zeroing it first. Only the interior of `dU` is written or read.
@@ -845,6 +904,8 @@ One explicit SSP-RK step of the Euler equations.
 function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     g = sim.grid
     hw = sim.hw
+    # the Boris inertia of this step, from the state at its start, frozen for all stages
+    has_boris(sim) && boris_inertia!(sim, dt)
     threaded_copyto!(hw.U0, sim.U)
     if has_mhd(sim)
         for d in 1:3
@@ -1043,7 +1104,9 @@ function timestep(sim::Simulation{T}) where {T}
         # `sim.U` is admissible here: `step!` and `set_initial_conditions!` both
         # leave it that way, so this conversion needs no floors of its own.
         cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B)
-        dt = hydro_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl; bfield=sim.B)
+        dt = has_boris(sim) ?
+             boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris) :
+             hydro_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl; bfield=sim.B)
     end
     if has_radiation(sim)
         dtr = _rad_dt(sim)

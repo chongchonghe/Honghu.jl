@@ -393,6 +393,67 @@ function figure_mhd_orszag_tang(n=256)
     save(plot(panels...; layout=(1, 3), size=(1300, 400)), "mhd_orszag_tang.png")
 end
 
+# The Boris correction (docs/boris.md): ideal MHD (GlobalBoris(Inf)), the global and the adaptive
+# correction at c_B0 = 2, PPM of the specific internal energy, SSPRK2, HLLD, CFL 0.3.
+const BORIS_RUNS = (("ideal", GlobalBoris(Inf)), ("global", GlobalBoris(2.0)), ("adaptive", AdaptiveBoris(2.0)))
+const BORIS_KW = (reconstruction=PPM(), integrator=SSPRK2(), riemann=HLLD(), cfl=0.3, reconstruct_eint=true, flattening=true)
+
+function figure_boris_pulse()
+    pl = plot(xlabel="x", ylabel="b_y / 10^-6", xlims=(0.15, 0.55), legend=:topleft)
+    println("  pulse, rho_low = 1e-4, c_B0 = 2, 256 cells, t = 0.2:")
+    println("  | run | steps | L1 error of b_y (dense gas) |")
+    for (lab, b) in BORIS_RUNS
+        sim, _, exact = P.boris_pulse(; n=256, rho_low=1e-4, boris=b, BORIS_KW...)
+        tmax = 0.2
+        run!(sim; tmax, verbose=false)
+        x = coordinates(sim.grid, 1)
+        by = field(sim, :by)[1][:, 1, 1]
+        d = x .< 0.5
+        ex = exact.(x, tmax)
+        @printf("  | %s | %d | %.2f%% |\n", lab, sim.step, 100 * sum(abs, by[d] .- ex[d]) / sum(abs, ex[d]))
+        lab == "ideal" && plot!(pl, x, ex ./ 1e-6; c=:black, ls=:dot, label="exact")
+        plot!(pl, x, by ./ 1e-6; label=lab, lw=lab == "ideal" ? 3 : 1.5, alpha=lab == "ideal" ? 0.4 : 1)
+    end
+    save(plot(pl; size=(560, 360)), "boris_pulse.png")
+end
+
+function figure_boris_tube()
+    prof = Dict{String,Any}()
+    println("  Brio-Wu (gamma = 5/3), c_B0 = 2, 256 cells, t = 0.1:")
+    println("  | run | steps | rho | b_y | corrected |")
+    ref = nothing
+    for (lab, b) in BORIS_RUNS
+        sim, tmax = P.brio_wu(; n=256, gamma=5 / 3, boris=b, BORIS_KW...)
+        frac, gfull, prev, dts = 0.0, nothing, nothing, (0.0, 0.0)
+        cb = s -> begin
+            g = Honghu.has_boris(s) ? field(s, :gamma_A)[1][:, 1, 1] : ones(256)
+            frac += count(>(1), g) / 256
+            prev, gfull = gfull, g
+            dts = (dts[2], s.dt)
+            true
+        end
+        run!(sim; tmax, verbose=false, callback=cb)
+        f = (field(sim, :density)[1][:, 1, 1], field(sim, :by)[1][:, 1, 1])
+        lab == "ideal" && (ref = f)
+        @printf("  | %s | %d | %.1e | %.1e | %.0f%% |\n", lab, sim.step, sum(abs, f[1] .- ref[1]) / 256,
+                sum(abs, f[2] .- ref[2]) / 256, 100 * frac / sim.step)
+        prof[lab] = (coordinates(sim.grid, 1), f..., dts[2] >= dts[1] ? gfull : prev)
+    end
+    panels = map(((2, "density"), (3, "b_y"))) do (c, lbl)
+        p = plot(xlabel="x", ylabel=lbl, legend=c == 2 ? :bottomleft : false)
+        for (lab, _) in BORIS_RUNS
+            plot!(p, prof[lab][1], prof[lab][c]; label=lab, lw=lab == "ideal" ? 3 : 1.5, alpha=lab == "ideal" ? 0.4 : 1)
+        end
+        p
+    end
+    pg = plot(xlabel="x", ylabel="gamma_A", legend=false)
+    for (c, lab) in ((2, "global"), (3, "adaptive"))
+        plot!(pg, prof[lab][1], prof[lab][4]; c, lw=1.5)
+    end
+    save(plot(panels..., pg; layout=(1, 3), size=(1250, 320), bottom_margin=6Plots.mm, left_margin=5Plots.mm),
+         "boris_tube.png")
+end
+
 # --- Self-gravity: analytic potentials, the Jeans wave, the collapse against Quokka ---
 
 include(joinpath(@__DIR__, "..", "test", "quokka_hllc.jl"))   # Quokka's current HLLC
@@ -774,6 +835,10 @@ if want("mhd")            # `mhd` makes all four
     figure_mhd_tube("rj", P.ryu_jones_2a, "Ryu-Jones 2a, t = 0.2, PLM", (1, 3, 5, 6), 0.9)
     figure_mhd_alfven()
     figure_mhd_orszag_tang()
+end
+if want("boris")          # `boris` makes both figures of docs/boris.md
+    figure_boris_pulse()
+    figure_boris_tube()
 end
 # `gravity` makes all three and the warm-start table, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS

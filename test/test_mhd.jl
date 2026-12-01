@@ -627,9 +627,9 @@ read_quokka_line(name) =
     # Quokka's MHDBrioWuShockTube and MHDRyuJones2aShockTube at 256 cells (in 256x16x16
     # boxes) with Q26 + LD04, RK2 and a constant step of 2.5e-4, against the same in 1D.
     # With PCM the two codes are the same scheme and agree to round-off. With PLM (same
-    # limiter, Sweby 1.5) and PPM they differ by Quokka's shock flattening, which is
-    # always on there and absent here: the bound is the measured L1 difference with a
-    # margin. Quokka holds the initial states at the boundaries and this run has outflow,
+    # limiter, Sweby 1.5) and PPM they differ by Quokka's shock flattening and its
+    # reconstruction of the specific internal energy, both off here by default: the bound is
+    # the measured L1 difference with a margin (the next testset turns both on). Quokka holds the initial states at the boundaries and this run has outflow,
     # which differs once Ryu-Jones's fast shock reaches x = 1, so that tube is compared
     # on x < 0.9.
     cases = (("bw", P.brio_wu, 1.0), ("rj", P.ryu_jones_2a, 0.9))
@@ -656,6 +656,27 @@ read_quokka_line(name) =
                 @test sum(abs, m .- q) / sum(abs, q) < bound[Symbol(tag)]
             end
         end
+    end
+end
+
+@testset "shock tubes against Quokka, with its shock flattening" begin
+    # the same runs with Quokka's Miller & Colella (2002) flattening, always on there, and its
+    # reconstruction of the specific internal energy: PLM and PPM then agree with Quokka as PCM does
+    for (tag, problem, xmax) in (("bw", P.brio_wu, 1.0), ("rj", P.ryu_jones_2a, 0.9)),
+        (rtag, recon) in (("plm", PLM(Sweby(1.5))), ("ppm", PPM()))
+        ref = read_quokka_line(tag * "_" * rtag)
+        sim, tmax = problem(n=size(ref, 1), reconstruction=recon, integrator=SSPRK2(), flattening=true,
+                            reconstruct_eint=true)
+        for _ in 1:round(Int, tmax / 2.5e-4)
+            step!(sim, 2.5e-4)
+        end
+        g = sim.grid
+        pr = primitives(sim)
+        bcc(d) = [Honghu.cell_centred_field(sim.B, d, i, 1, 1) for i in g.lo[1]:g.hi[1]]
+        mine = hcat(pr[1, :, 1, 1], pr[2, :, 1, 1], pr[3, :, 1, 1], pr[4, :, 1, 1],
+                    pr[5, :, 1, 1], bcc(2), bcc(3))
+        w = ref[:, 1] .< xmax
+        @test maximum(abs, mine[w, :] .- ref[w, 2:8]) < 1e-11
     end
 end
 

@@ -113,6 +113,22 @@ end
         set_initial_conditions!((x, y, z) -> (rho=1 + 0.2sinpi(2x), vx=0.3, p=1.0, bx=0.5), s)
         @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s), s) < LIMIT
     end
+    # the Boris correction: the inertia of a step and the right-hand side with its stage update
+    s = Simulation(n=(24, 24, 24), mhd=true, boris=AdaptiveBoris(1.0), boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.2sinpi(2x), vx=0.3, p=1.0, bx=0.5), s)
+    dtb = timestep(s)
+    Honghu.boris_inertia!(s, dtb)
+    @test bytes_per_cell(() -> Honghu.boris_inertia!(s, dtb), s) < LIMIT
+    copyto!(s.hw.U0, s.U)
+    upd = (0.5, s.hw.U0, 0.5, 1e-4)
+    @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT
+    # shock flattening, in the MHD sweep (with eint) and in the hydro sweep, on a converging flow
+    for mhd in (true, false)
+        s = Simulation(n=(24, 24, 24), mhd=mhd, flattening=true, reconstruct_eint=mhd, boundaries=Boundaries(Periodic()))
+        ic(x, y, z) = (rho=1 + 0.5sinpi(2x), vx=-sinpi(2x), p=1 + 0.8cospi(2x))
+        set_initial_conditions!(mhd ? (x, y, z) -> (; ic(x, y, z)..., bx=0.5) : ic, s)
+        @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s), s) < LIMIT
+    end
 
     # outflow: the ghost faces integrated across the boundary, and the ghost energies
     out = Simulation(n=(24, 24, 24), mhd=true, boundaries=Boundaries(Outflow()))

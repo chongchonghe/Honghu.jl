@@ -1,0 +1,553 @@
+# The time-weighted Boris correction of MHD: the characteristic speeds, the rule for
+# gamma_A, the fluxes between cells of different inertia, and the step. Every helper
+# is defined here, so the file also runs on its own:
+#   julia --project=. -t 4 -e 'using Test, Honghu; const P = Honghu.Problems; include("test/test_boris.jl")'
+
+@testset "Boris speeds and the rule" begin
+    for (u, c, g) in ((1.5, 3.04, 10.0), (-0.7, 1.2, 1.0), (0.0, 2.0, 4.0), (3.0, 0.5, 1e4))
+        lm, lp = Honghu.boris_speeds(u, c, g)
+        @test (g * lp - u) * (lp - u) ≈ c^2 && (g * lm - u) * (lm - u) ≈ c^2 && lm < lp
+    end
+    @test Honghu.boris_signal_speed(0.3, 2.0, 1.0) ≈ 2.3                 # ideal: |u| + c_f
+    @test Honghu.boris_signal_speed(0.0, 2.0, 4.0) ≈ 1.0                 # at rest: c_f / sqrt(g)
+    w, cf, S = 0.4, 3.0, 1.1
+    g = Honghu.needed_gamma(w, cf, S)
+    @test Honghu.boris_signal_speed(w, cf, g) ≈ S
+    @test Honghu.needed_gamma(w, cf, 5.0) == 1                          # ideal fits
+    @test Honghu.needed_gamma(w, cf, 0.4) == Inf                         # S* <= w
+    for (rho, b2) in ((1.0, 9.0), (1e-4, 1.0), (1.0, 0.0))
+        gf = Honghu.floor_gamma(2.0, rho, b2)
+        @test 1 <= Honghu.rempel_gamma(2.0, rho, b2) <= gf
+        ga = Honghu.boris_gamma(AdaptiveBoris(2.0), rho, b2, w, cf, S)
+        @test 1 <= ga <= gf
+    end
+    # a step longer than the floor allows: the floor, never Inf (Review Focus 1)
+    @test Honghu.boris_gamma(AdaptiveBoris(2.0), 1.0, 9.0, 0.4, 3.0, 0.3) == Honghu.floor_gamma(2.0, 1.0, 9.0)
+    @test Honghu.floor_gamma(Inf, 1.0, 9.0) == 1 && Honghu.rempel_gamma(Inf, 1.0, 9.0) == 1
+end
+
+# --- the fluxes between cells of different inertia ----------------------------------------
+
+# One side of an interface in canonical form, `E` the physical total energy (field included).
+function bstate(rho, u, v, w, p, by, bz, bx; gam=5 / 3)
+    E = p / (gam - 1) + rho * (u^2 + v^2 + w^2) / 2 + (bx^2 + by^2 + bz^2) / 2
+    HydroState(rho, u, v, w, p, sqrt(gam * p / rho), E, by, bz)
+end
+
+# The ideal-MHD flux along x of one state, which is also the flux of the time-weighted system.
+function bphys(s, bx)
+    pt = s.P + (bx^2 + s.by^2 + s.bz^2) / 2
+    (s.rho * s.u, s.rho * s.u^2 + pt - bx^2, s.rho * s.u * s.v - bx * s.by,
+     s.rho * s.u * s.w - bx * s.bz, s.u * (s.E + pt) - bx * (s.u * bx + s.v * s.by + s.w * s.bz))
+end
+
+bmirror(s) = HydroState(s.rho, -s.u, s.v, s.w, s.P, s.cs, s.E, s.by, s.bz)
+
+# The two Boris characteristics of one side, with its own inertia.
+function bside_speeds(s, bx, rhoA; gam=5 / 3)
+    cf = Honghu.fast_magnetosonic_speed(gam, s.rho, s.P, bx, s.by, s.bz)
+    Honghu.boris_speeds(s.u, cf, 1 + rhoA / s.rho)
+end
+
+@testset "two-inertia HLL and LLF" begin
+    gam = 5 / 3
+    for solver in (HLLMHD(), LLFMHD())
+        # a uniform state gives the physical flux for any pair of inertias
+        for (st, bx) in ((bstate(1.0, 0.3, -0.2, 0.1, 0.8, 0.5, -0.7, 0.9), 0.9),
+                         (bstate(0.4, -1.1, 0.6, 0.0, 2.0, 0.0, 1.3, -0.5), -0.5)),
+            (ra, rb) in ((0.0, 5.0), (3.0, 3.0), (10.0, 0.1))
+            F, _, _ = Honghu.mhd_flux(solver, st, st, gam, bx, 0.0, ra, rb)
+            @test all(Tuple(F) .≈ bphys(st, bx))
+        end
+        # no inertia on either side: the ideal flux, to the bit
+        sL = bstate(1.0, 0.4, 0.3, -0.2, 1.0, 1.0, 0.2, 0.75)
+        sR = bstate(0.125, -0.1, 0.0, 0.5, 0.1, -1.0, 0.4, 0.75)
+        @test Honghu.mhd_flux(solver, sL, sR, gam, 0.75, 0.0, 0.0, 0.0) ===
+              Honghu.mhd_flux(solver, sL, sR, gam, 0.75, 0.0)
+        # mirror symmetry, the inertias swapped with the states
+        F, am, ap = Honghu.mhd_flux(solver, sL, sR, gam, 0.75, 0.0, 0.5, 4.0)
+        G, bm, bp = Honghu.mhd_flux(solver, bmirror(sR), bmirror(sL), gam, -0.75, 0.0, 4.0, 0.5)
+        @test F[1] ≈ -G[1] && F[2] ≈ G[2] && F[3] ≈ -G[3] && F[4] ≈ -G[4] && F[5] ≈ -G[5]
+        @test (am, ap) == (bp, bm)
+        # the bounding speeds are the extremes of the two sides' own Boris characteristics
+        lmL, lpL = bside_speeds(sL, 0.75, 0.5)
+        lmR, lpR = bside_speeds(sR, 0.75, 4.0)
+        @test am ≈ -min(0.0, lmL, lmR) && ap ≈ max(0.0, lpL, lpR)
+        # every wave moving right: no left-going bound
+        fL = bstate(1.0, 5.0, 0.1, -0.2, 1.0, 0.3, 0.2, 0.5)
+        fR = bstate(0.5, 5.0, 0.0, 0.1, 0.4, -0.3, 0.1, 0.5)
+        F, am, _ = Honghu.mhd_flux(solver, fL, fR, gam, 0.5, 0.0, 2.0, 7.0)
+        @test am == 0
+        # ... and HLL, unlike LLF's symmetric fan, returns the upwind flux
+        solver isa HLLMHD && @test all(Tuple(F) .≈ bphys(fL, 0.5))
+    end
+end
+
+@testset "two-inertia HLLD" begin
+    gam = 5 / 3
+    for (st, bx) in ((bstate(1.0, 0.3, -0.2, 0.1, 0.8, 0.5, -0.7, 0.9), 0.9),
+                     (bstate(0.4, -1.1, 0.6, 0.0, 2.0, 0.0, 1.3, -0.5), -0.5),
+                     (bstate(0.7, 0.2, 0.3, -0.4, 1.0, 0.8, 0.6, 0.0), 0.0)),
+        (ra, rb) in ((0.0, 5.0), (3.0, 3.0), (10.0, 0.1))
+        F, _, _ = Honghu.mhd_flux(HLLD(), st, st, gam, bx, 0.0, ra, rb)
+        @test all(isapprox.(Tuple(F), bphys(st, bx); rtol=1e-12, atol=1e-13))
+    end
+    sL = bstate(1.0, 0.4, 0.3, -0.2, 1.0, 1.0, 0.2, 0.75)
+    sR = bstate(0.125, -0.1, 0.0, 0.5, 0.1, -1.0, 0.4, 0.75)
+    @test Honghu.mhd_flux(HLLD(), sL, sR, gam, 0.75, 0.0, 0.0, 0.0) ===
+          Honghu.mhd_flux(HLLD(), sL, sR, gam, 0.75, 0.0)
+    F, am, ap = Honghu.mhd_flux(HLLD(), sL, sR, gam, 0.75, 0.0, 0.5, 4.0)
+    G, bm, bp = Honghu.mhd_flux(HLLD(), bmirror(sR), bmirror(sL), gam, -0.75, 0.0, 4.0, 0.5)
+    @test F[1] ≈ -G[1] && F[2] ≈ G[2] && F[3] ≈ -G[3] && F[4] ≈ -G[4] && F[5] ≈ -G[5]
+    @test (am, ap) == (bp, bm)
+    # the same bounding speeds as the two-inertia HLL
+    @test (am, ap) == Base.tail(Honghu.mhd_flux(HLLMHD(), sL, sR, gam, 0.75, 0.0, 0.5, 4.0))
+    fL = bstate(1.0, 5.0, 0.1, -0.2, 1.0, 0.3, 0.2, 0.5)
+    fR = bstate(0.5, 5.0, 0.0, 0.1, 0.4, -0.3, 0.1, 0.5)
+    F, am, _ = Honghu.mhd_flux(HLLD(), fL, fR, gam, 0.5, 0.0, 2.0, 7.0)
+    @test all(Tuple(F) .≈ bphys(fL, 0.5)) && am == 0
+    # with MM21's weight at zero it is the two-inertia HLL flux
+    for (a, b, bx) in ((sL, sR, 0.75), (bstate(1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 1.0),
+                                        bstate(0.25, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 1.0), 1.0))
+        F, _, _ = Honghu.mhd_flux(HLLD(), a, b, gam, bx, -1e300, 0.5, 4.0)
+        G, _, _ = Honghu.mhd_flux(HLLMHD(), a, b, gam, bx, 0.0, 0.5, 4.0)
+        @test all(isapprox.(Tuple(F), Tuple(G); rtol=1e-14, atol=1e-15))
+    end
+    # a stationary contact with equal inertias: no mass or energy crosses it
+    cL = bstate(1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 1.0)
+    cR = bstate(0.25, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 1.0)
+    F, _, _ = Honghu.mhd_flux(HLLD(), cL, cR, gam, 1.0, 0.0, 2.0, 2.0)
+    @test abs(F[1]) < 1e-14 && abs(F[5]) < 1e-14
+    # a stationary rotational discontinuity (u = B_n / sqrt(rho), the transverse field
+    # turned by 90 degrees) is one of the time-weighted system for any uniform inertia,
+    # since the fluxes are ideal: the Alfven speeds of Eq. tw_hlld_inner resolve it
+    rL = bstate(1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+    rR = bstate(1.0, 1.0, -1.0, 1.0, 1.0, 0.0, 1.0, 1.0)
+    F, _, _ = Honghu.mhd_flux(HLLD(), rL, rR, gam, 1.0, 0.0, 2.0, 2.0)
+    @test all(isapprox.(Tuple(F), bphys(rL, 1.0); atol=1e-13))
+    F, _, _ = Honghu.mhd_flux(HLLMHD(), rL, rR, gam, 1.0, 0.0, 2.0, 2.0)
+    @test !isapprox(F[3], bphys(rL, 1.0)[3]; atol=1e-3)
+    # S_M outside the fan makes the star density negative: no exception (Quokka's sqrt gives NaN),
+    # and the negative density sends the flux to the HLL fallback
+    st = bstate(1.0, 0.0, 0.1, 0.0, 1.0, 0.5, 0.0, 1.0)
+    r = Honghu._hlldb_star(st, -1.0, -2.0, 1.25, st.E, st.E, 0.5, -1.0, -2.0, 1.25, 1.0, 1.0)
+    @test r.rho < 0
+end
+
+# --- the correction in a simulation -----------------------------------------------------------
+
+# The largest ideal fast speed of a state over the three directions, as the rule takes it.
+bfast(gam, rho, p, b) = maximum(Honghu.fast_magnetosonic_speed(gam, rho, p, b[mod1(d, 3)], b[mod1(d + 1, 3)],
+                                                                b[mod1(d + 2, 3)]) for d in 1:3)
+
+# A uniform 1D state: rho = 1, v_A = 3 (field along x), c_s = 0.5, u = 1.5 along x.
+function buniform(boris; n=16, cfl=0.3)
+    sim = Simulation(n=(n, 1, 1), mhd=true, boris=boris, cfl=cfl, boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, p=0.15, vx=1.5, bx=3.0), sim)
+    sim
+end
+
+@testset "Boris configuration and inertia" begin
+    gam = 5 / 3
+    @test_throws ArgumentError Simulation(n=(8, 1, 1), boris=GlobalBoris(1.0))       # no MHD
+    rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0))
+    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, radiation=rad, boris=GlobalBoris(1.0))
+    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(0.0))
+    # self-gravity and user sources kick the physical state, without the extra inertia
+    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(1.0),
+                                          gravity=SelfGravity(G=1.0), boundaries=Boundaries(Periodic()))
+    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(1.0),
+                                          strang_sources=(s, t, dt, o) -> nothing)
+    sim = Simulation(n=(8, 1, 1), mhd=true)
+    @test sim.boris === nothing && sim.mw.rhoA === nothing
+    @test !(:gamma_A in available_fields(sim))
+
+    # the global inertia, in every cell of the array, ghosts included
+    sim = buniform(GlobalBoris(1.0))
+    Honghu.boris_inertia!(sim, 1e-3)
+    @test all(sim.mw.rhoA .≈ 9.0)
+    # the step of the scalar bound, from the floor
+    cf = bfast(gam, 1.0, 0.15, (3.0, 0.0, 0.0))
+    @test timestep(sim) ≈ 0.3 * sim.grid.dx[1] / Honghu.boris_signal_speed(1.5, cf, 10.0)
+    sim = buniform(RempelBoris(1.0))
+    @test timestep(sim) ≈ 0.3 * sim.grid.dx[1] / Honghu.boris_signal_speed(1.5, cf, Honghu.rempel_gamma(1.0, 1.0, 9.0))
+    @test :gamma_A in available_fields(sim)
+    g, _ = field(sim, :gamma_A)
+    @test size(g) == (16, 1, 1) && all(g .== 1)                   # before the first step
+
+    # adaptive, two densities in pressure balance: the dense gas runs ideal MHD at the
+    # floor step, the light gas takes the floor inertia
+    sim = Simulation(n=(32, 1, 1), mhd=true, boris=AdaptiveBoris(2.0), cfl=0.3,
+                     boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=x < 0.5 ? 1.0 : 1e-4, p=0.006, bx=1.0), sim)
+    lo, hi = sim.grid.lo[1], sim.grid.hi[1]
+    dense, light = lo:(lo+15), (lo+16):hi
+    dt = timestep(sim)
+    Honghu.boris_inertia!(sim, dt)
+    rA = sim.mw.rhoA[1, :, 1, 1]
+    @test all(rA[dense] .== 0)
+    @test all(isapprox.(rA[light], 1 / 4; rtol=1e-10))               # B^2 / c_B0^2
+    # the default Courant factor with a Boris correction is 0.9/D: the scalar step lets the
+    # directional Courant sum reach D C, and HLLD with SSP-RK2 grows a grid checkerboard above 1
+    # (review 2026-11-23); an explicit cfl is kept, and runs without a correction keep 0.4
+    @test Simulation(n=(8, 8, 8), mhd=true, boris=AdaptiveBoris(1.0)).cfl ≈ 0.3
+    @test Simulation(n=(8, 8, 1), mhd=true, boris=AdaptiveBoris(1.0)).cfl ≈ 0.45
+    @test Simulation(n=(8, 1, 1), mhd=true, boris=GlobalBoris(1.0)).cfl ≈ 0.9
+    @test Simulation(n=(8, 8, 8), mhd=true, boris=AdaptiveBoris(1.0), cfl=0.4).cfl == 0.4
+    @test Simulation(n=(8, 8, 8), mhd=true).cfl == 0.4
+    cb = Simulation(n=(8, 8, 8), mhd=true, boris=AdaptiveBoris(1.0), integrator=SSPRK2(), reconstruct_eint=true,
+                    boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, bx=0.1, by=0.1, bz=0.1,
+                                          p=0.6 + 1e-7 * (isodd(floor(Int, 8x) + floor(Int, 8y) + floor(Int, 8z)) ? 1 : -1)), cb)
+    pamp(s) = (p = field(s, :pressure)[1]; (maximum(p) - minimum(p)) / 2)
+    a0 = pamp(cb)
+    for _ in 1:5
+        step!(cb)
+    end
+    @test pamp(cb) < a0
+    # the budget: beta = 1 is a hyperparameter, not an option; a corrected cell uses the whole
+    # budget S* = C h / dt, the Courant number C of the cell that sets the step
+    @test Honghu.BORIS_SAFETY == 1
+    @test_throws MethodError AdaptiveBoris(2.0; safety=0.9)
+    s1 = Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(0.5), cfl=0.3, boundaries=Boundaries(Periodic()))  # floor 37, not binding
+    set_initial_conditions!((x, y, z) -> (rho=1.0, p=0.15, bx=3.0), s1)    # c_f = 3.04 at rest
+    dt1 = 0.3 * s1.grid.dx[1] / 2.0                                          # a budget C h / dt = 2
+    Honghu.boris_inertia!(s1, dt1)
+    gA = 1 + s1.mw.rhoA[1, s1.grid.lo[1], 1, 1]
+    @test Honghu.boris_signal_speed(0.0, bfast(5 / 3, 1.0, 0.15, (3.0, 0.0, 0.0)), gA) ≈ 2.0
+    # no cell exceeds the budget: the light gas (rho = 0.25) sets the step at its floor, the
+    # middle one (0.4, need 1.25 below its floor 1.625) is corrected to run at the budget, and
+    # the dense one runs ideal MHD below it
+    s2 = Simulation(n=(32, 1, 1), mhd=true, boris=AdaptiveBoris(2.0), cfl=0.3, boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=x < 1 / 3 ? 1.0 : x < 2 / 3 ? 0.4 : 0.25, p=0.006, bx=1.0), s2)
+    dt2 = timestep(s2)
+    Honghu.boris_inertia!(s2, dt2)
+    budget = 0.3 * s2.grid.dx[1] / dt2
+    nu = map(s2.grid.lo[1]:s2.grid.hi[1]) do i
+        rho = s2.U[1, i, 1, 1]
+        cf = bfast(5 / 3, rho, 0.006, (1.0, 0.0, 0.0))
+        g = 1 + s2.mw.rhoA[1, i, 1, 1] / rho
+        (Honghu.boris_signal_speed(0.0, cf, g) / budget, g > 1 && !(g ≈ Honghu.floor_gamma(2.0, rho, 1.0)))
+    end
+    @test all(r <= 1 + 1e-12 for (r, _) in nu)
+    @test any(last, nu) && all(r ≈ 1 for (r, below) in nu if below)
+    # a step ten times the floor step: every inertia finite and at most the floor (Review Focus 1)
+    Honghu.boris_inertia!(sim, 10dt)
+    rA = sim.mw.rhoA[1, :, 1, 1]
+    @test all(isfinite, rA) && all(rA[dense] .≈ 1 / 4) && all(rA[light] .≈ 1 / 4)
+
+    # a cell with no field takes no inertia in any mode (Review Focus 2)
+    for b in (GlobalBoris(1.0), AdaptiveBoris(1.0), RempelBoris(1.0))
+        s = Simulation(n=(8, 1, 1), mhd=true, boris=b, boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0, vx=0.5), s)
+        Honghu.boris_inertia!(s, timestep(s))
+        @test all(s.mw.rhoA .== 0)
+    end
+end
+
+# The Orszag-Tang vortex of test_mhd.jl, with a correction (`nz > 1`: a thin periodic 3D box).
+function bot(; n=32, nz=1, boris=nothing, riemann=HLLD(), reconstruction=PPM(), integrator=SSPRK2(), cfl=nothing)
+    sim = Simulation(n=(n, n, nz), mhd=true, boris=boris, riemann=riemann, reconstruction=reconstruction,
+                     integrator=integrator, eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(Periodic()), cfl=cfl)
+    b0 = 1 / sqrt(4pi)
+    set_initial_conditions!(sim) do x, y, z
+        (rho=25 / (36pi), p=5 / (12pi), vx=-sinpi(2y), vy=sinpi(2x), bx=-b0 * sinpi(2y), by=b0 * sinpi(4x))
+    end
+    sim
+end
+
+binterior(sim, A) = A[:, sim.grid.lo[1]:sim.grid.hi[1], sim.grid.lo[2]:sim.grid.hi[2], sim.grid.lo[3]:sim.grid.hi[3]]
+
+# The largest |div b| dx / max|b| over the interior.
+function bdivb(sim)
+    d = Honghu.divergence_b(sim)
+    bmax = maximum(maximum(abs, sim.B[e]) for e in 1:3)
+    maximum(abs, d) * minimum(sim.grid.dx[e] for e in 1:3 if sim.grid.active[e]) / bmax
+end
+
+# The sums over the interior of the Boris-conserved variables, with the inertia of the step.
+function bsums(sim)
+    U, rA = binterior(sim, sim.U), binterior(sim, sim.mw.rhoA)
+    rho = U[1, :, :, :]
+    v = [U[1+d, :, :, :] ./ rho for d in 1:3]
+    v2 = v[1] .^ 2 .+ v[2] .^ 2 .+ v[3] .^ 2
+    (sum(rho), [sum(U[1+d, :, :, :] .+ rA[1, :, :, :] .* v[d]) for d in 1:3]...,
+     sum(U[5, :, :, :] .+ rA[1, :, :, :] .* v2 ./ 2))
+end
+
+@testset "the Boris stage" begin
+    # c_B0 = Inf is ideal MHD, to the bit, at the same steps
+    ideal, ref = bot(), bot(boris=GlobalBoris(Inf))
+    dt = timestep(ideal)
+    for _ in 1:20
+        step!(ideal, dt)
+        step!(ref, dt)
+    end
+    @test ref.U == ideal.U && all(ref.B.b[d] == ideal.B.b[d] for d in 1:3)
+
+    # a uniform flow at a large extra inertia (rho_A/rho = 1e16) keeps its velocity: the physical
+    # momentum is rho_new u, not m_B - rho_A u, whose two terms cancel (review 2026-11-23)
+    for integ in (ForwardEuler(), SSPRK2())
+        s = Simulation(n=(8, 1, 1), mhd=true, boris=GlobalBoris(0.01), reconstruction=PCM(), riemann=HLLMHD(),
+                       integrator=integ, boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1e-12, p=0.001, bx=1.0, vx=0.001), s)
+        step!(s)
+        @test all(isapprox.(field(s, :vx)[1], 0.001; rtol=1e-12)) && nrepaired(s) == 0
+    end
+
+    # a contact moving through a jump of rho_A (density 1 and 1e-4, adaptive at c_B0 = 3: the
+    # dense gas runs ideal MHD, the light gas has gamma_A ~ 1e3): the velocity, the pressure and
+    # the field stay uniform. Exact in exact arithmetic; the round-off grows with gamma_A
+    # (measured 8e-13 here, against 3e-14 in ideal MHD; 1e-11 at c_B0 = 1, gamma_A ~ 1e4),
+    # whereas an inconsistent flux at this jump would put the velocity off at order one.
+    for riemann in (HLLD(), HLLMHD(), LLFMHD())
+        sim = Simulation(n=(64, 1, 1), mhd=true, boris=AdaptiveBoris(3.0), riemann=riemann,
+                         boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=0.25 < x < 0.75 ? 1e-4 : 1.0, p=0.1, vx=0.7, vy=0.2,
+                                              bx=0.8, by=0.6), sim)
+        for _ in 1:50
+            step!(sim)
+        end
+        @test maximum(abs, field(sim, :vx)[1] .- 0.7) < 1e-11
+        @test maximum(abs, field(sim, :vy)[1] .- 0.2) < 1e-11
+        @test maximum(abs, field(sim, :pressure)[1] .- 0.1) < 1e-11
+        @test maximum(abs, field(sim, :by)[1] .- 0.6) < 1e-11
+        rA, rho = binterior(sim, sim.mw.rhoA)[1, :, 1, 1], field(sim, :density)[1][:, 1, 1]
+        @test all(rA[rho .> 0.5] .== 0) && all(rA[rho .< 1e-3] .> 0.1)   # the jump is there
+    end
+
+    # one step conserves the Boris variables of that step on a periodic box
+    for b in (GlobalBoris(1.0), AdaptiveBoris(1.0))
+        sim = bot(boris=b)
+        step!(sim)
+        dt = timestep(sim)
+        Honghu.boris_inertia!(sim, dt)               # the inertia the next step will freeze
+        before = bsums(sim)
+        step!(sim, dt)
+        after = bsums(sim)
+        @test all(isapprox(x, y; rtol=1e-13, atol=1e-12) for (x, y) in zip(before, after))
+    end
+    # every reconstruction and integrator keeps div b and needs no repair (Review Focus 4)
+    for recon in (PCM(), PLM(), PPM()), integ in (ForwardEuler(), SSPRK2(), SSPRK3())
+        sim = bot(boris=AdaptiveBoris(1.0), reconstruction=recon, integrator=integ)
+        for _ in 1:30
+            step!(sim)
+        end
+        @test bdivb(sim) < 1e-13
+        @test nrepaired(sim) == 0
+    end
+    # outflow boundaries (Review Focus 3)
+    # (full steps: the last step of run! is shortened to reach tmax and then needs no inertia)
+    sim, tmax = P.brio_wu(n=128, gamma=5 / 3, boris=AdaptiveBoris(2.0))
+    gmax = 1.0
+    while sim.t < tmax
+        step!(sim)
+        gmax = max(gmax, maximum(field(sim, :gamma_A)[1]))
+    end
+    @test nrepaired(sim) == 0 && bdivb(sim) < 1e-13
+    @test gmax > 1.1                                                      # the correction acted
+    # 2D equals the thin periodic 3D box, at the same Courant factor (the default is 0.9/D)
+    a, b = bot(boris=AdaptiveBoris(1.0), cfl=0.3), bot(nz=4, boris=AdaptiveBoris(1.0), cfl=0.3)
+    for _ in 1:10
+        step!(a)
+        step!(b)
+    end
+    @test maximum(abs, binterior(a, a.U)[:, :, :, 1] .- binterior(b, b.U)[:, :, :, 1]) < 1e-14
+    # a checkpoint continues to the bit (Review Focus 5)
+    a = bot(boris=AdaptiveBoris(1.0))
+    for _ in 1:10
+        step!(a)
+    end
+    path = tempname() * ".honghu"
+    save_checkpoint(a, path)
+    b = bot(boris=AdaptiveBoris(1.0))
+    load_checkpoint!(b, path)
+    # the checkpoint holds no rho_A: gamma_A is unknown until the next step sets it (review 2026-11-23)
+    @test all(isnan, field(b, :gamma_A)[1])
+    for _ in 1:10
+        step!(a)
+        step!(b)
+    end
+    @test a.U == b.U && all(a.B.b[d] == b.B.b[d] for d in 1:3)
+    rm(path)
+end
+
+# --- linear waves on a moving background ------------------------------------------------------
+
+# The compared field of a wave: rho for the fast wave, b_y for the Alfven wave, at the cell
+# centres, from the simulation and from the exact eigenmode at time t.
+function bwave_fields(sim, exact, t, kind)
+    g = sim.grid
+    x = [g.xlo[1] + (i - 0.5) * g.dx[1] for i in 1:g.n[1]]
+    q = kind === :fast ? field(sim, :density)[1][:, 1, 1] : field(sim, :by)[1][:, 1, 1]
+    qe = [kind === :fast ? exact(xi, t).rho : exact(xi, t).by for xi in x]
+    q, qe, kind === :fast ? 1.0 : 0.0
+end
+
+# Relative L1 error, and the largest deviation in units of the amplitude.
+function bwave_error(sim, exact, t, kind)
+    q, qe, q0 = bwave_fields(sim, exact, t, kind)
+    sum(abs, q .- qe) / sum(abs, qe .- q0)
+end
+bwave_deviation(sim, exact, t, kind, amp) = maximum(abs, -(bwave_fields(sim, exact, t, kind)[1:2]...)) / amp
+
+@testset "waves on a moving background" begin
+    # v_A = 3 c_B, c_s = 0.5 c_B, u0 = 1.5 c_B, global correction (gamma_A = 10): both waves
+    # travel at the closed-form speed and converge at second order
+    for kind in (:alfven, :fast)
+        errs = map((32, 64)) do n
+            sim, tmax, exact = P.boris_wave(n=n, kind=kind, boris=GlobalBoris(1.0), reconstruction=PPM(),
+                                            integrator=SSPRK2(), cfl=0.3)
+            run!(sim; tmax, verbose=false)
+            bwave_error(sim, exact, tmax, kind)
+        end
+        @test errs[2] < 1e-2
+        @test log2(errs[1] / errs[2]) > 1.8
+    end
+    # the stability boundary of paper Eq. boris_cfl_boundary, sharp in 1D: a fast wave with
+    # cell-to-cell noise in the velocity, PCM, 250 steps (linear throughout), stable at
+    # nu S = 0.98 and growing at 1.02 (measured after 150 steps: 0.09 and 45 with forward
+    # Euler, 0.52 and 11 with SSP-RK2, the same with both solvers)
+    for integ in (ForwardEuler(), SSPRK2()), riemann in (HLLMHD(), HLLD())
+        dev(c) = begin
+            sim, _, exact = P.boris_wave(n=64, kind=:fast, noise=1.0, boris=GlobalBoris(1.0),
+                                         reconstruction=PCM(), integrator=integ, riemann=riemann, cfl=c)
+            for _ in 1:250
+                step!(sim)
+            end
+            bwave_deviation(sim, exact, sim.t, :fast, 1e-6)
+        end
+        @test dev(0.98) < 3
+        @test dev(1.02) > 100
+    end
+end
+
+# --- the pulse, the MMT19 vortex and the jump of inertia ----------------------------------
+
+# Relative L1 error of b_y in the dense region (x < 0.5) of the pulse problem.
+function bpulse_error(sim, exact, t)
+    g = sim.grid
+    x = [g.xlo[1] + (i - 0.5) * g.dx[1] for i in 1:g.n[1]]
+    by = field(sim, :by)[1][:, 1, 1]
+    d = x .< 0.5
+    ex = exact.(x[d], t)
+    sum(abs, by[d] .- ex) / sum(abs, ex)
+end
+
+@testset "Boris problems: pulse, vortex, jump" begin
+    # without a pulse both problems are contacts at rest in pressure balance: they stay at rest
+    for b in (nothing, GlobalBoris(2.0), AdaptiveBoris(2.0), RempelBoris(2.0))
+        sim, _, _ = P.boris_pulse(n=64, rho_low=1e-4, amplitude=0.0, boris=b)
+        for _ in 1:50
+            step!(sim)
+        end
+        @test maximum(abs, field(sim, :vx)[1]) < 1e-13 && maximum(abs, field(sim, :by)[1]) < 1e-13
+        sim, _, _ = P.boris_pulse(n=32, kind=:fast, amplitude=0.0, boris=b)
+        for _ in 1:50
+            step!(sim)
+        end
+        @test maximum(abs, field(sim, :vx)[1]) < 1e-13
+    end
+    # the pulse: the adaptive scheme has the error of ideal MHD, the global one does not
+    err(b) = begin
+        sim, _, exact = P.boris_pulse(n=256, rho_low=1e-2, boris=b, cfl=0.3, integrator=SSPRK2())
+        tmax = 0.2                                   # the first stage: the pulse in the dense gas
+        run!(sim; tmax, verbose=false)
+        bpulse_error(sim, exact, tmax)
+    end
+    ideal, adaptive, glob = err(GlobalBoris(Inf)), err(AdaptiveBoris(4.0)), err(GlobalBoris(4.0))
+    # the error of ideal MHD varies by about 10% with a 0.2% change of the step (the limiter at the
+    # peak of the pulse; 0.0071 at cfl = 0.3, 0.0078 to 0.0081 at 0.29 to 0.31), so the bound leaves
+    # room for that; the global correction is 20 times worse
+    @test adaptive < 1.25 * ideal
+    @test glob > 0.1
+    # the vortex of MMT19 runs where the flow is faster than c_B0
+    sim, _ = P.orszag_tang_mmt19(n=32, boris=AdaptiveBoris(1.0))
+    for _ in 1:20
+        step!(sim)
+    end
+    @test nrepaired(sim) == 0 && bdivb(sim) < 1e-13
+    # the reflection of an Alfven pulse at the contact of ideal MHD, (1 - 10)/(1 + 10)
+    @test P.jump_exact(kind=:alfven, u0=0.0, g1=1.0, g2=1.0).R ≈ -9 / 11
+end
+
+# --- the coronal loop and the stratified layer ------------------------------------------
+
+@testset "Boris problems: loop, layer" begin
+    # the loop: twist in layer A only, and a step keeps div b and needs no repair
+    sim, _ = P.coronal_loop(n=16, boris=AdaptiveBoris(2.0))
+    m = P.loop_measures(sim)
+    @test m.L_A > 0 && abs(m.L_B) < 1e-6 * m.L_A && m.E_perp == 0
+    for _ in 1:5
+        step!(sim)
+    end
+    @test bdivb(sim) < 1e-13 && nrepaired(sim) == 0
+    @test P.loop_measures(sim).E_perp > 0                         # the vortex twists the field
+    # the layer without a driver stays at rest in every mode
+    for b in (nothing, GlobalBoris(2.0), AdaptiveBoris(2.0), RempelBoris(2.0))
+        sim, _, after! = P.stratified_layer(amplitude=0.0, boris=b)
+        for _ in 1:100
+            step!(sim)
+            after!(sim)
+        end
+        @test maximum(abs, field(sim, :vx)[1]) < 1e-13 && maximum(abs, field(sim, :vz)[1]) < 1e-13
+    end
+    # the driver imposes its velocity in the four bottom cells
+    sim, _, after! = P.stratified_layer(kind=:alfven, amplitude=1e-3, boris=AdaptiveBoris(2.0))
+    for _ in 1:10
+        step!(sim)
+        after!(sim)
+    end
+    vz = field(sim, :vz)[1][:, 1, 1]
+    @test all(vz[1:4] .≈ P.strat_driver(sim.t; amplitude=1e-3, period=1.0)) && vz[5] != vz[4]
+end
+
+@testset "reconstruction of the specific internal energy" begin
+    @test_throws ArgumentError Simulation(n=(8, 1, 1), reconstruct_eint=true)          # MHD only
+    @test Simulation(n=(8, 1, 1), mhd=true).mw.eint == false
+    # a uniform moving state stays uniform
+    sim = Simulation(n=(16, 1, 1), mhd=true, reconstruct_eint=true, boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, p=0.6, vx=0.4, bx=0.7, by=0.3), sim)
+    for _ in 1:10
+        step!(sim)
+    end
+    @test maximum(abs, field(sim, :pressure)[1] .- 0.6) < 1e-13
+    # the coarse loop that pressure reconstruction cannot run (16^3, rho_c = 1e-3, c_B0 = 4): with
+    # the internal energy reconstructed, as Quokka does, it runs to t = 0.1 in Quokka's 23 steps
+    sim, _ = P.coronal_loop(n=16, rho_c=1e-3, boris=AdaptiveBoris(4.0), reconstruct_eint=true,
+                            reconstruction=PPM(), integrator=SSPRK2(), cfl=0.3)
+    run!(sim; tmax=0.1, verbose=false)
+    @test nrepaired(sim) == 0 && sim.step <= 25
+end
+
+@testset "coronal loop at a strong contact, with shock flattening" begin
+    # 32^3, corona 1e-4 (v_A = 100), adaptive at c_B0 = 8: the ideal cell at the edge of the dense layer
+    # runs at the budget of the step next to a corona with gamma_A ~ 200, and without flattening its
+    # pressure collapses at step 60; Quokka, whose flattening acts there from step ~26, runs to t = 0.2
+    sim, _ = P.coronal_loop(n=32, rho_c=1e-4, boris=AdaptiveBoris(8.0), reconstruction=PPM(), integrator=SSPRK2(),
+                            riemann=HLLD(), cfl=0.3, reconstruct_eint=true, flattening=true)
+    for _ in 1:150
+        step!(sim)
+    end
+    @test minimum(field(sim, :pressure)[1]) > 0.01 && nrepaired(sim) == 0
+end
+
+# The x line of a Quokka Boris run, as test/data/quokka holds it: columns x rho vx vy vz p by bz.
+bread_quokka(name) = permutedims(reduce(hcat, [parse.(Float64, split(l))
+                                               for l in eachline(joinpath(@__DIR__, "data", "quokka", name * ".txt"))
+                                               if !startswith(l, "#")]))
+
+@testset "Boris shock tube against Quokka" begin
+    # Brio-Wu (gamma = 5/3) with PCM at a fixed step, in Quokka's chong/adaptive-boris branch and here:
+    # the two-inertia HLLD, the rule and the stage agree to the digits Quokka writes
+    for (name, b) in (("boris_tube_global", GlobalBoris(2.0)), ("boris_tube_adaptive", AdaptiveBoris(2.0)))
+        ref = bread_quokka(name)
+        sim, _ = P.brio_wu(n=256, gamma=5 / 3, boris=b, reconstruction=PCM(), integrator=SSPRK2(), riemann=HLLD(),
+                           cfl=0.3, reconstruct_eint=true)
+        for _ in 1:250
+            step!(sim, 4e-4)
+        end
+        mine = hcat((field(sim, f)[1][:, 1, 1] for f in (:density, :vx, :vy, :vz, :pressure, :by, :bz))...)
+        @test maximum(abs, mine .- ref[:, 2:8]) < 1e-11
+    end
+end

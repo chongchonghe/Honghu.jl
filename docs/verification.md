@@ -225,6 +225,11 @@ The equations and the method are in [Magnetohydrodynamics](mhd.md).
 | [`ryu_jones_2a`](reference/problems.qmd#ryu_jones_2a) | MHD shock tube with all seven waves | Quokka's run, in `test/data/quokka` | | `mhd_shock_tubes.jl` |  |
 | [`alfven_wave`](reference/problems.qmd#alfven_wave) | oblique circularly polarised Alfven wave: second-order convergence of MHD | the initial condition, after one period | | |  |
 | [`orszag_tang`](reference/problems.qmd#orszag_tang) | 2D MHD vortex with interacting shocks, $\nabla\cdot\mathbf{b}$ at round-off | none | | `orszag_tang.jl` |  |
+| [`boris_pulse`](reference/problems.qmd#boris_pulse) | Boris correction: a pulse crossing from dense gas into a magnetised low-density region | the linear solution, [`jump_exact`](reference/problems.qmd#jump_exact) | | `boris_paper.jl` |  |
+| [`boris_wave`](reference/problems.qmd#boris_wave) | Boris correction: linear waves on a moving background, the stability boundary | the linear solution | | `boris_paper.jl` |  |
+| [`orszag_tang_mmt19`](reference/problems.qmd#orszag_tang_mmt19) | Boris correction on the Orszag-Tang vortex of Matsumoto et al. (2019) | ideal MHD on the same grid | | `boris_paper.jl` |  |
+| [`coronal_loop`](reference/problems.qmd#coronal_loop) | Boris correction: flows through a corrected region in 3D | ideal MHD on the same grid | | `boris_paper.jl` |  |
+| [`stratified_layer`](reference/problems.qmd#stratified_layer) | Boris correction: waves driven up a stratified atmosphere | ideal MHD on the same grid | | `boris_paper.jl` |  |
 
 The figures and the numbers in the tables are made by `julia --project=. -t auto docs/make_figures.jl mhd`, about half a minute on 8 threads.
 
@@ -250,7 +255,7 @@ A Riemann problem with every MHD wave but the rotational one, compared against Q
 | PLM | $1.9\times10^{-3}$ | $1.7\times10^{-2}$ | $7.5\times10^{-3}$ | $2.3\times10^{-3}$ | $1.9\times10^{-3}$ |
 | PPM | $2.8\times10^{-3}$ | $2.7\times10^{-2}$ | $1.6\times10^{-2}$ | $3.6\times10^{-3}$ | $3.1\times10^{-3}$ |
 
-With PCM the two codes run the same scheme and agree to round-off. With PLM and PPM they differ by Quokka's shock flattening, which is always on there and absent here; the PLM limiters are the same.
+With PCM the two codes run the same scheme and agree to round-off. With PLM and PPM they agree to round-off too ($3\times10^{-12}$) once this code applies Quokka's shock flattening and reconstructs the specific internal energy, as Quokka does (`flattening = true, reconstruct_eint = true`); with the defaults they differ by these two choices. The PLM limiters are the same.
 
 ### 3.2 Ryu-Jones 2a shock tube
 
@@ -317,7 +322,68 @@ Interacting MHD shocks in 2D; the test of robustness and of $\nabla\cdot\mathbf 
 |---:|---:|---:|---:|---:|
 | 1440 | $1.5\times10^{-14}$ | $2.3\times10^{-13}$ | $1.9\times10^{-14}$ | 0 |
 
-### 3.5 What the unit tests check
+### 3.5 Boris correction
+
+The figures and the numbers in the tables are made by `julia --project=. -t auto docs/make_figures.jl boris`. Settings: PPM of the specific internal energy with shock flattening (`reconstruct_eint = true, flattening = true`, as Quokka), SSP-RK2, HLLD, CFL number 0.3, $\gamma = 5/3$; "ideal" is `GlobalBoris(Inf)`. The paper's own pulse runs reconstruct the pressure instead, because with the specific internal energy a corrected contact with a transverse field is unstable (a fast pulse); the Alfvén pulse below has no transverse field at the contact, so both reconstructions are safe for it.
+
+#### Boris: a magnetised low-density region at rest
+
+The case the adaptive correction is built for: the light gas sets the step of ideal MHD while the dynamics happens in the dense gas.
+
+| Setup | |
+|:---|:---|
+| Physics | MHD with the Boris correction, $c_{B0} = 2$ |
+| Domain | $[0, 3]$, outflow, 256 cells per unit length |
+| Initial condition | $\rho = 1$ for $x < 0.5$, $10^{-4}$ above; $b_x = 1$, uniform $p$ with $c_s = 0.1$ in the dense gas; an Alfvén pulse $b_y = 10^{-6}\exp[-(x - 0.15)^2/(2\cdot0.03^2)]$, the right-going eigenmode of the dense gas: $v_y = -b_y/\sqrt{\gamma_A}$, with $\gamma_A = 1$ for ideal MHD and the adaptive correction |
+| Evolution | to $t = 0.2$, before the pulse reaches the light gas |
+| Reference | the pulse moved at $v_A = 1$ |
+| Run | [`boris_pulse`](reference/problems.qmd#boris_pulse)`(rho_low = 1e-4, boris = AdaptiveBoris(2.0))` |
+
+![The pulse at t = 0.2.](figures/boris_pulse.png)
+
+| Run | Steps | $L_1$ error of $b_y$ in the dense gas |
+|:---|---:|---:|
+| ideal | 17152 | 0.83% |
+| global | 343 | 54.9% |
+| adaptive | 343 | 0.83% |
+
+The adaptive correction leaves the dense gas ideal ($\gamma_A = 1$ there) and has the error of ideal MHD at the step count of the global correction, 50 times fewer steps than ideal MHD. The global correction slows the pulse in the dense gas, where no correction is needed.
+
+#### Boris: Brio-Wu shock tube
+
+The shock tube of Brio & Wu (1988) with $\gamma = 5/3$, as Matsumoto, Miyoshi & Takasao (2019) run it: the light right half ($v_A = 3.5$) needs the correction, the dense left half less.
+
+| Setup | |
+|:---|:---|
+| Physics | MHD with the Boris correction, $c_{B0} = 2$ |
+| Domain | $[0, 1]$, outflow, 256 cells |
+| Initial condition | $(\rho, p, b_y) = (1, 1, 1)$ for $x < 0.5$ and $(0.125, 0.1, -1)$ above, $b_x = 0.75$ |
+| Evolution | to $t = 0.1$ |
+| Reference | ideal MHD on the same grid |
+| Run | [`brio_wu`](reference/problems.qmd#brio_wu)`(n = 256, gamma = 5/3, boris = AdaptiveBoris(2.0))` |
+
+![Brio-Wu at t = 0.1.](figures/boris_tube.png)
+
+| Run | Steps | $\langle\lvert\Delta\rho\rvert\rangle$ | $\langle\lvert\Delta b_y\rvert\rangle$ | Cells corrected |
+|:---|---:|---:|---:|---:|
+| ideal | 362 | | | 0% |
+| global | 258 | $2.4\times10^{-2}$ | $6.4\times10^{-2}$ | 100% |
+| adaptive | 269 | $1.1\times10^{-2}$ | $2.8\times10^{-2}$ | 48% |
+
+Differences are the mean absolute differences from ideal MHD on the same grid. The adaptive correction is about 2.3 times closer to ideal MHD than the global one at nearly the same number of steps, and corrects only the light half, where $\gamma_A$ (right panel, last full step) rises to about 1.7, against up to 4.1 for the global correction.
+
+#### What the Boris unit tests check
+
+- the characteristic speeds against the roots of $(\gamma_A\lambda - u_n)(\lambda - u_n) = c_k^2$, and the adaptive rule: never above the floor, finite for any step, no inertia without a field;
+- the two-inertia HLL, LLF and HLLD fluxes: the physical flux for a uniform state with any pair of inertias, the ideal flux with no inertia, HLLD equal to HLL with its blending weight at zero, a stationary contact and rotational discontinuity kept exact;
+- $c_{B0} = \infty$ equal to ideal MHD to the bit, a uniform flow at $\rho_A/\rho = 10^{16}$ that keeps its velocity, a contact between dense ideal gas and light gas at $\gamma_A \sim 10^3$ that moves with velocity, pressure and field uniform to round-off, and one step that conserves the Boris variables on a periodic box;
+- no cell above the step's budget, and a fast wave that is stable at $0.98$ times the stability boundary and grows at $1.02$;
+- 2D equal to the thin periodic 3D box, $\nabla\cdot\mathbf b$ at round-off and no repair with every reconstruction and integrator, outflow boundaries, and a checkpoint from which a run continues to the bit;
+- waves on a moving background at their closed-form speeds, converging at second order;
+- Brio-Wu against Quokka's Boris branch with both corrections, to $10^{-11}$;
+- the refusal of radiation, chemistry, self-gravity and `strang_sources`.
+
+### 3.6 What the unit tests check
 
 The unit tests check properties rather than tuned numbers:
 
@@ -329,7 +395,7 @@ The unit tests check properties rather than tuned numbers:
 - HLLD's flux exact at a stationary contact and a rotational discontinuity, a contact that stays sharp with HLLD and smears with HLL and LLF, HLL equal to HLLD with its blending weight at zero, and LD04 equal to the HLL flux of $b_t$ in 1D;
 - radiation and chemistry steps in a magnetised cell that give the internal energy of the same run without a field;
 - a checkpoint, which holds the face-centred field as well as the cells, from which a run continues to the bit;
-- the comparisons with Quokka and the convergence of section 3, and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause, not isolated).
+- the comparisons with Quokka and the convergence of section 3, and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
 
 ## 4. Self-gravity
 

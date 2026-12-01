@@ -379,7 +379,8 @@ match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step`
 or the state. A checkpoint of format 2 holds no magnetic field, so it loads only
 into a simulation without MHD; one of format 1 and a `.h3d` checkpoint, written
 when the package was called Hydro3D, carry no variable counts either, so they
-load only into a simulation without MHD and with `nscalars == 0`. With particles
+load only into a simulation without MHD and with `nscalars == 0`. With a Boris correction the
+extra inertia is not stored, so `field(sim, :gamma_A)` is NaN until the next step. With particles
 the types must match by name and by components, in order; a checkpoint of format
 1 to 3 holds no particles, so it loads only into a simulation without particle
 types.
@@ -442,5 +443,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         magic == _CHECKPOINT_MAGIC && _read_particles!(f, sim, counts)
         sim.t, sim.dt, sim.step = t, dt, step
     end
+    # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
+    # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
+    has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))
     return sim
 end

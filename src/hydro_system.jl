@@ -440,6 +440,61 @@ end
     return nothing
 end
 
+# The MHD sweep passes the Boris inertia as well: `nothing` without a correction, and an
+# array of no use until the stage update.
+@inline _divergence_cell!(i, j, k, dU, flux, v::Val, invdx, nvar, ow::Val, update, ::Nothing) =
+    _divergence_cell!(i, j, k, dU, flux, v, invdx, nvar, ow, update)
+@inline _divergence_cell!(i, j, k, dU, flux, v::Val, invdx, nvar, ow::Val, ::Nothing,
+                          ::AbstractArray) = _divergence_cell!(i, j, k, dU, flux, v, invdx, nvar, ow, nothing)
+
+# The stage update with a Boris correction (paper Sect. 4.4, step 3; Quokka's `PredictStep`):
+# `U0` and `U` are taken to the variables `Q = (rho, (rho + rho_A) u, e + rho_A u^2/2)` with the
+# frozen `rho_A` of the cell, combined as `a Q0 + b Q + c d`, and taken back with the new
+# density. Written so that `rho_A = 0` gives the bits of the update above: `Q_m = m + rho_A u`,
+# not `(rho + rho_A) u`, and back `m = rho u` only where `rho_A > 0`.
+@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
+                                   update::Tuple, rhoA::AbstractArray) where {D,OW}
+    e1, e2, e3 = _shift(Val(D))
+    a, U0, b, U, c = update
+    @inbounds begin
+        rA = rhoA[1, i, j, k]
+        r0, r1 = U0[IRHO, i, j, k], U[IRHO, i, j, k]
+        u0, v0, w0 = U0[IMX, i, j, k] / r0, U0[IMY, i, j, k] / r0, U0[IMZ, i, j, k] / r0
+        u1, v1, w1 = U[IMX, i, j, k] / r1, U[IMY, i, j, k] / r1, U[IMZ, i, j, k] / r1
+        for n in 1:_count(nvar)
+            d = OW ? -(invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])) :
+                dU[n, i, j, k] - invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])
+            q0, q1 = if n == IMX
+                U0[n, i, j, k] + rA * u0, U[n, i, j, k] + rA * u1
+            elseif n == IMY
+                U0[n, i, j, k] + rA * v0, U[n, i, j, k] + rA * v1
+            elseif n == IMZ
+                U0[n, i, j, k] + rA * w0, U[n, i, j, k] + rA * w1
+            elseif n == IEGAS
+                U0[n, i, j, k] + rA * (u0 * u0 + v0 * v0 + w0 * w0) / 2,
+                U[n, i, j, k] + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2
+            else
+                U0[n, i, j, k], U[n, i, j, k]
+            end
+            U[n, i, j, k] = a * q0 + b * q1 + c * d
+        end
+        # back to the physical state with the new density. With rho_A > 0 the momentum is
+        # rho u, as in Quokka: m_B - rho_A u cancels when rho_A >> rho (at rho_A/rho = 1e16 it
+        # loses the momentum entirely). With rho_A = 0 nothing is subtracted, so the ideal bits
+        # are kept. The energy is safe: rho_A u^2/2 <= (u/c_B0)^2 B^2/2.
+        rho = U[IRHO, i, j, k]
+        m = rho + rA
+        u, v, w = U[IMX, i, j, k] / m, U[IMY, i, j, k] / m, U[IMZ, i, j, k] / m
+        if rA > 0
+            U[IMX, i, j, k] = rho * u
+            U[IMY, i, j, k] = rho * v
+            U[IMZ, i, j, k] = rho * w
+        end
+        U[IEGAS, i, j, k] -= rA * (u * u + v * v + w * w) / 2
+    end
+    return nothing
+end
+
 @inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
                                    ::Nothing) where {D,OW}
     e1, e2, e3 = _shift(Val(D))

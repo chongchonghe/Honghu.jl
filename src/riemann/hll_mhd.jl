@@ -67,3 +67,45 @@ struct HLLMHD <: AbstractMHDRiemannSolver end
     end
     return F, -S0, S4
 end
+
+# The two-inertia form of the Boris correction (paper Sect. 4.3): the outer speeds are the
+# extremes of each side's own Boris characteristics (paper Eq. adaptive_face_speeds), and
+# the flux is `boris_hll_flux`. With no inertia on either side, the ideal flux above.
+@inline function mhd_flux(s::HLLMHD, sL::HydroState{T}, sR::HydroState{T}, gamma::T, bx::T,
+                          dw::T, rhoAL::T, rhoAR::T) where {T<:AbstractFloat}
+    (rhoAL > 0 || rhoAR > 0) || return mhd_flux(s, sL, sR, gamma, bx, dw)
+    z = zero(T)
+    half = T(0.5)
+    bx_sq = bx * bx
+    v2L = sL.u * sL.u + (sL.v * sL.v + sL.w * sL.w)
+    v2R = sR.u * sR.u + (sR.v * sR.v + sR.w * sR.w)
+    pb_L = half * (bx_sq + (sL.by * sL.by + sL.bz * sL.bz))
+    pb_R = half * (bx_sq + (sR.by * sR.by + sR.bz * sR.bz))
+    ptot_L = sL.P + pb_L
+    ptot_R = sR.P + pb_R
+    E_L = half * (sL.rho * v2L) + pb_L + sL.P / (gamma - 1)
+    E_R = half * (sR.rho * v2R) + pb_R + sR.P / (gamma - 1)
+    F_L = SVec(sL.rho * sL.u, sL.rho * sL.u * sL.u + ptot_L - bx_sq, sL.rho * sL.u * sL.v - bx * sL.by,
+               sL.rho * sL.u * sL.w - bx * sL.bz,
+               sL.u * (E_L + ptot_L - bx_sq) - bx * (sL.v * sL.by + sL.w * sL.bz))
+    F_R = SVec(sR.rho * sR.u, sR.rho * sR.u * sR.u + ptot_R - bx_sq, sR.rho * sR.u * sR.v - bx * sR.by,
+               sR.rho * sR.u * sR.w - bx * sR.bz,
+               sR.u * (E_R + ptot_R - bx_sq) - bx * (sR.v * sR.by + sR.w * sR.bz))
+    lm_L, lp_L = boris_speeds(sL.u, fast_magnetosonic_speed(gamma, sL.rho, sL.P, bx, sL.by, sL.bz),
+                              1 + rhoAL / sL.rho)
+    lm_R, lp_R = boris_speeds(sR.u, fast_magnetosonic_speed(gamma, sR.rho, sR.P, bx, sR.by, sR.bz),
+                              1 + rhoAR / sR.rho)
+    S_L = min(z, min(lm_L, lm_R))
+    S_R = max(z, max(lp_L, lp_R))
+    F = if S_L >= z
+        F_L
+    elseif S_R <= z
+        F_R
+    else
+        mL, mR = sL.rho + rhoAL, sR.rho + rhoAR
+        U_L = SVec(sL.rho, mL * sL.u, mL * sL.v, mL * sL.w, E_L + half * rhoAL * v2L)
+        U_R = SVec(sR.rho, mR * sR.u, mR * sR.v, mR * sR.w, E_R + half * rhoAR * v2R)
+        boris_hll_flux(U_L, U_R, F_L, F_R, S_L, S_R, rhoAL, rhoAR)
+    end
+    return F, -S_L, S_R
+end
