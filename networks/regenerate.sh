@@ -13,6 +13,7 @@ REPO_DIR="$(dirname "$NETWORKS_DIR")"
 TARGETS=(
     "hydrogen_iliev1:src/networks/hydrogen_iliev1.jl"
     "hydrogen_iliev2:src/networks/hydrogen_iliev2.jl"
+    "hydrogen_dtype:src/networks/hydrogen_dtype.jl"
     "hydrogen_photo_only:test/networks/hydrogen_photo_only.jl"
 )
 

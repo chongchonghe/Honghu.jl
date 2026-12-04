@@ -79,6 +79,7 @@ const SECTIONS = [
     "Reference" => ["verification.md", "performance.md"],
     "Notes" => ["coupling-new-method.md", "coupling-new-method-dust.md",
                 "coupling-findings.md", "rsla-findings.md", "photoionization-findings.md",
+                "source-kernel-findings.md",
                 "parallel-findings.md", "documentation.md"],
 ]
 const NOTES = reduce(vcat, last.(SECTIONS))

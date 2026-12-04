@@ -56,13 +56,15 @@ include("mhd.jl")
 include("boris.jl")
 include("gravity.jl")
 include("particles.jl")
+include("dtype_front.jl")     # uses the source kernels of stromgren.jl
 include("metrics.jl")     # needs the problem functions it dispatches on
 
 export sod_shock_tube, smooth_advection, kelvin_helmholtz, sedov_blast
 export radiation_streaming, radiation_diffusion, matter_coupling, rad_dust
 export marshak_wave, radiation_shadow, radhydro_shock, radhydro_shock_super
 export marshak_vaytet, radhydro_pulse_dyn, total_erad
-export stromgren_iliev, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
+export stromgren_iliev, gaussian_kernel, wendland_kernel, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
+export dtype_front, dtype_equilibrium_temperatures, dtype_front_reference
 export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
 export boris_wave, boris_pulse, orszag_tang_mmt19, jump_exact
 export coronal_loop, loop_measures, stratified_layer, strat_driver

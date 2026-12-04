@@ -76,8 +76,58 @@ end
         @test tmax == 500e6 * PC.year
         @test s.R[1, g.lo[1], g.lo[2], g.lo[3]] < 1e-20      # no ionizing photons to start with (the floor, not a_r T^4)
     end
+    # any kernel is normalised the same way
+    for kernel in (P.wendland_kernel(), P.gaussian_kernel(width=3.0, cut=4.0))
+        s, _ = P.stromgren_iliev(n=8, centered=true, kernel=kernel)
+        g = s.grid
+        total = sum(s.chemistry.emission(Honghu.cellcenter(g, i, j, k)..., 0.0) * prod(g.dx)
+                    for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1])
+        @test total ≈ 5e48 rtol = 1e-12
+    end
+    @test_throws ArgumentError P.stromgren_iliev(n=8, kernel=(x, y, z, dx) -> 0.0)
     @test_throws ArgumentError P.stromgren_iliev(test=3)
     @test P.stromgren_radius_finite_c(0.0; chat=1e9) == 0.0
     # the front is slower than light and ahead of nothing: a smaller chat is behind
     @test P.stromgren_radius_finite_c(1e15; chat=1e8) < P.stromgren_radius_finite_c(1e15; chat=1e9)
+end
+
+@testset "Stromgren sphere: Test 5 expands the HII region" begin
+    # Iliev et al. (2009) Test 5: the Test 2 network with hydrodynamics on, in a 15 kpc box.
+    # By 200 Myr the hot gas has pushed a dense shell out and left the centre rarefied, and the
+    # shell is still far from the outflow walls, so no mass has left the box.
+    sim, _ = P.stromgren_iliev(test=5, n=16, centered=true, chat_factor=3e-4,
+                               solver=BackwardEulerChem())
+    @test sim.grid.xhi[1] ≈ 15e3 * PC.parsec
+    m0 = conserved_totals(sim).mass
+    rho0 = field(sim, :density)[1][1, 1, 1]
+    run!(sim; tmax=200e6 * PC.year, verbose=false)
+    rho = field(sim, :density)[1]
+    @test maximum(rho) > 1.3rho0                       # the shell
+    @test rho[8, 8, 8] < 0.9rho0                       # the rarefied centre (0.76 n0 at this resolution)
+    @test conserved_totals(sim).mass ≈ m0 rtol = 1e-12
+    @test sim.diag.chem_failures == 0
+end
+
+@testset "Quokka's D-type front: Spitzer radius and equilibrium temperatures" begin
+    # Quokka's DTypeFront_JAFF at 16^3 to 0.3 of its end time (about 5.7 sound-crossing times
+    # of the Stromgren radius): its two checks, the effective radius within 3 sqrt(3) / 2
+    # cells of the Spitzer radius and the median temperatures of the cavity and of the
+    # neutral gas within 5% of their equilibria, hold already (measured: -0.06 cells,
+    # -0.05% and 0.00%).
+    Teq = P.dtype_equilibrium_temperatures()
+    @test Teq.ionized ≈ 7808 rtol = 1e-3                 # Quokka's balance, 4.88 eV per ionization
+    @test Teq.neutral ≈ 37.11 rtol = 1e-3                # its initial temperature: KI equilibrium
+    @test P.dtype_front_reference(1.93e13).zeta < 1e-3   # the Spitzer regime, so no radiation pressure needed
+    sim, tmax = P.dtype_front(n=16, solver=BackwardEulerChem())
+    run!(sim; tmax=0.3tmax, verbose=false)
+    ref = P.dtype_front_reference(sim.t)
+    @test abs(P.ionized_radius(sim) - ref.r_spitzer) < 3sqrt(3) / 2 * sim.grid.dx[1]
+    T = gas_temperature(sim)
+    x = field(sim, :X_2)[1] ./ (field(sim, :X_1)[1] .+ field(sim, :X_2)[1])
+    med(v) = sort(v)[cld(length(v), 2)]
+    @test med(T[x .> 0.9]) ≈ Teq.ionized rtol = 0.05
+    @test med(T[x .< 1e-4]) ≈ Teq.neutral rtol = 0.05
+    # Backward Euler does not converge in a few cells at the front (3 of 7.1e6 solves
+    # here); RosenbrockChem has none, but takes 40 s instead of 5.
+    @test sim.diag.chem_failures <= 1e-6 * sim.diag.chem_cells
 end

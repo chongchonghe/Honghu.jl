@@ -312,6 +312,95 @@ function figure_stromgren(test; n=32, chat_factor=1e-3, snaps=(10, 100, 500))
          "stromgren_test$test.png")
 end
 
+# The ionized fraction of hydrogen, x_H+ = X_H+ / (X_H0 + X_H+), of every interior cell.
+hydrogen_ionization(sim) = (a = first(field(sim, :X_1)); b = first(field(sim, :X_2)); b ./ (a .+ b))
+median_of(v) = isempty(v) ? NaN : sort(v)[cld(length(v), 2)]
+
+# Iliev et al. (2009) Test 5: the ionized radius against two approximate D-type solutions,
+# and spherically averaged profiles of the density and the temperature. Prints the radius,
+# the peak density and the median temperature of the ionized gas at the output times, which
+# the verification page tabulates.
+function figure_stromgren5(; n=32, chat_factor=3e-4)
+    sim, _ = P.stromgren_iliev(; test=5, n, chat_factor)
+    rho0 = first(field(sim, :density))[1, 1, 1]
+    ht, hr = [0.0], [0.0]
+    record(s) = (push!(ht, s.t / MYR); push!(hr, P.ionized_radius(s) / KPC); true)
+    profiles = []
+    for tm in (10, 30, 100, 200, 300, 400, 500)
+        run!(sim; tmax=tm * MYR, verbose=false, callback=record)
+        rho, T, x = first(field(sim, :density)) ./ rho0, gas_temperature(sim), hydrogen_ionization(sim)
+        @printf("  Test 5, %3d Myr: r_I = %.3f kpc, n_max/n_0 = %.2f, median T(x > 0.9) = %.0f K\n",
+                tm, hr[end], maximum(rho), median_of(T[x.>0.9]))
+        if tm in (100, 300, 500)
+            r, rr = radial_average(sim, rho)
+            push!(profiles, (tm, r, rr, radial_average(sim, T)[2]))
+        end
+    end
+    d = sim.diag
+    println("  Test 5: $(d.chem_failures) failed chemistry solves in $(d.chem_cells), $(d.floors_hydro) gas floors")
+
+    # Spitzer (1978) and Hosokawa & Inutsuka (2006), from the Stromgren radius at t = 0, with
+    # the sound speed of ionized hydrogen at 1e4 K. Neither has the R-type phase.
+    tg = range(0, 500; length=200)
+    RS, c = 5.39, 12.85e5 * MYR / KPC
+    pr = plot(tg, RS .* (1 .+ 7c .* tg ./ 4RS) .^ (4 / 7); c=:black, ls=:dash, label="Spitzer",
+              xlabel="t (Myr)", ylabel="ionized radius (kpc)", legend=:bottomright)
+    plot!(pr, tg, RS .* (1 .+ 7sqrt(4 / 3) * c .* tg ./ 4RS) .^ (4 / 7); c=:black, ls=:dot,
+          label="Hosokawa & Inutsuka")
+    plot!(pr, ht, hr; c=1, lw=2, label="Honghu")
+    pn = plot(; xlabel="r (kpc)", ylabel="n / n_0", legend=:topleft)
+    pT = plot(; xlabel="r (kpc)", ylabel="temperature (K)", yscale=:log10, legend=:topright)
+    for (m, (tm, r, rr, T)) in enumerate(profiles)
+        plot!(pn, r, rr; c=m, lw=1.5, label="$tm Myr")
+        plot!(pT, r, T; c=m, lw=1.5, label="$tm Myr")
+    end
+    save(plot(pr, pn, pT; layout=(1, 3), size=(1410, 400),
+              plot_title=@sprintf("Iliev et al. (2009) Test 5, %d^3 octant, chat = %g c", n, chat_factor),
+              plot_titlevspan=0.08, bottom_margin=5Plots.mm, left_margin=8Plots.mm),
+         "stromgren_test5.png")
+end
+
+# Quokka's DTypeFront_JAFF and its two checks against time: the effective radius against the
+# Spitzer radius, in cells, and the median temperatures of the cavity and of the neutral gas
+# against their equilibria. Prints both at five times, which the verification page tabulates.
+# The page shows n = 32 (`dtype_front`, about 3 minutes); `dtype_front64` makes the same figure
+# at n = 64, 8 times the cells and about twice the steps, into artifacts/dtype_front/.
+function figure_dtype_front(; n=32, dir=OUT, file="dtype_front.png")
+    sim, tmax = P.dtype_front(; n, solver=BackwardEulerChem())
+    dx = sim.grid.dx[1]
+    Teq = P.dtype_equilibrium_temperatures()
+    ts, dr, rr, rs, Tc, Tn = Float64[], Float64[], Float64[], Float64[], Float64[], Float64[]
+    for m in 1:20
+        run!(sim; tmax=m * tmax / 20, verbose=false)
+        ref = P.dtype_front_reference(sim.t)
+        r, T, x = P.ionized_radius(sim), gas_temperature(sim), hydrogen_ionization(sim)
+        push!(ts, sim.t / ref.t_s); push!(rr, r / dx); push!(rs, ref.r_spitzer / dx)
+        push!(dr, (r - ref.r_spitzer) / dx)
+        push!(Tc, median_of(T[x.>0.9]) / Teq.ionized - 1); push!(Tn, median_of(T[x.<1e-4]) / Teq.neutral - 1)
+        m % 4 == 0 && @printf("  D-type front, t = %5.2f t_s: r - r_Spitzer = %+.2f cells, T_cavity %+.2f%%, T_neutral %+.2f%%\n",
+                              ts[end], dr[end], 100Tc[end], 100Tn[end])
+    end
+    d = sim.diag
+    println("  D-type front: $(d.chem_failures) failed chemistry solves in $(d.chem_cells), $(sim.step) steps")
+    tol = 3sqrt(3) / 2
+    pr = plot(ts, rs; c=:black, ls=:dash, label="Spitzer", xlabel="t / t_s", ylabel="radius (cells)",
+              legend=:bottomright)
+    plot!(pr, ts, rr; c=1, lw=2, m=:circle, ms=3, label="Honghu")
+    pd = plot(ts, dr; c=1, lw=2, m=:circle, ms=3, label="Honghu", xlabel="t / t_s",
+              ylabel="r - r_Spitzer (cells)", ylims=(-1.3tol, 1.3tol), legend=:bottomright)
+    hline!(pd, [-tol, tol]; c=:gray, ls=:dash, label="Quokka's tolerance")
+    pT = plot(ts, 100Tc; c=1, lw=2, m=:circle, ms=3, label="cavity", xlabel="t / t_s",
+              ylabel="T / T_eq - 1 (%)", ylims=(-6, 6), legend=:bottomright)
+    plot!(pT, ts, 100Tn; c=2, lw=2, m=:utriangle, ms=3, label="neutral gas")
+    hline!(pT, [-5, 5]; c=:gray, ls=:dash, label="Quokka's tolerance")
+    p = plot(pr, pd, pT; layout=(1, 3), size=(1410, 400),
+             plot_title="Quokka's DTypeFront_JAFF, $(n)^3 octant",
+             plot_titlevspan=0.08, bottom_margin=5Plots.mm, left_margin=8Plots.mm)
+    mkpath(dir)
+    savefig(p, joinpath(dir, file))
+    println("  wrote ", joinpath(dir, file))
+end
+
 # --- MHD: the shock tubes against Quokka, the Alfven wave, Orszag-Tang ----------
 
 readline_quokka(name) =
@@ -830,6 +919,11 @@ want("sedov") && figure_sedov()
 for t in (1, 2)          # `stromgren` makes both, `stromgren1` or `stromgren2` one
     (want("stromgren") || "stromgren$t" in ARGS) && figure_stromgren(t)
 end
+(want("stromgren") || "stromgren5" in ARGS) && figure_stromgren5()
+want("dtype_front") && figure_dtype_front()
+# not part of the default set: 64^3, into artifacts/ rather than the site
+"dtype_front64" in ARGS && figure_dtype_front(n=64, dir=joinpath(@__DIR__, "..", "artifacts", "dtype_front"),
+                                             file="dtype_front_64.png")
 if want("mhd")            # `mhd` makes all four
     figure_mhd_tube("bw", P.brio_wu, "Brio-Wu, t = 0.1, PLM", (1, 2, 3, 6), 1.0)
     figure_mhd_tube("rj", P.ryu_jones_2a, "Ryu-Jones 2a, t = 0.2, PLM", (1, 3, 5, 6), 0.9)

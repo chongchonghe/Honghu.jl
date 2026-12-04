@@ -1,0 +1,14 @@
+! The network of Quokka's DTypeFront_JAFF test, copied from Quokka's
+! src/networks/photoionization_H_caseB_config. The .jfunc is Quokka's with `return`
+! written `@return`, the keyword of the JAFF that has the honghu template. The
+! photoionization cross-section is JAFF's tabulated one, averaged over the band of
+! jaffgen.toml (13.6-26 eV): 3.24e-18 cm^2.
+!
+! Hydrogen photoionization network (D-type front test problem), matching
+! src/networks/photoionization/actual_rhs.H in quokka-jaff:
+!   - photoionization:        cross-section/rate from jaff's radiation bands
+!   - recombination:          temperature-dependent (T/1e4)**(-0.7) case B fit
+!   - collisional ionization: Arrhenius-form rate, custom chemRate below
+H  -> H+ + E                   []         PHOTO, 13.60
+H+ + E -> H                    []         2.63e-13*(Tgas/1e4)**(-0.7)
+H + E -> H+ + E + E             []         chemRate2(tgas)

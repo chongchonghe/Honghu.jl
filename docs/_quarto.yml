@@ -26,6 +26,7 @@ project:
     - coupling-findings.md
     - rsla-findings.md
     - photoionization-findings.md
+    - source-kernel-findings.md
     - parallel-findings.md
     - documentation.md
 
@@ -98,6 +99,7 @@ website:
             - coupling-findings.md
             - rsla-findings.md
             - photoionization-findings.md
+            - source-kernel-findings.md
             - parallel-findings.md
         - section: The documentation
           contents:

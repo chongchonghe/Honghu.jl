@@ -1,0 +1,11 @@
+[network]
+label = "HydrogenDType"
+
+# Quokka's jaffgen.toml for this network has bands = [13.6, 26.0], power_law_index = 0 and
+# energy_density = false. In this JAFF they are profile_index = 0 (a photon-number spectrum
+# E^-2, whose mean photon energy, 18.48 eV, is Quokka's Eavg0) and mode = "nph".
+[network.radiation]
+bands = [13.6, 26.0]
+profile_index = 0
+mode = "nph"
+rsl = "c_hat"

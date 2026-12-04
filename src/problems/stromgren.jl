@@ -6,47 +6,87 @@
 
 # Iliev et al. (2006) section 3: the box, the density and the source.
 const _ILIEV_L = 6.6e3 * Honghu.CGS.parsec        # 6.6 kpc, in cm
+const _ILIEV_L5 = 15e3 * Honghu.CGS.parsec        # Test 5 of Iliev et al. (2009): 15 kpc
 const _ILIEV_NH = 1e-3                              # hydrogen number density, cm^-3
 const _ILIEV_NDOT = 5e48                            # ionizing photons per second
 const _ILIEV_ALPHA_B = 2.59e-13                     # Test 1 case B recombination coefficient, cm^3 s^-1
 
-# The Gaussian source: width `1.5 dx` and cut at `2.5` widths, as Quokka's
-# `testStromgrenSphere.cpp` (there the width is 1.5 / 16 of the box). Its rate is
-# normalised over the *grid*, so the photons per second that the cells receive are exactly
-# `Ndot`, whatever the resolution and wherever the truncation falls among the cells. A
-# point source in one cell would print the grid axes onto the front instead.
-function _gaussian_source(xlo, dx, n, Ndot)
-    s = 1.5 * dx
-    rmax2 = (2.5 * s)^2
-    w(x, y, z) = (r2 = x^2 + y^2 + z^2; r2 < rmax2 ? exp(-r2 / (2 * s^2)) : 0.0)
-    total = 0.0
-    for k in 1:n, j in 1:n, i in 1:n
-        total += w(xlo + (i - 0.5) * dx, xlo + (j - 0.5) * dx, xlo + (k - 0.5) * dx)
+"""
+    gaussian_kernel(; width = 1.5, cut = 2.5)
+
+A deposition kernel for the source of [`stromgren_iliev`](@ref): a Gaussian of standard
+deviation `width * dx`, set to zero beyond `cut` standard deviations. The default is Quokka's
+(`testStromgrenSphere.cpp`). A kernel is a function `w(x, y, z, dx)` that gives the relative
+weight of the cell centred at `(x, y, z)`, with the source at the origin; `stromgren_iliev`
+normalises it over the grid.
+"""
+function gaussian_kernel(; width=1.5, cut=2.5)
+    return function (x, y, z, dx)
+        s = width * dx
+        r2 = x^2 + y^2 + z^2
+        r2 < (cut * s)^2 ? exp(-r2 / (2 * s^2)) : 0.0
     end
-    A = Ndot / (total * dx^3)                        # photons cm^-3 s^-1 at the source centre
-    # Called from the threads of the chemistry step: it reads only captured constants.
-    return (x, y, z, t) -> A * w(x, y, z)
 end
 
 """
-    stromgren_iliev(; test = 1, n = 32, centered = false, chat_factor = 1e-3,
-                    solver = RosenbrockChem(), kwargs...) -> (sim, tmax)
+    wendland_kernel(; support = 2)
 
-Test 1 or 2 of the Stromgren-sphere comparison of Iliev et al. (2006): an ionizing point
-source switched on in a uniform, static, hydrogen-only medium, run with the network
+A deposition kernel for the source of [`stromgren_iliev`](@ref): the Wendland C2 kernel,
+`(1 - q)^4 (4q + 1)` with `q = r / (support * dx)`, and zero for `q > 1`. With `support = 2` it
+is the kernel Quokka deposits particle radiation with (`kernel_wendland_c2` in
+`src/math/quadrature.hpp`, `WendlandC2<2>` in `src/particles/particle_deposition.hpp`). It is
+smooth and goes to zero with its first two derivatives at the edge, so it has no sharp cut.
+"""
+function wendland_kernel(; support=2)
+    return function (x, y, z, dx)
+        q = sqrt(x^2 + y^2 + z^2) / (support * dx)
+        q < 1 ? (1 - q)^4 * (4q + 1) : 0.0
+    end
+end
+
+# The emission of a source at the origin with the kernel `w`. Its rate is normalised over the
+# *grid*, so the photons per second that the cells receive are exactly `Ndot`, whatever the
+# resolution and wherever the kernel's edge falls among the cells.
+function _kernel_source(w, xlo, dx, n, Ndot)
+    total = 0.0
+    for k in 1:n, j in 1:n, i in 1:n
+        total += w(xlo + (i - 0.5) * dx, xlo + (j - 0.5) * dx, xlo + (k - 0.5) * dx, dx)
+    end
+    total > 0 || throw(ArgumentError("the source kernel is zero in every cell"))
+    A = Ndot / (total * dx^3)                        # photons cm^-3 s^-1 per unit weight
+    # Called from the threads of the chemistry step: it reads only captured constants.
+    return (x, y, z, t) -> A * w(x, y, z, dx)
+end
+
+_gaussian_source(xlo, dx, n, Ndot) = _kernel_source(gaussian_kernel(), xlo, dx, n, Ndot)
+
+"""
+    stromgren_iliev(; test = 1, n = 32, centered = false, chat_factor = 1e-3,
+                    solver = RosenbrockChem(), kernel = gaussian_kernel(),
+                    kwargs...) -> (sim, tmax)
+
+Test 1 or 2 of the Stromgren-sphere comparison of Iliev et al. (2006), or Test 5 of its
+hydrodynamic sequel, Iliev et al. (2009): an ionizing point source switched on in a uniform,
+hydrogen-only medium, static in Tests 1 and 2, run with the network
 [`HydrogenIliev1`](@ref) or [`HydrogenIliev2`](@ref) and the photon band of
 [`Photochemistry`](@ref). `n` is the number of
 cells along each side of the box; `chat_factor` is `chat / c`; `solver` is the chemistry
 integrator; the other keywords go to [`Simulation`](@ref). `tmax` is 500 Myr, the end of the
 paper's runs.
 
-From the paper: the box side `L = 6.6` kpc, the hydrogen density `n_H = 1e-3` cm^-3, the
+From the paper: the box side `L = 6.6` kpc (15 kpc in Test 5), the hydrogen density `n_H = 1e-3` cm^-3, the
 photon rate `Ndot = 5e48` s^-1, the source in the corner of the box with reflecting walls on
 the three low faces (the octant `[0, L]^3` of a sphere about the source), and the two tests
 below. Test 1 is monochromatic at 13.6 eV, with the gas held at `1e4` K, the recombination
 coefficient `alpha_B = 2.59e-13` cm^3 s^-1 and an initial ionization fraction `1.2e-3`.
 Test 2 starts neutral and cold (`100` K), and lets the gas heat and cool. The paper's source
 in Test 2 is a `1e5` K blackbody.
+
+Test 5 (Iliev et al. 2009, "classical HII region expansion") is Test 2 with hydrodynamics on,
+in a box of side `L = 15` kpc: the ionized gas heats to about `1e4` K, its pressure drives a
+shock into the neutral gas, and the ionization front turns from R-type to D-type. It uses
+the Test 2 network and band, and the same choices listed below; the gas is an ideal gas with
+`gamma = 5/3`, at rest at the start, with the package's default hydrodynamic scheme.
 
 Choices that the paper does not make, and that are ours:
 
@@ -70,9 +110,14 @@ Choices that the paper does not make, and that are ours:
     would receive `Ndot`, is our choice (it is also Quokka's). `centered = true` is the whole
     sphere in `[-L, L]^3`, `Outflow` everywhere, and `Ndot` emitted, at eight times the cells
     for the same cell size.
-  - **The source.** A Gaussian at the origin of width `1.5 dx`, cut at `2.5` widths, whose
-    rate is normalised so that the cells receive exactly `Ndot / 8` (or `Ndot`) photons per
-    second. The width and the cut are Quokka's (`testStromgrenSphere.cpp`), not the paper's.
+  - **The source.** By default a Gaussian at the origin of width `1.5 dx`, cut at `2.5`
+    widths, whose rate is normalised so that the cells receive exactly `Ndot / 8` (or `Ndot`)
+    photons per second. The width and the cut are Quokka's (`testStromgrenSphere.cpp`), not
+    the paper's. `kernel = w` deposits the photons with another shape: `w(x, y, z, dx)` is the
+    relative weight of the cell centred at `(x, y, z)`, the source being at the origin, and
+    the same normalisation applies. `gaussian_kernel(; width, cut)` makes the Gaussian, with
+    `width` and the cut radius in units of `dx` and of the width, and
+    [`wendland_kernel`](@ref) the Wendland C2 kernel that Quokka deposits particle radiation with.
   - **The radiation.** One group, zero opacity, `beta_order = 0` and a constant reduced
     speed of light, as a chemistry run requires. The initial radiation energy is zero: the
     default `a_r T^4` would put about `1e12` ionizing photons per cm^3 in the box.
@@ -91,18 +136,19 @@ r = ionized_radius(sim; x0 = 1.2e-3)
 ```
 """
 function stromgren_iliev(; test::Integer=1, n::Integer=32, centered::Bool=false,
-                         chat_factor=1e-3, solver=RosenbrockChem(), kwargs...)
-    test in (1, 2) || throw(ArgumentError("test must be 1 or 2, got $test"))
+                         chat_factor=1e-3, solver=RosenbrockChem(),
+                         kernel=gaussian_kernel(), kwargs...)
+    test in (1, 2, 5) || throw(ArgumentError("test must be 1, 2 or 5, got $test"))
     CGS = Honghu.CGS
     eV = CGS.eV
     net = test == 1 ? HydrogenIliev1(photon_energy=13.6 * eV, isothermal=1e4) :
           HydrogenIliev2(photon_energy=29.65 * eV)
     T0, x0 = test == 1 ? (1e4, 1.2e-3) : (100.0, 0.0)
 
-    L = _ILIEV_L
+    L = test == 5 ? _ILIEV_L5 : _ILIEV_L
     xlo, side = centered ? (-L, 2L) : (0.0, L)
     dx = side / n
-    emission = _gaussian_source(xlo, dx, n, centered ? _ILIEV_NDOT : _ILIEV_NDOT / 8)
+    emission = _kernel_source(kernel, xlo, dx, n, centered ? _ILIEV_NDOT : _ILIEV_NDOT / 8)
 
     rad = RadiationPhysics(c=CGS.c_light, chat=chat_factor * CGS.c_light, a_rad=CGS.a_rad,
                            k_B=CGS.k_B, opacity=ConstantOpacity(0.0), beta_order=0)
@@ -110,7 +156,7 @@ function stromgren_iliev(; test::Integer=1, n::Integer=32, centered::Bool=false,
          Boundaries((Reflecting(), Outflow()), (Reflecting(), Outflow()),
                     (Reflecting(), Outflow()))
     sim = Simulation(; n=(n, n, n), xlo=(xlo, xlo, xlo), xhi=(xlo + side, xlo + side, xlo + side),
-                     hydro=false, radiation=rad, eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
+                     hydro=test == 5, radiation=rad, eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
                      boundaries=bc, radiation_boundaries=bc,
                      chemistry=Photochemistry(net; solver, emission), kwargs...)
     # The species are H, H+ and e-, and the mass of an H+ ion and an electron is that of an

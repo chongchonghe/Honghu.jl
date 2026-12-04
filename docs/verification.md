@@ -597,9 +597,10 @@ The equations and the method are in [Photochemistry](photochemistry.md).
 
 | Problem | What it tests | Reference solution | Metrics | Example script | Results elsewhere |
 |:---|:---|:---|:---:|:---|:---|
-| [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev) | Iliev et al. (2006) Tests 1 and 2: an H II region, isothermal or with heating and cooling | [`stromgren_radius_analytic`](reference/problems.qmd#stromgren_radius_analytic), [`stromgren_radius_finite_c`](reference/problems.qmd#stromgren_radius_finite_c); measured with [`ionized_radius`](reference/problems.qmd#ionized_radius) | | `stromgren_sphere.jl` |  |
+| [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev) | Iliev et al. (2006) Tests 1 and 2: an H II region, isothermal or with heating and cooling; Iliev et al. (2009) Test 5: its expansion, with hydrodynamics | [`stromgren_radius_analytic`](reference/problems.qmd#stromgren_radius_analytic), [`stromgren_radius_finite_c`](reference/problems.qmd#stromgren_radius_finite_c); measured with [`ionized_radius`](reference/problems.qmd#ionized_radius) | | `stromgren_sphere.jl` |  |
+| [`dtype_front`](reference/problems.qmd#dtype_front) | Quokka's `DTypeFront_JAFF`: a D-type front in dense, cold gas with heating and cooling | [`dtype_front_reference`](reference/problems.qmd#dtype_front_reference), [`dtype_equilibrium_temperatures`](reference/problems.qmd#dtype_equilibrium_temperatures) | | | [source kernel findings](source-kernel-findings.md#the-d-type-phase-in-quokkas-test) |
 
-Both tests are from Iliev et al. (2006): an ionizing source switched on in uniform, static, neutral hydrogen. The figures and the numbers in the tables are made by `julia --project=. -t auto docs/make_figures.jl stromgren`, which takes about 9 minutes on 8 threads.
+The first three tests are from Iliev et al. (2006, 2009): an ionizing source switched on in uniform, static, neutral hydrogen. The figures and the numbers in their tables are made by `julia --project=. -t auto docs/make_figures.jl stromgren`, which takes about 12 minutes on 8 threads, and those of the D-type front by `docs/make_figures.jl dtype_front` (about 3 minutes). How the shape of the front depends on the kernel that spreads the source over the cells is measured in the [source kernel findings](source-kernel-findings.md).
 
 ### 6.1 Iliev Test 1: isothermal H II region
 
@@ -650,7 +651,57 @@ The gas starts cold and is heated by the photoionizations. There is no analytic 
 
 The ionized gas is heated to about $1.4\times10^4$ K and the neutral gas ahead of the front stays at 100 K. Hot gas recombines more slowly ($\alpha_B \propto T^{-0.7}$), so the front ends about 11% beyond the Test 1 radius. By 500 Myr it reaches the outer faces of the box, so the last radius is a lower bound. The single band overheats the ionized gas by about 10% ([section 1.4 of Photochemistry](photochemistry.md#heating-and-cooling)), so these temperatures are not those of a full spectrum. The run had no failed chemistry solves.
 
-### 6.3 What the unit tests check
+### 6.3 Iliev Test 5: expansion of an H II region
+
+As Test 2, but with hydrodynamics on: the hot ionized gas expands, and the front turns from R-type to D-type, behind a dense shell of swept-up neutral gas. There is no analytic solution; the approximate solutions of Spitzer (1978) and Hosokawa & Inutsuka (2006) bracket the late expansion.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics ($\gamma = 5/3$), radiation transport (M1, one ionizing band) and photochemistry ([`HydrogenIliev2`](reference/chemistry.qmd#HydrogenIliev2)), as Test 2 |
+| Domain | the octant $[0, 15\ {\rm kpc}]^3$ with the source at the origin, $32^3$ cells ($\Delta x = 469$ pc) |
+| Initial condition | as Test 2: $n_{\rm H} = 10^{-3}$ cm$^{-3}$, $T = 100$ K, $x = 0$, at rest |
+| Boundary conditions | reflecting on the three faces through the source, outflow on the other three |
+| Source | as Test 2 |
+| Evolution | $t = 0$ to 500 Myr; $\hat c = 3\times10^{-4}c$; `RosenbrockChem` |
+| Reference | none; Spitzer (1978), $r_S(1 + 7c_{\rm II}t/4r_S)^{4/7}$, and Hosokawa & Inutsuka (2006), with $c_{\rm II} \to \sqrt{4/3}\,c_{\rm II}$, both from $r_S = 5.39$ kpc at $t = 0$ with $c_{\rm II} = 12.8$ km s$^{-1}$, for scale |
+| Run | [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev)`(test = 5, n = 32, chat_factor = 3e-4)` |
+
+![Iliev Test 5: the ionized radius against two approximate D-type solutions (left), and the spherically averaged density (middle) and temperature (right).](figures/stromgren_test5.png)
+
+| $t$ (Myr) | 10 | 30 | 100 | 200 | 300 | 400 | 500 |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| $r_I$ (kpc) | 1.637 | 2.281 | 4.167 | 5.806 | 7.108 | 8.226 | 9.223 |
+| $n_{\max}/n_0$ | 1.03 | 1.17 | 1.49 | 2.41 | 2.97 | 3.08 | 3.21 |
+| median $T$ where $x > 0.9$ (K) | 17800 | 16800 | 14700 | 14100 | 13900 | 13800 | 13600 |
+
+The hot ionized gas pushes a shell of neutral gas ahead of the front: by 500 Myr the shell is 3.2 times denser than the ambient gas, and the centre has expanded to about a fifth of its initial density. The neutral gas ahead of the shell stays at 100 K, since this network neither heats nor cools neutral gas. The front stays 1 to 2 kpc behind both approximate solutions, which start at $r_S$ with no R-type phase and assume ionized gas at $10^4$ K; the single band overheats the gas here to about $1.4\times10^4$ K ([section 1.4 of Photochemistry](photochemistry.md#heating-and-cooling)), so this is a check of the expansion, not of its rate. The run had no failed chemistry solves and no density floors.
+
+### 6.4 Quokka's D-type front
+
+Quokka's `DTypeFront_JAFF` test, with Quokka's network: an H II region expanding into dense, cold neutral gas whose heating and cooling are fast, so that the ionized and the neutral gas stay near their equilibrium temperatures and the front follows the Spitzer solution. The checks are Quokka's.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics ($\gamma = 5/3$), radiation transport (M1, one band of 13.6–26 eV) and photochemistry ([`HydrogenDType`](reference/chemistry.qmd#HydrogenDType)): 4.88 eV of photoheating per ionization, case B recombination, collisional ionization, recombination, free-free and collisionally excited line cooling, and heating and cooling of the neutral gas |
+| Domain | the octant $[0, 1.596\times10^{19}\ {\rm cm}]^3$ (5.17 pc), $32^3$ cells |
+| Initial condition | neutral hydrogen at rest, $n_{\rm H} = 139.9$ cm$^{-3}$, $T = 37.11$ K (the neutral equilibrium), $10^{-10}$ cm$^{-3}$ of electrons and protons |
+| Boundary conditions | reflecting on every face |
+| Source | $Q = 4\times10^{46}$ s$^{-1}$ in the corner, spread by a Wendland C2 kernel with a support of 2 cells, as in Quokka |
+| Evolution | $t = 0$ to $1.93\times10^{13}$ s $= 18.9\,t_s$; $\hat c = 10^{-3}c$; `BackwardEulerChem` |
+| Reference | the Spitzer radius $r_s(1 + 7t/4t_s)^{4/7}$ with $T_{\rm eq} = 7808$ K, $r_s = 1.16\times10^{18}$ cm, $t_s = r_s/c_i$; the equilibrium temperatures 7808 K and 37.11 K. Quokka's checks: $\lvert r_{\rm eff} - r_{\rm Spitzer}\rvert \leq 3\sqrt3/2$ cells at the end, and the median temperatures of the cavity ($x_{\rm H^+} > 0.9$) and of the neutral gas ($x_{\rm H^0} > 0.9999$) within 5% of equilibrium |
+| Run | [`dtype_front`](reference/problems.qmd#dtype_front)`(n = 32, solver = BackwardEulerChem())` |
+
+![Quokka's D-type front: the effective radius against the Spitzer radius (left), their difference in cells with Quokka's tolerance (middle), and the median temperatures of the cavity and of the neutral gas against equilibrium (right).](figures/dtype_front.png)
+
+| $t/t_s$ | 3.78 | 7.56 | 11.34 | 15.11 | 18.89 |
+|:---|---:|---:|---:|---:|---:|
+| $r_{\rm eff} - r_{\rm Spitzer}$ (cells) | +0.17 | +0.42 | +0.58 | +0.67 | +0.76 |
+| cavity $T/T_{\rm eq} - 1$ | $-0.19\%$ | $-0.19\%$ | $-0.15\%$ | $-0.12\%$ | $-0.14\%$ |
+| neutral $T/T_{\rm eq} - 1$ | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% |
+
+Both checks pass at every output time, the radius by a margin of 1.8 cells at the end and the temperatures by a factor of 25. The radius runs slightly ahead of Spitzer, by 4% at the end. Backward Euler did not converge in 71 of $3.9\times10^8$ chemistry solves. At $64^3$ the run passes both checks too, with $+2.39$ cells at the end ([source kernel findings, section 4](source-kernel-findings.md#the-d-type-phase-in-quokkas-test)); `julia --project=. -t auto docs/make_figures.jl dtype_front64` draws this figure at $64^3$, into `artifacts/dtype_front/` rather than the site.
+
+### 6.5 What the unit tests check
 
 The unit tests check properties rather than tuned numbers:
 
@@ -659,6 +710,8 @@ The unit tests check properties rather than tuned numbers:
 - the ionization equilibrium, and that it does not depend on $\hat c$;
 - conservation of hydrogen and $\sum_s X_s = 1$ in moving gas;
 - Iliev's Test 1 at $16^3$, within 4.5% of the finite-$\hat c$ solution, and Test 2, a growing front with hot gas behind it and cold gas ahead.
+- Test 5 at $16^3$, a dense shell and a rarefied centre by 200 Myr, with the mass conserved to $10^{-12}$; Quokka's D-type front at $16^3$, both of Quokka's checks at 0.3 of its end time;
+- that every source kernel puts exactly the source's photon rate into the cells.
 
 ## References
 
@@ -684,11 +737,15 @@ The unit tests check properties rather than tuned numbers:
 - Cen, R. 1992, ApJS, 78, 341.
 - JAFF, <https://github.com/jaff-chemistry/jaff>.
 - Gnedin, N. Y. & Abel, T. 2001, New Astron., 6, 437.
+- Hosokawa, T. & Inutsuka, S. 2006, ApJ, 646, 240.
 - Iliev, I. T., et al. 2006, MNRAS, 371, 1057.
+- Iliev, I. T., et al. 2009, MNRAS, 400, 1283.
 - Katz, N., Weinberg, D. H. & Hernquist, L. 1996, ApJS, 105, 19.
 - Krumholz, M. R., Stone, J. M. & Gardiner, T. A. 2007, ApJ, 671, 518.
 - Levermore, C. D. 1984, J. Quant. Spectrosc. Radiat. Transfer, 31, 149.
 - Plewa, T. & Müller, E. 1999, A&A, 342, 179.
 - Shampine, L. F. & Reichelt, M. W. 1997, SIAM J. Sci. Comput., 18, 1.
 - Shapiro, P. R., Iliev, I. T., Alvarez, M. A. & Scannapieco, E. 2006, ApJ, 648, 922.
+- Spitzer, L. 1978, Physical Processes in the Interstellar Medium (New York: Wiley).
+- Quokka, `src/problems/DTypeFront_JAFF/` and `src/networks/photoionization_H_caseB_config/`.
 - Quokka, `docs/markdown/photoionization.md` and `src/networks/photoionization_H_caseB_handwritten/actual_rhs.H`.
