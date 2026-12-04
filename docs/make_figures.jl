@@ -1,6 +1,6 @@
 #!/usr/bin/env julia
 #
-# Regenerate the verification figures embedded in the verification pages of the site (docs/verification.md).
+# Regenerate the figures embedded in the test problem pages of the site (docs/tests-*.md).
 #
 #   julia --project=. -t auto docs/make_figures.jl              # all of them
 #   julia --project=. -t auto docs/make_figures.jl stromgren    # only the named ones
@@ -226,7 +226,7 @@ function figure_sedov(n=96)
     end
     rp = scatter(r, d; ms=0.6, msw=0, alpha=0.15, c=1, label="all cells",
                  xlabel="radius", ylabel="density", xlims=(0, 0.5), legend=:topleft)
-    vline!(rp, [1.15 * (tmax^2)^(1 / 5)]; c=:black, lw=2, ls=:dash,
+    vline!(rp, [1.152 * (tmax^2)^(1 / 5)]; c=:black, lw=2, ls=:dash,
            label="Sedov-Taylor radius")
     save(plot(sl, rp; layout=(1, 2), size=(1000, 430),
               plot_title=@sprintf("Sedov blast, %d^3, t = %.3f", n, tmax),
@@ -255,7 +255,7 @@ function radial_average(sim, q; nb=32)
 end
 
 # The radius history against the two references, and spherically averaged profiles. Prints
-# the radii at the paper's output times, which the photochemistry verification page tabulates; for Test 2
+# the radii at the paper's output times, which the photochemistry test problem page tabulates; for Test 2
 # also the median temperature of the ionized gas (x_HII > 0.9). Test 2 has no analytic
 # solution, and its reference curves are Test 1's, for scale.
 function figure_stromgren(test; n=32, chat_factor=1e-3, snaps=(10, 100, 500))
@@ -319,7 +319,7 @@ median_of(v) = isempty(v) ? NaN : sort(v)[cld(length(v), 2)]
 # Iliev et al. (2009) Test 5: the ionized radius against two approximate D-type solutions,
 # and spherically averaged profiles of the density and the temperature. Prints the radius,
 # the peak density and the median temperature of the ionized gas at the output times, which
-# the verification page tabulates.
+# the test problem page tabulates.
 function figure_stromgren5(; n=32, chat_factor=3e-4)
     sim, _ = P.stromgren_iliev(; test=5, n, chat_factor)
     rho0 = first(field(sim, :density))[1, 1, 1]
@@ -362,7 +362,7 @@ end
 
 # Quokka's DTypeFront_JAFF and its two checks against time: the effective radius against the
 # Spitzer radius, in cells, and the median temperatures of the cavity and of the neutral gas
-# against their equilibria. Prints both at five times, which the verification page tabulates.
+# against their equilibria. Prints both at five times, which the test problem page tabulates.
 # The page shows n = 32 (`dtype_front`, about 3 minutes); `dtype_front64` makes the same figure
 # at n = 64, 8 times the cells and about twice the steps, into artifacts/dtype_front/.
 function figure_dtype_front(; n=32, dir=OUT, file="dtype_front.png")

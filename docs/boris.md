@@ -1,6 +1,6 @@
 # Boris correction
 
-A strong field in light gas makes the Alfvén speed, and with it the time step of explicit MHD, set by a few cells. The Boris correction adds an extra inertia $\rho_A$ to the gas, which slows the waves there. Honghu implements the time-weighted form and its adaptive choice of $\rho_A$ (He, in preparation), with the classical global correction and Rempel's form for comparison. The adaptive correction takes the step of the global one, but adds inertia only where a cell's signal speed does not fit that step, so the rest of the grid evolves by ideal MHD: a pulse in dense gas beside a light, magnetised region keeps the error of ideal MHD (0.8%) at fifty times fewer steps, where the global correction slows the pulse and is wrong by 55% ([Test problems and verification](verification.md#boris-correction)). The functions and types are on the reference page [Magnetohydrodynamics](reference/mhd.qmd); the MHD scheme itself is on the Physics page [Magnetohydrodynamics](mhd.md).
+A strong field in light gas makes the Alfvén speed, and with it the time step of explicit MHD, set by a few cells. The Boris correction adds an extra inertia $\rho_A$ to the gas, which slows the waves there. Honghu implements the time-weighted form and its adaptive choice of $\rho_A$ (He, in preparation), with the classical global correction and Rempel's form for comparison. The adaptive correction takes the step of the global one, but adds inertia only where a cell's signal speed does not fit that step, so the rest of the grid evolves by ideal MHD: a pulse in dense gas beside a light, magnetised region keeps the error of ideal MHD (0.8%) at fifty times fewer steps, where the global correction slows the pulse and is wrong by 55% ([Test problems and verification](tests-mhd.md#boris-correction)). The functions and types are on the reference page [Magnetohydrodynamics](reference/mhd.qmd); the MHD scheme itself is on the Physics page [Magnetohydrodynamics](mhd.md).
 
 ## 1. Governing equations
 
@@ -45,7 +45,7 @@ A Runge-Kutta stage converts $U^0$ and $U$ of each cell to $\mathbf Q$ with the 
 - **Not Galilean invariant,** and a cell's inertia depends on the global step.
 - **Ideal cells next to corrected ones run near the full Courant budget.** Where a light, corrected corona meets a dense layer across one cell, PPM of the pressure lets a grid-scale checkerboard grow in those ideal cells on a coarse 3D grid ($16^3$), which reconstructing the specific internal energy damps; with a corona of density $10^{-4}$ the pressure of such a cell collapses within about 60 steps unless the reconstruction is also flattened at shocks (Miller & Colella 2002), at $32^3$ and $64^3$ alike. Quokka does both by default.
 
-The test problems and their results are in [Test problems and verification](verification.md#boris-correction).
+The test problems and their results are in [MHD test problems](tests-mhd.md#boris-correction).
 
 ## References
 

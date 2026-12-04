@@ -1,6 +1,6 @@
 # Magnetohydrodynamics
 
-The MHD module evolves the equations of ideal MHD with constrained transport, so that the discrete divergence of the magnetic field stays at round-off. It is Quokka's scheme ([Kriel et al. 2026](https://scixplorer.org/abs/2026arXiv260910816K/abstract)): the HLLD Riemann solver, the Q26 EMF and the averaging of Londrillo & Del Zanna (2004), in one, two or three dimensions. The functions and types are documented on the reference page [Magnetohydrodynamics](reference/mhd.qmd), and the Riemann solvers on [Hydrodynamics](reference/hydro.qmd). Its test problems and what the unit tests check are on [Test problems and verification](verification.md#magnetohydrodynamics).
+The MHD module evolves the equations of ideal MHD with constrained transport, so that the discrete divergence of the magnetic field stays at round-off. It is Quokka's scheme ([Kriel et al. 2026](https://scixplorer.org/abs/2026arXiv260910816K/abstract)): the HLLD Riemann solver, the Q26 EMF and the averaging of Londrillo & Del Zanna (2004), in one, two or three dimensions. The functions and types are documented on the reference page [Magnetohydrodynamics](reference/mhd.qmd), and the Riemann solvers on [Hydrodynamics](reference/hydro.qmd). Its test problems and what the unit tests check are on [MHD test problems](tests-mhd.md).
 
 ## 1. Governing equations
 

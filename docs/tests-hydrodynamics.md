@@ -1,0 +1,136 @@
+# Hydrodynamics test problems
+
+The test problems of the hydrodynamics module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Hydrodynamics](hydrodynamics.md). All the test problems are listed in [Test problems](verification.md).
+
+Every problem here solves the Euler equations of an ideal gas, $p = (\gamma - 1)\rho e$, with no source terms. Unless a row says otherwise, the scheme is the default of [`Simulation`](reference/simulation.qmd#Simulation): the HLLC Riemann solver, PPM reconstruction of the primitive variables, SSP-RK2 in time, and a Courant number of 0.4.
+
+## 1. Sod shock tube
+
+The shock tube of Sod (1978): a left-moving rarefaction, a contact and a right-moving shock, against the exact solution.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, HLLC, PPM, SSP-RK2, $\gamma = 1.4$ |
+| Domain | $[0, 1]$, 64, 128 and 256 cells |
+| Initial condition | $(\rho, u, p) = (1, 0, 1)$ for $x < 0.5$ and $(0.125, 0, 0.1)$ for $x > 0.5$ |
+| Boundary conditions | outflow |
+| Evolution | $t = 0$ to 0.2; Courant number 0.4 |
+| Reference | the exact solution of the Riemann problem (Toro 2009, ch. 4), [`sod_exact`](reference/problems.qmd#sod_exact) |
+| Run | [`sod_shock_tube`](reference/problems.qmd#sod_shock_tube)`(n = 256)` |
+
+![Sod at t = 0.2 with 256 cells: Honghu (dots) against the exact solution (line).](figures/sod.png)
+
+| $n$ | relative $L_1$ error of $\rho$ | floor repairs |
+|---:|---:|---:|
+| 64 | $1.00\times10^{-2}$ | 0 |
+| 128 | $4.79\times10^{-3}$ | 0 |
+| 256 | $2.50\times10^{-3}$ | 0 |
+
+The error halves when the resolution doubles: with discontinuities in the solution, first order is the best any scheme can do.
+
+## 2. Smooth advection: order of accuracy
+
+A sine wave in density carried once across a periodic box. It measures the order of accuracy of each reconstruction.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, HLLC, PCM, PLM (monotonised central limiter) or PPM, SSP-RK3 (so that the time error does not limit the order), $\gamma = 5/3$ |
+| Domain | $[0, 1]$, 16 to 256 cells |
+| Initial condition | $\rho = 1 + 0.5\sin 2\pi x$, $u = 1$, $p = 1$ |
+| Boundary conditions | periodic |
+| Evolution | one crossing, $t = 0$ to 1; Courant number 0.4 |
+| Reference | the initial condition |
+| Run | [`smooth_advection`](reference/problems.qmd#smooth_advection)`(n = 64, reconstruction = PPM(), integrator = SSPRK3())` |
+
+With $u$ and $p$ uniform, the momentum and energy equations hold identically, and the continuity equation becomes $\partial_t\rho + u\,\partial_x\rho = 0$. So the exact solution is the initial profile carried at speed $u$, $\rho(x, t) = \rho(x - ut, 0)$, a contact wave with no pressure jump. After $t = 1/u$ the state equals the initial one, and on a smooth profile the $L_1$ error of a scheme of order $q$ falls as $\Delta x^q$.
+
+![The $L_1$ error of $\rho$ against resolution, with reference slopes of order 1, 2 and 3.](figures/convergence.png)
+
+| $n$ | PCM | PLM | PPM |
+|---:|---:|---:|---:|
+| 16 | $2.27\times10^{-1}$ | $2.78\times10^{-2}$ | $2.43\times10^{-2}$ |
+| 32 | $1.47\times10^{-1}$ | $9.96\times10^{-3}$ | $5.40\times10^{-3}$ |
+| 64 | $8.45\times10^{-2}$ | $3.01\times10^{-3}$ | $1.30\times10^{-3}$ |
+| 128 | $4.55\times10^{-2}$ | $8.09\times10^{-4}$ | $2.93\times10^{-4}$ |
+| 256 | $2.36\times10^{-2}$ | $2.05\times10^{-4}$ | $6.12\times10^{-5}$ |
+| order, last two | 0.95 | 1.98 | 2.26 |
+
+Relative $L_1$ errors. PCM and PLM converge at first and second order. PPM stops below third order because its monotonicity constraint flattens the parabola at the two extrema of the sine wave, as in Athena++ and Quokka.
+
+## 3. Kelvin-Helmholtz instability
+
+A dense slab sheared against the gas around it, in 2D. There is no reference solution: the test is that the two shear layers roll up into vortices from a single seeded mode, with mass, momentum and energy conserved exactly on the periodic box.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, HLLC, PPM, SSP-RK2, $\gamma = 1.4$ |
+| Domain | $[0, 1]^2$, $256^2$ cells |
+| Initial condition | see below |
+| Boundary conditions | periodic |
+| Evolution | $t = 0$ to 2; Courant number 0.4 |
+| Reference | none |
+| Run | [`kelvin_helmholtz`](reference/problems.qmd#kelvin_helmholtz)`(n = 256)` |
+
+The initial condition is the smoothly seeded form of Springel (2010). The slab $\lvert y - 1/2\rvert < 1/4$ moves to the right and the gas around it to the left, at uniform pressure:
+
+$$\rho = \begin{cases} 2 & \lvert y - 1/2\rvert < 1/4 \\ 1 & \text{otherwise}\end{cases}, \qquad u_x = \begin{cases} +1/2 & \lvert y - 1/2\rvert < 1/4 \\ -1/2 & \text{otherwise}\end{cases}, \qquad p = 2.5.$$
+
+The two interfaces are sharp. A single mode of wavelength $1/2$ is seeded in the transverse velocity, confined to the interfaces by Gaussians of width $\sigma = 0.05$:
+
+$$u_y = 0.1\,\sin(4\pi x)\left[\exp\!\left(-\frac{(y - 1/4)^2}{2\sigma^2}\right) + \exp\!\left(-\frac{(y - 3/4)^2}{2\sigma^2}\right)\right].$$
+
+The sound speed is 1.3 in the slab and 1.9 outside, so the shear flow, with a velocity jump of 1, is subsonic.
+
+![The density of the Kelvin-Helmholtz instability at t = 0.8, 1.4 and 2.0, on 256^2 cells.](figures/kh.png)
+
+Each interface rolls up into two vortices, one per wavelength of the seed, with smaller secondary vortices on their arms; by $t = 2$ each layer has mixed the two gases over a width of about $1/4$.
+
+## 4. Sedov blast
+
+A point explosion in 3D, whose shock must stay spherical on a Cartesian grid and follow the similarity solution.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, HLLC, PPM, SSP-RK2, $\gamma = 5/3$ |
+| Domain | $[-0.5, 0.5]^3$, $96^3$ cells |
+| Initial condition | $\rho_0 = 1$, at rest, $p = 10^{-5}$; in the cells whose centre lies within $r_0 = 3.5\,\Delta x$ of the origin, $p = (\gamma - 1)E/V_0$ with $E = 1$ and $V_0$ the volume of those cells (160 cells at $96^3$), so that the energy deposited is $E$ exactly |
+| Boundary conditions | outflow |
+| Evolution | $t = 0$ to 0.05; Courant number 0.4 |
+| Reference | the Sedov-Taylor radius $R = \xi_0\,(E t^2/\rho_0)^{1/5}$, $\xi_0 = 1.152$ |
+| Run | [`sedov_blast`](reference/problems.qmd#sedov_blast)`(n = 96)` |
+
+**The similarity solution.** Once the shock has swept up much more mass than the explosion held, and while it is still strong, the flow forgets $r_0$ and the ambient pressure. It then depends on two parameters only, the energy $E$ and the ambient density $\rho_0$, besides $r$ and $t$. The only length made from $E$, $\rho_0$ and $t$ is $(Et^2/\rho_0)^{1/5}$, so the shock radius must be
+
+$$R(t) = \xi_0\left(\frac{E t^2}{\rho_0}\right)^{1/5}, \qquad \dot R = \frac{2}{5}\frac{R}{t},$$
+
+with $\xi_0$ a number that depends on $\gamma$ alone (Taylor 1950; Sedov 1959). Every profile is a function of $r/R(t)$ only. Just behind the shock the strong-shock jump conditions hold:
+
+$$\rho_2 = \frac{\gamma + 1}{\gamma - 1}\,\rho_0 = 4\rho_0, \qquad u_2 = \frac{2\dot R}{\gamma + 1}, \qquad p_2 = \frac{2\rho_0\dot R^2}{\gamma + 1}.$$
+
+The number $\xi_0$ follows from energy conservation. The energy inside the shock, $\int_0^R(\tfrac12\rho u^2 + p/(\gamma - 1))\,4\pi r^2\,\mathrm{d}r$, scales as $\rho_0 R^5/t^2$ for self-similar profiles, and equating it to $E$ gives $\xi_0 = 1.152$ for $\gamma = 5/3$ (1.033 for $\gamma = 1.4$).
+
+At $t = 0.05$ the shock is at $R = 0.347$, 33 cells from the centre and inside the box. It moves at $\dot R = 2.8$, about 700 times the ambient sound speed of $4\times10^{-3}$, so the strong-shock limit holds. The measured radius is the distance from the origin to the centre of the densest cell on the line of cells along $+x$ through the centre of the box.
+
+![The density in the mid-plane, and the density of every cell against its radius, with the Sedov-Taylor radius.](figures/sedov.png)
+
+| $n$ | relative error of the shock radius | floor repairs |
+|---:|---:|---:|
+| 96 | $4.2\times10^{-3}$ | 0 |
+
+The density peak lies 0.4% inside the similarity radius, a seventh of a cell. Every cell falls on one radial profile, so the grid leaves no visible imprint on the blast. The peak density is about 3.1 rather than the jump value of 4, because the scheme spreads the shock over a few cells while the post-shock density falls steeply behind it.
+
+## 5. What the unit tests check
+
+The unit tests check properties rather than tuned numbers:
+
+- smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
+- Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
+- conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$.
+
+## References
+
+- Sedov, L. I. 1959, Similarity and Dimensional Methods in Mechanics (New York: Academic Press).
+- Sod, G. A. 1978, J. Comput. Phys., 27, 1.
+- Springel, V. 2010, MNRAS, 401, 791.
+- Taylor, G. I. 1950, Proc. R. Soc. Lond. A, 201, 159.
+- Toro, E. F. 2009, Riemann Solvers and Numerical Methods for Fluid Dynamics (Springer).

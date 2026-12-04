@@ -1,6 +1,6 @@
 # Hydrodynamics
 
-The hydrodynamics module evolves the compressible Euler equations of an ideal gas with a finite-volume method of lines: a reconstruction, a Riemann solver at each face, and a strong-stability-preserving Runge-Kutta integrator. The scheme is Quokka's (Wibking & Krumholz 2022). The functions and types are on the reference page [Hydrodynamics](reference/hydro.qmd), and the test problems in [Test problems and verification](verification.md#hydrodynamics).
+The hydrodynamics module evolves the compressible Euler equations of an ideal gas with a finite-volume method of lines: a reconstruction, a Riemann solver at each face, and a strong-stability-preserving Runge-Kutta integrator. The scheme is Quokka's (Wibking & Krumholz 2022). The functions and types are on the reference page [Hydrodynamics](reference/hydro.qmd), and the test problems on [Hydrodynamics test problems](tests-hydrodynamics.md).
 
 ## 1. Governing equations
 

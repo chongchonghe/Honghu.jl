@@ -1,6 +1,6 @@
 # Particles
 
-The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles), and the type defines its own components and physics; later phases (sinks, star formation, feedback) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd). Its test problems and what the unit tests check are on [Test problems and verification](verification.md#particles).
+The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles), and the type defines its own components and physics; later phases (sinks, star formation, feedback) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd). Its test problems and what the unit tests check are on [Particle test problems](tests-particles.md).
 
 ## 1. Governing equations
 
@@ -21,7 +21,7 @@ A particle within half a cell of the boundary deposits into a ghost cell. That p
 
 Quokka drops the mass that lands in a non-periodic ghost cell, and gives the particles a field computed with $\phi = 0$ in the ghost cells, unlike the gas, which feels the solver's boundary values. Honghu does neither, so that the gas and the particles feel one field.
 
-The mesh force between two particles is not Newton's at short range. With the 7-point Laplacian and central differences it is a few per cent too strong at 4 to 8 cells and approaches $Gm/d^2$ as $(\Delta x/d)^2$ ([test problems](verification.md#the-mesh-force-and-a-circular-binary)), which sets the accuracy of an orbit at a given resolution.
+The mesh force between two particles is not Newton's at short range. With the 7-point Laplacian and central differences it is a few per cent too strong at 4 to 8 cells and approaches $Gm/d^2$ as $(\Delta x/d)^2$ ([test problems](tests-particles.md#the-mesh-force-and-a-circular-binary)), which sets the accuracy of an orbit at a given resolution.
 
 ### 2.2 Kick-drift-kick
 
@@ -35,14 +35,14 @@ $$\mathbf v^{n+1/2} = \mathbf v^n + \tfrac{\Delta t}{2}\mathbf g^n, \qquad \math
 
 second order and, at a fixed step, symplectic. It is Quokka's order: kick, advance, drift, solve, kick. The solver keeps the total density, gas plus deposited particles, that its potential was solved for, and solves again only when the current one differs bit for bit; a drift, an added or removed particle and a change of mass are found that way. The opening kick of a step still costs no solve, and a massless particle changes nothing, so a test particle in a static gas costs one solve for the whole run.
 
-With gravitating particles each solve starts from zero (`SelfGravity(warm_start = :auto)`, the default). A solve started from the previous potential stops at the tolerance still holding part of that potential, so the force lags the particles by an error of the same sign step after step, and an orbit drifts. On the binary of [the test problems](verification.md#the-mesh-force-and-a-circular-binary) over three orbits, at the default `reltol = 1e-5`:
+With gravitating particles each solve starts from zero (`SelfGravity(warm_start = :auto)`, the default). A solve started from the previous potential stops at the tolerance still holding part of that potential, so the force lags the particles by an error of the same sign step after step, and an orbit drifts. On the binary of [the test problems](tests-particles.md#the-mesh-force-and-a-circular-binary) over three orbits, at the default `reltol = 1e-5`:
 
 | 3D binary, three orbits | warm: $\Delta E/E$ | V-cycles per solve | cold: $\Delta E/E$ | V-cycles per solve |
 |:---|---:|---:|---:|---:|
 | 8 cells apart | $+1.04\times10^{-2}$ | 7.7 | $+6.7\times10^{-4}$ | 8.1 |
 | 16 cells apart | $+6.92\times10^{-2}$ | 7.4 | $-5.9\times10^{-4}$ | 8.2 |
 
-A warm start saves almost nothing here, because particles move into new cells every step, and it needs `reltol = 1e-8` (12 cycles) to match the cold start. Gas-only runs keep the warm start, which suits a density that changes slowly ([Self-gravity: test problems](verification.md#cost-of-a-solve)); `warm_start = true` or `false` forces either.
+A warm start saves almost nothing here, because particles move into new cells every step, and it needs `reltol = 1e-8` (12 cycles) to match the cold start. Gas-only runs keep the warm start, which suits a density that changes slowly ([Self-gravity test problems](tests-gravity.md#cost-of-a-solve)); `warm_start = true` or `false` forces either.
 
 ### 2.3 Boundaries and the time step
 
@@ -52,7 +52,7 @@ The step is limited as in Quokka, by $\Delta t \le C_p\,\Delta x_{\min}/\max_p\l
 
 ### 2.4 Frozen gas and pure N-body
 
-With `hydro = false` the gas does not evolve and is not kicked, but it still gravitates, as in Quokka, where the gas density enters the Poisson equation whether hydrodynamics is on or not. A static background, such as the uniform sphere of [the oscillation test](verification.md#oscillation-through-a-uniform-body), is set this way. A pure N-body run is `hydro = false` with zero gas density: the gas floors act only with `hydro = true`, so nothing raises the density, and the source is the particles' alone.
+With `hydro = false` the gas does not evolve and is not kicked, but it still gravitates, as in Quokka, where the gas density enters the Poisson equation whether hydrodynamics is on or not. A static background, such as the uniform sphere of [the oscillation test](tests-particles.md#oscillation-through-a-uniform-body), is set this way. A pure N-body run is `hydro = false` with zero gas density: the gas floors act only with `hydro = true`, so nothing raises the density, and the source is the particles' alone.
 
 ## 3. Particle types, components and physics modules
 

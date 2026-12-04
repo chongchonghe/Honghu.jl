@@ -1,6 +1,6 @@
 # Photochemistry
 
-The photochemistry module evolves the ionization state and temperature of hydrogen gas lit by ionizing photons. It follows the ATON scheme of Aubert & Teyssier (2008) in the on-the-spot approximation, as Quokka's photoionization module does, and its benchmark is the Stromgren-sphere comparison of Iliev et al. (2006). This page gives the equations and the numerical method. The functions and types are documented on the reference page [Photoionization chemistry](reference/chemistry.qmd), and the cost and accuracy are measured in [the findings note](photoionization-findings.md). Its test problems and what the unit tests check are on [Test problems and verification](verification.md#photochemistry).
+The photochemistry module evolves the ionization state and temperature of hydrogen gas lit by ionizing photons. It follows the ATON scheme of Aubert & Teyssier (2008) in the on-the-spot approximation, as Quokka's photoionization module does, and its benchmark is the Stromgren-sphere comparison of Iliev et al. (2006). This page gives the equations and the numerical method. The functions and types are documented on the reference page [Photoionization chemistry](reference/chemistry.qmd), and the cost and accuracy are measured in [the findings note](photoionization-findings.md). Its test problems and what the unit tests check are on [Photochemistry test problems](tests-photochemistry.md).
 
 ## 1. Governing equations
 

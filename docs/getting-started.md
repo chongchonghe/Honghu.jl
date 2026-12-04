@@ -184,4 +184,4 @@ The radiation runs ahead, and the gas follows behind it: at the front the two te
 - [How to set up a simulation](howto-setup.md): your own problems, and how to add radiation in groups, a magnetic field, self-gravity, particles and photochemistry.
 - [How to run and analyse a simulation](howto-run.md): output and restarts, plotting, threads, and comparing schemes.
 - The Physics menu explains the equations and the methods, starting from the [Overview of the methods](overview.md).
-- [Test problems and verification](verification.md) lists every built-in problem and what it tests.
+- [Test problems](verification.md) lists every built-in problem and what it tests.

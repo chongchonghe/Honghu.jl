@@ -167,6 +167,8 @@ end
 @testset "3D Sedov blast" begin
     sim, tmax = P.sedov_blast(n=32)
     t0 = conserved_totals(sim)
+    # the blast holds the energy asked for; the cold ambient gas adds 1.5e-5
+    @test isapprox(t0.energy_total, 1.0; rtol=2e-5)
     run!(sim; tmax, verbose=false)
     t1 = conserved_totals(sim)
     @test isapprox(t1.mass, t0.mass; rtol=1e-12)
@@ -181,9 +183,10 @@ end
     ry = argmax(pr[IRHO, ic, ic:end, ic])
     rz = argmax(pr[IRHO, ic, ic, ic:end])
     @test rx == ry == rz
-    # and close to the Sedov-Taylor similarity radius, xi ~ 1.15 for gamma = 5/3
-    R = (rx - 0.5) * g.dx[1]
-    @test 0.9 < R / (1.15 * (tmax^2)^(1 / 5)) < 1.3
+    # and close to the Sedov-Taylor similarity radius, xi = 1.152 for gamma = 5/3;
+    # cell ic is the last one below the centre, so cell ic + rx - 1 is the peak
+    R = coordinates(g, 1)[ic+rx-1]
+    @test 0.9 < R / (1.152 * (tmax^2)^(1 / 5)) < 1.1
 end
 
 @testset "integrators" begin

@@ -1,6 +1,6 @@
 # Self-gravity
 
-The self-gravity module adds the gravity of the gas to the momentum and energy equations: it solves the Poisson equation for the potential on the simulation's grid, by geometric multigrid, with periodic, fixed or isolated boundaries, and kicks the gas by $-\rho\nabla\phi$ for half a step before and after the rest of the step. The solve and the kick follow Quokka (Wibking & Krumholz 2022), whose boundary rule, open-boundary solver and kick it transliterates; the placement of the kick differs. The functions and types are documented on the reference page [Self-gravity](reference/gravity.qmd). Its test problems and what the unit tests check are on [Test problems and verification](verification.md#self-gravity).
+The self-gravity module adds the gravity of the gas to the momentum and energy equations: it solves the Poisson equation for the potential on the simulation's grid, by geometric multigrid, with periodic, fixed or isolated boundaries, and kicks the gas by $-\rho\nabla\phi$ for half a step before and after the rest of the step. The solve and the kick follow Quokka (Wibking & Krumholz 2022), whose boundary rule, open-boundary solver and kick it transliterates; the placement of the kick differs. The functions and types are documented on the reference page [Self-gravity](reference/gravity.qmd). Its test problems and what the unit tests check are on [Self-gravity test problems](tests-gravity.md).
 
 ## 1. Governing equations
 

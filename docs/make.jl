@@ -56,16 +56,16 @@ const PAGES = [
 # or how it is used. Links are relative to docs/reference/.
 const INTROS = Dict(
     "simulation" => "How a step is built is explained in the [Overview](../overview.md); [How to set up a simulation](../howto-setup.md#set-up-your-own-problem) shows how to use these.",
-    "hydro" => "The equations and the method are explained in [Hydrodynamics](../hydrodynamics.md), and tested in [Test problems and verification](../verification.md#hydrodynamics).",
-    "mhd" => "The equations and the method are explained in [Magnetohydrodynamics](../mhd.md), and tested in [Test problems and verification](../verification.md#magnetohydrodynamics); the Boris correction in [Boris correction](../boris.md), and tested in [Boris correction](../verification.md#boris-correction).",
-    "gravity" => "The equations and the method are explained in [Self-gravity](../gravity.md), and tested in [Test problems and verification](../verification.md#self-gravity).",
-    "particles" => "The equations and the method are explained in [Particles](../particles.md), and tested in [Test problems and verification](../verification.md#particles).",
-    "radiation" => "The equations and the method are explained in [Radiation transport](../radiation.md), and tested in [Test problems and verification](../verification.md#radiation); [How to set up a simulation](../howto-setup.md#add-radiation) shows how to use these.",
+    "hydro" => "The equations and the method are explained in [Hydrodynamics](../hydrodynamics.md), and tested in [Hydrodynamics test problems](../tests-hydrodynamics.md).",
+    "mhd" => "The equations and the method are explained in [Magnetohydrodynamics](../mhd.md), and tested in [MHD test problems](../tests-mhd.md); the Boris correction in [Boris correction](../boris.md), and tested in [MHD test problems](../tests-mhd.md#boris-correction).",
+    "gravity" => "The equations and the method are explained in [Self-gravity](../gravity.md), and tested in [Self-gravity test problems](../tests-gravity.md).",
+    "particles" => "The equations and the method are explained in [Particles](../particles.md), and tested in [Particle test problems](../tests-particles.md).",
+    "radiation" => "The equations and the method are explained in [Radiation transport](../radiation.md), and tested in [Radiation test problems](../tests-radiation.md); [How to set up a simulation](../howto-setup.md#add-radiation) shows how to use these.",
     "rsla" => "The measurements behind the reduced speed of light are in [Standard and adaptive reduced speed of light approximations](../rsla-findings.md).",
     "coupling" => "The method is explained in [Radiation transport](../radiation.md#matter-radiation-coupling) and derived in [The production matter-radiation coupling](../coupling-new-method.md).",
-    "chemistry" => "The equations and the method are explained in [Photochemistry](../photochemistry.md), and tested in [Test problems and verification](../verification.md#photochemistry).",
+    "chemistry" => "The equations and the method are explained in [Photochemistry](../photochemistry.md), and tested in [Photochemistry test problems](../tests-photochemistry.md).",
     "output" => "[How to run and analyse a simulation](../howto-run.md) shows how to use these.",
-    "problems" => "[Test problems and verification](../verification.md) lists every problem with what it tests and its reference solution, and gives the results.",
+    "problems" => "[Test problems](../verification.md) lists every problem with what it tests and its reference solution, and links to the page of each area, with the setups and the results.",
 )
 
 # Hand-written pages, by navbar menu, in navigation order. A menu of one page is
@@ -76,7 +76,9 @@ const SECTIONS = [
     "How-to guides" => ["howto-setup.md", "howto-run.md"],
     "Physics" => ["overview.md", "hydrodynamics.md", "radiation.md", "mhd.md", "boris.md", "gravity.md",
                   "particles.md", "photochemistry.md"],
-    "Reference" => ["verification.md", "performance.md"],
+    "Test problems" => ["verification.md", "tests-hydrodynamics.md", "tests-radiation.md", "tests-mhd.md",
+                        "tests-gravity.md", "tests-particles.md", "tests-photochemistry.md"],
+    "Reference" => ["performance.md"],
     "Notes" => ["coupling-new-method.md", "coupling-new-method-dust.md",
                 "coupling-findings.md", "rsla-findings.md", "photoionization-findings.md",
                 "source-kernel-findings.md",

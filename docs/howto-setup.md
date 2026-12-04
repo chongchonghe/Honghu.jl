@@ -12,7 +12,7 @@ sim, tmax = Honghu.Problems.sod_shock_tube(n = 512, riemann = LLF(), reconstruct
 run!(sim; tmax)
 ```
 
-[Test problems and verification](verification.md) lists every problem with what it tests. The scripts in [`examples/`](https://github.com/chongchonghe/Honghu.jl/tree/main/examples) run these problems and post-process them. From a clone of the repository:
+[Test problems](verification.md) lists every problem with what it tests. The scripts in [`examples/`](https://github.com/chongchonghe/Honghu.jl/tree/main/examples) run these problems and post-process them. From a clone of the repository:
 
 ```bash
 julia --project=. -t auto examples/sod_1d.jl              # writes sod.png, sod.txt and sod_exact.txt

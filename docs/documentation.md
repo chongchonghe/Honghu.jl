@@ -7,11 +7,11 @@ This page explains how the documentation site of Honghu.jl is made, where each p
 | Part | Source | How it gets onto the site |
 |:---|:---|:---|
 | Home page | `README.md` | copied to `docs/index.qmd` by `docs/make.jl`, with a few links rewritten |
-| Getting started, How-to guides, Physics, Notes | `docs/*.md`, listed by menu in `SECTIONS` of `docs/make.jl` | rendered as they are |
+| Getting started, How-to guides, Physics, Test problems, Notes | `docs/*.md`, listed by menu in `SECTIONS` of `docs/make.jl` | rendered as they are |
 | Reference | the docstrings in `src/`, and the hand-written pages listed under "Reference" in `SECTIONS` | docstrings written to `docs/reference/*.qmd` by `docs/make.jl`; hand-written pages rendered as they are |
 | Figures | `docs/figures/` | made by `docs/make_figures.jl` and `docs/make_animations.jl`, except the logo images `honghu-*.png`, which no script makes |
 
-The navbar has five menus after Home: Getting started, How-to guides, Physics, Reference and Notes. A menu of one page is a link in the navbar; a menu of several pages has its own sidebar. The pages are few and long, and the table of contents on the right of each page guides the reader through it.
+The navbar has six menus after Home: Getting started, How-to guides, Physics, Test problems, Reference and Notes. A menu of one page is a link in the navbar; a menu of several pages has its own sidebar. The pages are few and long, and the table of contents on the right of each page guides the reader through it.
 
 Every page is published twice, from the same source and in the same build: as HTML, and as Markdown. The Markdown copy of `x.html` is `x.md` in the same folder, and the line "Markdown: this page" at the top of each HTML page links to it. The copy is the page's source itself. The only change is that links to other pages point at their `.md` copies instead of their `.qmd` sources. Two more files sit at the site root: `honghu-docs.md`, which holds all pages in one file in navigation order, and `llms.txt`, an index of the Markdown pages in the llms.txt format. Both exist so that a person or a coding agent can read the whole documentation as plain text. Each page links to its own copy and to the bundle; `llms.txt` is not linked from the pages, because it is the same site-wide index everywhere and agents look for it at `/llms.txt` by convention.
 
@@ -22,7 +22,7 @@ Every page is published twice, from the same source and in the same build: as HT
 `julia --project=. docs/make.jl` does five things, in this order.
 
 1. **Collect the docstrings.** It loads Honghu and reads every docstring in `Honghu`, `Honghu.Problems` and `Honghu.CGS` through `Docs.meta`. Each documented name becomes one entry, on the reference page its source file belongs to; the `PAGES` table at the top of `docs/make.jl` assigns files to pages. On each page, exported names come first, under "Exported", and documented names that are not exported come after, under "Internals". The constants in `CGS` count as public, because that module exports nothing by design. A name without a docstring does not appear at all.
-2. **Write the pages.** Each docstring is copied as written, with five small changes (see [A docstring](#a-docstring)). Each reference page opens with a line from `INTROS`, linking the module's explanation and verification pages. The script also writes `docs/reference/index.qmd`, which holds the `Honghu` module docstring and a list of all pages with their exported names, and `docs/index.qmd` from the README.
+2. **Write the pages.** Each docstring is copied as written, with five small changes (see [A docstring](#a-docstring)). Each reference page opens with a line from `INTROS`, linking the module's physics and test problem pages. The script also writes `docs/reference/index.qmd`, which holds the `Honghu` module docstring and a list of all pages with their exported names, and `docs/index.qmd` from the README.
 3. **Render.** `quarto render docs` turns the pages into HTML in `docs/_site/`. The Quarto project is `docs/_quarto.yml`. Its `render:` list says which files are pages, so the scripts and the internal notes elsewhere in `docs/` stay off the site. The Lua filter `docs/source-links.lua` adds the Markdown links to the top of every page, and makes the leading `# Title` of a hand-written page its page title.
 4. **Write the Markdown copies,** the bundle `honghu-docs.md` and `llms.txt` into `docs/_site/`.
 5. **Check,** and fail on any problem listed in [What fails the build](#what-fails-the-build).
@@ -86,7 +86,8 @@ Prefer a new section of an existing page to a new page: a reader finds a section
 - **Getting started** (`getting-started.md`) is the tutorial: a lesson for a new user, learning by doing. It starts with installing Honghu, follows one path, and every step runs as written, with a visible result early and little explanation. Every step is run before it is committed.
 - **How-to guides** (`howto-setup.md`, `howto-run.md`) give the steps for a task a user already knows they want, one task per section. They assume competence, give conditionals ("if the run is multigroup, ..."), and link to the reference and the physics rather than repeating them.
 - **Physics** holds the equations and numerical methods, one page per physics module, plus `overview.md` for what spans them. A module's page starts with the governing equations, then gives the numerical method at the level of techniques (operator splitting, the method of lines, the time integrators and why they were chosen), and ends with the module's limitations. No usage and no implementation detail.
-- **Reference** holds facts to look up while working: the API generated from the docstrings, [test problems and verification](verification.md), and [performance](performance.md). It describes and does not instruct.
+- **Test problems** holds the built-in test problems: [the list of all of them](verification.md), and one page per area (`tests-<area>.md`) with each problem's setup, reference solution and results, then what the unit tests check. It describes and does not instruct, and it is written so that another code can set up each problem from the page alone.
+- **Reference** holds facts to look up while working: the API generated from the docstrings and [performance](performance.md). It describes and does not instruct.
 - **Notes** holds what is not physics: the design notes and measurements (`*-findings.md`, `coupling-new-method*.md`), which keep their numbers as they were taken, and this page.
 
 ### A physics module
@@ -94,17 +95,17 @@ Prefer a new section of an existing page to a new page: a reader finds a section
 A physics module has three places, and a change to its physics or algorithm changes all three in the same commit:
 
 - its page in Physics, `docs/<module>.md` (`docs/photochemistry.md` is the model);
-- its section of [test problems and verification](verification.md): its rows of the problem table, its test problems in the template of [A test problem](#a-test-problem), then the properties the unit tests check;
+- its page of test problems, `docs/tests-<area>.md`: its test problems in the template of [A test problem](#a-test-problem), then the properties the unit tests check; and its rows in the problem table of its area in [Test problems](verification.md);
 - a section of `docs/howto-setup.md` on how to set it up.
 
 None of them repeats what the docstrings say. They link into the module's reference page instead, with a link to the generated page and the anchor of the entry, such as `[HydrogenIliev2](reference/chemistry.qmd#HydrogenIliev2)` (see the end of [What fails the build](#what-fails-the-build) for how anchors are formed). Those pages exist only after a build, so the links resolve on the site and in its Markdown copies, but not in GitHub's view of the repository. The link check of the build catches a wrong page or anchor. Add the module's line to `INTROS` in `docs/make.jl`, so its reference page links back to its physics page and its section of the verification page.
 
 ### A test problem
 
-Each test problem is documented in its module's section of `docs/verification.md`, as one subsection in this form:
+Each test problem is documented on its area's page, `docs/tests-<area>.md`, as one section in this form, and has a row in its area's table in `docs/verification.md`:
 
 ````markdown
-### N.M Name of the problem
+## N. Name of the problem
 
 One or two sentences: what the problem tests, and what it is compared against.
 
@@ -119,6 +120,8 @@ One or two sentences: what the problem tests, and what it is compared against.
 | Reference | the analytic, published or converged solution, or "none" |
 | Run | the problem function and its arguments |
 
+The physics of the problem and its reference solution.
+
 ![What the figure shows.](figures/name.png)
 
 | an error table at a few times or resolutions |
@@ -126,7 +129,13 @@ One or two sentences: what the problem tests, and what it is compared against.
 A few sentences on what the results show.
 ````
 
-A problem that differs little from the one before it may write "as ..., but ..." in a row. Every figure and every number in the table is made by a function in `docs/make_figures.jl`, which runs only the figures named on its command line (`docs/make_figures.jl stromgren`) and prints the numbers it plots, so that both can be made again.
+These pages serve two readers: a user of Honghu who wants to know what a test checks, and the author of another radiation-MHD code who wants a reference set of test problems. So every problem states its initial and boundary conditions exactly, as equations with every constant, so that it can be set up from the page alone. The physics part after the table is as long as the problem's complexity and importance call for, not a fixed few sentences:
+
+- **A classic** such as the Sod shock tube needs no explanation: state the setup exactly and name the reference.
+- **A problem without a reference solution**, such as the Kelvin-Helmholtz instability, needs its exact initial conditions written as equations.
+- **A problem with a derived reference, or a subtle one**, such as a radiative shock or a Bonnor-Ebert sphere, is written as a tutorial: the setup, the derivation of the reference solution, and an analysis of the results.
+
+The page says what a test checks and why its reference is right, and leaves out which script or paper section reproduces what. A problem that differs little from the one before it may write "as ..., but ..." in a row. Every figure and every number in the table is made by a function in `docs/make_figures.jl`, which runs only the figures named on its command line (`docs/make_figures.jl stromgren`) and prints the numbers it plots, so that both can be made again.
 
 ### The navigation and the look
 

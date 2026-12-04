@@ -62,17 +62,24 @@ end
 """
     sedov_blast(; n = 64, energy = 1.0, gamma = 5/3, kwargs...) -> (sim, tmax)
 
-A Sedov-Taylor point explosion in 3D: `energy` deposited as thermal energy in a
-small sphere at the centre of a unit-density, cold, unit box with outflow
-boundaries. The blast radius should follow `R(t) = ξ (E t² / rho)^(1/5)` with
-`ξ ≈ 1.15` for `gamma = 5/3`.
+A Sedov-Taylor point explosion in 3D: `energy` deposited as thermal energy,
+at uniform pressure, in the cells whose centre lies within `3.5 dx` of the centre
+of a unit-density, cold, unit box with outflow boundaries. The pressure is set
+from the volume of those cells, so the energy in the box is `energy` exactly. The
+blast radius should follow `R(t) = ξ (E t² / rho)^(1/5)` with `ξ = 1.152` for
+`gamma = 5/3`.
 """
 function sedov_blast(; n::Integer=64, energy=1.0, gamma=5 / 3, kwargs...)
     sim = Simulation(; n=(n, n, n), xlo=(-0.5, -0.5, -0.5), xhi=(0.5, 0.5, 0.5),
                      eos=IdealGas(; gamma), boundaries=Boundaries(Outflow()), kwargs...)
     dx = 1 / n
     r0 = 3.5 * dx                       # spread over a few cells to limit start-up error
-    pin = (gamma - 1) * energy / (4 / 3 * pi * r0^3)
+    # Divide by the volume of the cells that get the energy, not by that of the
+    # sphere: at n = 96 the 160 cells hold 0.89 of the sphere's volume, which
+    # would deposit 0.89 `energy` and shrink the blast by 2.3%.
+    xc = coordinates(sim.grid, 1)
+    ncell = count(x * x + y * y + z * z < r0^2 for x in xc, y in xc, z in xc)
+    pin = (gamma - 1) * energy / (ncell * dx^3)
     set_initial_conditions!(sim) do x, y, z
         r2 = x * x + y * y + z * z
         (rho=1.0, p=r2 < r0^2 ? pin : 1e-5)

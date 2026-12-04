@@ -94,16 +94,21 @@ Honghu.default_metrics(::typeof(radhydro_shock)) = (;
     default_metrics(sedov_blast)
 
 `radius_error`, the relative error in the shock radius against the
-Sedov-Taylor similarity radius `xi (E t²/rho)^(1/5)` with `xi = 1.15` for
-`gamma = 5/3`.
+Sedov-Taylor similarity radius `xi (E t²/rho)^(1/5)` with `xi = 1.152` for
+`gamma = 5/3`. The shock radius is the distance from the centre of the box to
+the centre of the densest cell on the `+x` half of the line of cells through it.
 """
 Honghu.default_metrics(::typeof(sedov_blast)) = (;
     radius_error = function (sim)
         g = sim.grid
         rho, _ = field(sim, :density)
-        ic = cld(g.n[1], 2)
-        i = argmax(@view rho[ic:end, ic, ic])
-        abs((i - 0.5) * g.dx[1] - 1.15 * (sim.t^2)^(1 / 5)) / (1.15 * (sim.t^2)^(1 / 5))
+        x, y, z = coordinates(g, 1), coordinates(g, 2), coordinates(g, 3)
+        jc, kc = cld(g.n[2], 2), cld(g.n[3], 2)
+        i0 = findfirst(>(0), x)         # the first cell centre on the +x side
+        i = i0 - 1 + argmax(@view rho[i0:end, jc, kc])
+        R = sqrt(x[i]^2 + y[jc]^2 + z[kc]^2)
+        Rs = 1.152 * (sim.t^2)^(1 / 5)
+        abs(R - Rs) / Rs
     end,
 )
 

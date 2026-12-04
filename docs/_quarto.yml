@@ -20,6 +20,12 @@ project:
     - particles.md
     - photochemistry.md
     - verification.md
+    - tests-hydrodynamics.md
+    - tests-radiation.md
+    - tests-mhd.md
+    - tests-gravity.md
+    - tests-particles.md
+    - tests-photochemistry.md
     - performance.md
     - coupling-new-method.md
     - coupling-new-method-dust.md
@@ -44,6 +50,7 @@ website:
         text: Getting started
       - sidebar:howto
       - sidebar:physics
+      - sidebar:tests
       - sidebar:reference
       - sidebar:notes
     right:
@@ -69,6 +76,23 @@ website:
         - gravity.md
         - particles.md
         - photochemistry.md
+    - id: tests
+      title: Test problems
+      contents:
+        - href: verification.md
+          text: All problems
+        - href: tests-hydrodynamics.md
+          text: Hydrodynamics
+        - href: tests-radiation.md
+          text: Radiation
+        - href: tests-mhd.md
+          text: MHD
+        - href: tests-gravity.md
+          text: Self-gravity
+        - href: tests-particles.md
+          text: Particles
+        - href: tests-photochemistry.md
+          text: Photochemistry
     - id: reference
       title: Reference
       contents:
@@ -87,7 +111,6 @@ website:
             - reference/output.qmd
             - reference/problems.qmd
             - reference/utilities.qmd
-        - verification.md
         - performance.md
     - id: notes
       title: Notes
