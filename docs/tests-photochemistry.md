@@ -2,7 +2,16 @@
 
 The test problems of the photochemistry module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Photochemistry](photochemistry.md). All the test problems are listed in [Test problems](verification.md).
 
-The first three tests are from Iliev et al. (2006, 2009): an ionizing source switched on in uniform, static, neutral hydrogen. The figures and the numbers in their tables are made by `julia --project=. -t auto docs/make_figures.jl stromgren`, which takes about 12 minutes on 8 threads, and those of the D-type front by `docs/make_figures.jl dtype_front` (about 3 minutes). How the shape of the front depends on the kernel that spreads the source over the cells is measured in the [source kernel findings](source-kernel-findings.md).
+The first three tests are from Iliev et al. (2006, 2009): an ionizing source switched on in uniform neutral hydrogen, static in Tests 1 and 2. The figures and the numbers in their tables are made by `julia --project=. -t auto docs/make_figures.jl stromgren`, which takes about 12 minutes on 8 threads, and those of the D-type front by `docs/make_figures.jl dtype_front` (about 3 minutes). How the shape of the front depends on the kernel that spreads the source over the cells is measured in the [source kernel findings](source-kernel-findings.md).
+
+All four problems are in CGS units and share these choices. The radiation is one photon band with no thermal opacity, $\beta$-order 0 (no $v/c$ terms) and a constant $\hat c$, with the defaults of [`RadiationPhysics`](reference/radiation.qmd#RadiationPhysics): the M1 closure, the HLL flux with PPM reconstruction, the IMEX PD-ARS integrator and a radiation Courant number of 0.3. Where the hydrodynamics is on, it uses the defaults of [`Simulation`](reference/simulation.qmd#Simulation): HLLC, PPM, SSP-RK2 and a Courant number of 0.4. The gas is hydrogen, an ideal gas with $\gamma = 5/3$, and the initial radiation energy is zero. The box is the octant $[0, L]^3$ with the source in the corner at the origin, and receives $\dot N/8$; `centered = true` puts the source at the centre of $[-L, L]^3$ and emits the whole $\dot N$, for measuring the shape of the region (outflow on every face in the Iliev tests, reflecting in the D-type front).
+
+**The source kernel.** The source is a photon emission rate per volume, $\dot n(\mathbf x) = A\,w(\mathbf x)$, spread over the cells near the origin by a kernel $w$, with $A$ normalised over the cell centres of the grid so that the cells receive exactly $\dot N/8$ photons per second, wherever the kernel's edge falls. The kernel is a keyword of the problem, `kernel`:
+
+- [`gaussian_kernel`](reference/problems.qmd#gaussian_kernel)`(width = 1.5, cut = 2.5)`, the default of [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev) and the kernel of Quokka's Stromgren test: $w = \exp(-r^2/2s^2)$ with $s = 1.5\,\Delta x$, and $w = 0$ beyond $2.5\,s$;
+- [`wendland_kernel`](reference/problems.qmd#wendland_kernel)`(support = 2)`, the default of [`dtype_front`](reference/problems.qmd#dtype_front) and the kernel Quokka deposits particle radiation with: the Wendland C2 kernel $w = (1 - q)^4(4q + 1)$ for $q = r/(2\Delta x) < 1$, and 0 beyond. It goes to zero with its first two derivatives, so it has no sharp edge.
+
+The radius of the ionized region is measured by [`ionized_radius`](reference/problems.qmd#ionized_radius) as a volume-weighted radius, $r_I = (3V/4\pi)^{1/3}$ with $V = 8\sum_{\rm cells}\max(x - x_0, 0)/(1 - x_0)\,\Delta V$ the ionized volume of the whole sphere, $x = n_{\rm H^+}/n_{\rm H}$ and $x_0$ the background ionization ($1.2\times10^{-3}$ in Test 1, 0 otherwise). A sharp and a smeared front of the same ionized volume give the same radius.
 
 ## 1. Iliev Test 1: isothermal H II region
 
@@ -14,10 +23,20 @@ The front radius has an analytic solution ([section 1.8 of Photochemistry](photo
 | Domain | the octant $[0, 6.6\ {\rm kpc}]^3$ with the source at the origin, $32^3$ cells ($\Delta x = 206$ pc) |
 | Initial condition | $n_{\rm H} = 10^{-3}$ cm$^{-3}$, $T = 10^4$ K, $x = 1.2\times10^{-3}$, $N_\gamma = 0$, $\mathbf F_\gamma = 0$ |
 | Boundary conditions | reflecting on the three faces through the source, outflow on the other three |
-| Source | $\dot N = 5\times10^{48}$ s$^{-1}$ ($\dot N/8$ into the octant), monochromatic at 13.6 eV with $\sigma = 6.3\times10^{-18}$ cm$^2$, spread over a Gaussian of width $1.5\,\Delta x$ |
-| Evolution | $t = 0$ to 500 Myr; $\hat c = 10^{-3}c$; radiation Courant number 0.3; `RosenbrockChem`, relative tolerance $10^{-2}$ |
-| Reference | $r_I(t)$ for $\hat c = c$, and the finite-$\hat c$ front of Shapiro et al. (2006) |
+| Source | $\dot N = 5\times10^{48}$ s$^{-1}$ ($\dot N/8$ into the octant), monochromatic at 13.6 eV with $\sigma = 6.3\times10^{-18}$ cm$^2$, spread by the Gaussian kernel of width $1.5\,\Delta x$, cut at $2.5$ widths |
+| Evolution | $t = 0$ to 500 Myr; $\hat c = 10^{-3}c$; radiation Courant number 0.3; `RosenbrockChem` (Rosenbrock23), relative tolerance $10^{-2}$, absolute $10^{-8}$ |
+| Reference | $r_I(t)$ for $\hat c = c$, [`stromgren_radius_analytic`](reference/problems.qmd#stromgren_radius_analytic), and the finite-$\hat c$ front of Shapiro et al. (2006), [`stromgren_radius_finite_c`](reference/problems.qmd#stromgren_radius_finite_c) |
 | Run | [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev)`(test = 1, n = 32, chat_factor = 1e-3)` |
+
+**The reference solutions.** On the spot, every recombination to the ground state emits a photon that is absorbed nearby, so only recombinations to excited levels, at the case B rate $\alpha_B n_{\rm H}^2$ per volume, consume photons. For a sharp front of radius $R$, with the gas fully ionized inside, photon conservation reads
+
+$$\dot N = \frac{4\pi}{3}R^3\alpha_B n_{\rm H}^2 + 4\pi R^2 n_{\rm H}\frac{dR}{dt} + \frac{\dot N}{\hat c}\frac{dR}{dt}.$$
+
+The photons go to recombinations inside $R$, to ionizing the atoms at the front, and to filling the region with the photons in flight, about $\dot N R/\hat c$ of them. At $\hat c = c$ the last term is negligible, and the equation integrates to
+
+$$r_I = r_S\left(1 - e^{-t/t_{\rm rec}}\right)^{1/3}, \qquad r_S = \left(\frac{3\dot N}{4\pi\alpha_B n_{\rm H}^2}\right)^{1/3} = 5.39\ {\rm kpc}, \qquad t_{\rm rec} = \frac{1}{\alpha_B n_{\rm H}} = 122.3\ {\rm Myr}.$$
+
+At finite $\hat c$ the full equation is the front equation of Shapiro et al. (2006), integrated numerically from $R = 0$. It is approximate, since it ignores the photons in flight that recombinations inside $R$ use up. At $\hat c = 10^{-3}c$ the last term exceeds the second while $R < (\dot N/4\pi n_{\rm H}\hat c)^{1/2} = 1.18$ kpc, and the finite-$\hat c$ front lags the one at $\hat c = c$ by 24% at 10 Myr and by 4% at 100 Myr. The derivation is in [section 1.8 of Photochemistry](photochemistry.md#a-reference-solution-the-h-ii-region).
 
 ![Iliev Test 1: the ionized radius against the two references (left), and the spherically averaged neutral fraction (right).](figures/stromgren_test1.png)
 
@@ -64,9 +83,15 @@ As Test 2, but with hydrodynamics on: the hot ionized gas expands, and the front
 | Initial condition | as Test 2: $n_{\rm H} = 10^{-3}$ cm$^{-3}$, $T = 100$ K, $x = 0$, at rest |
 | Boundary conditions | reflecting on the three faces through the source, outflow on the other three |
 | Source | as Test 2 |
-| Evolution | $t = 0$ to 500 Myr; $\hat c = 3\times10^{-4}c$; `RosenbrockChem` |
-| Reference | none; Spitzer (1978), $r_S(1 + 7c_{\rm II}t/4r_S)^{4/7}$, and Hosokawa & Inutsuka (2006), with $c_{\rm II} \to \sqrt{4/3}\,c_{\rm II}$, both from $r_S = 5.39$ kpc at $t = 0$ with $c_{\rm II} = 12.8$ km s$^{-1}$, for scale |
+| Evolution | $t = 0$ to 500 Myr; $\hat c = 3\times10^{-4}c$; Courant numbers 0.4 for the gas and 0.3 for the radiation; `RosenbrockChem` |
+| Reference | none; Spitzer (1978), $r_S(1 + 7c_{\rm II}t/4r_S)^{4/7}$, and Hosokawa & Inutsuka (2006), with $c_{\rm II} \to \sqrt{4/3}\,c_{\rm II}$, both from $r_S = 5.39$ kpc at $t = 0$ with $c_{\rm II} = (2k_BT/m_{\rm H})^{1/2} = 12.85$ km s$^{-1}$ at $T = 10^4$ K, for scale |
 | Run | [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev)`(test = 5, n = 32, chat_factor = 3e-4)` |
+
+**The D-type expansion.** Once the front has reached $r_S$, the ionized gas, at about $10^4$ K, has about 200 times the pressure of the neutral gas around it, and expands. Spitzer's approximation keeps two things. The ionized gas stays in ionization equilibrium at a uniform density $n_{\rm II}$, so $\tfrac{4\pi}{3}R^3\alpha_B n_{\rm II}^2 = \dot N$, which gives $n_{\rm II} = n_{\rm H}(r_S/R)^{3/2}$. And its pressure drives the shell into the neutral gas, $n_{\rm H}m_{\rm H}\dot R^2 = n_{\rm II}m_{\rm H}c_{\rm II}^2$, with $c_{\rm II}$ the isothermal sound speed of the ionized gas. Together they give $\dot R = c_{\rm II}(r_S/R)^{3/4}$, and
+
+$$R(t) = r_S\left(1 + \frac{7c_{\rm II}t}{4r_S}\right)^{4/7}.$$
+
+Hosokawa & Inutsuka (2006) keep the inertia of the swept-up shell in the equation of motion, which at late times raises the effective driving speed by $\sqrt{4/3}$. Both start the expansion at $r_S$ at $t = 0$ and so leave out the R-type phase, which here is not short: the recombination time is 122 Myr of the 500. They bracket the late expansion, and are not a reference to converge to.
 
 ![Iliev Test 5: the ionized radius against two approximate D-type solutions (left), and the spherically averaged density (middle) and temperature (right).](figures/stromgren_test5.png)
 
@@ -88,10 +113,12 @@ Quokka's `DTypeFront_JAFF` test, with Quokka's network: an H II region expanding
 | Domain | the octant $[0, 1.596\times10^{19}\ {\rm cm}]^3$ (5.17 pc), $32^3$ cells |
 | Initial condition | neutral hydrogen at rest, $n_{\rm H} = 139.9$ cm$^{-3}$, $T = 37.11$ K (the neutral equilibrium), $10^{-10}$ cm$^{-3}$ of electrons and protons |
 | Boundary conditions | reflecting on every face |
-| Source | $Q = 4\times10^{46}$ s$^{-1}$ in the corner, spread by a Wendland C2 kernel with a support of 2 cells, as in Quokka |
-| Evolution | $t = 0$ to $1.93\times10^{13}$ s $= 18.9\,t_s$; $\hat c = 10^{-3}c$; `BackwardEulerChem` |
-| Reference | the Spitzer radius $r_s(1 + 7t/4t_s)^{4/7}$ with $T_{\rm eq} = 7808$ K, $r_s = 1.16\times10^{18}$ cm, $t_s = r_s/c_i$; the equilibrium temperatures 7808 K and 37.11 K. Quokka's checks: $\lvert r_{\rm eff} - r_{\rm Spitzer}\rvert \leq 3\sqrt3/2$ cells at the end, and the median temperatures of the cavity ($x_{\rm H^+} > 0.9$) and of the neutral gas ($x_{\rm H^0} > 0.9999$) within 5% of equilibrium |
-| Run | [`dtype_front`](reference/problems.qmd#dtype_front)`(n = 32, solver = BackwardEulerChem())` |
+| Source | $Q = 4\times10^{46}$ s$^{-1}$ ($Q/8$ into the octant) in the corner, spread by the Wendland C2 kernel with a support of 2 cells, as in Quokka; the photon spectrum $\propto E^{-2}$ in the band, mean photon energy 18.48 eV |
+| Evolution | $t = 0$ to $1.93\times10^{13}$ s $= 18.9\,t_s$; $\hat c = 10^{-3}c$; Courant numbers 0.4 for the gas and 0.3 for the radiation; `BackwardEulerChem` |
+| Reference | the Spitzer radius $r_s(1 + 7t/4t_s)^{4/7}$ with $T_{\rm eq} = 7808$ K, $r_s = 1.16\times10^{18}$ cm, $c_i = 11.4$ km s$^{-1}$, $t_s = r_s/c_i = 1.02\times10^{12}$ s, [`dtype_front_reference`](reference/problems.qmd#dtype_front_reference); the equilibrium temperatures 7808 K and 37.11 K, [`dtype_equilibrium_temperatures`](reference/problems.qmd#dtype_equilibrium_temperatures). Quokka's checks: $\lvert r_{\rm eff} - r_{\rm Spitzer}\rvert \leq 3\sqrt3/2$ cells at the end, and the median temperatures of the cavity ($x_{\rm H^+} > 0.9$) and of the neutral gas ($x_{\rm H^0} > 0.9999$) within 5% of equilibrium |
+| Run | [`dtype_front`](reference/problems.qmd#dtype_front)`(n = 32, solver = BackwardEulerChem())`; the defaults are Quokka's $n = 64$ and `RosenbrockChem` |
+
+**The reference.** At $n_{\rm H} = 139.9$ cm$^{-3}$ the gas heats and cools within a few hundred years, much faster than the front moves, so each phase sits at its thermal equilibrium. In the ionized gas, photoionizations balance recombinations, so the photoheating is $\alpha_B(T)\,n_{\rm H}^2\,\varepsilon_{\rm heat}$ with $\varepsilon_{\rm heat} = 18.48 - 13.6 = 4.88$ eV, and it equals the recombination, free-free and collisionally excited line cooling of $n_e = n_{\rm H^+} = n_{\rm H}$ at $T_{\rm eq} = 7808$ K. In the neutral gas, the heating $2\times10^{-26}n_{\rm H}$ erg cm$^{-3}$ s$^{-1}$ equals the cooling of Koyama & Inutsuka (2002) at 37.11 K. Both are found by bisection, as Quokka finds them. With $T_{\rm eq}$, $\alpha_B(T_{\rm eq}) = 2.63\times10^{-13}(T_{\rm eq}/10^4\,{\rm K})^{-0.7}$ cm$^3$ s$^{-1}$ gives the Stromgren radius $r_s$, $c_i = (k_BT_{\rm eq}/0.5\,m_p)^{1/2}$ the sound speed of the ionized gas, and the Spitzer solution of Test 5 the radius. Radiation pressure, which Honghu does not model here, would change the expansion if $\zeta = r_{\rm ch}/r_s$ exceeded 1, with $r_{\rm ch}$ the characteristic radius of Krumholz & Matzner (2009); here $\zeta = 2.4\times10^{-4}$, so the Spitzer solution is Quokka's reference too. At $32^3$ the Stromgren radius is 2.3 cells, about the size of the kernel, and the Spitzer radius at the end 17.5 cells.
 
 ![Quokka's D-type front: the effective radius against the Spitzer radius (left), their difference in cells with Quokka's tolerance (middle), and the median temperatures of the cavity and of the neutral gas against equilibrium (right).](figures/dtype_front.png)
 
@@ -125,6 +152,8 @@ The unit tests check properties rather than tuned numbers:
 - Iliev, I. T., et al. 2006, MNRAS, 371, 1057.
 - Iliev, I. T., et al. 2009, MNRAS, 400, 1283.
 - Katz, N., Weinberg, D. H. & Hernquist, L. 1996, ApJS, 105, 19.
+- Koyama, H. & Inutsuka, S. 2002, ApJ, 564, L97.
+- Krumholz, M. R. & Matzner, C. D. 2009, ApJ, 703, 1352.
 - Krumholz, M. R., Stone, J. M. & Gardiner, T. A. 2007, ApJ, 671, 518.
 - Levermore, C. D. 1984, J. Quant. Spectrosc. Radiat. Transfer, 31, 149.
 - Plewa, T. & Müller, E. 1999, A&A, 342, 179.

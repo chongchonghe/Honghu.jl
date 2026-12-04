@@ -11,11 +11,14 @@ The force between two particles against Newton's, and two equal masses on a circ
 | Setup | |
 |:---|:---|
 | Physics | `Gravitating` particles, frozen gas of zero density (`hydro = false`), $G = 1$ |
-| Domain | $[-1, 1]^3$ or $[-1, 1]^2$, $32^3$ or $32^2$ cells; isolated boundaries |
-| Initial condition | force: a unit mass and a massless particle, $d$ apart along an axis or a face diagonal; binary: two unit masses at $x = \pm d/2$ moving along $\pm y$ on a circular orbit, the pair centred on a cell corner |
-| Evolution | binary: 10 orbits, $C_p = 0.5$ (25 to 100 steps per orbit); Poisson solve started from zero (the default with particles), `reltol = 1e-5` |
+| Domain | $[-1, 1]^3$ or $[-1, 1]^2$, $32^3$ or $32^2$ cells |
+| Initial condition | force: a unit mass and a massless particle, $d$ apart along an axis or a face diagonal; binary: two unit masses at $x = \pm d/2$, $d$ = 4, 8 or 16 cells, moving along $\pm y$ at the circular speed $v$, the pair centred on a cell corner so that both sit on cell faces |
+| Boundary conditions | isolated potential; outflow for the particles |
+| Evolution | force: one Poisson solve, `reltol = 1e-10`; binary: 10 orbits, particle Courant number $C_p = 0.5$ (25 to 100 steps per orbit), Poisson solve started from zero (the default with particles), `reltol = 1e-5` |
 | Reference | $Gm/d^2$; in 3D the period $2\pi\sqrt{d^3/2Gm}$; in 2D (two lines of mass $m/L_z$ per length) $v^2 = Gm/L_z$ and the period $\pi d/v$; energy $\sum\tfrac12 mv^2 - Gm^2/r$ (3D) or $\sum\tfrac12 mv^2 + 2G(m/L_z)m\ln r$ (2D) and angular momentum constant |
-| Run | [`binary_orbit`](reference/problems.qmd#binary_orbit)`(n = 32, dims = 3, separation = 8, orbits = 10)` |
+| Run | [`binary_orbit`](reference/problems.qmd#binary_orbit)`(n = 32, dims = 3, separation = 8, orbits = 10)`; `separation` is in cells, and the default is one orbit |
+
+**The Kepler orbit.** Each particle moves on a circle of radius $d/2$ about the centre of mass, so the circular speed follows from $v^2/(d/2) = Gm/d^2$: $v = \sqrt{Gm/2d}$, and the period is $P = 2\pi(d/2)/v = 2\pi\sqrt{d^3/2Gm}$. In 2D each particle is an infinite line of mass $\lambda = m/L_z$ per length, with $L_z = 2$ the box along $z$, whose field at distance $d$ is $2G\lambda/d$. Then $v^2/(d/2) = 2G\lambda/d$ gives $v^2 = G\lambda$, independent of $d$, and $P = \pi d/v$. At 8 cells of 32, $d = 1/2$, and in 3D $v = 1$ and $P = \pi/2$. [`binary_state`](reference/problems.qmd#binary_state) returns the separation, the polar angle, the energy with the exact (not the mesh) potential, and the angular momentum about the centre of mass; the phase error per orbit is the angle turned, counted over 10 orbits, against $2\pi$ per period.
 
 ![Left: the error of the mesh force between two particles against their separation. Right: the binary's phase error per orbit and the largest changes of energy and angular momentum over 10 orbits.](figures/particles_binary.png)
 
@@ -42,11 +45,14 @@ A massless particle oscillates through a uniform body held static (frozen gas): 
 | Setup | |
 |:---|:---|
 | Physics | one massless `Gravitating` particle, frozen gas (`hydro = false`), $G = 1$ |
-| Domain | $[-1, 1]^D$, $n^D$ cells; isolated boundaries |
+| Domain | $[-1, 1]^D$, $n^D$ cells, $n$ = 16 to 128 |
 | Initial condition | $\rho = 1$ in a sphere (3D), cylinder (2D) or slab (1D) of radius $1/2$ about the centre, a cell belonging to it if its centre does, $\rho = 0$ outside; the particle at the centre, moving along $x$ at $\omega A$, $A = 1/4$ |
-| Evolution | three periods in fixed steps of $P/200$; `reltol = 1e-12` |
-| Reference | $\omega^2 = \tfrac43\pi G\rho$, $2\pi G\rho$, $4\pi G\rho$ in 3D, 2D, 1D, and $P = 2\pi/\omega$ |
-| Run | [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere)`(n = 32, dims = 3)` |
+| Boundary conditions | isolated potential; outflow for the particle |
+| Evolution | three periods in fixed steps of $P/200$; the particle has no mass, so the potential is solved once, to `reltol = 1e-12` |
+| Reference | $x = A\sin\omega t$ with $\omega^2 = \tfrac43\pi G\rho$, $2\pi G\rho$, $4\pi G\rho$ in 3D, 2D, 1D, and $P = 2\pi/\omega$ |
+| Run | [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere)`(n = 32, dims = 3, gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, stepped with `step!(sim, P / 200)`; it returns the period $P$ in place of `tmax` |
+
+By Gauss's law, the field inside a uniform body at distance $r$ from its centre is set by the mass within $r$ alone: $g = -GM(r)/r^2 = -\tfrac43\pi G\rho\,r$ in a sphere, $-2G\lambda(r)/r = -2\pi G\rho\,r$ in a cylinder, and $-4\pi G\rho\,x$ in a slab. Each is $-\omega^2 r$, so a particle released through the centre oscillates harmonically with the amplitude $A$ as long as $A$ is less than the radius; [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2) gives $\omega^2$. With $G = \rho = 1$ the periods are 3.07, 2.51 and 1.77 in 3D, 2D and 1D. The period is measured from the times the particle crosses $x = 0$ moving in $+x$, interpolated within a step.
 
 ![Left: the trajectory against $A\sin(2\pi t/P)$. Right: the error of the measured period against resolution, with the leapfrog's own error.](figures/particles_oscillation.png)
 

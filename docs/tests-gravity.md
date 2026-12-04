@@ -6,7 +6,7 @@ The figures and the numbers in the tables are made by `julia --project=. -t 8 do
 
 ## 1. Analytic potentials
 
-The potential and the acceleration against analytic ones, with $f = 4\pi G\rho$: a periodic sinusoid, an isolated uniform sphere and an isolated uniform slab.
+The potential and the acceleration against analytic ones, with $f = 4\pi G\rho$: a periodic sinusoid, an isolated uniform sphere and an isolated uniform slab. These are not functions of `Problems`: the unit tests and the figure set up the Poisson problem directly.
 
 | Setup | |
 |:---|:---|
@@ -37,12 +37,19 @@ A small adiabatic wave in a uniform self-gravitating gas, which oscillates or gr
 
 | Setup | |
 |:---|:---|
-| Physics | hydrodynamics (PPM, HLLC, SSPRK2), self-gravity, $\gamma = 5/3$ |
-| Domain | the unit box, 32 or 128 cells in 1D, $64^2$ in 2D with the wave along the diagonal; periodic |
-| Initial condition | $\rho = 1 + 10^{-4}\cos\mathbf k\cdot\mathbf x$, $p = \rho^\gamma/\gamma$, at rest; one wavelength across the box; $c_s = 1$ |
-| Evolution | $k_J/k = 1/2$: half a period; $k_J/k = 2$: to $\gamma t = 2$; Courant number 0.4 |
+| Physics | hydrodynamics (PPM, HLLC, SSPRK2), self-gravity with $G = (k_J/k)^2k^2/4\pi$, $\gamma = 5/3$ |
+| Domain | the unit box, 32 or 128 cells in 1D, $64^2$ in 2D with the wave along the diagonal |
+| Initial condition | $\rho = 1 + 10^{-4}\cos\mathbf k\cdot\mathbf x$, $p = \rho^\gamma/\gamma$, at rest; $\mathbf k = 2\pi(1, 1)$ in 2D and $2\pi$ in 1D, one wavelength across the box; $\rho_0 = c_s = 1$ |
+| Boundary conditions | periodic |
+| Evolution | $k_J/k = 1/2$: half a period, $t = \pi/\omega$; $k_J/k = 2$: to $\gamma t = 2$; Courant number 0.4 |
 | Reference | linear theory, $\cos\omega t$ or $\cosh\gamma t$ |
-| Run | [`jeans_wave`](reference/problems.qmd#jeans_wave)`(n = 128, kJ_over_k = 2.0)` |
+| Run | [`jeans_wave`](reference/problems.qmd#jeans_wave)`(n = 128, kJ_over_k = 2.0)`; `n = (64, 64, 1)` for 2D |
+
+On a periodic box the source of the Poisson equation is $4\pi G(\rho - \bar\rho)$, so the uniform state is an equilibrium ([Self-gravity](gravity.md#governing-equations)). Linearising the continuity, momentum and Poisson equations about it, with $\delta = \rho/\rho_0 - 1$, gives
+
+$$\partial_t^2\delta = c_s^2\nabla^2\delta + 4\pi G\rho_0\,\delta, \qquad \omega^2 = c_s^2k^2 - 4\pi G\rho_0 = c_s^2\left(k^2 - k_J^2\right),$$
+
+with $k_J^2 = 4\pi G\rho_0/c_s^2$. The initial pressure $p = \rho^\gamma/\gamma$ makes the perturbation adiabatic, with $c_s^2 = \gamma p/\rho = 1$ at $\rho_0$. A mode that starts at rest then evolves as $\delta_k(t) = A\cos\omega t$ for $k > k_J$, and as $A\cosh\gamma t$, $\gamma = c_s\sqrt{k_J^2 - k^2}$, for $k < k_J$. The problem chooses $G$ so that $k_J/k$ has the requested value: $G = \pi/4$ and $4\pi$ in 1D for $k_J/k = 1/2$ and 2, and twice that in 2D, where $k = 2\pi\sqrt2$. [`jeans_amplitude`](reference/problems.qmd#jeans_amplitude) measures the mode as $(2/N)\sum(\rho - 1)\cos\mathbf k\cdot\mathbf x$ over the $N$ cells and returns it with the linear value.
 
 ![The amplitude of the density mode against linear theory.](figures/gravity_jeans.png)
 
@@ -60,11 +67,18 @@ Quokka's `SphericalCollapse`: a cold sphere falling in on itself, with isolated 
 | Setup | |
 |:---|:---|
 | Physics | hydrodynamics (PCM, SSPRK2), self-gravity, $G = 1$, $\gamma = 5/3$ |
-| Domain | $[-0.6, 0.6]^3$, $32^3$ cells; reflecting walls, so isolated gravity |
+| Domain | $[-0.6, 0.6]^3$, $32^3$ cells |
 | Initial condition | $\rho = \max(10^{-5},\,5[1 + \tanh((0.5 - r)/0.025)])$, $p = 0.1$, at rest |
-| Evolution | $t = 0$ to 0.05 in steps of $5\times10^{-5}$ |
+| Boundary conditions | reflecting walls for the gas; the potential is isolated |
+| Evolution | $t = 0$ to 0.05 in fixed steps of $5\times10^{-5}$, as Quokka's run (the problem's own Courant number is 0.25); Poisson solve to `reltol = 1e-12` |
 | Reference | Quokka's `SphericalCollapse` with `problem.num_particles = 0`, `hydro.reconstruction_order = 1`, `hydro.use_dual_energy = 0`, `poisson_reltol = 1e-12`, in `test/data/quokka`; and cold free fall, $\rho_c = \rho_0/\cos^6\beta$ with $t = (\beta + \sin\beta\cos\beta)/\sqrt{2GM/r_0^3}$ |
-| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(n = 32, reconstruction = PCM(), integrator = SSPRK2())` |
+| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(n = 32, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, stepped with `step!(sim, 5e-5)` |
+
+**Cold free fall.** The sphere has $\rho_0 = 10$ and radius $r_0 = 0.5$; its pressure is small, $c_s^2/(GM/r_0) \approx 2\times10^{-3}$. Without pressure, a shell of a uniform sphere feels only the mass $M$ inside it, which does not change while shells do not cross, so every shell falls on the same time scale and the sphere stays uniform. A shell that starts at rest at $r_0$ obeys $\ddot r = -GM/r^2$, whose solution is
+
+$$r = r_0\cos^2\beta, \qquad t = \frac{\beta + \sin\beta\cos\beta}{\sqrt{2GM/r_0^3}}, \qquad \rho_c = \rho_0\left(\frac{r_0}{r}\right)^3 = \frac{\rho_0}{\cos^6\beta},$$
+
+with $2GM/r_0^3 = 8\pi G\rho_0/3$. The shell reaches the centre at $\beta = \pi/2$, the free-fall time $t_{\rm ff} = \sqrt{3\pi/32G\rho_0} = 0.172$. The run stops at $0.29\,t_{\rm ff}$, where the cold-collapse central density is 11.79. Quokka's run, with the same scheme, steps and tolerance, is the stricter reference.
 
 ![The central line at $t = 0.05$: Quokka (line), Honghu with Quokka's HLLC and with its own.](figures/gravity_collapse.png)
 
@@ -110,6 +124,7 @@ The unit tests check properties rather than tuned numbers:
 
 - Hockney, R. W. & Eastwood, J. W. 1988, Computer Simulation Using Particles (Bristol: Hilger).
 - James, R. A. 1977, J. Comput. Phys., 25, 71.
+- Jeans, J. H. 1902, Phil. Trans. R. Soc. Lond. A, 199, 1.
 - Trottenberg, U., Oosterlee, C. W. & Schuller, A. 2001, Multigrid (Academic Press).
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430.
 - AMReX, `Src/LinearSolvers/OpenBC/` and `Src/LinearSolvers/MLMG/`; Quokka, `src/simulation.hpp` (`calculateGpotAllLevels`) and `src/QuokkaSimulation.hpp` (`applyPoissonGravityAtLevel`).

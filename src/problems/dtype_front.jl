@@ -132,9 +132,9 @@ quantities it is built from. With the ionized gas at its equilibrium temperature
 ([`dtype_equilibrium_temperatures`](@ref)), `alpha_B = 2.63e-13 (T_eq / 1e4)^-0.7`, the
 sound speed `c_i = sqrt(k_B T_eq / (0.5 m_p))`, the Stromgren radius `r_s` and
 `t_s = r_s / c_i`, the Spitzer radius is `r_s (1 + 7 t / 4 t_s)^(4/7)`. Quokka also computes
-`r_ch`, the radius beyond which radiation pressure matters (Krumholz & Matzner 2009), and
-uses their solution instead when `zeta = r_ch / r_s > 1`; this returns `zeta` so a caller
-can see which applies, and `r_spitzer` either way (Honghu has no radiation pressure).
+`r_ch`, the radius inside which radiation pressure dominates the expansion (Krumholz &
+Matzner 2009), and uses their solution instead when `zeta = r_ch / r_s > 1`; this returns
+`zeta` so a caller can see which applies, and `r_spitzer` either way (Honghu has no radiation pressure).
 """
 function dtype_front_reference(t; Q=_DTYPE_Q, n_H=_DTYPE_NH)
     CGS = Honghu.CGS
