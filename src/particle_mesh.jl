@@ -108,13 +108,14 @@ end
 
 # --- the acceleration and the kick -----------------------------------------------------
 
-# g = -grad phi at a cell centre, the gas kick's central differences to the bit, so
-# the gas and the particles feel the same field.
-@inline function _accel_cell!(i, j, k, acc, phi, inv2dx::NTuple{3,T}, ::Val{A}) where {T,A}
+# g = -grad phi at a cell centre plus the uniform external field, the gas kick's
+# arithmetic to the bit, so the gas and the particles feel the same field.
+@inline function _accel_cell!(i, j, k, acc, phi, inv2dx::NTuple{3,T}, gext::NTuple{3,T},
+                              ::Val{A}) where {T,A}
     @inbounds begin
-        acc[1, i, j, k] = A[1] ? -(phi[i+1, j, k] - phi[i-1, j, k]) * inv2dx[1] : zero(T)
-        acc[2, i, j, k] = A[2] ? -(phi[i, j+1, k] - phi[i, j-1, k]) * inv2dx[2] : zero(T)
-        acc[3, i, j, k] = A[3] ? -(phi[i, j, k+1] - phi[i, j, k-1]) * inv2dx[3] : zero(T)
+        acc[1, i, j, k] = (A[1] ? -(phi[i+1, j, k] - phi[i-1, j, k]) * inv2dx[1] : zero(T)) + gext[1]
+        acc[2, i, j, k] = (A[2] ? -(phi[i, j+1, k] - phi[i, j-1, k]) * inv2dx[2] : zero(T)) + gext[2]
+        acc[3, i, j, k] = (A[3] ? -(phi[i, j, k+1] - phi[i, j, k-1]) * inv2dx[3] : zero(T)) + gext[3]
     end
     return nothing
 end
@@ -143,13 +144,14 @@ end
 
 The cell-centred gravitational acceleration `pm.acc`, `(3, i, j, k)` in the
 potential's index space, over the interior and its ghost layer, from the current
-potential. The particles' kick interpolates it.
+potential, plus the uniform `external_gravity` of the simulation. The particles' kick
+interpolates it.
 """
 function particle_acceleration!(pm::ParticleMesh{T}, sim) where {T}
     g, gw = sim.grid, sim.gw
     inv2dx = ntuple(d -> g.active[d] ? 1 / (2g.dx[d]) : zero(T), 3)
     launch!(CPUThreads(), interior_ranges(gw.solver), _accel_cell!, pm.acc, _potential(gw),
-            inv2dx, Val(g.active))
+            inv2dx, _external_acceleration(sim), Val(g.active))
     n, gh = g.n, _ghosts(g.n)
     for d in 1:3
         gh[d] == 0 && continue

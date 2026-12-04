@@ -16,7 +16,8 @@ matter coupling, dust-gas coupling, a Marshak wave, a shadow, and the Mach 3 rad
 The photoionization problem is the Stromgren sphere of Iliev et al. (2006), Tests 1 and 2.
 The MHD problems are the Brio-Wu and Ryu-Jones 2a shock tubes, the Orszag-Tang
 vortex and an oblique circularly polarised Alfven wave. The self-gravity problems
-are a Jeans wave and Quokka's pressureless spherical collapse.
+are a Jeans wave and Quokka's pressureless spherical collapse; the hydrostatic ones an
+isothermal atmosphere in a uniform field and a Bonnor-Ebert sphere.
 
 # Varying a problem
 
@@ -55,6 +56,7 @@ include("stromgren.jl")
 include("mhd.jl")
 include("boris.jl")
 include("gravity.jl")
+include("hydrostatic.jl")
 include("particles.jl")
 include("dtype_front.jl")     # uses the source kernels of stromgren.jl
 include("metrics.jl")     # needs the problem functions it dispatches on
@@ -69,6 +71,7 @@ export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
 export boris_wave, boris_pulse, orszag_tang_mmt19, jump_exact
 export coronal_loop, loop_measures, stratified_layer, strat_driver
 export jeans_wave, jeans_amplitude, spherical_collapse
+export isothermal_atmosphere, atmosphere_errors, bonnor_ebert, bonnor_ebert_measures
 export binary_orbit, binary_state, oscillation_in_sphere, oscillation_omega2
 export rad_dust_reference, sod_exact, diffusion_exact, radhydro_shock_exact, interpolate_to
 

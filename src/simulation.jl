@@ -234,8 +234,9 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     no floor raises (the gas floors act only with `hydro = true`).
   - `source = nothing` : callable `source(x, y, z, t)` returning a *radiation*
     energy source density (energy per volume per time), applied inside the
-    implicit coupling. For anything else -- driving, cooling, an external
-    gravitational field -- use `strang_sources`; the gas's own gravity is `gravity`.
+    implicit coupling. For anything else -- driving, cooling, a non-uniform
+    external field -- use `strang_sources`; the gas's own gravity is `gravity`, a
+    uniform field `external_gravity`.
   - `strang_sources = nothing` : callable `f(sim, t, dt, order)` applied at
     `dt/2` before the advance and `dt/2` after it, mutating `sim.U` and `sim.R`
     in place. See [`SourceOrder`](@ref).
@@ -244,6 +245,11 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
     after the advance, outside `strang_sources`. Needs `hydro = true`, or
     particles.
+  - `external_gravity = nothing` : a uniform gravitational acceleration
+    `(gx, gy, gz)`, kicked with the same half steps and the same momentum and
+    energy update as `gravity`, and added to its `-grad phi` when both are set;
+    gravitating particles feel it too. A component along an inactive direction
+    must be zero. Needs `hydro = true`, or `gravity` and particles.
   - `particles = ()` : a tuple of particle types ([`AbstractParticleType`](@ref)),
     such as `(Gravitating(),)`. Each becomes a [`ParticleSet`](@ref),
     `sim.particles.<name>`, empty until [`add_particles!`](@ref). A
@@ -269,7 +275,7 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     [`AdaptiveBoris`](@ref) or [`RempelBoris`](@ref): an extra inertia `rho_A`, frozen
     within each step, that slows the waves where the field is strong and the gas
     light; the step then comes from the scalar bound of the correction. Not with
-    radiation, chemistry, self-gravity or `strang_sources`: none of them acts on the gas
+    radiation, chemistry, gravity (self or external) or `strang_sources`: none of them acts on the gas
     with its extra inertia.
   - `reconstruct_eint = false` : with `mhd = true`, reconstruct the specific internal
     energy instead of the pressure and take the face pressure from it, as Quokka does
@@ -349,7 +355,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,PS<:NamedTuple}
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple}
     const grid::CartesianGrid{T}
     const eos::E
     const radiation::RP
@@ -378,6 +384,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const mw::MW
     const boris::BO
     const gw::GW
+    const external_gravity::GE
     const particles::PS
     const diag::Diagnostics
     const flush_subnormals::Bool
@@ -408,6 +415,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     reconstruct_eint::Bool=false,
                     flattening::Bool=false,
                     gravity=nothing,
+                    external_gravity=nothing,
                     particles::Tuple=(),
                     tile::Union{Symbol,Nothing,NTuple{3,Int}}=:auto,
                     flush_subnormals::Bool=true,
@@ -440,7 +448,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
         throw(ArgumentError(mhd ? "mhd = true needs an MHD Riemann solver (HLLD, HLLMHD or LLFMHD), got " *
                                   "$(nameof(typeof(riemann)))" :
                             "$(nameof(typeof(riemann))) is an MHD Riemann solver: pass mhd = true"))
-    boris === nothing || _check_boris(boris, mhd, radiation, gravity, strang_sources)
+    boris === nothing ||
+        _check_boris(boris, mhd, radiation, gravity, strang_sources, external_gravity)
     reconstruct_eint && !mhd &&
         throw(ArgumentError("reconstruct_eint is implemented for the MHD sweep only: pass mhd = true"))
     nscalars = chemistry === nothing ? Int(nscalars) : nspecies(chemistry.network)
@@ -476,6 +485,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     psets = NamedTuple{pnames}(map(pt -> ParticleSet(pt, T, radiation === nothing ? 0 :
                                                               ngroups(radiation)), particles))
     any(_moves, values(psets)) && _check_particle_boundaries(boundaries, grid)
+    gext = external_gravity === nothing ? nothing :
+           _check_external_gravity(external_gravity, hydro || (gravity !== nothing && !isempty(particles)), grid)
     gw = gravity === nothing ? nothing :
          GravityWorkspace(gravity, grid, boundaries; gas=hydro,
                           particles=any(_deposits, values(psets)))
@@ -483,22 +494,40 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                riemann, integrator, boundaries,
                radiation_boundaries, source, strang_sources, chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+end
+
+# A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
+# inactive direction, where no pressure gradient can balance it and the gas would only
+# fall forever without a cell to fall into.
+function _check_external_gravity(g, kicks::Bool, grid::CartesianGrid{T}) where {T}
+    kicks || throw(ArgumentError("external_gravity acts on the gas, or on particles with " *
+                                 "`gravity`: it needs hydro = true, or both"))
+    (g isa Union{Tuple,AbstractVector} && length(g) == 3 && all(x -> x isa Real && isfinite(x), g)) ||
+        throw(ArgumentError("external_gravity must be three finite numbers (gx, gy, gz), got $g"))
+    for d in 1:3
+        grid.active[d] || g[d] == 0 ||
+            throw(ArgumentError("external_gravity has a component $(g[d]) along direction $d, " *
+                                "which is inactive"))
+    end
+    return ntuple(d -> T(g[d]), 3)
 end
 
 # What the Boris correction needs: a magnetic field, and no radiation (the paper does not
 # cover the radiation force on a gas with extra inertia; chemistry needs radiation, so it is
-# refused with it), and no self-gravity or `strang_sources` (a kick adds rho g dt to rho u and
+# refused with it), and no gravity, self or external, or `strang_sources` (a kick adds rho g dt to rho u and
 # its kinetic energy to E without the extra inertia; the paper does not cover a gravitating gas
 # or an operator-split source either).
 # `c_B0 = Inf` is allowed: it gives rho_A = 0, ideal MHD with the step of the correction.
 function _check_boris(boris::AbstractBorisCorrection, mhd, radiation, gravity=nothing,
-                      strang_sources=nothing)
+                      strang_sources=nothing, external_gravity=nothing)
     mhd || throw(ArgumentError("the Boris correction needs mhd = true"))
     radiation === nothing ||
         throw(ArgumentError("the Boris correction does not run with radiation or chemistry"))
     gravity === nothing ||
         throw(ArgumentError("the Boris correction does not run with self-gravity"))
+    external_gravity === nothing ||
+        throw(ArgumentError("the Boris correction does not run with external_gravity"))
     strang_sources === nothing ||
         throw(ArgumentError("the Boris correction does not run with strang_sources: a source " *
                             "acts on the physical state, without the extra inertia"))
@@ -608,6 +637,8 @@ function Base.show(io::IO, sim::Simulation{T}) where {T}
                 nameof(typeof(sim.chemistry.solver)))
     sim.gw === nothing ||
         println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries")
+    sim.external_gravity === nothing ||
+        println(io, "  external field : g = ", sim.external_gravity)
     for ps in values(sim.particles)
         println(io, "  particles      : ", ps)
     end
@@ -1130,7 +1161,8 @@ end
 
 Advance the simulation by one step. Returns the step size taken.
 
-A step is a palindrome: the gravity half-kick, the user's `strang_sources` for
+A step is a palindrome: the gravity half-kick (self-gravity and the uniform
+`external_gravity` together), the user's `strang_sources` for
 half a step, the advance (hydrodynamics, then the radiation substeps with the
 chemistry after each, then the particle drift), the user's sources again, and
 the second gravity half-kick. Hydrodynamics and radiation are therefore
@@ -1153,11 +1185,11 @@ end
 
 function _step!(sim::Simulation{T}, dtT::T) where {T}
     half = dtT / 2
-    # Self-gravity outside the user's sources, so the sequence is a palindrome
+    # Gravity outside the user's sources, so the sequence is a palindrome
     # (second order whether or not the two commute), and the closing solve sees any
     # density a user source changed. A kick changes no density, so the opening kick
     # reuses the potential of the last step's closing one.
-    has_gravity(sim) && apply_gravity!(sim, half)
+    _has_kick(sim) && apply_gravity!(sim, half)
     apply_strang_sources!(sim, sim.t, half, SourceForward)
     sim.hydro_enabled && advance_hydro!(sim, dtT)
     has_radiation(sim) && advance_radiation!(sim, dtT)
@@ -1165,7 +1197,7 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     # commutes with the rest, and the closing kick sees the moved particles.
     has_particles(sim) && drift_particles!(sim, dtT)
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
-    has_gravity(sim) && apply_gravity!(sim, half)
+    _has_kick(sim) && apply_gravity!(sim, half)
     enforce_state!(sim)
     sim.t += dtT
     sim.dt = dtT
@@ -1190,15 +1222,16 @@ not once per cell, so it need not be allocation-free -- but a loop *inside* it
 is in the hot path, and the boxing trap described in CLAUDE.md applies there.
 
 ```julia
-# constant gravity along -y, as a momentum and energy kick
+# a gravitational field that points to the axis x = 0.5, as a momentum and energy kick
 function gravity!(sim, t, dt, order)
     g = sim.grid
     for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        x = Honghu.cellcenter(g, i, j, k)[1]
         rho = sim.U[Honghu.IRHO, i, j, k]
-        dp = -0.1 * rho * dt
+        dp = -sign(x - 0.5) * rho * dt
         sim.U[Honghu.IEGAS, i, j, k] +=
-            dp * (sim.U[Honghu.IMY, i, j, k] + dp / 2) / rho
-        sim.U[Honghu.IMY, i, j, k] += dp
+            dp * (sim.U[Honghu.IMX, i, j, k] + dp / 2) / rho
+        sim.U[Honghu.IMX, i, j, k] += dp
     end
 end
 Simulation(n = (64, 64, 1), strang_sources = gravity!)
@@ -1206,8 +1239,8 @@ Simulation(n = (64, 64, 1), strang_sources = gravity!)
 
 Nothing is implemented on top of this hook: no cooling, no driving. It exists so
 that adding one does not mean editing `step!`. Self-gravity ([`SelfGravity`](@ref))
-is not a user source: its kicks come before the forward call and after the reverse
-one.
+and a uniform `external_gravity` are not user sources: their kicks come before the
+forward call and after the reverse one.
 """
 @inline function apply_strang_sources!(sim::Simulation{T}, t::T, dt::T,
                                        order::SourceOrder) where {T}

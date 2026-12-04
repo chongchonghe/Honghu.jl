@@ -221,7 +221,7 @@ gA, _ = field(sim, :gamma_A)      # 1 in the dense gas, above 1 in the light gas
 - With a correction `cfl` defaults to `0.9/D`, `D` the number of active directions: the step is one bound over all directions, and HLLD with SSP-RK2 grows a grid-scale checkerboard once the sum of the directional Courant numbers exceeds 1.
 - Where a light, corrected gas meets a dense one across a cell, set `reconstruct_eint = true` and `flattening = true`, as in the example; without them PPM can grow a checkerboard at the contact and lose the pressure of a cell there.
 - `field(sim, :gamma_A)` is $1 + \rho_A/\rho$, with the $\rho_A$ of the last step. A checkpoint does not hold $\rho_A$, so after `load_checkpoint!` the field is NaN until the next step sets it; the run continues as if it had not stopped.
-- The correction does not run with radiation, chemistry, self-gravity or `strang_sources`.
+- The correction does not run with radiation, chemistry, gravity (self-gravity or `external_gravity`) or `strang_sources`.
 
 The test problems of the Boris paper, each against ideal MHD on the same grid, run with
 
@@ -247,6 +247,28 @@ phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
 ```
 
 The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
+
+### A uniform gravitational field
+
+`external_gravity = (gx, gy, gz)` adds a uniform acceleration, alone or with `gravity`. A component along an inactive direction must be zero. A gas held up by its pressure needs ghost cells that hold it up too: an `Outflow` boundary copies the last cell, the pressure gradient across the face is lost, and the gas drains out. Hold the ghost cells at the equilibrium with a `FunctionBC`, which returns the conserved state `(rho, rho vx, rho vy, rho vz, E)`. An isothermal atmosphere along $y$, with scale height $H = c_s^2/g = 1$:
+
+```julia
+using Honghu
+gamma = 5 / 3
+atmosphere(y) = exp(-y)                               # rho; p = rho c_s^2 with c_s = 1
+hydrostatic = FunctionBC((x, y, z, t) -> (atmosphere(y), 0.0, 0.0, 0.0, atmosphere(y) / (gamma - 1)))
+sim = Simulation(n = (64, 128, 1), xhi = (2.0, 4.0, 1.0), eos = IdealGas(; gamma),
+                 external_gravity = (0.0, -1.0, 0.0), reconstruction = PLM(),
+                 boundaries = Boundaries((Periodic(), Periodic()), (hydrostatic, hydrostatic),
+                                         (Periodic(), Periodic())))
+set_initial_conditions!(sim) do x, y, z
+    (rho = atmosphere(y), p = atmosphere(y))
+end
+run!(sim; tmax = 5.0)
+gy, _ = field(sim, :gy)                               # -1 everywhere
+```
+
+A gas at rest in a field keeps a small spurious flow, which converges at second order. Use `PLM()` or `integrator = SSPRK3()` for a stratified gas: with the default PPM and SSP-RK2 the flow grows to Mach numbers of 0.01 or more and does not converge. `Problems.isothermal_atmosphere` and `Problems.bonnor_ebert` are the two built-in equilibria.
 
 ### Particles
 
@@ -342,29 +364,30 @@ end
 run!(sim; tmax = 0.2)
 ```
 
-`strang_sources = f(sim, t, dt, order)` is any other source: an external field, driving, cooling. It is applied for $\Delta t/2$ before the step and $\Delta t/2$ after it, the trapezoid rule, so it is second order in time. It changes `sim.U` (and `sim.R`) in place, interior cells only. A uniform gravitational field along $y$:
+`strang_sources = f(sim, t, dt, order)` is any other source: a non-uniform external field, driving, cooling. It is applied for $\Delta t/2$ before the step and $\Delta t/2$ after it, the trapezoid rule, so it is second order in time. It changes `sim.U` (and `sim.R`) in place, interior cells only. A field of strength 1 that points to the plane $y = 0.5$:
 
 ```julia
 using Honghu
-function uniform_gravity!(sim, t, dt, order)
+function midplane_gravity!(sim, t, dt, order)
     g = sim.grid
     for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        y = Honghu.cellcenter(g, i, j, k)[2]
         rho = sim.U[Honghu.IRHO, i, j, k]
-        dp = -1.0 * rho * dt                                     # g = 1 along -y
+        dp = -sign(y - 0.5) * rho * dt
         sim.U[Honghu.IEGAS, i, j, k] += dp * (sim.U[Honghu.IMY, i, j, k] + dp / 2) / rho
         sim.U[Honghu.IMY, i, j, k] += dp
     end
 end
-sim = Simulation(n = (64, 64, 1), strang_sources = uniform_gravity!,
+sim = Simulation(n = (64, 64, 1), strang_sources = midplane_gravity!,
                  boundaries = Boundaries((Periodic(), Periodic()), (Reflecting(), Reflecting()),
                                          (Periodic(), Periodic())))
 set_initial_conditions!(sim) do x, y, z
-    (rho = 1.0, p = 2.0 - y)
+    (rho = 1.0, p = 1.0 - abs(y - 0.5))
 end
 run!(sim; tmax = 0.5)
 ```
 
-With several operators that do not commute, use `order`: it is `SourceForward` before the step and `SourceReverse` after it, so the second half can apply them in the reverse order. Self-gravity is built in and needs no hook.
+With several operators that do not commute, use `order`: it is `SourceForward` before the step and `SourceReverse` after it, so the second half can apply them in the reverse order. Self-gravity and a uniform field are built in and need no hook.
 
 ## Add your own physics
 

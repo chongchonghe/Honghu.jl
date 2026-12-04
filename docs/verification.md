@@ -61,6 +61,8 @@ The setups and the results: [Magnetohydrodynamics test problems](tests-mhd.md).
 |:---|:---|:---|:---:|:---|
 | [`jeans_wave`](reference/problems.qmd#jeans_wave) | a self-gravitating wave that oscillates or grows | [`jeans_amplitude`](reference/problems.qmd#jeans_amplitude), linear theory | |  |
 | [`spherical_collapse`](reference/problems.qmd#spherical_collapse) | cold collapse with isolated boundaries | Quokka's run, in `test/data/quokka`; cold free fall | |  |
+| [`isothermal_atmosphere`](reference/problems.qmd#isothermal_atmosphere) | hydrostatic balance in a uniform external field, along each axis and oblique | the exponential atmosphere; measured with [`atmosphere_errors`](reference/problems.qmd#atmosphere_errors) | |  |
+| [`bonnor_ebert`](reference/problems.qmd#bonnor_ebert) | hydrostatic balance under self-gravity in 3D, with isolated boundaries | the isothermal Lane-Emden sphere; measured with [`bonnor_ebert_measures`](reference/problems.qmd#bonnor_ebert_measures) | |  |
 
 The setups and the results: [Self-gravity test problems](tests-gravity.md).
 

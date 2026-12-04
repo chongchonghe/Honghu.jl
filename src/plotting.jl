@@ -42,15 +42,18 @@ the *current* density (1 before the first). `rho_A` was set from the density at 
 of that step, so where the density changed during the step this differs slightly from the
 `gamma_A` the step used.
 A run with [`SelfGravity`](@ref) lists `:phi`, the gravitational potential, and
-`:gx`, `:gy`, `:gz`, the acceleration `-grad phi` the kick applies; reading them
-solves for the potential if the density has changed, and changes no state.
+`:gx`, `:gy`, `:gz`, the acceleration `-grad phi` the kick applies (plus the
+`external_gravity`, if any); reading them solves for the potential if the density has
+changed, and changes no state. A run with only an `external_gravity` lists `:gx`,
+`:gy`, `:gz`.
 """
 function available_fields(sim::Simulation)
     hydro = (:density, :vx, :vy, :vz, :speed, :pressure, :temperature,
              :internal_energy, :mach, ntuple(s -> Symbol(:X_, s), sim.nscalars)...,
              (has_mhd(sim) ? (:bx, :by, :bz, :magnetic_pressure) : ())...,
              (has_boris(sim) ? (:gamma_A,) : ())...,
-             (has_gravity(sim) ? (:phi, :gx, :gy, :gz) : ())...)
+             (has_gravity(sim) ? (:phi, :gx, :gy, :gz) :
+              has_external_gravity(sim) ? (:gx, :gy, :gz) : ())...)
     has_radiation(sim) || return hydro
     rad = (:Erad, :Fx, :Fy, :Fz, :Trad, :reduced_flux)
     ng = ngroups(sim.radiation)
@@ -104,9 +107,11 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
     elseif name === :gamma_A
         has_boris(sim) || throw(ArgumentError("field gamma_A needs a Boris correction"))
         return 1 .+ sim.mw.rhoA[1, ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr], "gamma_A"
-    elseif name in (:phi, :gx, :gy, :gz)
-        has_gravity(sim) || throw(ArgumentError("field $name needs a simulation with gravity"))
-        name === :phi && return gravitational_potential(sim), "gravitational potential"
+    elseif name === :phi
+        has_gravity(sim) || throw(ArgumentError("field phi needs a simulation with self-gravity"))
+        return gravitational_potential(sim), "gravitational potential"
+    elseif name in (:gx, :gy, :gz)
+        _has_kick(sim) || throw(ArgumentError("field $name needs a simulation with gravity"))
         d = name === :gx ? 1 : name === :gy ? 2 : 3
         return _gravitational_acceleration(sim, d), "$(String(name)[2]) gravitational acceleration"
     elseif name === :Trad

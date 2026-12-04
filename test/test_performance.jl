@@ -296,6 +296,16 @@ end
     end
 end
 
+@testset "external gravity: the kick does not allocate per cell, alone or with self-gravity" begin
+    lumpy(x, y, z) = (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0)
+    for gravity in (nothing, SelfGravity(G=1.0))
+        sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=gravity,
+                         external_gravity=(0.0, -1.0, 0.5))
+        set_initial_conditions!(lumpy, sim)
+        @test bytes_per_cell(() -> Honghu.apply_gravity!(sim, 1e-3), sim) < 8.0
+    end
+end
+
 using Random
 
 @testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin

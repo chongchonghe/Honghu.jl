@@ -774,6 +774,108 @@ function table_gravity_warm_start(nsteps=40)
     end
 end
 
+# --- Hydrostatic equilibrium: the isothermal atmosphere and the Bonnor-Ebert sphere ---
+
+# The isothermal atmosphere over three sound-crossing times: the largest mean Mach number
+# of the spurious flow over the run and the L1 density error at the end against resolution,
+# in 1D (PLM and SSPRK2, the problem's default; PPM with SSPRK3; PPM with SSPRK2,
+# Simulation's default) and along the diagonal of a 2D box; and the mean Mach number
+# against time at n = 128.
+function figure_hydrostatic_atmosphere()
+    runs = (("1D, PLM, SSPRK2", (32, 64, 128, 256), n -> n, ()),
+            ("1D, PPM, SSPRK3", (32, 64, 128, 256), n -> n, (integrator=SSPRK3(),)),
+            ("1D, PPM, SSPRK2", (32, 64, 128, 256), n -> n, (reconstruction=PPM(),)),
+            ("2D oblique, PLM, SSPRK2", (32, 64, 128), n -> (n, n, 1), ()))
+    pl = plot(xscale=:log10, yscale=:log10, xlabel="cells along a side", ylabel="error",
+              xticks=([32, 64, 128, 256], ["32", "64", "128", "256"]),
+              title="largest mean Mach number (solid), density L1 at the end (dashed)",
+              legend=:bottomleft)
+    for (m, (lbl, ns, nn, kw)) in enumerate(runs)
+        es = map(ns) do n
+            sim, tmax = P.isothermal_atmosphere(; n=nn(n), kw...)
+            peak = peakmax = 0.0
+            for c in 1:30
+                run!(sim; tmax=c * tmax / 30, verbose=false)
+                e = P.atmosphere_errors(sim)
+                peak, peakmax = max(peak, e.mean_mach), max(peakmax, e.mach)
+            end
+            e = P.atmosphere_errors(sim)
+            @printf("  atmosphere %-24s n = %4d: largest mean Mach %.2e, largest Mach %.2e, density L1 %.2e, repairs %d\n",
+                    lbl, n, peak, peakmax, e.density, nrepaired(sim))
+            (mach=peak, density=e.density)
+        end
+        for q in (:mach, :density)
+            v = [e[q] for e in es]
+            @printf("    %-8s orders %s\n", q, join((@sprintf("%.2f", log2(v[i] / v[i+1])) for i in 1:length(v)-1), " "))
+        end
+        plot!(pl, collect(ns), [e.mach for e in es]; marker=:o, c=m, label=lbl)
+        plot!(pl, collect(ns), [e.density for e in es]; marker=:square, ls=:dash, c=m, label="")
+    end
+    plot!(pl, [32, 256], 1e-3 .* ([32, 256] ./ 32) .^ -2; c=:gray, ls=:dot, label="second order")
+    pt = plot(yscale=:log10, xlabel="t / sound-crossing time", ylabel="mean Mach number",
+              title="1D, 128 cells", legend=:bottomright)
+    for (m, (lbl, kw)) in enumerate((("PLM, SSPRK2", ()), ("PPM, SSPRK3", (integrator=SSPRK3(),)),
+                                     ("PPM, SSPRK2", (reconstruction=PPM(),))))
+        sim, tmax = P.isothermal_atmosphere(; n=128, kw...)
+        ts, ms = Float64[], Float64[]
+        for c in 1:60
+            run!(sim; tmax=c * tmax / 60, verbose=false)
+            push!(ts, 3sim.t / tmax)
+            push!(ms, P.atmosphere_errors(sim).mean_mach)
+        end
+        plot!(pt, ts, ms; c=m, label=lbl)
+    end
+    save(plot(pl, pt; layout=(1, 2), size=(1100, 420), bottom_margin=5Plots.mm, left_margin=3Plots.mm),
+         "hydrostatic_atmosphere.png")
+end
+
+# The Bonnor-Ebert sphere (xi_max = 5, a medium 10 times hotter) over two sound-crossing
+# times at 16^3, 32^3 and 64^3: the spherically averaged density at the end against the
+# Lane-Emden profile, and the central density and the radius against time.
+function figure_hydrostatic_bonnor_ebert()
+    a = 1 / sqrt(4pi)
+    R = 5a
+    pr = plot(xlabel="r / R", ylabel="density", yscale=:log10, title="t = 2 R / c_s, spherical average",
+              legend=:bottomleft)
+    pc = plot(xlabel="t / (R / c_s)", ylabel="relative change", title="central density (solid), radius (dashed)",
+              legend=:bottomleft)
+    tab = P._bonnor_ebert_table(5.0, 10.0, 12.0)
+    rr = range(0, 1.25sqrt(3), length=400)
+    plot!(pr, rr, [P._be_density_at(r * 5, 5.0, tab, 10.0) for r in rr]; c=:black, label="Lane-Emden")
+    for (m, n) in enumerate((16, 32, 64))
+        sim, tmax = P.bonnor_ebert(; n)
+        m0 = P.bonnor_ebert_measures(sim)
+        ts, drho, drad = [0.0], [0.0], [0.0]
+        for c in 1:16
+            run!(sim; tmax=c * tmax / 16, verbose=false)
+            mm = P.bonnor_ebert_measures(sim)
+            push!(ts, sim.t / R)
+            push!(drho, mm.rho_c / m0.rho_c - 1)
+            push!(drad, mm.radius / m0.radius - 1)
+        end
+        mm = P.bonnor_ebert_measures(sim)
+        @printf("  Bonnor-Ebert %2d^3, t = %.2f R/c_s: central density %+.2e, radius %+.2e, max Mach %.2e, mean Mach %.2e, %d steps, repairs %d\n",
+                n, sim.t / R, drho[end], drad[end], mm.mach, mm.mean_mach, sim.step, nrepaired(sim))
+        plot!(pc, ts, drho; c=m, label="$(n)^3")
+        plot!(pc, ts, drad; c=m, ls=:dash, label="")
+        g = sim.grid
+        rho, _ = field(sim, :density)
+        nb = 2n
+        s, k = zeros(nb), zeros(nb)
+        for kk in 1:n, j in 1:n, i in 1:n
+            x = Honghu.cellcenter(g, i + g.ng[1], j + g.ng[2], kk + g.ng[3])
+            b = floor(Int, sqrt(sum(abs2, x)) / (1.25sqrt(3) * R) * nb) + 1
+            b <= nb && (s[b] += rho[i, j, kk]; k[b] += 1)
+        end
+        ok = k .> 0
+        rb = ((1:nb) .- 0.5) ./ nb .* 1.25sqrt(3)
+        scatter!(pr, rb[ok], s[ok] ./ k[ok]; ms=2.5, msw=0, c=m, label="$(n)^3")
+    end
+    hline!(pc, [0.0]; c=:gray, ls=:dot, label="")
+    save(plot(pr, pc; layout=(1, 2), size=(1100, 420), bottom_margin=5Plots.mm, left_margin=3Plots.mm),
+         "hydrostatic_bonnor_ebert.png")
+end
+
 # --- Particles: the mesh force, the binary orbit, oscillation through a uniform body ---
 
 # The acceleration of a massless particle at `sepc` cells from a unit mass, along
@@ -940,6 +1042,10 @@ gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
+# `hydrostatic` makes both, `hydrostatic_<name>` one
+hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
+hwant("atmosphere") && figure_hydrostatic_atmosphere()
+hwant("bonnor_ebert") && figure_hydrostatic_bonnor_ebert()
 # `particles` makes both, `particles_<name>` one
 pwant(name) = want("particles") || "particles_$name" in ARGS
 pwant("binary") && figure_particles_binary()

@@ -2,7 +2,7 @@
 
 The test problems of the self-gravity module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Self-gravity](gravity.md). All the test problems are listed in [Test problems](verification.md).
 
-The figures and the numbers in the tables are made by `julia --project=. -t 8 docs/make_figures.jl gravity`, a few minutes on 8 threads, most of them the collapse.
+The figures and the numbers in the tables are made by `julia --project=. -t 8 docs/make_figures.jl gravity`, a few minutes on 8 threads, most of them the collapse; those of sections 4 and 5 by `julia --project=. -t 8 docs/make_figures.jl hydrostatic`, about a minute and a half, most of it the $64^3$ sphere.
 
 ## 1. Analytic potentials
 
@@ -97,7 +97,83 @@ The central density at $t = 0.05$ is 12.19 against 11.79 for cold free fall: at 
 
 The potential of the initial state agrees with Quokka's to $2.2\times10^{-11}$, which checks the transliteration of James's method. Run in Quokka's order and with Quokka's current HLLC, which differs from Honghu's in its carbuncle blending and its Roe-averaged sound speed, Honghu reproduces Quokka to round-off for the first 10 steps (the tests hold it to $10^{-11}$ at $16^3$). After that a difference starts in the near-vacuum cells at the walls and grows there; its cause is not found yet (`future.md`). With Honghu's own HLLC the HLLC difference dominates. The difference of the Strang kicks from Quokka's ordering alone, measured at $16^3$ and $t = 0.004$ before the wall cells matter, is first order in $\Delta t$, as [section 2.4 of Self-gravity](gravity.md#the-kick-and-the-time-step) says.
 
-## 4. Cost of a solve
+## 4. Isothermal atmosphere
+
+An isothermal atmosphere at rest in a uniform external field, stratified along an axis or obliquely. It measures the spurious flow of a Godunov scheme in hydrostatic equilibrium against the exact equilibrium.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics (PLM, HLLC, SSP-RK2), a uniform external field, $\gamma = 5/3$ |
+| Domain | $[0, 4]$ with 32 to 256 cells in 1D, along $x$, $y$ or $z$; $[0, 4]^2$ with $32^2$ to $128^2$ cells in 2D |
+| Initial condition | $\rho = \rho_0 e^{-h/H}$, $p = \rho g H$, at rest, with $\rho_0 = g = H = 1$; the height is $h = x$ along an axis (or $y$, $z$) and $h = (x + y)/\sqrt2$ in 2D |
+| Boundary conditions | every face: the ghost cells hold the initial state at their centres ([`FunctionBC`](reference/simulation.qmd#FunctionBC)) |
+| Source | the uniform field $\mathbf g = -g\,\hat{\mathbf h}$, `external_gravity`: $(-1, 0, 0)$ in 1D along $x$, $-(1, 1, 0)/\sqrt2$ in 2D |
+| Evolution | to $t = 3L_h/\sqrt{\gamma gH}$, three crossings of the box height $L_h$ ($4$ in 1D, $4\sqrt2$ in 2D) at the adiabatic sound speed, $t = 9.30$ and $13.1$; Courant number 0.4 |
+| Reference | the initial state |
+| Run | [`isothermal_atmosphere`](reference/problems.qmd#isothermal_atmosphere)`(n = 128)`; `n = (1, 128, 1)` along $y$; `n = (64, 64, 1)` in 2D |
+
+**The equilibrium.** A gas at rest in the field obeys $dp/dh = -\rho g$. With $p = \rho c_i^2$ at a constant isothermal sound speed $c_i^2 = gH$, this is $d\rho/dh = -\rho/H$, so $\rho = \rho_0e^{-h/H}$ with scale height $H$. The gas itself is adiabatic, with $\gamma = 5/3$; the isothermal profile is still an equilibrium of its equations, and a stable one, because its entropy $p\rho^{-\gamma} \propto \rho^{1-\gamma}$ rises with height (the Schwarzschild criterion). Any flow is then the scheme's: the kick of a cell and the difference of the pressures at its two faces balance only to the truncation error, so the gas at rest starts to move at the order of the scheme.
+
+**The boundaries.** An outflow boundary copies the last cell, which removes the pressure gradient across the face, and the atmosphere drains through it. Here the ghost cells hold the equilibrium itself, $\rho$ and $p$ of the formula at their centres, at rest. They stay in balance exactly, so the measured flow is that of the interior scheme. The faces of the 2D box cut the stratification obliquely, and the same condition holds there.
+
+![Left: the largest mean Mach number over the run (solid) and the $L_1$ density error at the end (dashed) against resolution. Right: the mean Mach number against time at 128 cells.](figures/hydrostatic_atmosphere.png)
+
+| cells | 1D PLM: largest mean Mach | density $L_1$ | 1D PPM, SSP-RK3: largest mean Mach | density $L_1$ | 1D PPM, SSP-RK2: largest mean Mach | density $L_1$ | 2D oblique PLM: largest mean Mach | density $L_1$ |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 32 | $2.07\times10^{-3}$ | $1.13\times10^{-3}$ | $1.95\times10^{-3}$ | $1.08\times10^{-3}$ | $5.13\times10^{-3}$ | $1.51\times10^{-3}$ | $1.06\times10^{-3}$ | $6.67\times10^{-4}$ |
+| 64 | $5.28\times10^{-4}$ | $2.38\times10^{-4}$ | $4.96\times10^{-4}$ | $2.27\times10^{-4}$ | $6.65\times10^{-3}$ | $5.73\times10^{-3}$ | $2.60\times10^{-4}$ | $1.67\times10^{-4}$ |
+| 128 | $1.36\times10^{-4}$ | $5.31\times10^{-5}$ | $1.26\times10^{-4}$ | $5.05\times10^{-5}$ | $4.41\times10^{-3}$ | $3.07\times10^{-3}$ | $6.85\times10^{-5}$ | $4.23\times10^{-5}$ |
+| 256 | $3.44\times10^{-5}$ | $1.21\times10^{-5}$ | $3.24\times10^{-5}$ | $1.17\times10^{-5}$ | $3.13\times10^{-3}$ | $1.91\times10^{-3}$ | | |
+| order | 1.98 | 2.13 | 1.96 | 2.11 | | | 1.92 | 1.98 |
+
+The mean Mach number is the average over the cells, taken at 30 times during the run, and the table gives the largest; the density error is $\sum\lvert\rho - \rho_{\rm eq}\rvert/\sum\rho_{\rm eq}$ at the end ([`atmosphere_errors`](reference/problems.qmd#atmosphere_errors)). No cell is floored.
+
+With PLM, or with PPM and SSP-RK3, the flow and the density error converge at second order, along an axis and obliquely. The flow is an acoustic mode set off by the initial truncation error, and its mean Mach number rises and falls (right panel); the largest value over the run is the measure, because the value at one time depends on the phase. In 1D the largest Mach number in any cell, at the boundaries, converges at order 1.8 from 128 to 256 cells, $6.5\times10^{-4}$ to $1.8\times10^{-4}$. Along $x$, $y$ and $z$ the profiles are the same to the bit.
+
+With PPM, HLLC and SSP-RK2 together, the default scheme of [`Simulation`](reference/simulation.qmd#Simulation), the flow instead grows over the first two crossing times, to a mean Mach number of a few times $10^{-3}$ and to 0.03 in a cell, and does not converge. Each of SSP-RK3, the LLF solver or a Courant number of 0.1 removes the growth; shock flattening does not; a uniform gas does not show it. The problem therefore uses PLM unless told otherwise.
+
+## 5. Bonnor-Ebert sphere
+
+A stable Bonnor-Ebert sphere: an isothermal gas held up by its pressure against its own gravity, confined by a hotter medium. It tests the balance of the self-gravity kick and the pressure gradient in 3D, with isolated boundaries.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics (PLM, HLLC, SSP-RK2), self-gravity with $G = 1$ and the default tolerances, $\gamma = 1.001$ |
+| Domain | $[-1.25R, 1.25R]^3 = [-1.763, 1.763]^3$ with $16^3$, $32^3$ and $64^3$ cells |
+| Initial condition | $\rho_c = c_s = 1$; inside $R$, $\rho = \rho_c e^{-\psi(\xi)}$ and $p = \rho c_s^2$, $\psi$ the solution of the isothermal Lane-Emden equation below with $\xi_{\max} = 5$, so $R = 1.411$ and $\rho_c/\rho(R) = 7.72$; outside, the medium below, $\kappa = 10$ times hotter, $p = \kappa\rho c_s^2$; at rest |
+| Boundary conditions | every face: the ghost cells hold the initial state at their centres ([`FunctionBC`](reference/simulation.qmd#FunctionBC)); isolated for gravity |
+| Evolution | two sound-crossing times, $t = 2R/c_s = 2.82$; Courant number 0.4 |
+| Reference | the initial state |
+| Run | [`bonnor_ebert`](reference/problems.qmd#bonnor_ebert)`(n = 64)` |
+
+**The isothermal sphere.** An isothermal gas at rest in its own potential obeys $c_s^2\nabla\rho = -\rho\nabla\phi$, so $\rho = \rho_c e^{-\psi}$ with $\psi = (\phi - \phi_c)/c_s^2$ and $\rho_c$ the central density. Poisson's equation, $\nabla^2\phi = 4\pi G\rho$, then becomes for a sphere the isothermal Lane-Emden equation
+
+$$\frac{1}{\xi^2}\frac{d}{d\xi}\left(\xi^2\frac{d\psi}{d\xi}\right) = e^{-\psi}, \qquad \psi(0) = \psi'(0) = 0, \qquad \xi = \frac{r}{a}, \quad a = \frac{c_s}{\sqrt{4\pi G\rho_c}} .$$
+
+It has no closed-form solution; near the centre $\psi = \xi^2/6 - \xi^4/120 + O(\xi^6)$. The problem integrates it at setup by fourth-order Runge-Kutta in $\xi$, with step $10^{-3}$, from that series, and interpolates $\psi$ linearly to the cell centres. With $G = c_s = \rho_c = 1$, $a = 1/\sqrt{4\pi}$.
+
+**Stability.** The sphere cut at $\xi_{\max}$ has radius $R = a\xi_{\max}$, mass $M = 4\pi\rho_c a^3\xi_{\max}^2\psi'(\xi_{\max})$ and edge pressure $p_R = \rho_c c_s^2e^{-\psi(\xi_{\max})}$. At fixed mass and temperature, the edge pressure rises with the density contrast $\rho_c/\rho(R)$ up to $\xi_{\max} = 6.451$, where $\rho_c/\rho(R) = 14.04$, and falls past it (Ebert 1955; Bonnor 1956). Below that point a compressed sphere pushes back harder than the medium and returns; past it, it cannot, and it collapses. So $\xi_{\max} = 5$ is stable, and the gas should stay at rest.
+
+**The hot medium.** Outside $R$ the gas has the same pressure and $\kappa = 10$ times the temperature, so its density jumps down by $\kappa$, and it is isothermal at sound speed $\sqrt\kappa\,c_s$. In hydrostatic equilibrium in the same potential,
+
+$$\frac{\rho}{\rho_c} = \frac{e^{-\psi_R}}{\kappa}\,e^{-(\psi - \psi_R)/\kappa}, \qquad \psi_R = \psi(\xi_{\max}) .$$
+
+Its own mass is part of the potential: the Lane-Emden equation is integrated on past $\xi_{\max}$ with this density on the right-hand side, out to the corners of the ghost cells. That is exact for a spherical box; the gas in the corners of the cube, outside its inscribed sphere, is not spherically distributed, and is in this balance only approximately. The gas is an ideal gas with $\gamma = 1.001$: its temperature changes by a thousandth of the relative change of its density, so it is isothermal to that accuracy without an isothermal equation of state.
+
+![Left: the spherically averaged density after two sound-crossing times against the Lane-Emden profile. Right: the relative change of the central density (solid) and of the radius (dashed) against time.](figures/hydrostatic_bonnor_ebert.png)
+
+| cells | central density | radius | largest Mach in the sphere | mean Mach in the sphere |
+|---:|---:|---:|---:|---:|
+| $16^3$ | $-2.95\times10^{-1}$ | $+8.8\times10^{-2}$ | $1.31\times10^{-1}$ | $6.96\times10^{-2}$ |
+| $32^3$ | $-1.41\times10^{-1}$ | $+4.2\times10^{-2}$ | $7.02\times10^{-2}$ | $3.16\times10^{-2}$ |
+| $64^3$ | $-3.36\times10^{-2}$ | $+1.7\times10^{-2}$ | $5.49\times10^{-2}$ | $1.30\times10^{-2}$ |
+| order | 2.07 | 1.31 | 0.35 | 1.28 |
+
+Relative changes after two sound-crossing times ([`bonnor_ebert_measures`](reference/problems.qmd#bonnor_ebert_measures)). The central density is the largest in the box; the radius is that of the sphere with the volume of the cells denser than the geometric mean of the two densities at the edge; the Mach numbers are over the cells inside the initial radius. No cell is floored.
+
+The sphere stays: at $64^3$ the central density has fallen by 3.4% and the radius grown by 1.7% after two sound-crossing times, and both converge, the central density at second order. The core, of scale $a = R/\xi_{\max}$, is 2.6 cells across at $32^3$ and 5.1 at $64^3$, which is why the coarse grids drift so far. The largest Mach number sits at the surface, a jump of 10 in density on a staircase of cells, and converges slowly; the mean converges at first order.
+
+## 6. Cost of a solve
 
 The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (Apple M5 Max):
 
@@ -108,7 +184,7 @@ The same sequence of 40 densities from a run, solved starting from the previous 
 
 A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
 
-## 5. What the unit tests check
+## 7. What the unit tests check
 
 The unit tests check properties rather than tuned numbers:
 
@@ -118,10 +194,15 @@ The unit tests check properties rather than tuned numbers:
 - one solve per step, and a new one after any change of density between steps, a floor included;
 - a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one;
 - the Jeans wave against linear theory, second order in time, and the collapsing sphere's centre against free fall;
-- the comparisons with Quokka of section 3, and allocation per cell in every new kernel.
+- the comparisons with Quokka of section 3, and allocation per cell in every new kernel;
+- the uniform external field: a uniform gas falls freely, $\mathbf u = \mathbf g t$, with its pressure untouched; with self-gravity the kick and the fields `:gx`, `:gy`, `:gz` are those of self-gravity plus $\mathbf g_{\rm ext}$, for the gas and for the particles; the errors of its construction, and its refusal with the Boris correction;
+- the isothermal atmosphere: the largest mean Mach number and the density error converge at second order in 1D and oblique in 2D, along $x$, $y$ and $z$ to the same bits, with no floor;
+- the Bonnor-Ebert sphere: the Lane-Emden integration gives $\rho_c/\rho(R) = 14.04$ at the critical $\xi_{\max} = 6.451$; at $32^3$ over one sound-crossing time the central density and the radius change by less than 10% and 5%, less than at $16^3$ (the central density by less than half), and the mean Mach number falls.
 
 ## References
 
+- Bonnor, W. B. 1956, MNRAS, 116, 351.
+- Ebert, R. 1955, Z. Astrophys., 37, 217.
 - Hockney, R. W. & Eastwood, J. W. 1988, Computer Simulation Using Particles (Bristol: Hilger).
 - James, R. A. 1977, J. Comput. Phys., 25, 71.
 - Jeans, J. H. 1902, Phil. Trans. R. Soc. Lond. A, 199, 1.

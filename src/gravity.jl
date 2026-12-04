@@ -12,6 +12,11 @@
 # workspace keeps the density its phi was solved for and solves again only when the
 # density differs, bit for bit, whatever changed it.
 #
+# A uniform external field, `Simulation(external_gravity = (gx, gy, gz))`, is kicked in
+# the same slots by the same update, added to -grad phi when there is self-gravity and
+# alone when there is not (Quokka has no built-in one: its problems kick theirs in
+# `addStrangSplitSources`, in the same form).
+#
 # With particles (`particle_mesh.jl`) the density is the total one, gas plus the
 # particles' cloud-in-cell deposit: a drift, an added or removed particle, a change of
 # mass are detected the same way. With `hydro = false` the gas is frozen: it is in the
@@ -145,19 +150,15 @@ has_gravity(sim) = sim.gw !== nothing
 
 # --- kernels -------------------------------------------------------------------
 
-# Quokka's `applyPoissonGravityAtLevel`: g = -grad phi by central differences,
-# rho v += dt rho g, E += the change of the kinetic energy. The internal energy and,
-# with MHD, the field and its energy are untouched.
-@inline function _gravity_kick_cell!(i, j, k, U::AbstractArray{T,4}, phi, dt::T,
-                                     inv2dx::NTuple{3,T}, off, ::Val{A}) where {T,A}
+# The kick of an acceleration (gx, gy, gz) over dt: rho v += dt rho g, E += the change
+# of the kinetic energy. The internal energy and, with MHD, the field and its energy are
+# untouched. Quokka's `applyPoissonGravityAtLevel`, and the form its problems with an
+# external field (TallBoxSf) use in `addStrangSplitSources`.
+@inline function _kick_cell!(U::AbstractArray{T,4}, i, j, k, dt::T, gx::T, gy::T, gz::T) where {T}
     @inbounds begin
-        ip, jp, kp = i - off[1], j - off[2], k - off[3]
         rho = U[IRHO, i, j, k]
         px, py, pz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
         ke_old = (px * px + py * py + pz * pz) / (2rho)
-        gx = A[1] ? -(phi[ip+1, jp, kp] - phi[ip-1, jp, kp]) * inv2dx[1] : zero(T)
-        gy = A[2] ? -(phi[ip, jp+1, kp] - phi[ip, jp-1, kp]) * inv2dx[2] : zero(T)
-        gz = A[3] ? -(phi[ip, jp, kp+1] - phi[ip, jp, kp-1]) * inv2dx[3] : zero(T)
         px += dt * rho * gx
         py += dt * rho * gy
         pz += dt * rho * gz
@@ -169,6 +170,25 @@ has_gravity(sim) = sim.gw !== nothing
     end
     return nothing
 end
+
+# Self-gravity: g = -grad phi by central differences, plus the uniform external
+# acceleration `gext` ((0, 0, 0) without one, which leaves every value unchanged).
+@inline function _gravity_kick_cell!(i, j, k, U::AbstractArray{T,4}, phi, dt::T,
+                                     inv2dx::NTuple{3,T}, off, gext::NTuple{3,T},
+                                     ::Val{A}) where {T,A}
+    @inbounds begin
+        ip, jp, kp = i - off[1], j - off[2], k - off[3]
+        gx = A[1] ? -(phi[ip+1, jp, kp] - phi[ip-1, jp, kp]) * inv2dx[1] : zero(T)
+        gy = A[2] ? -(phi[ip, jp+1, kp] - phi[ip, jp-1, kp]) * inv2dx[2] : zero(T)
+        gz = A[3] ? -(phi[ip, jp, kp+1] - phi[ip, jp, kp-1]) * inv2dx[3] : zero(T)
+        _kick_cell!(U, i, j, k, dt, gx + gext[1], gy + gext[2], gz + gext[3])
+    end
+    return nothing
+end
+
+# A uniform external field alone.
+@inline _uniform_kick_cell!(i, j, k, U::AbstractArray{T,4}, dt::T, g::NTuple{3,T}) where {T} =
+    _kick_cell!(U, i, j, k, dt, g[1], g[2], g[3])
 
 # --- the potential and the kick ------------------------------------------------
 
@@ -269,21 +289,36 @@ end
     apply_gravity!(sim, dt) -> sim
 
 Kick the gas (unless `hydro = false`) and the gravitating particles by the
-gravitational acceleration over `dt`, solving for the potential first if the
-density, gas plus particles, has changed since the last solve. [`step!`](@ref)
-calls it with `dt/2` before the advance and after it.
+gravitational acceleration over `dt`: `-grad phi` of the self-gravity, solving
+for the potential first if the density, gas plus particles, has changed since the
+last solve, plus the uniform `external_gravity`. [`step!`](@ref) calls it with
+`dt/2` before the advance and after it.
 """
 function apply_gravity!(sim, dt)
     T = eltype(sim.U)
-    update_potential!(sim)
     gw, g = sim.gw, sim.grid
+    gext = _external_acceleration(sim)
+    if gw === nothing
+        launch!(CPUThreads(), interior_box(g), _uniform_kick_cell!, sim.U, T(dt), gext)
+        return sim
+    end
+    update_potential!(sim)
     inv2dx = ntuple(d -> g.active[d] ? 1 / (2g.dx[d]) : zero(T), 3)
     gw.kick_gas &&
         launch!(CPUThreads(), interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
-                inv2dx, gw.offset, Val(g.active))
+                inv2dx, gw.offset, gext, Val(g.active))
     gw.pm === nothing || kick_particles!(gw.pm, sim, T(dt))
     return sim
 end
+
+has_external_gravity(sim) = sim.external_gravity !== nothing
+
+# Whether a step kicks anything by gravity, self-gravity or external.
+_has_kick(sim) = has_gravity(sim) || has_external_gravity(sim)
+
+# The uniform external acceleration, (0, 0, 0) without one.
+_external_acceleration(sim) =
+    has_external_gravity(sim) ? sim.external_gravity : ntuple(_ -> zero(eltype(sim.U)), 3)
 
 """
     gravitational_potential(sim) -> Array
@@ -297,16 +332,19 @@ function gravitational_potential(sim)
     return phi[interior_ranges(sim.gw.solver)...]
 end
 
-# The acceleration -grad phi along `d` over the interior, by the kick's central
-# differences.
+# The acceleration along `d` over the interior: -grad phi by the kick's central
+# differences, plus the uniform external field.
 function _gravitational_acceleration(sim, d::Int)
+    g = sim.grid
+    ext = _external_acceleration(sim)[d]
+    has_gravity(sim) || return fill(ext, g.n)
     update_potential!(sim)
-    phi, g = _potential(sim.gw), sim.grid
-    g.active[d] || return zeros(eltype(phi), g.n)
+    phi = _potential(sim.gw)
+    g.active[d] || return fill(ext, g.n)
     gh = _ghosts(g.n)
     e = ntuple(q -> q == d ? 1 : 0, 3)
     return [-(phi[i+gh[1]+e[1], j+gh[2]+e[2], k+gh[3]+e[3]] -
-              phi[i+gh[1]-e[1], j+gh[2]-e[2], k+gh[3]-e[3]]) / (2g.dx[d])
+              phi[i+gh[1]-e[1], j+gh[2]-e[2], k+gh[3]-e[3]]) / (2g.dx[d]) + ext
             for i in 1:g.n[1], j in 1:g.n[2], k in 1:g.n[3]]
 end
 

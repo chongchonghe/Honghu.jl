@@ -1,12 +1,12 @@
 # Self-gravity
 
-The self-gravity module adds the gravity of the gas to the momentum and energy equations: it solves the Poisson equation for the potential on the simulation's grid, by geometric multigrid, with periodic, fixed or isolated boundaries, and kicks the gas by $-\rho\nabla\phi$ for half a step before and after the rest of the step. The solve and the kick follow Quokka (Wibking & Krumholz 2022), whose boundary rule, open-boundary solver and kick it transliterates; the placement of the kick differs. The functions and types are documented on the reference page [Self-gravity](reference/gravity.qmd). Its test problems and what the unit tests check are on [Self-gravity test problems](tests-gravity.md).
+The self-gravity module adds the gravity of the gas to the momentum and energy equations: it solves the Poisson equation for the potential on the simulation's grid, by geometric multigrid, with periodic, fixed or isolated boundaries, and kicks the gas by $-\rho\nabla\phi$ for half a step before and after the rest of the step. A uniform external field $\mathbf g_{\rm ext}$, for a stratified atmosphere or a disc seen locally, is kicked in the same places by the same update, alone or added to $-\nabla\phi$. The solve and the kick follow Quokka (Wibking & Krumholz 2022), whose boundary rule, open-boundary solver and kick it transliterates; the placement of the kick differs. The functions and types are documented on the reference page [Self-gravity](reference/gravity.qmd). Its test problems and what the unit tests check are on [Self-gravity test problems](tests-gravity.md).
 
 ## 1. Governing equations
 
 $$\nabla^2\phi = 4\pi G\rho, \qquad \frac{\partial(\rho\mathbf u)}{\partial t} + \dots = -\rho\nabla\phi, \qquad \frac{\partial E}{\partial t} + \dots = -\rho\mathbf u\cdot\nabla\phi .$$
 
-$G$ is given in the simulation's units. Three boundary conditions, chosen from the hydrodynamic boundaries as Quokka chooses them:
+$G$ is given in the simulation's units. With a uniform external field $\mathbf g_{\rm ext}$ the acceleration is $\mathbf g = -\nabla\phi + \mathbf g_{\rm ext}$, in both the momentum and the energy equation; without self-gravity it is $\mathbf g_{\rm ext}$ alone. Three boundary conditions, chosen from the hydrodynamic boundaries as Quokka chooses them:
 
 - **Periodic.** If every active direction is periodic, the source is $4\pi G(\rho - \bar\rho)$ and $\phi$ has zero mean.
 - **Mixed.** If some are, $\phi$ is periodic in those and $\phi = 0$ on the faces of the others.
@@ -43,11 +43,11 @@ In 2D the boundary values are summed directly from every face charge, without mo
 
 ### 2.4 The kick and the time step
 
-$\mathbf g = -\nabla\phi$ by central differences, and over $\Delta t$ the kick is
+$\mathbf g = -\nabla\phi + \mathbf g_{\rm ext}$, with $\nabla\phi$ by central differences, and over $\Delta t$ the kick is
 
 $$\rho\mathbf u \leftarrow \rho\mathbf u + \Delta t\,\rho\,\mathbf g, \qquad E \leftarrow E + \Delta(\tfrac12\rho u^2),$$
 
-Quokka's `applyPoissonGravityAtLevel`. It changes neither $\rho$ nor the internal energy, nor, with MHD, the field. A step is
+Quokka's `applyPoissonGravityAtLevel`. It changes neither $\rho$ nor the internal energy, nor, with MHD, the field. Quokka has no built-in uniform field; its problems with an external one (`TallBoxSf`) kick it in `addStrangSplitSources` by the same update. Gravitating particles feel $\mathbf g_{\rm ext}$ too. A step is
 
 $$K_{\Delta t/2}\;S^{\rm user}_{\Delta t/2}\;A_{\Delta t}\;S^{\rm user}_{\Delta t/2}\;K_{\Delta t/2},$$
 
@@ -63,6 +63,8 @@ Quokka's sequence is the Strang one without its first half-kick and with an extr
 
 - **CPU only.** The kernels go through `launch!`, but the solver runs on the CPU threads.
 - **Sizes.** A grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
+- **Hydrostatic equilibrium is not kept exactly.** The kick and the pressure gradient of the Godunov scheme balance only to the truncation error, and the gas at rest develops a spurious flow that converges at second order ([Isothermal atmosphere](tests-gravity.md#isothermal-atmosphere)). With PPM, HLLC and SSP-RK2 together, a stratified atmosphere instead grows a flow of Mach numbers up to 0.03 that does not converge; SSP-RK3 or PLM remove it.
+- **The external field is uniform.** A field that varies in space or time is a `strang_sources` hook.
 - **No gravitational time-step limit** (Quokka has none either). Particles are in their own guide, [Particles](particles.md).
 
 ## References
