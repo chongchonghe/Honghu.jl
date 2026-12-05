@@ -34,7 +34,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once
-julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'     # once: KernelAbstractions and FFTW for the suite
+julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl                       # the full suite, about 3.5 min
 ```
 

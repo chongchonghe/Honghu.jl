@@ -143,7 +143,7 @@ plotcompare("sod_shock_tube_riemann_compare.txt", "smooth_advection_riemann_comp
 From a clone, install the test environment once, then run the suite, about 2650 tests in about 3.5 minutes on 4 threads:
 
 ```bash
-julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'   # once: KernelAbstractions and FFTW
+julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'   # KernelAbstractions and FFTW; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl
 julia --project=. -t auto test/runtests.jl --figures         # also redraw the figures of the site
 ```

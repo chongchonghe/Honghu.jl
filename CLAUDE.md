@@ -9,7 +9,7 @@ Honghu is a 3D radiation-magnetohydrodynamics code in pure Julia. It solves the 
 ## Commands
 
 ```bash
-julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'  # once: KernelAbstractions and FFTW for the suite
+julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figures/
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)

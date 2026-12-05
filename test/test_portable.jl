@@ -5,8 +5,8 @@
 # the bit. `test/gpu/gpu_sweep.jl` runs the same kernels on a CUDA GPU.
 
 # KernelAbstractions comes from `test/ka`, which `runtests.jl` puts on the load
-# path; instantiate it once with `julia --project=test/ka -e 'using Pkg;
-# Pkg.instantiate()'`.
+# path; set it up with `julia --project=test/ka -e 'using Pkg; Pkg.resolve();
+# Pkg.instantiate()'`, and again when `test/ka/Project.toml` changes.
 using KernelAbstractions: KernelAbstractions
 
 function _portable_blast(; kw...)
