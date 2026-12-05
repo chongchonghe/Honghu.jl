@@ -543,6 +543,135 @@ function figure_boris_tube()
          "boris_tube.png")
 end
 
+# --- Boris with momentum sources: a periodic atmosphere and a Jeans wave along the field ---
+
+# The periodic isothermal atmosphere: rho = p = exp(2 (cos 2 pi x - 1)), b_x = 1, gravity
+# g = -4 pi sin 2 pi x through strang_sources, in the form of the gravity kick.
+bsrc_rho(x) = exp(2 * (cospi(2x) - 1))
+function bsrc_gravity!(sim, t, dt, order)
+    g, U = sim.grid, sim.U
+    for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        x = Honghu.cellcenter(g, i, j, k)[1]
+        rho, px = U[Honghu.IRHO, i, j, k], U[Honghu.IMX, i, j, k]
+        pn = px - dt * rho * 4pi * sinpi(2x)
+        U[Honghu.IEGAS, i, j, k] += (pn^2 - px^2) / (2rho)
+        U[Honghu.IMX, i, j, k] = pn
+    end
+end
+
+# Over three sound crossings: the largest Mach number over the run (sampled 20 times), the
+# relative L1 density error at the end, the steps and the range of gamma_A at the start. With
+# `old_kick = true` the same gravity is kicked by hand around each step instead of through
+# strang_sources, so the Boris rescaling never sees it: the kick of rho u, not
+# (rho + rho_A) u. That run stops at its first floor repair, and `tend` says when.
+function bsrc_atmosphere(n, boris; old_kick=false)
+    sim = Simulation(n=(n, 1, 1), mhd=true, boris=boris, cfl=0.4, reconstruction=PLM(),
+                     boundaries=Boundaries(Periodic()), strang_sources=old_kick ? nothing : bsrc_gravity!)
+    set_initial_conditions!((x, y, z) -> (rho=bsrc_rho(x), p=bsrc_rho(x), bx=1.0), sim)
+    g = sim.grid
+    ir = g.lo[1]:g.hi[1]
+    gA = (1.0, 1.0)
+    if boris !== nothing
+        Honghu.boris_inertia!(sim, timestep(sim))
+        gA = extrema(1 .+ sim.mw.rhoA[1, ir, 1, 1] ./ sim.U[1, ir, 1, 1])
+    end
+    req = [bsrc_rho(Honghu.cellcenter(g, i, 1, 1)[1]) for i in ir]
+    tmax = 3 / sqrt(5 / 3)
+    mach = 0.0
+    for c in 1:20
+        tc = c * tmax / 20
+        if old_kick
+            while sim.t < tc * (1 - 1e-12) && nrepaired(sim) == 0
+                dt = min(timestep(sim), tc - sim.t)
+                bsrc_gravity!(sim, sim.t, dt / 2, Honghu.SourceForward)
+                step!(sim, dt)
+                bsrc_gravity!(sim, sim.t, dt / 2, Honghu.SourceReverse)
+                Honghu.enforce_state!(sim)
+            end
+        else
+            run!(sim; tmax=tc, verbose=false)
+        end
+        mach = max(mach, maximum(field(sim, :mach)[1]))
+        nrepaired(sim) > 0 && break
+    end
+    dens = sum(abs, vec(field(sim, :density)[1]) .- req) / sum(req)
+    (mach=mach, density=dens, steps=sim.step, gA=gA, repaired=nrepaired(sim), tend=sim.t)
+end
+
+# The Jeans wave of `jeans_wave` along b_x = 2, with GlobalBoris(1) (rho_A = 4, gamma_A = 5) or
+# without Boris. With `old_kick = true` the simulation has no gravity of its own: the
+# acceleration of a twin with self-gravity, solved for the same density, is kicked into rho u
+# by hand around each step. Measured: for k_J/k = 1/2, omega = pi / (2 t0) from the first zero
+# t0 of the mode amplitude, or, if the amplitude has not crossed zero by the time the relation
+# puts it there, the growth rate acosh(A/A0)/t then; for k_J/k = 2, the growth rate at
+# gamma t = 2 of the relation.
+function bsrc_jeans(kJ, boris; old_kick=false)
+    twin, _ = P.jeans_wave(; n=64, kJ_over_k=kJ, mhd=true, boris)
+    sim = old_kick ? Simulation(n=(64, 1, 1), eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(Periodic()),
+                                mhd=true, boris=boris) : twin
+    set_initial_conditions!(sim) do x, y, z
+        rho = 1 + 1e-4 * cospi(2x)
+        (rho=rho, p=rho^(5 / 3) / (5 / 3), bx=2.0)
+    end
+    g = sim.grid
+    function kick!(dt)
+        copyto!(twin.U, sim.U)
+        acc = Honghu._gravitational_acceleration(twin, 1)
+        for i in 1:g.n[1]
+            Honghu._kick_cell!(sim.U, i + g.ng[1], g.lo[2], g.lo[3], dt, acc[i, 1, 1], 0.0, 0.0)
+        end
+    end
+    function advance!()
+        dt = timestep(sim)
+        old_kick && kick!(dt / 2)
+        step!(sim, dt)
+        old_kick && (kick!(dt / 2); Honghu.enforce_state!(sim))
+    end
+    gA = boris === nothing ? 1.0 : 5.0
+    w2 = (2pi)^2 * (1 - kJ^2) / gA
+    amp() = first(P.jeans_amplitude(sim; kJ_over_k=kJ))
+    if w2 > 0
+        tz = pi / (2sqrt(w2))                       # the first zero of the relation
+        a0 = amp()
+        while sim.t < 1.5tz
+            advance!()
+            a1 = amp()
+            a1 <= 0 && return (relation=sqrt(w2), quantity="omega",
+                               measured=pi / (2(sim.t - sim.dt * a1 / (a1 - a0))), steps=sim.step)
+            a0 = a1
+            if sim.t >= tz && a1 > 1e-4                 # past the zero, and grown
+                return (relation=sqrt(w2), quantity="growth rate", measured=acosh(a1 / 1e-4) / sim.t,
+                        steps=sim.step)
+            end
+        end
+        error("the Jeans wave neither crossed zero nor grew")
+    else
+        tend = 2 / sqrt(-w2)
+        while sim.t < tend * (1 - 1e-12)
+            advance!()
+        end
+        return (relation=sqrt(-w2), quantity="growth rate", measured=acosh(amp() / 1e-4) / sim.t,
+                steps=sim.step)
+    end
+end
+
+function table_boris_sources()
+    for n in (32, 64)
+        for (lbl, b, ok) in (("no Boris", nothing, false), ("adaptive Boris correction", AdaptiveBoris(2.0), false),
+                             ("adaptive Boris correction, old kick", AdaptiveBoris(2.0), true))
+            r = bsrc_atmosphere(n, b; old_kick=ok)
+            @printf("  boris_sources atmosphere n = %d, %-36s steps %5d, gamma_A %.3g-%.3g, max Mach %.2e, L1 density %.2e, repairs %d, t = %.3f\n",
+                    n, lbl, r.steps, r.gA..., r.mach, r.density, r.repaired, r.tend)
+        end
+    end
+    for kJ in (0.5, 2.0), (lbl, b, ok) in (("no Boris", nothing, false), ("Boris correction", GlobalBoris(1.0), false),
+                                            ("Boris correction, old kick", GlobalBoris(1.0), true))
+        r = bsrc_jeans(kJ, b; old_kick=ok)
+        @printf("  boris_sources Jeans kJ/k = %.1f, %-27s relation %s %.5f, measured %s %.5f, steps %d\n",
+                kJ, lbl, kJ < 1 ? "omega" : "growth rate", r.relation, r.quantity, r.measured, r.steps)
+    end
+end
+
 # --- Self-gravity: analytic potentials, the Jeans wave, the collapse against Quokka ---
 
 include(joinpath(@__DIR__, "..", "test", "quokka_hllc.jl"))   # Quokka's current HLLC
@@ -1036,6 +1165,7 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
     figure_boris_pulse()
     figure_boris_tube()
 end
+(want("boris") || "boris_sources" in ARGS) && table_boris_sources()
 # `gravity` makes all three and the warm-start table, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()

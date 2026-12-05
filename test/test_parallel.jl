@@ -234,3 +234,26 @@ _markp!(p, A) = (A[p] += 1; nothing)
     end
     @test out[1] == out[2]
 end
+
+@testset "Boris momentum sources: the same bits on any thread count" begin
+    s = Simulation(n=(16, 16, 16), mhd=true, boris=AdaptiveBoris(1.0), boundaries=Boundaries(Periodic()),
+                   gravity=SelfGravity(G=1.0), external_gravity=(0.0, -1.0, 0.5))
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x) * cospi(2y), vx=0.3, p=1.0, bx=1.0), s)
+    Honghu.boris_inertia!(s, timestep(s))
+    Honghu.update_potential!(s)
+    g = s.grid
+    inv2dx = ntuple(d -> 1 / (2g.dx[d]), 3)
+    U0 = copy(s.U)
+    U0[Honghu.IMY, :, :, :] .-= 1e-2                     # a source's impulse, for the wrapper
+    out = map((Honghu.CPUThreads(), Honghu.CPUSerial())) do backend
+        U = copy(s.U)
+        Honghu.launch!(backend, Honghu.interior_box(g), Honghu._gravity_kick_cell!, U,
+                       Honghu._potential(s.gw), 0.01, inv2dx, s.gw.offset, s.external_gravity,
+                       s.mw.rhoA, Val(g.active))
+        V = copy(s.U)
+        Honghu.launch!(backend, Honghu.interior_box(g), Honghu._boris_source_cell!, V, U0, s.mw.rhoA)
+        (U, V)
+    end
+    @test count(>(0), s.mw.rhoA) > 0
+    @test out[1] == out[2]
+end

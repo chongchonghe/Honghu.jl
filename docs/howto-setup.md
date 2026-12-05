@@ -221,7 +221,7 @@ gA, _ = field(sim, :gamma_A)      # 1 in the dense gas, above 1 in the light gas
 - With a correction `cfl` defaults to `0.9/D`, `D` the number of active directions: the step is one bound over all directions, and HLLD with SSP-RK2 grows a grid-scale checkerboard once the sum of the directional Courant numbers exceeds 1.
 - Where a light, corrected gas meets a dense one across a cell, set `reconstruct_eint = true` and `flattening = true`, as in the example; without them PPM can grow a checkerboard at the contact and lose the pressure of a cell there.
 - `field(sim, :gamma_A)` is $1 + \rho_A/\rho$, with the $\rho_A$ of the last step. A checkpoint does not hold $\rho_A$, so after `load_checkpoint!` the field is NaN until the next step sets it; the run continues as if it had not stopped.
-- The correction does not run with radiation, chemistry, gravity (self-gravity or `external_gravity`) or `strang_sources`.
+- The correction does not run with radiation or chemistry. Gravity (self-gravity or `external_gravity`) and `strang_sources` act through the extra inertia: write a source as with no Boris, and its momentum change is divided by $\gamma_A$ ([Boris correction](boris.md#momentum-sources)).
 
 The test problems of the Boris paper, each against ideal MHD on the same grid, run with
 

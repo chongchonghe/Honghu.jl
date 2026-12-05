@@ -6,9 +6,9 @@ A strong field in light gas makes the Alfvén speed, and with it the time step o
 
 The extra inertia multiplies only the time derivative of the velocity:
 
-$$(\rho + \rho_A)\,\partial_t\mathbf u + \rho(\mathbf u\cdot\nabla)\mathbf u = -\nabla p + (\nabla\times\mathbf b)\times\mathbf b ,$$
+$$(\rho + \rho_A)\,\partial_t\mathbf u + \rho(\mathbf u\cdot\nabla)\mathbf u = -\nabla p + (\nabla\times\mathbf b)\times\mathbf b + \mathbf f ,$$
 
-with the continuity, pressure and induction equations of ideal MHD. While $\rho_A$ is held fixed, the system is conservative in $\mathbf Q = \left(\rho,\ (\rho + \rho_A)\mathbf u,\ E + \tfrac12\rho_A u^2\right)$ with the fluxes of ideal MHD, and it is symmetric hyperbolic for every state and every $\rho_A \ge 0$. With $\gamma_A = 1 + \rho_A/\rho$, the characteristic speeds along $\mathbf n$ are $u_n$ and the roots of
+with the continuity, pressure and induction equations of ideal MHD, and $\mathbf f$ a body force such as gravity, $\rho\mathbf g$. While $\rho_A$ is held fixed, the system is conservative in $\mathbf Q = (\rho,\ \mathbf m_B,\ E_B) = \left(\rho,\ (\rho + \rho_A)\mathbf u,\ E + \tfrac12\rho_A u^2\right)$ with the fluxes of ideal MHD and the sources $\mathbf f$ in $\mathbf m_B$ and $\mathbf f\cdot\mathbf u$ in $E_B$, and it is symmetric hyperbolic for every state and every $\rho_A \ge 0$. With $\gamma_A = 1 + \rho_A/\rho$, the characteristic speeds along $\mathbf n$ are $u_n$ and the roots of
 
 $$(\gamma_A\lambda - u_n)(\lambda - u_n) = c_k^2 , \qquad k \in \{f, a, s\},$$
 
@@ -34,11 +34,25 @@ Each side of a face keeps the $\rho_A$ of its cell, in its state and in its char
 
 ### 2.3 The stage update
 
-A Runge-Kutta stage converts $U^0$ and $U$ of each cell to $\mathbf Q$ with the frozen $\rho_A$, combines them with the flux divergence, and converts back: $\mathbf u = \mathbf m_B/(\rho + \rho_A)$, $\mathbf m = \rho\mathbf u$, $E = E_B - \tfrac12\rho_A u^2$; forming $\mathbf m_B - \rho_A\mathbf u$ instead would lose the momentum where $\rho_A \gg \rho$. The field is advanced by constrained transport as without the correction; the EMF sees the bounding speeds of the two-inertia solvers. With $\rho_A = 0$ every step is that of ideal MHD to the bit.
+A Runge-Kutta stage converts $U^0$ and $U$ of each cell to $\mathbf Q$ with the frozen $\rho_A$, combines them with the flux divergence, and converts back: $\mathbf u = \mathbf m_B/(\rho + \rho_A)$, $\mathbf m = \rho\mathbf u$, $E = E_B - \tfrac12\rho_A u^2$; forming $\mathbf m_B - \rho_A\mathbf u$ instead would lose the momentum where $\rho_A \gg \rho$. The field is advanced by constrained transport as with no Boris; the EMF sees the bounding speeds of the two-inertia solvers. With $\rho_A = 0$ every step is that of ideal MHD to the bit.
+
+### 2.4 Momentum sources
+
+Self-gravity, the uniform `external_gravity` and the user's `strang_sources` are split from the advance as with no Boris, a half-step before it and a half-step after it, and each adds its impulse to $\mathbf m_B$. A kick by $\mathbf g$ over $\Delta t$ keeps $\rho$, so
+
+$$\mathbf u' = \mathbf u + \frac{\rho\mathbf g\,\Delta t}{\rho + \rho_A} = \mathbf u + \frac{\mathbf g\,\Delta t}{\gamma_A},$$
+
+the factor by which the pressure gradient and the Lorentz force accelerate the cell, so a corrected cell keeps its hydrostatic balance. The energy is the exact work of the impulse on the mean velocity:
+
+$$\Delta E_B = \tfrac12(\rho + \rho_A)\left(u'^2 - u^2\right) = \rho\mathbf g\,\Delta t\cdot\frac{\mathbf u + \mathbf u'}{2}, \qquad \Delta E = \Delta E_B - \tfrac12\rho_A\left(u'^2 - u^2\right) = \tfrac12\rho\left(u'^2 - u^2\right).$$
+
+The physical energy gains the change of the physical kinetic energy, and the internal energy is unchanged, as in the kick with no Boris. A user's source acts on the physical state as with no Boris. Its momentum change $\delta\mathbf m$ is then taken as an impulse on $\mathbf m_B$, $\mathbf u' = [(\rho_0 + \rho_A)\mathbf u_0 + \delta\mathbf m]/(\rho + \rho_A)$, with $\rho_0$ and $\mathbf u_0$ the state before the source and $\rho$ the density after it; the kinetic energy follows $\mathbf u'$, and the source's changes to the density and to the rest of the energy are kept. The inertia of the step is set before the first half-kick, so the two half-kicks and the advance act on one time-weighted system and the sequence is its Strang splitting. With $\rho_A = 0$ both are the kicks with no Boris, to the bit.
+
+Kicking $\rho\mathbf u$ instead would accelerate a corrected cell by the full $\mathbf g$ while the pressure responds through $\rho + \rho_A$. In a periodic, magnetised, isothermal atmosphere with $\gamma_A$ up to 15 in its light half, that drives Mach numbers of order one within three sound crossings, where the kick of $\mathbf m_B$ keeps the drift of the run with no Boris ([test](tests-mhd.md#boris-momentum-sources)). In a Jeans wave along the field the kick of $\mathbf m_B$ gives $\omega^2 = (c_s^2k^2 - 4\pi G\rho_0)/\gamma_A$, with the Jeans length of ideal MHD; the kick of $\rho\mathbf u$ gives $c_s^2k^2/\gamma_A - 4\pi G\rho_0$, under which a stable wave grows.
 
 ## 3. Limitations
 
-- **Not with radiation, chemistry, self-gravity or operator-split sources.** `Simulation` refuses each combination, `strang_sources` included: the radiation force, the gravitational kick and a user's source term on a gas with extra inertia are not part of the method, and a split kick would accelerate a corrected cell at the full rate while the pressure and the Lorentz force act through $\rho + \rho_A$.
+- **Not with radiation or chemistry.** `Simulation` refuses both: the radiation force and the matter-radiation exchange on a gas with extra inertia are not part of the method.
 - **Isotropic inertia.** Sound waves along the field are slowed in corrected cells too.
 - **$E_B$ changes when $\rho_A$ does.** Between steps the auxiliary momentum and energy change by $\mathbf u\,\delta\rho_A$ and $\tfrac12u^2\delta\rho_A$; the adaptive rule changes $\rho_A$ every step.
 - **A face's flux changes when a neighbour's $\gamma_A$ leaves 1:** the two-inertia solvers take each side's own characteristic speeds, the ideal HLLD and HLL the bound of Miyoshi & Kusano (2005, eq. 67).

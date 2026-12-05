@@ -131,7 +131,7 @@ so ideal MHD at $\rho_\mathrm{low} = 10^{-4}$ reflects $R = -0.98$ and transmits
 | global | 343 | 54.9% |
 | adaptive | 343 | 0.83% |
 
-The adaptive correction leaves the dense gas ideal ($\gamma_A = 1$ there) and has the error of ideal MHD at the step count of the global correction, 50 times fewer steps than ideal MHD. The global correction slows the pulse in the dense gas, where no correction is needed.
+The adaptive correction leaves the dense gas ideal ($\gamma_A = 1$ there) and has the error of ideal MHD at the step count of the global correction, 50 times fewer steps than ideal MHD. The global correction slows the pulse in the dense gas, where no Boris inertia is needed.
 
 ### Boris: Brio-Wu shock tube
 
@@ -238,6 +238,44 @@ $$v_d(t) = A\sin\frac{2\pi t}{P}\times\begin{cases}\sin^2(\pi t/2P) & t < P\\ 1 
 
 The gradient reflects part of each wave. A correction in the light gas changes the impedance there, and so the reflection; the measures are the energy fluxes, split into upward and downward characteristic parts at $x = 1$, where the gas is uniform, and the net flux at $x = 13$, averaged over the last periods, against ideal MHD.
 
+### Boris: momentum sources
+
+Gravity on a gas with Boris inertia ([Boris correction](boris.md#momentum-sources)): a stratified atmosphere must stay in hydrostatic equilibrium, and a Jeans wave along the field must follow the dispersion relation of the time-weighted system. Each is run three ways: no Boris; with Boris, where gravity kicks $(\rho + \rho_A)\mathbf u$ (the method); and with Boris and the old kick, where gravity kicks $\rho\mathbf u$.
+
+| Setup | |
+|:---|:---|
+| Physics | MHD (PLM, HLLD, SSP-RK2, Courant number 0.4), $\gamma = 5/3$. Atmosphere: no Boris, or the adaptive Boris correction `AdaptiveBoris(2.0)`; gravity $g = -4\pi\sin 2\pi x$ through `strang_sources`. Jeans wave: self-gravity; no Boris, or the Boris correction `GlobalBoris(1.0)`. Old kick: the same gravity applied by hand before and after each step, into $\rho\mathbf u$ |
+| Domain | $[0, 1]$, periodic. Atmosphere: 32 and 64 cells; Jeans wave: 64 cells |
+| Initial condition | Atmosphere: $\rho = p = \exp[2(\cos 2\pi x - 1)]$, from 1 at $x = 0$ to $e^{-4}$ at $x = 1/2$ (isothermal sound speed 1), at rest, $b_x = 1$; the adaptive Boris correction gives $\gamma_A = 1$ in the dense gas and up to 14.6 in the light gas. Jeans wave: $\rho = 1 + 10^{-4}\cos kx$, $p = \rho^\gamma/\gamma$, at rest, $b_x = 2$, with $k = 2\pi$, $\rho_0 = 1$, $c_s = 1$, and $G = \pi/4$ ($k_J/k = 1/2$, oscillating) or $4\pi$ ($k_J/k = 2$, growing); the Boris correction gives $\rho_A = b_x^2/c_{B0}^2 = 4$, so $\gamma_A = 5$ |
+| Boundary conditions | periodic |
+| Evolution | Atmosphere: three sound crossings, $t = 3/\sqrt{5/3} = 2.32$, or to the first floor repair. Jeans wave: to the first zero of the amplitude (oscillating), or to growth $\gamma t = 2$ of the relation (growing) |
+| Reference | Atmosphere: hydrostatic equilibrium, the initial state. Jeans wave: $\omega^2 = (c_s^2k^2 - 4\pi G\rho_0)/\gamma_A$ |
+| Run | `julia --project=. -t 8 docs/make_figures.jl boris_sources` (`table_boris_sources`, 20 s) |
+
+The extra inertia multiplies only $\partial_t\mathbf u$, and the pressure force and the gravitational force both enter $(\rho + \rho_A)\partial_t\mathbf u$, so both are divided by $\gamma_A$: the frequency falls by $\sqrt{\gamma_A}$ and the Jeans length is that of ideal MHD. The old kick divides only the pressure force, which gives $\omega^2 = c_s^2k^2/\gamma_A - 4\pi G\rho_0$.
+
+| Atmosphere | $n$ | Steps | Largest Mach number over the run | Relative $L_1$ density error at the end |
+|:---|---:|---:|---:|---:|
+| no Boris | 32 | 1394 | $1.48\times10^{-2}$ | $1.49\times10^{-2}$ |
+| adaptive Boris correction | 32 | 380 | $1.18\times10^{-2}$ | $1.59\times10^{-2}$ |
+| adaptive Boris correction, old kick | 32 | 555 | 2.08 | 0.295 |
+| no Boris | 64 | 2760 | $3.93\times10^{-3}$ | $2.37\times10^{-3}$ |
+| adaptive Boris correction | 64 | 740 | $2.95\times10^{-3}$ | $2.14\times10^{-3}$ |
+| adaptive Boris correction, old kick | 64 | 159 | $2.0\times10^{6}$ | 0.185 |
+
+The Mach number is the largest over 20 samples of the run; the density error is $\sum\lvert\rho - \rho_{\rm eq}\rvert/\sum\rho_{\rm eq}$. The 64-cell run with the old kick stops at $t = 0.33$, its first floor repair, and its row is at that time. With the adaptive Boris correction the atmosphere drifts as little as with no Boris, in about a quarter of the steps, and both drifts fall by a factor of 4 or more from 32 to 64 cells.
+
+| Jeans wave | $k_J/k$ | dispersion relation | measured |
+|:---|---:|---:|---:|
+| no Boris | 1/2 | $\omega = 5.4414$ | $\omega = 5.4447$ |
+| Boris correction | 1/2 | $\omega = 2.4335$ | $\omega = 2.4355$ |
+| Boris correction, old kick | 1/2 | $\omega = 2.4335$ | grows at 1.4002 |
+| no Boris | 2 | grows at 10.883 | grows at 10.876 |
+| Boris correction | 2 | grows at 4.8669 | grows at 4.8632 |
+| Boris correction, old kick | 2 | grows at 4.8669 | grows at 12.228 |
+
+$\omega = \pi/(2t_0)$, with $t_0$ the first zero of the mode amplitude (interpolated between steps); a growth rate is $\cosh^{-1}(A/A_0)/t$, at $\gamma t = 2$ of the relation, or, for the old kick at $k_J/k = 1/2$, whose amplitude never crosses zero, at the time the relation puts the zero. The mode amplitude is that of [`jeans_amplitude`](reference/problems.qmd#jeans_amplitude). With the Boris correction the wave is as close to its relation as with no Boris; with the old kick the stable wave grows, at the rate of $\omega^2 = c_s^2k^2/\gamma_A - 4\pi G\rho_0$ (1.405 and 12.25).
+
 ### What the Boris unit tests check
 
 - the characteristic speeds against the roots of $(\gamma_A\lambda - u_n)(\lambda - u_n) = c_k^2$, and the adaptive rule: never above the floor, finite for any step, no inertia without a field;
@@ -246,6 +284,7 @@ The gradient reflects part of each wave. A correction in the light gas changes t
 - no cell above the step's budget, and a fast wave that is stable at $0.98$ times the stability boundary and grows at $1.02$;
 - 2D equal to the thin periodic 3D box, $\nabla\cdot\mathbf b$ at round-off and no repair with every reconstruction and integrator, outflow boundaries, and a checkpoint from which a run continues to the bit;
 - waves on a moving background at their closed-form speeds, converging at second order;
+- momentum sources: a magnetised periodic isothermal atmosphere with $\gamma_A$ up to 15 in its light half drifts no more than 1.5 times as much as with no Boris (kicking $\rho\mathbf u$ drives Mach numbers of 2); a Jeans wave along the field follows $\omega^2 = (c_s^2k^2 - 4\pi G\rho_0)/\gamma_A$; $c_{B0} = \infty$ with gravity or a user's source equals the run with no Boris to the bit; a constant acceleration through `strang_sources` equals `external_gravity`; each kick keeps the internal energy and adds its work to $E_B$; a run with gravity continues from a checkpoint to the bit;
 - Brio-Wu against Quokka's Boris branch with both corrections, to $10^{-11}$;
 - the refusal of radiation, chemistry, self-gravity and `strang_sources`.
 

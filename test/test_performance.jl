@@ -122,6 +122,19 @@ end
     copyto!(s.hw.U0, s.U)
     upd = (0.5, s.hw.U0, 0.5, 1e-4)
     @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT
+    # the momentum sources with a Boris correction: the kicks of (rho + rho_A) u, external and
+    # self-gravity, and the correction of a user's source
+    for gravity in (nothing, SelfGravity(G=1.0))
+        sg = Simulation(n=(24, 24, 24), mhd=true, boris=AdaptiveBoris(1.0), boundaries=Boundaries(Periodic()),
+                        gravity=gravity, external_gravity=(0.0, -1.0, 0.5))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.2sinpi(2x), vx=0.3, p=1.0, bx=0.5), sg)
+        Honghu.boris_inertia!(sg, timestep(sg))
+        @test bytes_per_cell(() -> Honghu.apply_gravity!(sg, 1e-3), sg) < LIMIT
+    end
+    copyto!(s.hw.U0, s.U)
+    s.U[Honghu.IMX, :, :, :] .+= 1e-3
+    @test bytes_per_cell(() -> Honghu.launch!(Honghu.CPUThreads(), Honghu.interior_box(s.grid),
+                                              Honghu._boris_source_cell!, s.U, s.hw.U0, s.mw.rhoA), s) < LIMIT
     # shock flattening, in the MHD sweep (with eint) and in the hydro sweep, on a converging flow
     for mhd in (true, false)
         s = Simulation(n=(24, 24, 24), mhd=mhd, flattening=true, reconstruct_eint=mhd, boundaries=Boundaries(Periodic()))

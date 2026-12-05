@@ -14,8 +14,6 @@ using Honghu.Problems: isothermal_atmosphere, atmosphere_errors, bonnor_ebert,
     @test_throws ArgumentError Simulation(n=8, external_gravity=(Inf, 0.0, 0.0))
     @test_throws ArgumentError Simulation(n=8, hydro=false, external_gravity=(1.0, 0.0, 0.0),
                                           radiation=RadiationPhysics(c=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0)))
-    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=GlobalBoris(1.0),
-                                          external_gravity=(-1.0, 0.0, 0.0))
     @test :gy in available_fields(Simulation(n=(8, 8, 1), external_gravity=(0.0, -1.0, 0.0)))
 end
 

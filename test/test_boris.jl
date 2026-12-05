@@ -153,11 +153,10 @@ end
     rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0))
     @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, radiation=rad, boris=GlobalBoris(1.0))
     @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(0.0))
-    # self-gravity and user sources kick the physical state, without the extra inertia
-    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(1.0),
-                                          gravity=SelfGravity(G=1.0), boundaries=Boundaries(Periodic()))
-    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(1.0),
-                                          strang_sources=(s, t, dt, o) -> nothing)
+    # momentum sources are allowed: they kick (rho + rho_A) u (testset "Boris with momentum sources")
+    @test Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(1.0), gravity=SelfGravity(G=1.0),
+                     external_gravity=(-1.0, 0.0, 0.0), boundaries=Boundaries(Periodic()),
+                     strang_sources=(s, t, dt, o) -> nothing).boris == AdaptiveBoris(1.0)
     sim = Simulation(n=(8, 1, 1), mhd=true)
     @test sim.boris === nothing && sim.mw.rhoA === nothing
     @test !(:gamma_A in available_fields(sim))
@@ -246,9 +245,11 @@ end
 end
 
 # The Orszag-Tang vortex of test_mhd.jl, with a correction (`nz > 1`: a thin periodic 3D box).
-function bot(; n=32, nz=1, boris=nothing, riemann=HLLD(), reconstruction=PPM(), integrator=SSPRK2(), cfl=nothing)
-    sim = Simulation(n=(n, n, nz), mhd=true, boris=boris, riemann=riemann, reconstruction=reconstruction,
-                     integrator=integrator, eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(Periodic()), cfl=cfl)
+function bot(; n=32, nz=1, boris=nothing, riemann=HLLD(), reconstruction=PPM(), integrator=SSPRK2(), cfl=nothing,
+             kw...)
+    sim = Simulation(; n=(n, n, nz), mhd=true, boris=boris, riemann=riemann, reconstruction=reconstruction,
+                     integrator=integrator, eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(Periodic()), cfl=cfl,
+                     kw...)
     b0 = 1 / sqrt(4pi)
     set_initial_conditions!(sim) do x, y, z
         (rho=25 / (36pi), p=5 / (12pi), vx=-sinpi(2y), vy=sinpi(2x), bx=-b0 * sinpi(2y), by=b0 * sinpi(4x))
@@ -369,6 +370,179 @@ end
         step!(b)
     end
     @test a.U == b.U && all(a.B.b[d] == b.B.b[d] for d in 1:3)
+    rm(path)
+end
+
+# --- momentum sources: gravity and strang_sources ---------------------------------------------
+
+# A periodic isothermal atmosphere along x: g = -G0 sin(2 pi x), given as a user source in the
+# form of the gravity kick, and rho = p = exp(A (cos 2 pi x - 1)), isothermal sound speed 1, so
+# rho falls from 1 to exp(-2A). MHD has no boundary that holds an atmosphere in a uniform field
+# (`isothermal_atmosphere` needs `FunctionBC`), so the field turns around in a periodic box.
+const BATM_A = 2.0
+batm_rho(x) = exp(BATM_A * (cospi(2x) - 1))
+function batm_gravity!(sim, t, dt, order)
+    g, U = sim.grid, sim.U
+    for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        x = Honghu.cellcenter(g, i, j, k)[1]
+        rho, px = U[Honghu.IRHO, i, j, k], U[Honghu.IMX, i, j, k]
+        pn = px - dt * rho * 2pi * BATM_A * sinpi(2x)
+        U[Honghu.IEGAS, i, j, k] += (pn^2 - px^2) / (2rho)
+        U[Honghu.IMX, i, j, k] = pn
+    end
+end
+function batm(; n=32, boris=nothing, B0=1.0)
+    sim = Simulation(n=(n, 1, 1), mhd=true, boris=boris, cfl=0.4, reconstruction=PLM(),
+                     boundaries=Boundaries(Periodic()), strang_sources=batm_gravity!)
+    set_initial_conditions!((x, y, z) -> (rho=batm_rho(x), p=batm_rho(x), bx=B0), sim)
+    sim
+end
+# the largest Mach number over the run and the L1 density error at its end
+function batm_errors(sim, tmax)
+    g = sim.grid
+    req = [batm_rho(Honghu.cellcenter(g, i, g.lo[2], g.lo[3])[1]) for i in g.lo[1]:g.hi[1]]
+    mach = 0.0
+    for c in 1:10
+        run!(sim; tmax=c * tmax / 10, verbose=false)
+        mach = max(mach, maximum(field(sim, :mach)[1]))
+    end
+    (mach=mach, density=sum(abs, vec(field(sim, :density)[1]) .- req) / sum(req))
+end
+
+# The Jeans wave of `jeans_wave` with a field along it: rho_A = B0^2/c_B0^2 everywhere under the
+# global correction, gamma_A = 1 + rho_A at rho0 = 1, and the time-weighted system gives
+# omega^2 = (c_s^2 k^2 - 4 pi G rho0) / gamma_A. A kick of rho u instead gives
+# c_s^2 k^2 / gamma_A - 4 pi G rho0, which at gamma_A = 5 and k_J/k = 1/2 grows.
+function bjeans(; kJ, boris=GlobalBoris(1.0), B0=2.0, n=64)
+    sim, _ = P.jeans_wave(; n, kJ_over_k=kJ, mhd=true, boris)
+    set_initial_conditions!(sim) do x, y, z
+        rho = 1 + 1e-4 * cospi(2x)
+        (rho=rho, p=rho^(5 / 3) / (5 / 3), bx=B0)
+    end
+    gA = boris === nothing ? 1.0 : 1 + B0^2 / boris.c^2
+    sim, (2pi)^2 * (1 - kJ^2) / gA
+end
+
+# Per cell of the interior: rho, u (3 x cells), the energy E minus the kinetic energy (the
+# internal and magnetic energy, which a kick must leave), and the Boris energy E_B.
+function bcells(sim)
+    U, rA = binterior(sim, sim.U), binterior(sim, sim.mw.rhoA)[1, :, :, :]
+    rho = U[1, :, :, :]
+    u = [U[1+d, :, :, :] ./ rho for d in 1:3]
+    ke = (U[2, :, :, :] .^ 2 .+ U[3, :, :, :] .^ 2 .+ U[4, :, :, :] .^ 2) ./ (2 .* rho)
+    u2 = u[1] .^ 2 .+ u[2] .^ 2 .+ u[3] .^ 2
+    (rho=rho, u=u, eb=U[5, :, :, :] .- ke, EB=U[5, :, :, :] .+ rA .* u2 ./ 2)
+end
+
+@testset "Boris with momentum sources" begin
+    # a stratified atmosphere with gamma_A up to 15 in its light half stays in equilibrium as
+    # well as without the correction: over three sound crossings the largest Mach number and the
+    # density error are 1.2e-2 and 1.6e-2, against 1.5e-2 and 1.5e-2 without it. Kicking rho u
+    # instead of (rho + rho_A) u lets gravity outrun the slowed pressure: 2.0 and 0.36
+    tmax = 3 / sqrt(5 / 3)
+    ref = batm_errors(batm(), tmax)
+    s = batm(boris=AdaptiveBoris(2.0))
+    Honghu.boris_inertia!(s, timestep(s))
+    gA = 1 .+ binterior(s, s.mw.rhoA)[1, :, 1, 1] ./ binterior(s, s.U)[1, :, 1, 1]
+    @test maximum(gA) > 10 && minimum(gA) == 1                     # corrected only where light
+    e = batm_errors(s, tmax)
+    @test nrepaired(s) == 0
+    @test e.mach < 1.5ref.mach && e.density < 1.5ref.density
+
+    # self-gravity: the Jeans wave of the corrected system, oscillating and growing
+    for kJ in (0.5, 2.0)
+        sim, w2 = bjeans(; kJ)
+        tmax = w2 > 0 ? pi / sqrt(w2) : 2 / sqrt(-w2)
+        run!(sim; tmax, verbose=false)
+        m, _ = P.jeans_amplitude(sim; kJ_over_k=kJ)
+        lin = w2 > 0 ? 1e-4 * cos(sqrt(w2) * sim.t) : 1e-4 * cosh(sqrt(-w2) * sim.t)
+        @test abs(m / lin - 1) < (w2 > 0 ? 1e-3 : 3e-3)            # 3.8e-4 and 1.5e-3
+    end
+
+    # c_B0 = Inf is the run without a correction, to the bit: self-gravity, a user source
+    for mk in ((b) -> bjeans(; kJ=0.5, boris=b)[1], (b) -> batm(; boris=b))
+        a, b = mk(nothing), mk(GlobalBoris(Inf))
+        for _ in 1:20
+            step!(a, 2e-3)
+            step!(b, 2e-3)
+        end
+        @test a.U == b.U
+    end
+
+    # a constant acceleration as a user source equals the built-in field, with the correction
+    # acting (the vortex at c_B0 = 1 corrects about half the cells)
+    gext = (0.3, -0.5, 0.0)
+    function gsrc!(sim, t, dt, order)
+        g, U = sim.grid, sim.U
+        for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+            Honghu._kick_cell!(U, i, j, k, dt, gext...)
+        end
+    end
+    a = bot(boris=AdaptiveBoris(1.0), external_gravity=gext)
+    b = bot(boris=AdaptiveBoris(1.0), strang_sources=gsrc!)
+    dt = timestep(a)
+    for _ in 1:10
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test count(>(0), binterior(a, a.mw.rhoA)) > length(binterior(a, a.mw.rhoA)) / 4
+    @test isapprox(a.U, b.U; rtol=1e-13) && nrepaired(a) == nrepaired(b) == 0
+    # a source that changes only the internal energy is left as it gave it
+    heat!(sim, t, dt, order) = (sim.U[Honghu.IEGAS, :, :, :] .+= 0.01 * dt; nothing)
+    a = bot(boris=AdaptiveBoris(1.0), strang_sources=heat!)
+    step!(a)
+    b = deepcopy(a)
+    Honghu.boris_inertia!(a, timestep(a))
+    Honghu.apply_strang_sources!(a, a.t, 1e-3, Honghu.SourceForward)
+    heat!(b, b.t, 1e-3, Honghu.SourceForward)
+    @test binterior(a, a.U) == binterior(b, b.U)
+
+    # the bookkeeping of one step on a periodic box: each kick keeps rho and the internal energy,
+    # adds rho g dt/2 to (rho + rho_A) u and the work rho g . (u + u')/2 dt/2 to E_B; the advance
+    # conserves both; so the step changes sum (rho + rho_A) u by M g dt and keeps the mass
+    sim = bot(boris=AdaptiveBoris(1.0), external_gravity=gext)
+    step!(sim)
+    twin = deepcopy(sim)
+    dt = timestep(sim)
+    Honghu.boris_inertia!(sim, dt)
+    Q0 = bsums(sim)
+    for part in (:kick, :advance, :kick)
+        c0 = bcells(sim)
+        q0 = bsums(sim)
+        part === :kick ? Honghu.apply_gravity!(sim, dt / 2) : Honghu.advance_hydro!(sim, dt)
+        c1 = bcells(sim)
+        q1 = bsums(sim)
+        if part === :kick
+            @test c1.rho == c0.rho
+            @test isapprox(c1.eb, c0.eb; rtol=1e-13)
+            work = sum(dt / 2 .* c0.rho .* (gext[d] .* (c0.u[d] .+ c1.u[d]) ./ 2) for d in 1:3)
+            @test isapprox(c1.EB .- c0.EB, work; rtol=1e-10, atol=1e-15)
+        else
+            @test all(isapprox(x, y; rtol=1e-13, atol=1e-12) for (x, y) in zip(q0, q1))
+        end
+    end
+    Q1 = bsums(sim)
+    @test isapprox(Q1[1], Q0[1]; rtol=1e-14)
+    for d in 1:3
+        @test isapprox(Q1[1+d] - Q0[1+d], Q0[1] * gext[d] * dt; rtol=1e-10, atol=1e-12)
+    end
+    step!(twin, dt)
+    @test twin.U == sim.U                         # the step is that sequence (no repairs here)
+
+    # a checkpoint read leaves rho_A NaN; the next step sets it before its first kick
+    a = bot(boris=AdaptiveBoris(1.0), external_gravity=gext)
+    for _ in 1:5
+        step!(a)
+    end
+    path = tempname() * ".honghu"
+    save_checkpoint(a, path)
+    b = bot(boris=AdaptiveBoris(1.0), external_gravity=gext)
+    load_checkpoint!(b, path)
+    for _ in 1:5
+        step!(a)
+        step!(b)
+    end
+    @test a.U == b.U && all(isfinite, b.U)
     rm(path)
 end
 

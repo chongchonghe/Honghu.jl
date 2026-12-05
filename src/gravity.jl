@@ -171,24 +171,70 @@ has_gravity(sim) = sim.gw !== nothing
     return nothing
 end
 
+# The kick with a Boris correction, `rhoA` the frozen extra inertia of the step (`nothing`
+# without one). The fluxes update m_B = (rho + rho_A) u and E_B = E + rho_A u^2/2, so a force
+# f = rho g enters the time-weighted system as
+#   d m_B/dt = rho g,   d E_B/dt = rho g . u,
+# the work of the force on the velocity the fluxes carry. A kick over dt keeps rho, and so
+# u' = u + dt rho g / (rho + rho_A) = u + dt g / gamma_A: the factor the pressure gradient
+# and the Lorentz force get, which keeps a corrected cell in hydrostatic balance. The energy
+# is the exact work of the impulse on the mean velocity,
+#   Delta E_B = (rho + rho_A)(u'^2 - u^2)/2 = dt rho g . (u + u')/2,
+# and with E = E_B - rho_A u^2/2 the physical energy gains rho (u'^2 - u^2)/2, the change of
+# the physical kinetic energy: the internal energy is unchanged, as in the ideal kick. With
+# rho_A = 0 the ideal kick runs, to the bit.
+@inline _kick_cell!(U, i, j, k, dt, gx, gy, gz, ::Nothing) = _kick_cell!(U, i, j, k, dt, gx, gy, gz)
+@inline function _kick_cell!(U::AbstractArray{T,4}, i, j, k, dt::T, gx::T, gy::T, gz::T,
+                             rhoA::AbstractArray) where {T}
+    @inbounds begin
+        rA = rhoA[1, i, j, k]
+        # iszero, not `rA > 0`: an unset inertia (NaN) must poison the state, not kick ideally
+        iszero(rA) && return _kick_cell!(U, i, j, k, dt, gx, gy, gz)
+        rho = U[IRHO, i, j, k]
+        px, py, pz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
+        ke_old = (px * px + py * py + pz * pz) / (2rho)
+        px = rho * _boris_velocity(px / rho, rho, rho, dt * rho * gx, rA)
+        py = rho * _boris_velocity(py / rho, rho, rho, dt * rho * gy, rA)
+        pz = rho * _boris_velocity(pz / rho, rho, rho, dt * rho * gz, rA)
+        ke_new = (px * px + py * py + pz * pz) / (2rho)
+        U[IMX, i, j, k] = px
+        U[IMY, i, j, k] = py
+        U[IMZ, i, j, k] = pz
+        U[IEGAS, i, j, k] += ke_new - ke_old
+    end
+    return nothing
+end
+
+# One velocity component after a momentum source with a Boris correction: `u0` the velocity
+# and `rho0` the density before it, `rho` the density after it, `dm` its momentum (the
+# impulse), `rA` the extra inertia. The impulse goes to m_B = (rho0 + rA) u0, which the new
+# density then shares: u = (m_B + dm)/(rho + rA). Written as a correction to `u0`, so that
+# m_B is not formed where rA >> rho and a kick, which keeps the density, reads
+# u0 + dm/(rho + rA).
+@inline _boris_velocity(u0, rho0, rho, dm, rA) = u0 + (dm + (rho0 - rho) * u0) / (rho + rA)
+
 # Self-gravity: g = -grad phi by central differences, plus the uniform external
 # acceleration `gext` ((0, 0, 0) without one, which leaves every value unchanged).
 @inline function _gravity_kick_cell!(i, j, k, U::AbstractArray{T,4}, phi, dt::T,
-                                     inv2dx::NTuple{3,T}, off, gext::NTuple{3,T},
+                                     inv2dx::NTuple{3,T}, off, gext::NTuple{3,T}, rhoA,
                                      ::Val{A}) where {T,A}
     @inbounds begin
         ip, jp, kp = i - off[1], j - off[2], k - off[3]
         gx = A[1] ? -(phi[ip+1, jp, kp] - phi[ip-1, jp, kp]) * inv2dx[1] : zero(T)
         gy = A[2] ? -(phi[ip, jp+1, kp] - phi[ip, jp-1, kp]) * inv2dx[2] : zero(T)
         gz = A[3] ? -(phi[ip, jp, kp+1] - phi[ip, jp, kp-1]) * inv2dx[3] : zero(T)
-        _kick_cell!(U, i, j, k, dt, gx + gext[1], gy + gext[2], gz + gext[3])
+        _kick_cell!(U, i, j, k, dt, gx + gext[1], gy + gext[2], gz + gext[3], rhoA)
     end
     return nothing
 end
 
 # A uniform external field alone.
-@inline _uniform_kick_cell!(i, j, k, U::AbstractArray{T,4}, dt::T, g::NTuple{3,T}) where {T} =
-    _kick_cell!(U, i, j, k, dt, g[1], g[2], g[3])
+@inline _uniform_kick_cell!(i, j, k, U::AbstractArray{T,4}, dt::T, g::NTuple{3,T}, rhoA) where {T} =
+    _kick_cell!(U, i, j, k, dt, g[1], g[2], g[3], rhoA)
+
+# The extra inertia a momentum source must respect: the frozen `rho_A` of the step with a
+# Boris correction, `nothing` without one.
+_kick_inertia(sim) = has_boris(sim) ? sim.mw.rhoA : nothing
 
 # --- the potential and the kick ------------------------------------------------
 
@@ -292,21 +338,24 @@ Kick the gas (unless `hydro = false`) and the gravitating particles by the
 gravitational acceleration over `dt`: `-grad phi` of the self-gravity, solving
 for the potential first if the density, gas plus particles, has changed since the
 last solve, plus the uniform `external_gravity`. [`step!`](@ref) calls it with
-`dt/2` before the advance and after it.
+`dt/2` before the advance and after it. With a Boris correction the gas kick goes
+to `(rho + rho_A) u`, with the `rho_A` of the step in `sim.mw.rhoA`, which `step!`
+sets before the first kick.
 """
 function apply_gravity!(sim, dt)
     T = eltype(sim.U)
     gw, g = sim.gw, sim.grid
     gext = _external_acceleration(sim)
+    rhoA = _kick_inertia(sim)
     if gw === nothing
-        launch!(CPUThreads(), interior_box(g), _uniform_kick_cell!, sim.U, T(dt), gext)
+        launch!(CPUThreads(), interior_box(g), _uniform_kick_cell!, sim.U, T(dt), gext, rhoA)
         return sim
     end
     update_potential!(sim)
     inv2dx = ntuple(d -> g.active[d] ? 1 / (2g.dx[d]) : zero(T), 3)
     gw.kick_gas &&
         launch!(CPUThreads(), interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
-                inv2dx, gw.offset, gext, Val(g.active))
+                inv2dx, gw.offset, gext, rhoA, Val(g.active))
     gw.pm === nothing || kick_particles!(gw.pm, sim, T(dt))
     return sim
 end
@@ -355,6 +404,7 @@ end
 # first half-kick and with an extra one at the end (docs/gravity.md).
 function _step_quokka_order!(sim, dt)
     T = eltype(sim.U)
+    has_boris(sim) && boris_inertia!(sim, T(dt))
     advance_hydro!(sim, T(dt))
     apply_gravity!(sim, T(dt))
     enforce_state!(sim)

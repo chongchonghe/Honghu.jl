@@ -275,8 +275,10 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     [`AdaptiveBoris`](@ref) or [`RempelBoris`](@ref): an extra inertia `rho_A`, frozen
     within each step, that slows the waves where the field is strong and the gas
     light; the step then comes from the scalar bound of the correction. Not with
-    radiation, chemistry, gravity (self or external) or `strang_sources`: none of them acts on the gas
-    with its extra inertia.
+    radiation or chemistry. Gravity, self or external, and `strang_sources` act on
+    the gas through its extra inertia: their momentum goes to `(rho + rho_A) u`, so a
+    corrected cell is accelerated by `1/gamma_A` of the force per mass, as by the
+    pressure and the Lorentz force.
   - `reconstruct_eint = false` : with `mhd = true`, reconstruct the specific internal
     energy instead of the pressure and take the face pressure from it, as Quokka does
     by default. It damps a grid-scale checkerboard at a strong unresolved contact that
@@ -449,7 +451,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                                   "$(nameof(typeof(riemann)))" :
                             "$(nameof(typeof(riemann))) is an MHD Riemann solver: pass mhd = true"))
     boris === nothing ||
-        _check_boris(boris, mhd, radiation, gravity, strang_sources, external_gravity)
+        _check_boris(boris, mhd, radiation)
     reconstruct_eint && !mhd &&
         throw(ArgumentError("reconstruct_eint is implemented for the MHD sweep only: pass mhd = true"))
     nscalars = chemistry === nothing ? Int(nscalars) : nspecies(chemistry.network)
@@ -515,22 +517,13 @@ end
 
 # What the Boris correction needs: a magnetic field, and no radiation (the paper does not
 # cover the radiation force on a gas with extra inertia; chemistry needs radiation, so it is
-# refused with it), and no gravity, self or external, or `strang_sources` (a kick adds rho g dt to rho u and
-# its kinetic energy to E without the extra inertia; the paper does not cover a gravitating gas
-# or an operator-split source either).
+# refused with it). Gravity and `strang_sources` are allowed: their momentum goes to
+# (rho + rho_A) u (`_kick_cell!`, `_boris_source_cell!`).
 # `c_B0 = Inf` is allowed: it gives rho_A = 0, ideal MHD with the step of the correction.
-function _check_boris(boris::AbstractBorisCorrection, mhd, radiation, gravity=nothing,
-                      strang_sources=nothing, external_gravity=nothing)
+function _check_boris(boris::AbstractBorisCorrection, mhd, radiation)
     mhd || throw(ArgumentError("the Boris correction needs mhd = true"))
     radiation === nothing ||
         throw(ArgumentError("the Boris correction does not run with radiation or chemistry"))
-    gravity === nothing ||
-        throw(ArgumentError("the Boris correction does not run with self-gravity"))
-    external_gravity === nothing ||
-        throw(ArgumentError("the Boris correction does not run with external_gravity"))
-    strang_sources === nothing ||
-        throw(ArgumentError("the Boris correction does not run with strang_sources: a source " *
-                            "acts on the physical state, without the extra inertia"))
     boris.c > 0 || throw(ArgumentError("the Boris correction needs c_B0 > 0, got $(boris.c)"))
     return nothing
 end
@@ -930,13 +923,13 @@ end
 """
     advance_hydro!(sim, dt)
 
-One explicit SSP-RK step of the Euler equations.
+One explicit SSP-RK step of the Euler equations. With a Boris correction it uses the
+inertia in `sim.mw.rhoA`, which [`step!`](@ref) sets at the start of the step
+([`Honghu.boris_inertia!`](@ref)).
 """
 function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     g = sim.grid
     hw = sim.hw
-    # the Boris inertia of this step, from the state at its start, frozen for all stages
-    has_boris(sim) && boris_inertia!(sim, dt)
     threaded_copyto!(hw.U0, sim.U)
     if has_mhd(sim)
         for d in 1:3
@@ -1185,6 +1178,11 @@ end
 
 function _step!(sim::Simulation{T}, dtT::T) where {T}
     half = dtT / 2
+    # The Boris inertia of this step, from the state at its start, before the first kick:
+    # the two half-kicks, the user's sources and the advance all act on the time-weighted
+    # system of this one rho_A, so the palindrome is a Strang splitting of it, and a kick
+    # never reads the inertia of another step (or the NaN of a checkpoint just read).
+    has_boris(sim) && sim.hydro_enabled && boris_inertia!(sim, dtT)
     # Gravity outside the user's sources, so the sequence is a palindrome
     # (second order whether or not the two commute), and the closing solve sees any
     # density a user source changed. A kick changes no density, so the opening kick
@@ -1241,17 +1239,55 @@ Nothing is implemented on top of this hook: no cooling, no driving. It exists so
 that adding one does not mean editing `step!`. Self-gravity ([`SelfGravity`](@ref))
 and a uniform `external_gravity` are not user sources: their kicks come before the
 forward call and after the reverse one.
+
+With a Boris correction the hook still acts on the physical state, as without one,
+and its momentum change is then taken as an impulse on `(rho + rho_A) u`: the
+velocity changes by `1/gamma_A` of what the hook gave, the kinetic energy follows the
+new momentum, and the hook's changes to the density and to the rest of the energy are
+kept.
 """
 @inline function apply_strang_sources!(sim::Simulation{T}, t::T, dt::T,
                                        order::SourceOrder) where {T}
     f = sim.strang_sources
     if f !== nothing
+        rhoA = _kick_inertia(sim)
+        rhoA === nothing || threaded_copyto!(sim.hw.U0, sim.U)   # free outside the advance
         f(sim, t, dt, order)
+        rhoA === nothing ||
+            launch!(CPUThreads(), interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
         # A user source can push a cell out of the admissible set, and the
         # radiation coupling reads `U` before any right-hand side would floor it.
         enforce_state!(sim)
     end
     return sim
+end
+
+# A user's source with a Boris correction: the source acted on the physical state, as on
+# ideal MHD; its momentum change is an impulse, and it goes to m_B = (rho + rho_A) u as a
+# gravity kick's does (`_kick_cell!`), so the velocity changes by 1/gamma_A of what the
+# source gave. The kinetic energy is then that of the new momentum, and everything else the
+# source did to the energy (internal, magnetic) and to the density is kept. `U0` is the state
+# before the source. With rho_A = 0, or where the source changed neither the density nor the
+# momentum, the cell is the source's own, to the bit.
+@inline function _boris_source_cell!(i, j, k, U::AbstractArray{T,4}, U0::AbstractArray{T,4},
+                                     rhoA::AbstractArray{T,4}) where {T}
+    @inbounds begin
+        rA = rhoA[1, i, j, k]
+        iszero(rA) && return nothing
+        r0, rho = U0[IRHO, i, j, k], U[IRHO, i, j, k]
+        px, py, pz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
+        dmx, dmy, dmz = px - U0[IMX, i, j, k], py - U0[IMY, i, j, k], pz - U0[IMZ, i, j, k]
+        rho == r0 && iszero(dmx) && iszero(dmy) && iszero(dmz) && return nothing
+        ke_src = (px * px + py * py + pz * pz) / (2rho)
+        px = rho * _boris_velocity(U0[IMX, i, j, k] / r0, r0, rho, dmx, rA)
+        py = rho * _boris_velocity(U0[IMY, i, j, k] / r0, r0, rho, dmy, rA)
+        pz = rho * _boris_velocity(U0[IMZ, i, j, k] / r0, r0, rho, dmz, rA)
+        U[IMX, i, j, k] = px
+        U[IMY, i, j, k] = py
+        U[IMZ, i, j, k] = pz
+        U[IEGAS, i, j, k] += (px * px + py * py + pz * pz) / (2rho) - ke_src
+    end
+    return nothing
 end
 
 """

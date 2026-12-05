@@ -195,7 +195,7 @@ The unit tests check properties rather than tuned numbers:
 - a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one;
 - the Jeans wave against linear theory, second order in time, and the collapsing sphere's centre against free fall;
 - the comparisons with Quokka of section 3, and allocation per cell in every new kernel;
-- the uniform external field: a uniform gas falls freely, $\mathbf u = \mathbf g t$, with its pressure untouched; with self-gravity the kick and the fields `:gx`, `:gy`, `:gz` are those of self-gravity plus $\mathbf g_{\rm ext}$, for the gas and for the particles; the errors of its construction, and its refusal with the Boris correction;
+- the uniform external field: a uniform gas falls freely, $\mathbf u = \mathbf g t$, with its pressure untouched; with self-gravity the kick and the fields `:gx`, `:gy`, `:gz` are those of self-gravity plus $\mathbf g_{\rm ext}$, for the gas and for the particles; the errors of its construction;
 - the isothermal atmosphere: the largest mean Mach number and the density error converge at second order in 1D and oblique in 2D, along $x$, $y$ and $z$ to the same bits, with no floor;
 - the Bonnor-Ebert sphere: the Lane-Emden integration gives $\rho_c/\rho(R) = 14.04$ at the critical $\xi_{\max} = 6.451$; at $32^3$ over one sound-crossing time the central density and the radius change by less than 10% and 5%, less than at $16^3$ (the central density by less than half), and the mean Mach number falls.
 
