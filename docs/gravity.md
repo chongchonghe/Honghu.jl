@@ -8,9 +8,9 @@ $$\nabla^2\phi = 4\pi G\rho, \qquad \frac{\partial(\rho\mathbf u)}{\partial t} +
 
 $G$ is given in the simulation's units. With a uniform external field $\mathbf g_{\rm ext}$ the acceleration is $\mathbf g = -\nabla\phi + \mathbf g_{\rm ext}$, in both the momentum and the energy equation; without self-gravity it is $\mathbf g_{\rm ext}$ alone. Three boundary conditions, chosen from the hydrodynamic boundaries as Quokka chooses them:
 
-- **Periodic.** If every active direction is periodic, the source is $4\pi G(\rho - \bar\rho)$ and $\phi$ has zero mean.
-- **Mixed.** If some are, $\phi$ is periodic in those and $\phi = 0$ on the faces of the others.
-- **Isolated.** If none is, $\phi$ is the potential of the gas in the box alone: $\phi = \mathcal G * 4\pi G\rho$ with the free-space Green's function $\mathcal G = -1/(4\pi r)$. In 2D the box is a section of infinite cylinders, $\mathcal G = \ln r/(2\pi)$, and in 1D of infinite slabs, $\mathcal G = |x|/2$; there $\phi$ grows at infinity, and its constant is the one of these $\mathcal G$.
+- Periodic: if every active direction is periodic, the source is $4\pi G(\rho - \bar\rho)$ and $\phi$ has zero mean.
+- Mixed: if some are, $\phi$ is periodic in those and $\phi = 0$ on the faces of the others.
+- Isolated: if none is, $\phi$ is the potential of the gas in the box alone: $\phi = \mathcal G * 4\pi G\rho$ with the free-space Green's function $\mathcal G = -1/(4\pi r)$. In 2D the box is a section of infinite cylinders, $\mathcal G = \ln r/(2\pi)$, and in 1D of infinite slabs, $\mathcal G = |x|/2$; there $\phi$ grows at infinity, and its constant is the one of these $\mathcal G$.
 
 ## 2. Numerical method
 
@@ -61,11 +61,11 @@ Quokka's sequence is the Strang one without its first half-kick and with an extr
 
 ## 3. Limitations
 
-- **CPU only.** The kernels go through `launch!`, but the solver runs on the CPU threads.
-- **Sizes.** A grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
-- **Hydrostatic equilibrium is not kept exactly.** The kick and the pressure gradient of the Godunov scheme balance only to the truncation error, and the gas at rest develops a spurious flow that converges at second order ([Isothermal atmosphere](tests-gravity.md#isothermal-atmosphere)). With PPM, HLLC and SSP-RK2 together, a stratified atmosphere instead grows a flow of Mach numbers up to 0.03 that does not converge; SSP-RK3 or PLM remove it.
-- **The external field is uniform.** A field that varies in space or time is a `strang_sources` hook.
-- **No gravitational time-step limit** (Quokka has none either). Particles are in their own guide, [Particles](particles.md).
+- CPU only: the kernels go through `launch!`, but the solver runs on CPU threads.
+- Sizes: a grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
+- Hydrostatic equilibrium is not kept exactly. The kick and the pressure gradient of the Godunov scheme balance only to the truncation error, and the gas at rest develops a spurious flow that converges at second order ([Isothermal atmosphere](tests-gravity.md#isothermal-atmosphere)). With PPM, HLLC and SSP-RK2 together, a stratified atmosphere instead grows a flow of Mach numbers up to 0.03 that does not converge; SSP-RK3 or PLM remove it.
+- The external field is uniform; a field that varies in space or time uses a `strang_sources` hook.
+- No gravitational time-step limit (Quokka has none either). Particles are in their own guide, [Particles](particles.md).
 
 ## References
 

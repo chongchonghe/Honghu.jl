@@ -58,11 +58,11 @@ With `hydro = false` the gas does not evolve and is not kicked, but it still gra
 
 A user picks particle types; each type defines in the source what its particles store and what acts on them. [How to set up a simulation](howto-setup.md#particles) shows how to add particles to a run.
 
-- **A type** is a struct, a subtype of [`AbstractParticleType`](reference/particles.qmd#AbstractParticleType), whose fields are a `name` and the type's physical parameters. The name keys `sim.particles`, `add_particles!`, the output and the checkpoint; it is the type's name in lower case by default, and two populations of one type get two names, `(Gravitating(), Gravitating(name = :dark))`.
-- **Components** come from one fixed vocabulary, [`PARTICLE_COMPONENTS`](reference/particles.qmd#PARTICLE_COMPONENTS), with a kind and a meaning for each name: one real number, one integer, or one real number per radiation group. A type lists its own with [`particle_components`](reference/particles.qmd#particle_components); the positions `:x`, `:y`, `:z` belong to every type.
-- **Storage** is a `NamedTuple` of vectors keyed by the component names, so `ps.mass[i]` is resolved when the code compiles. There is no table of component indices to keep by hand, which is the difference from Quokka's per-type `AMREX_ENUM` indices.
-- **Physics** is composed of internal modules ([`particle_physics`](reference/particles.qmd#particle_physics)), each declaring the components it needs ([`required_components`](reference/particles.qmd#required_components)); a type whose components lack them is refused when the simulation is built. A module acts through hooks (deposit mass, kick, drift), each with a no-op default, so gravity, written once as [`CICGravity`](reference/particles.qmd#CICGravity), serves every type that gravitates, and a new module changes no existing one.
-- **A simulation holds a tuple of particle sets**, `sim.particles`, so the code over all of them is unrolled and dispatched statically. Particles are added with [`add_particles!`](reference/particles.qmd#add_particles-bang) and removed with [`remove_particles!`](reference/particles.qmd#remove_particles-bang), which keeps their order.
+- A type is a struct, a subtype of [`AbstractParticleType`](reference/particles.qmd#AbstractParticleType), whose fields are a `name` and the type's physical parameters. The name keys `sim.particles`, `add_particles!`, the output and the checkpoint; it is the type's name in lower case by default, and two populations of one type get two names, `(Gravitating(), Gravitating(name = :dark))`.
+- Components come from one fixed vocabulary, [`PARTICLE_COMPONENTS`](reference/particles.qmd#PARTICLE_COMPONENTS), with a kind and a meaning for each name: one real number, one integer, or one real number per radiation group. A type lists its own with [`particle_components`](reference/particles.qmd#particle_components); the positions `:x`, `:y`, `:z` belong to every type.
+- Storage is a `NamedTuple` of vectors keyed by the component names, so `ps.mass[i]` is resolved when the code compiles. There is no table of component indices to keep by hand, which is the difference from Quokka's per-type `AMREX_ENUM` indices.
+- Physics is composed of internal modules ([`particle_physics`](reference/particles.qmd#particle_physics)), each declaring the components it needs ([`required_components`](reference/particles.qmd#required_components)); a type whose components lack them is refused when the simulation is built. A module acts through hooks (deposit mass, kick, drift), each with a no-op default, so gravity, written once as [`CICGravity`](reference/particles.qmd#CICGravity), works for every type that gravitates, and a new module changes no existing one.
+- A simulation holds a tuple of particle sets, `sim.particles`, so the code over all of them is unrolled and dispatched statically. Particles are added with [`add_particles!`](reference/particles.qmd#add_particles-bang) and removed with [`remove_particles!`](reference/particles.qmd#remove_particles-bang), which keeps their order.
 
 A later phase adds a type as one struct and two methods:
 
@@ -76,7 +76,7 @@ particle_components(::Type{<:Sink}) = (:mass, :vx, :vy, :vz, :acc_rate, :Lx, :Ly
 particle_physics(s::Sink) = (CICGravity(), Accretion(s.r_acc))
 ```
 
-with any new component (here `:acc_rate`, `:Lx`, `:Ly`, `:Lz`) added to the vocabulary. The list of types is open: a user can define one the same way outside the package, from the components of the vocabulary. Types are named for what the particle is, not for the scheme; each type's docstring gives its Quokka name:
+with any new component (here `:acc_rate`, `:Lx`, `:Ly`, `:Lz`) added to the vocabulary. The list of types is open: a user can define one the same way outside the package, from the components of the vocabulary. Types are named for the physical object, with each type's docstring giving its Quokka name:
 
 | Honghu type | Quokka | |
 |:---|:---|:---|
@@ -91,9 +91,9 @@ Quokka's `Test` type, every feature at once, has no counterpart. The planned nam
 
 ## 4. Limitations
 
-- **CPU only.** The kick and the drift go through the particle `launch!`, but the deposit runs serially, in particle order, which is what makes it the same to the bit on any number of threads; it is $O(N_p)$, negligible beside a solve at the particle counts of this phase.
-- **No sinks, star formation or feedback** yet, and no particle identities: a particle is known by its position in the list, which removal keeps in order.
-- **One level.** The force is softened at the scale of the grid, and orbits closer than about 8 cells are a few per cent off.
+- CPU only: the kick and the drift go through the particle `launch!`, but the deposit runs serially, in particle order, which is what makes it the same to the bit on any number of threads; it is $O(N_p)$, negligible beside a solve at the particle counts of this phase.
+- No sinks, star formation or feedback yet, and no particle identities: a particle is known by its position in the list, which removal keeps in order.
+- One level: the force is softened at the scale of the grid, and orbits closer than about 8 cells are a few per cent off.
 
 ## References
 

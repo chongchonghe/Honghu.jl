@@ -76,7 +76,7 @@ $$G(E_\mathrm{gas}) = E_\mathrm{gas} + \sum_g \frac{c}{\hat c}E_g\big(T(E_\mathr
 
 $G$ always changes sign on a known interval. The default solver, [`BracketedCoupling`](reference/coupling.qmd#BracketedCoupling), marches a bracket outward from the old gas energy by factors of two, so that with a steeply temperature-dependent opacity it finds the root next to the old state and not another one, and then finds the root with Brent's method (Brent 1973). It needs no Jacobian and no linear solve. Over 240 test cells with three opacity laws and optical depths per cell from $10^{-4}$ to $10^{12}$ it fails on none, where an unreduced $(1 + N_g)$ Newton iteration fails on 75: linearised about a state where the group equations are not satisfied, Newton's direction itself is wrong ([The production matter-radiation coupling](coupling-new-method.md)).
 
-Two other solvers exist for comparison. [`QuokkaCoupling`](reference/coupling.qmd#QuokkaCoupling) is Quokka's $(1 + N_g)$ Newton-Raphson iteration in $(E_\mathrm{gas}, R_g)$, with $R_g$ the energy transferred to group $g$. [`AdaptiveCoupling`](reference/coupling.qmd#AdaptiveCoupling) integrates the local system with an error-controlled stiff ODE solver; it is a reference for the one-step solvers, not for production.
+Two other solvers exist for comparison. [`QuokkaCoupling`](reference/coupling.qmd#QuokkaCoupling) is Quokka's $(1 + N_g)$ Newton-Raphson iteration in $(E_\mathrm{gas}, R_g)$, with $R_g$ the energy transferred to group $g$. [`AdaptiveCoupling`](reference/coupling.qmd#AdaptiveCoupling) integrates the local system with an error-controlled stiff ODE solver; it is a reference for the one-step solvers and too slow for production.
 
 The elimination of the group equations assumes that groups exchange energy only through the gas. A term that couples groups directly, such as Compton scattering, would need a different solver.
 
@@ -90,7 +90,7 @@ The dust holds no energy, so $T_d$ is set by the balance between $\Lambda_{gd}$ 
 
 ## 5. The reduced speed of light
 
-Let $\phi = \hat c/c$. In the equations of section 1, $\phi$ multiplies the time derivative of the radiation: $\partial_t E$ stands for $\phi\,\partial_t E$ at the true speed of light. The steady states are therefore unchanged, but every transport time scale is longer by $1/\phi$: a free-streaming front moves at $\hat c$, and diffusion is slower by $\phi$. In exchange, the radiation time step is longer by $1/\phi$.
+Let $\phi = \hat c/c$. In the equations of section 1, $\phi$ multiplies the time derivative of the radiation: $\partial_t E$ replaces $\phi\,\partial_t E$ at the true speed of light. The steady states are therefore unchanged, but every transport time scale is longer by $1/\phi$: a free-streaming front moves at $\hat c$, and diffusion is slower by $\phi$. In exchange, the radiation time step is longer by $1/\phi$.
 
 ### 5.1 The standard RSLA
 
@@ -106,19 +106,19 @@ with the safety factor $\beta = 0.9$. A von Neumann analysis of one substep with
 
 Three properties follow from the analysis:
 
-- **Thick cells run at $\phi = 1$.** Where a cell is optically thick on the grid scale, the implicit exchange damps the checkerboard and the bound allows the true speed of light. These are the cells where the standard RSLA brings matter and radiation to equilibrium at the wrong temperature.
-- **The time step stays that of the standard RSLA.** It is set by $\phi_0$, never by the local $\phi$.
-- **$\phi$ is held fixed over a substep, per group.** What a local $\phi$ conserves is $E_\mathrm{gas} + \sum_g E_g/\phi_g$. Because $\phi$ multiplies the time derivative and not the flux divergence, steady states are exact for any $\phi(\mathbf{x})$.
+- Thick cells run at $\phi = 1$. Where a cell is optically thick on the grid scale, the implicit exchange damps the checkerboard and the bound allows the true speed of light. These are the cells where the standard RSLA brings matter and radiation to equilibrium at the wrong temperature.
+- The time step stays that of the standard RSLA. It is set by $\phi_0$, never by the local $\phi$.
+- $\phi$ is held fixed over a substep, per group. What a local $\phi$ conserves is $E_\mathrm{gas} + \sum_g E_g/\phi_g$. Because $\phi$ multiplies the time derivative and not the flux divergence, steady states are exact for any $\phi(\mathbf{x})$.
 
 On the Mach 5 supercritical radiative shock, ARSA has a relative $L_1$ error of 0.17% against 3.39% for the RSLA at the same cost ([findings, A1](rsla-findings.md)).
 
 ## 6. Limitations
 
-- **First order in $v/c$.** The radiation energy density should not dominate the gas energy so much that it accelerates the gas towards relativistic speeds.
-- **Piecewise-constant opacity in each group,** so the Planck, energy and flux means are equal inside a group, and no direct coupling between groups, such as Compton scattering.
-- **One flux vector per cell.** M1 cannot represent two beams that cross, and fills in a shadow far behind an obstacle.
-- **The reduced speed of light slows dynamic diffusion** by $\phi$ wherever $\phi < 1$.
-- **The split between hydrodynamics and radiation is first order in time** ([Overview of the methods](overview.md#limitations)).
+- First order in $v/c$: the radiation energy density should not dominate the gas energy so much that it accelerates the gas towards relativistic speeds.
+- Piecewise-constant opacity in each group, so the Planck, energy and flux means are equal inside a group, and no direct coupling between groups, such as Compton scattering.
+- One flux vector per cell: M1 cannot represent two beams that cross, and fills in a shadow far behind an obstacle.
+- The reduced speed of light slows dynamic diffusion by $\phi$ wherever $\phi < 1$.
+- The split between hydrodynamics and radiation is first order in time ([Overview of the methods](overview.md#limitations)).
 
 ## References
 

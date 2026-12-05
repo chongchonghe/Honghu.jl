@@ -32,16 +32,16 @@ with $F_{d,\pm1/2}$ the flux through the two faces of the cell along direction $
 
 The flux at a face needs a state on each side. It is reconstructed from the cell averages of the primitive variables $(\rho, \mathbf{v}, P)$:
 
-- **PCM**: piecewise constant, first order.
-- **PLM**: piecewise linear with a TVD slope limiter, second order in smooth regions. The limiters are minmod, van Leer, monotonised central (the default) and Sweby's generalised minmod.
-- **PPM**: piecewise parabolic (Colella & Woodward 1984), the default. The face values are clamped to the range of the neighbouring averages, and at a local extremum the parabola falls back to a limited line, as in Athena++ and Quokka (Mignone 2014). It is third order on smooth data away from extrema.
+- PCM: piecewise constant, first order.
+- PLM: piecewise linear with a TVD slope limiter, second order in smooth regions. The limiters are minmod, van Leer, monotonised central (the default) and Sweby's generalised minmod.
+- PPM: piecewise parabolic (Colella & Woodward 1984), the default. The face values are clamped to the range of the neighbouring averages, and at a local extremum the parabola falls back to a limited line, as in Athena++ and Quokka (Mignone 2014). It is third order on smooth data away from extrema.
 
 Shock flattening (Miller & Colella 2002), as Quokka applies it, can follow the reconstruction. A cell in a converging flow across a strong, steep pressure jump moves its two face states toward its average, by a coefficient between 1 (no change) and 0 (first order) set by the steepness and the strength of the jump in each direction. It damps the oscillations that PLM and PPM leave behind strong shocks.
 
 ### 2.3 Riemann solvers
 
-- **HLLC** (the default) has three waves: the two acoustic waves and the contact, so a material interface stays sharp. It uses the wave speeds of Batten et al. (1997), the nonlinear wave-speed correction of Rider (1999), which damps oscillations behind slow shocks, and the carbuncle cure and low-dissipation pressure of Minoshima & Miyoshi (2021).
-- **LLF** (local Lax-Friedrichs, or Rusanov) has one wave at the fastest signal speed $|u| + c_s$. It is the most diffusive and the most robust, and the useful control in a comparison.
+- HLLC (the default) has three waves: the two acoustic waves and the contact, so a material interface stays sharp. It uses the wave speeds of Batten et al. (1997), the nonlinear wave-speed correction of Rider (1999), which damps oscillations behind slow shocks, and the carbuncle cure and low-dissipation pressure of Minoshima & Miyoshi (2021).
+- LLF (local Lax-Friedrichs, or Rusanov) has one wave at the fastest signal speed $|u| + c_s$. It is the most diffusive and the most robust, and the useful control in a comparison.
 
 ### 2.4 Time integration
 
@@ -65,10 +65,10 @@ Ghost cells around the grid hold the boundary conditions: periodic, outflow (a c
 
 ## 3. Limitations
 
-- **An ideal gas with constant $\gamma$.** HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
-- **No dual energy.** The internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
-- **No first-order flux correction,** which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
-- **A uniform Cartesian grid on one shared-memory node:** no adaptive mesh refinement and no MPI.
+- Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
+- No dual energy: the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
+- No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
+- A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
 
 ## References
 

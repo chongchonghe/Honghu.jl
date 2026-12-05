@@ -167,7 +167,7 @@ An optically thick, strongly coupled shock (Lowrie & Edwards 2008), in the form 
 | Reference | the semi-analytic solution of Lowrie & Edwards (2008), [`radhydro_shock_exact`](reference/problems.qmd#radhydro_shock_exact) |
 | Run | [`radhydro_shock`](reference/problems.qmd#radhydro_shock)`(n = 256)` |
 
-**The reference solution.** The two end states are in radiative equilibrium, $T = T_\mathrm{rad}$, and joined by the Rankine-Hugoniot conditions with the radiation pressure $a_rT^4/3$ and energy included; the downstream state above is their solution at Mach 3. In the frame of the shock the flow is steady, so the fluxes of mass, momentum and total energy are the same at every $x$. Momentum conservation gives $T_\mathrm{rad}$ from $\rho$ and $T$. Energy conservation, with the radiation flux the diffusion flux $-(c/3\rho\kappa)\,\mathrm{d}E/\mathrm{d}x$ of the Eddington approximation, gives $\mathrm{d}T_\mathrm{rad}/\mathrm{d}x$. The radiation energy equation, with the exchange $c\rho\kappa a_r(T_\mathrm{rad}^4 - T^4)$, closes the system. Lowrie & Edwards write it as two ODEs for $x$ and $T$ as functions of the Mach number, integrate them from a point just off each end state toward the adiabatic sonic point $M = 1$, and join the two branches where all three fluxes and $T_\mathrm{rad}$ agree. At Mach 3 the join is an embedded hydrodynamic shock: $T_\mathrm{rad}$ is continuous across it, $T$ jumps above its downstream value, and the gas then cools to it by radiating, which is the spike. The table shipped with the code is Quokka's, made by this procedure. The shock is started a little left of where it settles, because it drifts during the run, and the profile is compared after interpolation onto the table's abscissae.
+In the reference solution, the two end states are in radiative equilibrium, $T = T_\mathrm{rad}$, and joined by the Rankine-Hugoniot conditions with the radiation pressure $a_rT^4/3$ and energy included; the downstream state above is their solution at Mach 3. In the frame of the shock the flow is steady, so the fluxes of mass, momentum and total energy are the same at every $x$. Momentum conservation gives $T_\mathrm{rad}$ from $\rho$ and $T$. Energy conservation, with the radiation flux the diffusion flux $-(c/3\rho\kappa)\,\mathrm{d}E/\mathrm{d}x$ of the Eddington approximation, gives $\mathrm{d}T_\mathrm{rad}/\mathrm{d}x$. The radiation energy equation, with the exchange $c\rho\kappa a_r(T_\mathrm{rad}^4 - T^4)$, closes the system. Lowrie & Edwards write it as two ODEs for $x$ and $T$ as functions of the Mach number, integrate them from a point just off each end state toward the adiabatic sonic point $M = 1$, and join the two branches where all three fluxes and $T_\mathrm{rad}$ agree. At Mach 3 the join is an embedded hydrodynamic shock: $T_\mathrm{rad}$ is continuous across it, $T$ jumps above its downstream value, and the gas then cools to it by radiating, which is the spike. The table shipped with the code is Quokka's, made by this procedure. The shock is started a little left of where it settles, because it drifts during the run, and the profile is compared after interpolation onto the table's abscissae.
 
 ![The gas and radiation temperatures against the semi-analytic solution, and the Zel'dovich spike.](figures/radshock.png)
 
@@ -195,7 +195,7 @@ The reduced speed of light leaves steady states unchanged but makes every radiat
 
 ## 10. Advected pulse in the dynamic diffusion limit
 
-A radiation pulse in pressure balance, carried by a uniform flow through an optically thick medium (He, Wibking & Krumholz 2024a), in the form of Quokka's `RadhydroPulseDyn`. The optical depth times $v/c$ is about ten, so the radiation is carried with the gas rather than diffusing through it: the regime of dynamic diffusion.
+A radiation pulse in pressure balance, carried by a uniform flow through an optically thick medium (He, Wibking & Krumholz 2024a), in the form of Quokka's `RadhydroPulseDyn`. The optical depth times $v/c$ is about ten, so the radiation is carried with the gas instead of diffusing through it: the regime of dynamic diffusion.
 
 | Setup | |
 |:---|:---|
@@ -211,7 +211,7 @@ The density falls from 1.2 outside the pulse to 0.086 at its centre. Radiation h
 
 ## 11. What the unit tests check
 
-The unit tests check properties rather than tuned numbers:
+The unit tests check:
 
 - radiation free streaming with the front arriving at $\hat{c}t$ to 2% and $|\mathbf{F}| \le cE$ everywhere, and static diffusion with relative $L_1$ errors of 0.6%, 0.13%, and 0.06% at 64, 128, and 256 cells against the analytic Gaussian regardless of cell optical depth.
 - stiff matter-radiation coupling: a single step $10^{5}$ times longer than the coupling time lands on radiative equilibrium while conserving $E_\mathrm{int} + (c/\hat{c})E_r$ to $10^{-13}$, and radiation momentum transfer matches $\Delta p = (\rho\kappa/c)F_0(1-e^{-\hat{c}\rho\kappa t})/(\hat{c}\rho\kappa)$ to 1% with second-order convergence.

@@ -26,7 +26,7 @@ At the start of each step, $\rho_A$ is set in every cell, ghosts included, from 
 | `RempelBoris(c_B0)` | $\sqrt{1 + (v_A/c_{B0})^4}$ (Rempel 2017, isotropic) |
 | `AdaptiveBoris(c_B0)` | $\min\{\gamma_{\rm floor},\ \max[1, \gamma_{\rm need}]\}$, $\gamma_{\rm need} = [c_f^2/(S_* - w) + w]/S_*$, $S_* = C h/\Delta t$ |
 
-The step is $\Delta t = C h/\max_i S_i(\gamma_{\rm base})$, with $\gamma_{\rm base}$ the floor or Rempel's value, so that every mode, and the ideal reference `GlobalBoris(Inf)`, takes its step by the same rule. The adaptive $\gamma_{\rm need}$ is the smallest inertia whose signal speed fits the step actually taken: a cell whose ideal speed fits runs ideal MHD. A corrected cell thus runs at the Courant number $C$ of the cell that sets the step, and no cell above it; the margin to the stability boundary is the one $C$ already holds ($DC \leq 1$ in $D$ dimensions). Because the step is one bound over all directions, the sum of the directional Courant numbers reaches $DC$, and HLLD with SSP-RK2 grows a grid-scale checkerboard once that sum exceeds 1; $C$ must therefore stay below $1/D$. The paper's safety factor $\beta$ in $S_* = \beta Ch/\Delta t$ is fixed at 1, a constant and not an option: a smaller one adds inertia at the same number of steps, and so moves the solution further from ideal MHD, most where the flow sets the step; it removes only the inertia that follows the step in a nearly uniform medium.
+The step is $\Delta t = C h/\max_i S_i(\gamma_{\rm base})$, with $\gamma_{\rm base}$ the floor or Rempel's value, so that every mode, and the ideal reference `GlobalBoris(Inf)`, takes its step by the same rule. The adaptive $\gamma_{\rm need}$ is the smallest inertia whose signal speed fits the step actually taken: a cell whose ideal speed fits runs ideal MHD. A corrected cell thus runs at the Courant number $C$ of the cell that sets the step, and no cell above it; the margin to the stability boundary is the one $C$ already holds ($DC \leq 1$ in $D$ dimensions). Because the step is one bound over all directions, the sum of the directional Courant numbers reaches $DC$, and HLLD with SSP-RK2 grows a grid-scale checkerboard once that sum exceeds 1; $C$ must therefore stay below $1/D$. The paper's safety factor $\beta$ in $S_* = \beta Ch/\Delta t$ is fixed at 1: a smaller value adds inertia at the same number of steps, and so moves the solution further from ideal MHD, most where the flow sets the step; it removes only the inertia that follows the step in a nearly uniform medium.
 
 ### 2.2 Fluxes between cells of different inertia
 
@@ -52,12 +52,12 @@ Kicking $\rho\mathbf u$ instead would accelerate a corrected cell by the full $\
 
 ## 3. Limitations
 
-- **Not with radiation or chemistry.** `Simulation` refuses both: the radiation force and the matter-radiation exchange on a gas with extra inertia are not part of the method.
-- **Isotropic inertia.** Sound waves along the field are slowed in corrected cells too.
-- **$E_B$ changes when $\rho_A$ does.** Between steps the auxiliary momentum and energy change by $\mathbf u\,\delta\rho_A$ and $\tfrac12u^2\delta\rho_A$; the adaptive rule changes $\rho_A$ every step.
-- **A face's flux changes when a neighbour's $\gamma_A$ leaves 1:** the two-inertia solvers take each side's own characteristic speeds, the ideal HLLD and HLL the bound of Miyoshi & Kusano (2005, eq. 67).
-- **Not Galilean invariant,** and a cell's inertia depends on the global step.
-- **Ideal cells next to corrected ones run near the full Courant budget.** Where a light, corrected corona meets a dense layer across one cell, PPM of the pressure lets a grid-scale checkerboard grow in those ideal cells on a coarse 3D grid ($16^3$), which reconstructing the specific internal energy damps; with a corona of density $10^{-4}$ the pressure of such a cell collapses within about 60 steps unless the reconstruction is also flattened at shocks (Miller & Colella 2002), at $32^3$ and $64^3$ alike. Quokka does both by default.
+- Not with radiation or chemistry: `Simulation` refuses both, since the radiation force and the matter-radiation exchange on a gas with extra inertia are not part of the method.
+- Isotropic inertia: sound waves along the field are slowed in corrected cells too.
+- $E_B$ changes when $\rho_A$ does: between steps the auxiliary momentum and energy change by $\mathbf u\,\delta\rho_A$ and $\tfrac12u^2\delta\rho_A$, and the adaptive rule changes $\rho_A$ every step.
+- A face's flux changes when a neighbour's $\gamma_A$ leaves 1: the two-inertia solvers take each side's own characteristic speeds, the ideal HLLD and HLL the bound of Miyoshi & Kusano (2005, eq. 67).
+- Not Galilean invariant, and a cell's inertia depends on the global step.
+- Ideal cells next to corrected ones run near the full Courant budget. Where a light, corrected corona meets a dense layer across one cell, PPM of the pressure lets a grid-scale checkerboard grow in those ideal cells on a coarse 3D grid ($16^3$), which reconstructing the specific internal energy damps; with a corona of density $10^{-4}$ the pressure of such a cell collapses within about 60 steps unless the reconstruction is also flattened at shocks (Miller & Colella 2002), at $32^3$ and $64^3$ alike. Quokka does both by default.
 
 The test problems and their results are in [MHD test problems](tests-mhd.md#boris-correction).
 

@@ -141,8 +141,8 @@ A scalar `Erad` in the initial conditions is the total, split over the groups by
 
 Two ratios say whether a setup is in the regime the equations describe ([Radiation transport](radiation.md#the-reduced-speed-of-light)):
 
-- **$\hat c/\max(|v| + c_s)$.** The reduced speed of light must still outrun every fluid signal, by a factor of about 20. A lower $\hat c$ allows a longer radiation step, but it slows dynamic diffusion by $\hat c/c$. Use $\hat c = c$ where a diffusion time matters.
-- **$a_r T^4/(\rho c_v T)$**, radiation energy over gas energy. The equations are first order in $v/c$, and a radiation field that dominates the gas by many orders of magnitude accelerates it beyond what they describe. The ratio grows as $T^3/\rho$: at $10^5$ K the gas dominates only above $\rho \approx 4\times10^{-8}$ g cm$^{-3}$.
+- $\hat c/\max(|v| + c_s)$: the reduced speed of light must still outrun every fluid signal, by a factor of about 20. A lower $\hat c$ allows a longer radiation step, but it slows dynamic diffusion by $\hat c/c$. Use $\hat c = c$ where a diffusion time matters.
+- $a_r T^4/(\rho c_v T)$, radiation energy over gas energy: the equations are first order in $v/c$, and a radiation field that dominates the gas by many orders of magnitude accelerates it beyond what they describe. The ratio grows as $T^3/\rho$: at $10^5$ K the gas dominates only above $\rho \approx 4\times10^{-8}$ g cm$^{-3}$.
 
 A hydrodynamic step takes at most `max_radiation_substeps` radiation substeps (10 by default) and is shortened if it would need more. [`examples/radiating_blast_3d.jl`](https://github.com/chongchonghe/Honghu.jl/blob/main/examples/radiating_blast_3d.jl) checks both ratios at start-up.
 
@@ -156,7 +156,7 @@ sim, tmax = Honghu.Problems.radhydro_shock(n = 128, chat_limiter = StabilityBoun
 run!(sim; tmax)
 ```
 
-`StabilityBound(energy_step = true)` also shortens the step where the heat capacity of the radiation caps $\phi$, never below the Courant step at $\hat c = c$; it buys accuracy, not stability. The limiter does not combine with `wavespeed_correction = true` or with photochemistry.
+`StabilityBound(energy_step = true)` also shortens the step where the heat capacity of the radiation caps $\phi$, never below the Courant step at $\hat c = c$; it improves accuracy, while stability does not require it. The limiter does not combine with `wavespeed_correction = true` or with photochemistry.
 
 ### Choose a coupling solver
 
@@ -331,7 +331,7 @@ sim, tmax = P.stromgren_iliev(test = 1, n = 64, centered = true,
 sim, tmax = P.dtype_front(kernel = P.wendland_kernel(support = 2))                  # Quokka's default
 ```
 
-[`gaussian_kernel`](reference/problems.qmd#gaussian_kernel) and [`wendland_kernel`](reference/problems.qmd#wendland_kernel) make the two common shapes; any function of the same form works. In your own problem, normalise the kernel by its sum over the cells, as the built-in problems do, rather than by its integral as the example above does: then the cells receive exactly the source's photon rate, wherever the kernel's edge falls among them.
+[`gaussian_kernel`](reference/problems.qmd#gaussian_kernel) and [`wendland_kernel`](reference/problems.qmd#wendland_kernel) make the two common shapes; any function of the same form works. In your own problem, normalise the kernel by its sum over the cells, as the built-in problems do, instead of by its integral as the example above does: then the cells receive exactly the source's photon rate, wherever the kernel's edge falls among them.
 
 ### A new network
 

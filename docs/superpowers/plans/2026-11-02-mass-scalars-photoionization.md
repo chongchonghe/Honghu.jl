@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add passive mass scalars (conserved $\rho X_s$) to Honghu, and on top of them a solver-agnostic photoionization chemistry with a hydrogen OTSA network, two integrators, and Iliev et al. (2006) Tests 1 and 2.
+Goal: Add passive mass scalars (conserved $\rho X_s$) to Honghu, and on top of them a solver-agnostic photoionization chemistry with a hydrogen OTSA network, two integrators, and Iliev et al. (2006) Tests 1 and 2.
 
-**Architecture:** Scalars are extra rows `NHYDRO+1 : NHYDRO+ns` of `sim.U`, reconstructed as $\rho X_s$ and fluxed as mass flux times upwind $X_s$ inside `hydro_fluxes!`. Chemistry follows the `coupling.jl` pattern: a network object supplies `chem_rhs!` / `chem_jacobian!`, an `AbstractChemSolver` integrates one cell, and a driver `chemistry_step!` runs once per radiation substep after `imex_substep!`. The ionizing photons are one existing radiation group with zero thermal opacity.
+Architecture: Scalars are extra rows `NHYDRO+1 : NHYDRO+ns` of `sim.U`, reconstructed as $\rho X_s$ and fluxed as mass flux times upwind $X_s$ inside `hydro_fluxes!`. Chemistry follows the `coupling.jl` pattern: a network object supplies `chem_rhs!` / `chem_jacobian!`, an `AbstractChemSolver` integrates one cell, and a driver `chemistry_step!` runs once per radiation substep after `imex_substep!`. The ionizing photons are one existing radiation group with zero thermal opacity.
 
-**Tech Stack:** Julia 1.10+, OrdinaryDiffEq (already a dependency: `Rosenbrock23`, `init` / `reinit!` / `solve!`), Honghu's own `SVec`, `threaded_jk`, `Test`.
+Tech stack: Julia 1.10+, OrdinaryDiffEq (already a dependency: `Rosenbrock23`, `init` / `reinit!` / `solve!`), Honghu's own `SVec`, `threaded_jk`, `Test`.
 
-**Spec:** `docs/superpowers/specs/2026-11-02-mass-scalars-photoionization-design.md`. Read it before any task. Quokka reference: `/Users/u1149259/softwares/quokka/quokka-local` (`src/networks/photoionization_H_caseB_handwritten/actual_rhs.H`, `src/radiation/photochemistry.hpp`, `src/problems/StromgrenSphere/testStromgrenSphere.cpp`).
+Spec: `docs/superpowers/specs/2026-11-02-mass-scalars-photoionization-design.md`. Read it before any task. Quokka reference: `/Users/u1149259/softwares/quokka/quokka-local` (`src/networks/photoionization_H_caseB_handwritten/actual_rhs.H`, `src/radiation/photochemistry.hpp`, `src/problems/StromgrenSphere/testStromgrenSphere.cpp`).
 
 ## Global Constraints
 

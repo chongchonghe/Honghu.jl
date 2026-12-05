@@ -99,7 +99,7 @@ A point explosion in 3D, whose shock must stay spherical on a Cartesian grid and
 | Reference | the Sedov-Taylor radius $R = \xi_0\,(E t^2/\rho_0)^{1/5}$, $\xi_0 = 1.152$ |
 | Run | [`sedov_blast`](reference/problems.qmd#sedov_blast)`(n = 96)` |
 
-**The similarity solution.** Once the shock has swept up much more mass than the explosion held, and while it is still strong, the flow forgets $r_0$ and the ambient pressure. It then depends on two parameters only, the energy $E$ and the ambient density $\rho_0$, besides $r$ and $t$. The only length made from $E$, $\rho_0$ and $t$ is $(Et^2/\rho_0)^{1/5}$, so the shock radius must be
+Once the shock has swept up much more mass than the explosion held, and while it is still strong, the flow forgets $r_0$ and the ambient pressure. It then depends on two parameters only, the energy $E$ and the ambient density $\rho_0$, besides $r$ and $t$. The only length made from $E$, $\rho_0$ and $t$ is $(Et^2/\rho_0)^{1/5}$, so the shock radius must be
 
 $$R(t) = \xi_0\left(\frac{E t^2}{\rho_0}\right)^{1/5}, \qquad \dot R = \frac{2}{5}\frac{R}{t},$$
 
@@ -117,11 +117,11 @@ At $t = 0.05$ the shock is at $R = 0.347$, 33 cells from the centre and inside t
 |---:|---:|---:|
 | 96 | $4.2\times10^{-3}$ | 0 |
 
-The density peak lies 0.4% inside the similarity radius, a seventh of a cell. Every cell falls on one radial profile, so the grid leaves no visible imprint on the blast. The peak density is about 3.1 rather than the jump value of 4, because the scheme spreads the shock over a few cells while the post-shock density falls steeply behind it.
+The density peak lies 0.4% inside the similarity radius, a seventh of a cell. Every cell falls on one radial profile, so the grid leaves no visible imprint on the blast. The peak density is about 3.1, below the jump value of 4, because the scheme spreads the shock over a few cells while the post-shock density falls steeply behind it.
 
 ## 5. What the unit tests check
 
-The unit tests check properties rather than tuned numbers:
+The unit tests check:
 
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;

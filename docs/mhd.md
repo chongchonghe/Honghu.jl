@@ -29,10 +29,10 @@ The fluxes of $\rho$, $\rho\mathbf u$ and $E$ follow the method of lines, as for
 
 For the edge along $x_2$, with $x_0$ and $x_1$ the other two directions:
 
-1. **Face velocity (Q26).** On each face, $u^* = (\alpha^+ u_L + \alpha^- u_R)/(\alpha^+ + \alpha^-)$ from the reconstructed normal velocities.
-2. **To the edge.** $b_0$ and $u_0^*$ of the $x_0$ faces are reconstructed along $x_1$, giving the values below (B) and above (T) the edge; $b_1$ and $u_1^*$ of the $x_1$ faces along $x_0$, giving left (L) and right (R).
-3. **Corners.** $\varepsilon_2^{Q} = u_0^{*} b_1 - u_1^{*} b_0$ at each corner $Q \in \{LB, LT, RB, RT\}$.
-4. **Averaging (LD04).** With $\alpha^\pm$ at the edge the larger of the two faces that meet there,
+1. Face velocity (Q26): on each face, $u^* = (\alpha^+ u_L + \alpha^- u_R)/(\alpha^+ + \alpha^-)$ from the reconstructed normal velocities.
+2. To the edge: $b_0$ and $u_0^*$ of the $x_0$ faces are reconstructed along $x_1$, giving the values below (B) and above (T) the edge; $b_1$ and $u_1^*$ of the $x_1$ faces along $x_0$, giving left (L) and right (R).
+3. Corners: $\varepsilon_2^{Q} = u_0^{*} b_1 - u_1^{*} b_0$ at each corner $Q \in \{LB, LT, RB, RT\}$.
+4. Averaging (LD04): with $\alpha^\pm$ at the edge the larger of the two faces that meet there,
 
 $$\varepsilon_2 = \frac{\alpha_0^+\alpha_1^+\varepsilon^{LB} + \alpha_0^-\alpha_1^+\varepsilon^{RB} + \alpha_0^+\alpha_1^-\varepsilon^{LT} + \alpha_0^-\alpha_1^-\varepsilon^{RT}}{(\alpha_0^+ + \alpha_0^-)(\alpha_1^+ + \alpha_1^-)} + \frac{\alpha_1^+\alpha_1^-}{\alpha_1^+ + \alpha_1^-}\left(b_0^T - b_0^B\right) - \frac{\alpha_0^+\alpha_0^-}{\alpha_0^+ + \alpha_0^-}\left(b_1^R - b_1^L\right) .$$
 
@@ -64,11 +64,11 @@ The matter-radiation coupling and the chemistry change the internal energy $e = 
 
 ## 3. Limitations
 
-- **One EMF scheme.** Q26 with LD04; not Quokka's B25b averaging or FS18 and B25a EMFs, and no EMF consistent with HLLD (UCT-HLLD, Mignone & Del Zanna 2021), so rotational discontinuities smear (section 2.3).
-- **No first-order flux correction,** which Quokka has; its shock flattening is available as `flattening = true` (off by default) and keeps PPM positive where a light, magnetised gas meets a dense one across a cell.
-- **No dual energy.** The internal energy is $E - \rho u^2/2 - b^2/2$, accurate only to the round-off of $b^2/2$ at low plasma $\beta$ (Quokka evolves it separately as well).
-- **Boundaries:** periodic and outflow (Quokka's diode condition for outflowing gas, applied whatever the direction of the flow) only.
-- **No resistivity, AMR or tiling;** the MHD sweep runs on the CPU only.
+- One EMF scheme: Q26 with LD04; not Quokka's B25b averaging or FS18 and B25a EMFs, and no EMF consistent with HLLD (UCT-HLLD, Mignone & Del Zanna 2021), so rotational discontinuities smear (section 2.3).
+- No first-order flux correction, which Quokka has; its shock flattening is available as `flattening = true` (off by default) and keeps PPM positive where a light, magnetised gas meets a dense one across a cell.
+- No dual energy: the internal energy is $E - \rho u^2/2 - b^2/2$, accurate only to the round-off of $b^2/2$ at low plasma $\beta$ (Quokka evolves it separately as well).
+- Boundaries: periodic and outflow (Quokka's diode condition for outflowing gas, applied whatever the direction of the flow) only.
+- No resistivity, AMR or tiling; the MHD sweep runs on the CPU only.
 
 ## References
 

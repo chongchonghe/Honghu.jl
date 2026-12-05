@@ -74,7 +74,7 @@ Quokka's `SphericalCollapse`: a cold sphere falling in on itself, with isolated 
 | Reference | Quokka's `SphericalCollapse` with `problem.num_particles = 0`, `hydro.reconstruction_order = 1`, `hydro.use_dual_energy = 0`, `poisson_reltol = 1e-12`, in `test/data/quokka`; and cold free fall, $\rho_c = \rho_0/\cos^6\beta$ with $t = (\beta + \sin\beta\cos\beta)/\sqrt{2GM/r_0^3}$ |
 | Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(n = 32, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, stepped with `step!(sim, 5e-5)` |
 
-**Cold free fall.** The sphere has $\rho_0 = 10$ and radius $r_0 = 0.5$; its pressure is small, $c_s^2/(GM/r_0) \approx 2\times10^{-3}$. Without pressure, a shell of a uniform sphere feels only the mass $M$ inside it, which does not change while shells do not cross, so every shell falls on the same time scale and the sphere stays uniform. A shell that starts at rest at $r_0$ obeys $\ddot r = -GM/r^2$, whose solution is
+For cold free fall, the sphere has $\rho_0 = 10$ and radius $r_0 = 0.5$; its pressure is small, $c_s^2/(GM/r_0) \approx 2\times10^{-3}$. Without pressure, a shell of a uniform sphere feels only the mass $M$ inside it, which does not change while shells do not cross, so every shell falls on the same time scale and the sphere stays uniform. A shell that starts at rest at $r_0$ obeys $\ddot r = -GM/r^2$, whose solution is
 
 $$r = r_0\cos^2\beta, \qquad t = \frac{\beta + \sin\beta\cos\beta}{\sqrt{2GM/r_0^3}}, \qquad \rho_c = \rho_0\left(\frac{r_0}{r}\right)^3 = \frac{\rho_0}{\cos^6\beta},$$
 
@@ -112,9 +112,9 @@ An isothermal atmosphere at rest in a uniform external field, stratified along a
 | Reference | the initial state |
 | Run | [`isothermal_atmosphere`](reference/problems.qmd#isothermal_atmosphere)`(n = 128)`; `n = (1, 128, 1)` along $y$; `n = (64, 64, 1)` in 2D |
 
-**The equilibrium.** A gas at rest in the field obeys $dp/dh = -\rho g$. With $p = \rho c_i^2$ at a constant isothermal sound speed $c_i^2 = gH$, this is $d\rho/dh = -\rho/H$, so $\rho = \rho_0e^{-h/H}$ with scale height $H$. The gas itself is adiabatic, with $\gamma = 5/3$; the isothermal profile is still an equilibrium of its equations, and a stable one, because its entropy $p\rho^{-\gamma} \propto \rho^{1-\gamma}$ rises with height (the Schwarzschild criterion). Any flow is then the scheme's: the kick of a cell and the difference of the pressures at its two faces balance only to the truncation error, so the gas at rest starts to move at the order of the scheme.
+A gas at rest in the field obeys $dp/dh = -\rho g$. With $p = \rho c_i^2$ at a constant isothermal sound speed $c_i^2 = gH$, this is $d\rho/dh = -\rho/H$, so $\rho = \rho_0e^{-h/H}$ with scale height $H$. The gas itself is adiabatic, with $\gamma = 5/3$; the isothermal profile is still an equilibrium of its equations, and a stable one, because its entropy $p\rho^{-\gamma} \propto \rho^{1-\gamma}$ rises with height (the Schwarzschild criterion). Any flow is then the scheme's: the kick of a cell and the difference of the pressures at its two faces balance only to the truncation error, so the gas at rest starts to move at the order of the scheme.
 
-**The boundaries.** An outflow boundary copies the last cell, which removes the pressure gradient across the face, and the atmosphere drains through it. Here the ghost cells hold the equilibrium itself, $\rho$ and $p$ of the formula at their centres, at rest. They stay in balance exactly, so the measured flow is that of the interior scheme. The faces of the 2D box cut the stratification obliquely, and the same condition holds there.
+An outflow boundary copies the last cell, which removes the pressure gradient across the face, and the atmosphere drains through it. Here the ghost cells hold the equilibrium itself, $\rho$ and $p$ of the formula at their centres, at rest. They stay in balance exactly, so the measured flow is that of the interior scheme. The faces of the 2D box cut the stratification obliquely, and the same condition holds there.
 
 ![Left: the largest mean Mach number over the run (solid) and the $L_1$ density error at the end (dashed) against resolution. Right: the mean Mach number against time at 128 cells.](figures/hydrostatic_atmosphere.png)
 
@@ -146,15 +146,15 @@ A stable Bonnor-Ebert sphere: an isothermal gas held up by its pressure against 
 | Reference | the initial state |
 | Run | [`bonnor_ebert`](reference/problems.qmd#bonnor_ebert)`(n = 64)` |
 
-**The isothermal sphere.** An isothermal gas at rest in its own potential obeys $c_s^2\nabla\rho = -\rho\nabla\phi$, so $\rho = \rho_c e^{-\psi}$ with $\psi = (\phi - \phi_c)/c_s^2$ and $\rho_c$ the central density. Poisson's equation, $\nabla^2\phi = 4\pi G\rho$, then becomes for a sphere the isothermal Lane-Emden equation
+An isothermal gas at rest in its own potential obeys $c_s^2\nabla\rho = -\rho\nabla\phi$, so $\rho = \rho_c e^{-\psi}$ with $\psi = (\phi - \phi_c)/c_s^2$ and $\rho_c$ the central density. Poisson's equation, $\nabla^2\phi = 4\pi G\rho$, then becomes for a sphere the isothermal Lane-Emden equation
 
 $$\frac{1}{\xi^2}\frac{d}{d\xi}\left(\xi^2\frac{d\psi}{d\xi}\right) = e^{-\psi}, \qquad \psi(0) = \psi'(0) = 0, \qquad \xi = \frac{r}{a}, \quad a = \frac{c_s}{\sqrt{4\pi G\rho_c}} .$$
 
 It has no closed-form solution; near the centre $\psi = \xi^2/6 - \xi^4/120 + O(\xi^6)$. The problem integrates it at setup by fourth-order Runge-Kutta in $\xi$, with step $10^{-3}$, from that series, and interpolates $\psi$ linearly to the cell centres. With $G = c_s = \rho_c = 1$, $a = 1/\sqrt{4\pi}$.
 
-**Stability.** The sphere cut at $\xi_{\max}$ has radius $R = a\xi_{\max}$, mass $M = 4\pi\rho_c a^3\xi_{\max}^2\psi'(\xi_{\max})$ and edge pressure $p_R = \rho_c c_s^2e^{-\psi(\xi_{\max})}$. At fixed mass and temperature, the edge pressure rises with the density contrast $\rho_c/\rho(R)$ up to $\xi_{\max} = 6.451$, where $\rho_c/\rho(R) = 14.04$, and falls past it (Ebert 1955; Bonnor 1956). Below that point a compressed sphere pushes back harder than the medium and returns; past it, it cannot, and it collapses. So $\xi_{\max} = 5$ is stable, and the gas should stay at rest.
+The sphere cut at $\xi_{\max}$ has radius $R = a\xi_{\max}$, mass $M = 4\pi\rho_c a^3\xi_{\max}^2\psi'(\xi_{\max})$ and edge pressure $p_R = \rho_c c_s^2e^{-\psi(\xi_{\max})}$. At fixed mass and temperature, the edge pressure rises with the density contrast $\rho_c/\rho(R)$ up to $\xi_{\max} = 6.451$, where $\rho_c/\rho(R) = 14.04$, and falls past it (Ebert 1955; Bonnor 1956). Below that point a compressed sphere pushes back harder than the medium and returns; past it, it cannot, and it collapses. So $\xi_{\max} = 5$ is stable, and the gas should stay at rest.
 
-**The hot medium.** Outside $R$ the gas has the same pressure and $\kappa = 10$ times the temperature, so its density jumps down by $\kappa$, and it is isothermal at sound speed $\sqrt\kappa\,c_s$. In hydrostatic equilibrium in the same potential,
+Outside $R$ the confining medium has the same pressure and $\kappa = 10$ times the temperature, so its density jumps down by $\kappa$, and it is isothermal at sound speed $\sqrt\kappa\,c_s$. In hydrostatic equilibrium in the same potential,
 
 $$\frac{\rho}{\rho_c} = \frac{e^{-\psi_R}}{\kappa}\,e^{-(\psi - \psi_R)/\kappa}, \qquad \psi_R = \psi(\xi_{\max}) .$$
 
@@ -186,7 +186,7 @@ A warm start helps most when the density changes little per step: in the collaps
 
 ## 7. What the unit tests check
 
-The unit tests check properties rather than tuned numbers:
+The unit tests check:
 
 - multigrid equal to FFTW's solution of the same discrete equations, periodic and with $\phi = 0$ faces, and the same to the bit on one thread and many;
 - second-order convergence for every boundary order $p$, the sphere, the 2D disk, the 1D slab equal to its discrete Green's function sum, and a symmetric source giving a symmetric potential;

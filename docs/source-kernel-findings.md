@@ -37,7 +37,7 @@ julia docs/photoionization-experiments/thermal_balance.jl
 
 The numbers of the $128^3$ run and of sections 4 and 5 are from runs made before the branch was merged with `main`; the rerun of sections 2 and 3 on the merged code changed no number there by more than 0.04 percentage points. The run scripts take a list of kernels, `--n=64`, `--solver=be` or `--solver=ros` (`BackwardEulerChem` or `RosenbrockChem`) and `--outdir=DIR`; `dtype_quokka.jl` also takes `--centered`.
 
-**The measurement.** At each output time a script finds the radius $R$ where the ionized fraction $x_{\rm H^+}$ falls through 0.5, along 4000 directions spread evenly over the sphere, interpolating $x_{\rm H^+}$ trilinearly between the cell centres. The **spread** is ${\rm std}(R)/\bar R$; a sphere has a spread of 0. With hydrodynamics on, the **shock** along a direction is the densest point on it. $r_I$ is the volume-equivalent radius of the ionized gas, [`ionized_radius`](reference/problems.qmd#ionized_radius).
+At each output time a script finds the radius $R$ where the ionized fraction $x_{\rm H^+}$ falls through 0.5, along 4000 directions spread evenly over the sphere, interpolating $x_{\rm H^+}$ trilinearly between the cell centres. The spread is ${\rm std}(R)/\bar R$; a sphere has a spread of 0. With hydrodynamics on, the shock along a direction is the densest point on it. $r_I$ is the volume-equivalent radius of the ionized gas, [`ionized_radius`](reference/problems.qmd#ionized_radius).
 
 ## 1. The kernels
 
@@ -45,7 +45,7 @@ The numbers of the $128^3$ run and of sections 4 and 5 are from runs made before
 
 | Kernel | Weight of the cell centred at $\mathbf{r}$ | $\sigma/\Delta x$ |
 |:---|:---|---:|
-| `cells8` | 1 in the 8 cells that touch the source | — |
+| `cells8` | 1 in the 8 cells that touch the source | |
 | `gauss` (the default, Quokka's) | $\exp(-r^2/2\sigma^2)$, $\sigma = 1.5\,\Delta x$, zero for $r > 2.5\sigma$; [`gaussian_kernel()`](reference/problems.qmd#gaussian_kernel) | 1.5 |
 | `gauss_nocut` | as `gauss`, cut at $5\sigma$ | 1.5 |
 | `gauss3` | $\sigma = 3\,\Delta x$, cut at $4\sigma$ | 3.0 |
@@ -119,7 +119,7 @@ What the runs show:
 
 No chemistry solve failed in these runs, and the gas floors were never hit. With `RosenbrockChem`, `gauss` gives the same spreads to 0.05 percentage points and the same radii to 0.2%, in 12 times the wall time.
 
-**Resolution.** The default kernel at $128^3$, with cells half as large; both columns are from the original runs:
+At $128^3$, with cells half as large, the default kernel gives (both columns from the original runs):
 
 | | $64^3$ | $128^3$ |
 |:---|---:|---:|
@@ -160,7 +160,7 @@ What the runs show:
 2. The thermal balance holds to 0.2% in the cavity and exactly in the neutral gas through the whole run, and the radius follows the Spitzer solution within Quokka's tolerance. In Quokka's setup the difference from Spitzer still grows at the end.
 3. In the centred box `gauss3` has $\sigma = 1.5\times10^{18}$ cm, more than $r_s = 1.16\times10^{18}$ cm: the source is larger than the Stromgren sphere. Its radius jumps by 1.8 cells between $3.8\,t_s$ and $4.7\,t_s$, and its cavity temperature wanders by up to 1.8% early on.
 
-**A hot bubble in Quokka's setup.** After $17\,t_s$ the octant run slowed from about 50 s to 1173 s per output. At the end, 9 cells in a $2\times2\times2$ block on the body diagonal, 34 to 37 cells from the source, between the ionization front and the dense shell, hold fully ionized gas at $5\times10^{-9}$ to $5\times10^{-4}\,n_0$ and $1.7\times10^5$ to $2.3\times10^9$ K. Its sound speed, up to 6000 km s$^{-1}$, sets the time step. The run counted 164191 cell updates at the density floor, against 1136 in the centred `wendland2` run, which has a milder hot spot ($2.4\times10^{-3}\,n_0$, $7.4\times10^4$ K), and none with `gauss3` (at most 9700 K). The checks do not see the bubble, because it changes neither the effective radius nor the medians. Honghu's density floor is $10^{-30}$ g cm$^{-3}$ and Quokka's in this test $10^{-28}$ g cm$^{-3}$; the bubble fell to about $1.2\times10^{-30}$ g cm$^{-3}$. Backward Euler did not converge in 592 of $1.3\times10^{10}$ chemistry solves in this run.
+In Quokka's setup, a hot bubble forms after $17\,t_s$, slowing the octant run from about 50 s to 1173 s per output. At the end, 9 cells in a $2\times2\times2$ block on the body diagonal, 34 to 37 cells from the source, between the ionization front and the dense shell, hold fully ionized gas at $5\times10^{-9}$ to $5\times10^{-4}\,n_0$ and $1.7\times10^5$ to $2.3\times10^9$ K. Its sound speed, up to 6000 km s$^{-1}$, sets the time step. The run counted 164191 cell updates at the density floor, against 1136 in the centred `wendland2` run, which has a milder hot spot ($2.4\times10^{-3}\,n_0$, $7.4\times10^4$ K), and none with `gauss3` (at most 9700 K). The checks do not see the bubble, because it changes neither the effective radius nor the medians. Honghu's density floor is $10^{-30}$ g cm$^{-3}$ and Quokka's in this test $10^{-28}$ g cm$^{-3}$; the bubble fell to about $1.2\times10^{-30}$ g cm$^{-3}$. Backward Euler did not converge in 592 of $1.3\times10^{10}$ chemistry solves in this run.
 
 ## 5. Heating, cooling and the temperature
 
@@ -170,19 +170,19 @@ The two D-type tests differ most in their thermal physics. In Iliev Test 5 every
 |:---|:---|:---|
 | Network | `HydrogenIliev2` | `HydrogenDType` (Quokka's `photoionization_H_caseB_config`) |
 | $n_{\rm H}$, initial $T$ | $10^{-3}$ cm$^{-3}$, 100 K | 139.9 cm$^{-3}$, 37.11 K |
-| Ionizing band | one band, 29.65 eV, $\sigma = 1.63\times10^{-18}$ cm$^2$ | 13.6–26 eV, flat spectrum: mean 18.48 eV, $\langle\sigma\rangle = 3.24\times10^{-18}$ cm$^2$ |
+| Ionizing band | one band, 29.65 eV, $\sigma = 1.63\times10^{-18}$ cm$^2$ | 13.6 to 26 eV, flat spectrum: mean 18.48 eV, $\langle\sigma\rangle = 3.24\times10^{-18}$ cm$^2$ |
 | Photoheating per ionization | 16.05 eV | 4.88 eV |
 | Cooling of ionized gas | recombination, free-free, Lyman $\alpha$ collisional excitation (on $n_e n_{\rm H^0}$, Cen 1992) | recombination, free-free and collisionally excited line cooling (Frazer & Heitsch 2019), on $n_e n_{\rm H^+}$ |
 | Neutral gas | no heating, no cooling | heating $2\times10^{-26}n_{\rm H^0}$ and the cooling of Koyama & Inutsuka (2002), in every cell |
-| Equilibrium $T$, ionized | $1.5\times10^5$ K without neutrals; 1.7–$2.3\times10^4$ K for $x_{\rm H^0} = 10^{-2}$–$10^{-3}$ | 7808 K |
+| Equilibrium $T$, ionized | $1.5\times10^5$ K without neutrals; 1.7 to $2.3\times10^4$ K for $x_{\rm H^0} = 10^{-2}$ to $10^{-3}$ | 7808 K |
 | Equilibrium $T$, neutral | none | 37.11 K, the initial temperature |
 | Cooling time, ionized gas | about 420 Myr | about 0.3 kyr |
 
 The equilibrium temperatures and cooling times are for fully ionized gas in ionization equilibrium, computed by `thermal_balance.jl` from each network's rates. The 7808 K uses the same balance as `compute_equilibrium_temperature_ionized` in Quokka's `testDTypeFront_JAFF.cpp`.
 
-**Iliev Test 5 is far from thermal equilibrium.** In fully ionized gas, the 16.05 eV of photoheating balances recombination and free-free cooling only at $1.5\times10^5$ K; what holds the ionized gas at 1 to $2\times10^4$ K is the Lyman $\alpha$ cooling of the residual neutral atoms, so the temperature depends on the neutral fraction. At $10^{-3}$ cm$^{-3}$ the cooling time of the ionized gas, about 420 Myr, is close to the length of the run and to the sound-crossing time of the Stromgren radius, about 330 Myr, so the temperature also carries the history of heating and expansion. In the measured profiles of `gauss` at 500 Myr, the ionized interior is at 1.2 to $2\times10^4$ K. Behind the shock the neutral gas is heated adiabatically to 4000 to 7000 K and nothing cools it, so the shell stays warm and thick (about 2 cells); ahead of the shock it stays at 100 K.
+Iliev Test 5 is far from thermal equilibrium. In fully ionized gas, the 16.05 eV of photoheating balances recombination and free-free cooling only at $1.5\times10^5$ K; what holds the ionized gas at 1 to $2\times10^4$ K is the Lyman $\alpha$ cooling of the residual neutral atoms, so the temperature depends on the neutral fraction. At $10^{-3}$ cm$^{-3}$ the cooling time of the ionized gas, about 420 Myr, is close to the length of the run and to the sound-crossing time of the Stromgren radius, about 330 Myr, so the temperature also carries the history of heating and expansion. In the measured profiles of `gauss` at 500 Myr, the ionized interior is at 1.2 to $2\times10^4$ K. Behind the shock the neutral gas is heated adiabatically to 4000 to 7000 K and nothing cools it, so the shell stays warm and thick (about 2 cells); ahead of the shock it stays at 100 K.
 
-**Quokka's test is nearly isothermal.** Both phases cool within a few hundred years, much faster than the front moves. In the cavity the photoheating, $\alpha_B(T)\,n^2 \times 4.88$ eV, equals the cooling at 7808 K; in the neutral gas the heating equals the cooling at 37.11 K. The gas sits at the two equilibria, and a shock into the neutral gas cools at once, so the shell is cold and dense (up to $25\,n_0$ at 18 K). This is the regime of the Spitzer solution that the test checks against, and Honghu meets Quokka's temperature check at every output time.
+Quokka's test is nearly isothermal. Both phases cool within a few hundred years, much faster than the front moves. In the cavity the photoheating, $\alpha_B(T)\,n^2 \times 4.88$ eV, equals the cooling at 7808 K; in the neutral gas the heating equals the cooling at 37.11 K. The gas sits at the two equilibria, and a shock into the neutral gas cools at once, so the shell is cold and dense (up to $25\,n_0$ at 18 K). This is the regime of the Spitzer solution that the test checks against, and Honghu meets Quokka's temperature check at every output time.
 
 The two codes integrate the same terms differently:
 

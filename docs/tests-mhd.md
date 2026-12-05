@@ -230,11 +230,11 @@ Waves driven up a layer in which the Alfvén speed rises by a factor of 100, wit
 | Reference | ideal MHD on the same grid |
 | Run | `sim, tmax, after! = `[`stratified_layer`](reference/problems.qmd#stratified_layer)`(kind = :alfven, amplitude = 1e-3, boris = AdaptiveBoris(2.0), reconstruct_eint = false)`, and `after!(sim)` after every `step!` |
 
-**Driver.** In the cells below $x = 0.125$ the density is reset to its initial value, the pressure to $p_0 = c_s^2/\gamma$, and the velocity to $v_d(t)$ across the field, $u_z$ (Alfvén wave), or along it, $u_x$ (slow wave); the field evolves freely. The driven velocity, [`strat_driver`](reference/problems.qmd#strat_driver), is
+For the driver, in the cells below $x = 0.125$ the density is reset to its initial value, the pressure to $p_0 = c_s^2/\gamma$, and the velocity to $v_d(t)$ across the field, $u_z$ (Alfvén wave), or along it, $u_x$ (slow wave); the field evolves freely. The driven velocity, [`strat_driver`](reference/problems.qmd#strat_driver), is
 
 $$v_d(t) = A\sin\frac{2\pi t}{P}\times\begin{cases}\sin^2(\pi t/2P) & t < P\\ 1 & t \ge P\end{cases}, \qquad A = 10^{-3}\ \text{or}\ 0.1.$$
 
-**Sponge.** Above $x_s = 13.5$, with $\ell = 1.5$, $\xi = (x - x_s)/\ell$ and $\rho' = \rho + \rho_A$, the sponge removes the fraction $w = 1 - \exp(-20\,\xi^2 v\,\Delta t/\ell)$ of the downward-moving part of each wave pair, where $v$ is the cell's corrected Alfvén speed $|b_x|/\sqrt{\rho'}$ or sound speed $\sqrt{\gamma p_0/\rho'}$. The downward parts are $\mathbf d_\perp = [\mathbf u_\perp + \mathrm{sgn}(b_x)\,\mathbf b_\perp/\sqrt{\rho'}]/2$ and $d_\parallel = [u_x - (p - p_0)/Z]/2$ with $Z = \sqrt{\gamma p_0\rho'}$; the sponge subtracts $w\mathbf d_\perp$ from $\mathbf u_\perp$ and $w\,\mathrm{sgn}(b_x)\sqrt{\rho'}\,\mathbf d_\perp$ from $\mathbf b_\perp$, subtracts $wd_\parallel$ from $u_x$ and adds $wZd_\parallel$ to $p$. An upward wave has no downward part, so the top absorbs at any wavelength.
+For the sponge, above $x_s = 13.5$, with $\ell = 1.5$, $\xi = (x - x_s)/\ell$ and $\rho' = \rho + \rho_A$, it removes the fraction $w = 1 - \exp(-20\,\xi^2 v\,\Delta t/\ell)$ of the downward-moving part of each wave pair, where $v$ is the cell's corrected Alfvén speed $|b_x|/\sqrt{\rho'}$ or sound speed $\sqrt{\gamma p_0/\rho'}$. The downward parts are $\mathbf d_\perp = [\mathbf u_\perp + \mathrm{sgn}(b_x)\,\mathbf b_\perp/\sqrt{\rho'}]/2$ and $d_\parallel = [u_x - (p - p_0)/Z]/2$ with $Z = \sqrt{\gamma p_0\rho'}$; the sponge subtracts $w\mathbf d_\perp$ from $\mathbf u_\perp$ and $w\,\mathrm{sgn}(b_x)\sqrt{\rho'}\,\mathbf d_\perp$ from $\mathbf b_\perp$, subtracts $wd_\parallel$ from $u_x$ and adds $wZd_\parallel$ to $p$. An upward wave has no downward part, so the top absorbs at any wavelength.
 
 The gradient reflects part of each wave. A correction in the light gas changes the impedance there, and so the reflection; the measures are the energy fluxes, split into upward and downward characteristic parts at $x = 1$, where the gas is uniform, and the net flux at $x = 13$, averaged over the last periods, against ideal MHD.
 
@@ -290,7 +290,7 @@ $\omega = \pi/(2t_0)$, with $t_0$ the first zero of the mode amplitude (interpol
 
 ## 6. What the unit tests check
 
-The unit tests check properties rather than tuned numbers:
+The unit tests check:
 
 - $\nabla\cdot\mathbf b$ below $10^{-13}$ after many steps, with the three solvers and every reconstruction and tableau, in 2D and in 3D;
 - conservation of mass, momentum and energy on a periodic box, and a uniform oblique state preserved;

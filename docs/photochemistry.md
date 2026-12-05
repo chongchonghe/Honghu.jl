@@ -40,7 +40,7 @@ $$\begin{aligned}
 | $\dot N_\gamma$ | photons emitted by sources (cm$^{-3}$ s$^{-1}$) |
 | $\hat c = \phi\,c$ | the reduced speed of light (section 1.6); $\phi = 1$ gives the physical equations |
 
-The band is one frequency group of the M1 radiation, with energy density $E_\gamma = \varepsilon N_\gamma$. Two numbers stand for its spectrum: $\sigma$ and the mean photon energy $\varepsilon$. Iliev's Test 1 is monochromatic at 13.6 eV, with $\sigma = 6.3\times10^{-18}$ cm$^2$. Test 2 is a $10^5$ K blackbody, represented by $\varepsilon = 29.65$ eV and $\sigma = 1.63\times10^{-18}$ cm$^2$, the number-weighted mean photon energy and cross-section. The gas emits no ionizing photons, so the band has no thermal coupling.
+The band is one frequency group of the M1 radiation, with energy density $E_\gamma = \varepsilon N_\gamma$. Two numbers describe its spectrum: $\sigma$ and the mean photon energy $\varepsilon$. Iliev's Test 1 is monochromatic at 13.6 eV, with $\sigma = 6.3\times10^{-18}$ cm$^2$. Test 2 is a $10^5$ K blackbody, represented by $\varepsilon = 29.65$ eV and $\sigma = 1.63\times10^{-18}$ cm$^2$, the number-weighted mean photon energy and cross-section. The gas emits no ionizing photons, so the band has no thermal coupling.
 
 ### 1.3 Hydrogen chemistry
 
@@ -84,9 +84,9 @@ A recombination to the ground state emits an ionizing photon. In the on-the-spot
 
 Light crosses an H II region in about $10^4$ years while the region evolves over hundreds of Myr. The reduced speed of light approximation (RSLA; Gnedin & Abel 2001) transports the photons at $\hat c = \phi\,c$, which lengthens the transport step by $1/\phi$. In the equations of section 1.2, $\phi$ multiplies the time derivative of the radiation and nothing on the gas side, so:
 
-- **steady states are physical:** where $\partial_t = 0$, $\phi$ drops out, and the ionization equilibrium does not depend on $\hat c$;
-- **the band loses photons at $\hat c\,\sigma n_{\rm H^0} N_\gamma$, the gas ionizes at $c\,\sigma n_{\rm H^0} N_\gamma$,** and sources add $\phi\,\dot N_\gamma$;
-- **the photon budget $n_{\rm H^+} + N_\gamma/\phi$ is conserved.**
+- steady states are physical: where $\partial_t = 0$, $\phi$ drops out, and the ionization equilibrium does not depend on $\hat c$;
+- the band loses photons at $\hat c\,\sigma n_{\rm H^0} N_\gamma$, the gas ionizes at $c\,\sigma n_{\rm H^0} N_\gamma$, and sources add $\phi\,\dot N_\gamma$;
+- the photon budget $n_{\rm H^+} + N_\gamma/\phi$ is conserved.
 
 Quokka writes the same scheme in $N_Q = N_\gamma/\phi$, with unscaled sources and $\hat c$ in both rates.
 
@@ -142,11 +142,11 @@ In each cell, $\mathcal C$ integrates the stiff system
 
 $$\frac{\mathrm du}{\mathrm dt} = S(u) , \qquad u = (n_{\rm H^0},\, n_{\rm H^+},\, n_e,\, e,\, N,\, f) ,$$
 
-with $S$ the source terms of sections 1.1–1.4 and the photon loss. The photons are stored as $N = N_\gamma/\phi$, Quokka's $N_Q$, so that both rates read $\hat c N$: the gas ionizes at $\hat c\,\sigma n_{\rm H^0} N = c\,\sigma n_{\rm H^0} N_\gamma$, and $N$ loses the same number. The last unknown, $f$, is the factor by which absorption has attenuated the band's flux, $\mathrm df/\mathrm dt = -\hat c\,\sigma\,n_{\rm H^0} f$ from $f = 1$. Every flux component obeys this linear equation, so one factor carries all three; without emission inside $S$ it equals $N^{\rm end}/N^{\rm start}$, Quokka's `SKIP_PHOTOCHEMFLUX`.
+with $S$ the source terms of sections 1.1 to 1.4 and the photon loss. The photons are stored as $N = N_\gamma/\phi$, Quokka's $N_Q$, so that both rates read $\hat c N$: the gas ionizes at $\hat c\,\sigma n_{\rm H^0} N = c\,\sigma n_{\rm H^0} N_\gamma$, and $N$ loses the same number. The last unknown, $f$, is the factor by which absorption has attenuated the band's flux, $\mathrm df/\mathrm dt = -\hat c\,\sigma\,n_{\rm H^0} f$ from $f = 1$. Every flux component obeys this linear equation, so one factor carries all three; without emission inside $S$ it equals $N^{\rm end}/N^{\rm start}$, Quokka's `SKIP_PHOTOCHEMFLUX`.
 
-The default integrator is `Rosenbrock23` from OrdinaryDiffEq, the method of MATLAB's `ode23s` (Shampine & Reichelt 1997): a linearly implicit, second-order Rosenbrock-W method with an embedded third-order error estimate. Each internal step solves linear systems with $I - \gamma h J$, $J = \partial S/\partial u$, instead of iterating Newton's method, and the step size is adapted to keep the error estimate below $a_i + r\,|u_i|$ for each unknown. So each cell takes the internal steps it needs, and the error is controlled rather than assumed.
+The default integrator is `Rosenbrock23` from OrdinaryDiffEq, the method of MATLAB's `ode23s` (Shampine & Reichelt 1997): a linearly implicit, second-order Rosenbrock-W method with an embedded third-order error estimate. Each internal step solves linear systems with $I - \gamma h J$, $J = \partial S/\partial u$, instead of iterating Newton's method, and the step size is adapted to keep the error estimate below $a_i + r\,|u_i|$ for each unknown. Each cell takes the internal steps it needs to keep the error within tolerance.
 
-The relative tolerance is $r = 10^{-2}$. The absolute tolerances are $10^{-8}$ of a physical scale of each unknown: the total particle density for the species and for $N$ (one photon per particle in the budget of section 1.6), the cell's internal energy for $e$, and 1 for $f$. A tolerance then means the same in every cell and unit system. The Jacobian is exact and analytic, including the temperature dependence of every rate. Negative densities enter the rates as zero, so a trial state slightly below zero cannot create atoms. On the Iliev tests this takes about 15 internal steps and 5–6.5 µs per cell per substep, with no failures ([findings, section 1](photoionization-findings.md#cost-of-the-chemistry-step)).
+The relative tolerance is $r = 10^{-2}$. The absolute tolerances are $10^{-8}$ of a physical scale of each unknown: the total particle density for the species and for $N$ (one photon per particle in the budget of section 1.6), the cell's internal energy for $e$, and 1 for $f$. A tolerance then means the same in every cell and unit system. The Jacobian is exact and analytic, including the temperature dependence of every rate. Negative densities enter the rates as zero, so a trial state slightly below zero cannot create atoms. On the Iliev tests this takes about 15 internal steps and 5 to 6.5 µs per cell per substep, with no failures ([findings, section 1](photoionization-findings.md#cost-of-the-chemistry-step)).
 
 ### 2.4 The alternative: one backward-Euler step
 
@@ -155,7 +155,7 @@ The local problem can also be solved in one backward-Euler step over the substep
 Newton can fail on this equation:
 
 - in a stiff growth term, such as collisional ionization with $\beta\,n_{\rm H^0}\,\Delta t_r > 1$, where the Newton direction points into the zero bound;
-- in very stiff photoionization, $\Gamma\,\Delta t_r \sim 10^2$–$10^3$;
+- in very stiff photoionization, $\Gamma\,\Delta t_r \sim 10^2$ to $10^3$;
 - across a discontinuous rate, such as the 100 K switch of the recombination cooling.
 
 It failed in 10% of a 2592-cell stress grid and nowhere in the Iliev tests. On Test 2 it matches the Rosenbrock radius to 0.1%, and the front temperature to within 29% ([findings, section 2](photoionization-findings.md#the-two-integrators-on-test-2)). Failed cells are always reported.
@@ -166,7 +166,7 @@ The local problem is defined once, by a *network* ([`AbstractNetwork`](reference
 
 ### 3.1 Networks from JAFF
 
-Networks are not written by hand. They are generated by [JAFF](https://github.com/jaff-chemistry/jaff), the network tool that also writes Quokka's, with its `honghu` template. A network is two files in a folder of `networks/`:
+[JAFF](https://github.com/jaff-chemistry/jaff), the network tool that also writes Quokka's, generates the networks with its `honghu` template; they are never written by hand. A network is two files in a folder of `networks/`:
 
 - `name.jet`, the reactions with their rate coefficients, one per line; a photoreaction is marked `PHOTO` with its threshold in eV;
 - `name.jet.jfunc`, the rest of the physics as functions of `tgas` and the species densities: the cross-section of each photoreaction (`photoCrossSection<N>`), the energy each reaction gives the gas (`deltaE<N>`), custom rates (`chemRate<N>`) and the cooling (`heatingCoolingRate`);
@@ -175,14 +175,14 @@ and a `jaffgen.toml` that names the network and sets its radiation bands. JAFF w
 
 ## 4. Limitations
 
-- **Hydrogen only, one band, on the spot.** JAFF can write networks with more species and bands, but the emission goes into the first band only, and diffuse recombination radiation is not followed.
-- **What JAFF does not know is set by hand:** the mean photon energy of each band, and so the heating per ionization in the `.jfunc`. JAFF averages a flat cross-section over a band that extends to infinity to only $2\times10^{-8}$.
-- **No radiation pressure** (`beta_order = 0`).
-- **No thermal radiation groups alongside.** The thermal coupling uses a constant mean molecular weight, which is wrong by up to a factor of 2 in ionized gas, so groups with thermal opacity are refused.
-- **A constant reduced speed of light,** a monatomic gas ($\gamma = 5/3$) and CGS units.
-- **First-order splitting** (section 2.1), and a species renormalisation that does not conserve each species (section 2.2).
-- **One band cannot get the heating right** for a broad spectrum (section 1.4).
-- **The front is not quite round.** Its shape follows the kernel that spreads a point source over the cells: the default Gaussian of width $1.5\,\Delta x$ leaves lobes of a few per cent, and a Gaussian of width $3\,\Delta x$ a front round to 0.3% ([source kernel findings](source-kernel-findings.md)). Part of the offset of the front from the finite-$\hat c$ solution is unexplained ([findings, section 3](photoionization-findings.md#the-reduced-speed-of-light-on-test-1)).
+- Hydrogen only, one band, on the spot: JAFF can write networks with more species and bands, but the emission goes into the first band only, and diffuse recombination radiation is not followed.
+- What JAFF does not know is set by hand: the mean photon energy of each band, and so the heating per ionization in the `.jfunc`. JAFF averages a flat cross-section over a band that extends to infinity to only $2\times10^{-8}$.
+- No radiation pressure (`beta_order = 0`).
+- No thermal radiation groups alongside: the thermal coupling uses a constant mean molecular weight, which is wrong by up to a factor of 2 in ionized gas, so groups with thermal opacity are refused.
+- A constant reduced speed of light, a monatomic gas ($\gamma = 5/3$) and CGS units.
+- First-order splitting (section 2.1), and a species renormalisation that does not conserve each species (section 2.2).
+- One band cannot get the heating right for a broad spectrum (section 1.4).
+- The front is not quite round. Its shape follows the kernel that spreads a point source over the cells: the default Gaussian of width $1.5\,\Delta x$ leaves lobes of a few per cent, and a Gaussian of width $3\,\Delta x$ gives a front round to 0.3% ([source kernel findings](source-kernel-findings.md)). Part of the offset of the front from the finite-$\hat c$ solution is unexplained ([findings, section 3](photoionization-findings.md#the-reduced-speed-of-light-on-test-1)).
 
 ## References
 

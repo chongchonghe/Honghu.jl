@@ -2,7 +2,7 @@
 
 The built-in test problems, by area, with what each tests and its reference solution. The page of each area gives the setup of every problem, its reference solution and its results, then the properties the unit tests check. The equations and methods are on the Physics pages.
 
-The test problems in `Honghu.Problems`. Each problem function returns `(sim, tmax)`: a [`Simulation`](reference/simulation.qmd#Simulation) with its initial conditions set, and the end time of the test. Every problem takes `n` for the resolution (`nx` is accepted as an alias), and forwards its other keywords to `Simulation`. A problem marked "metrics" has a [`default_metrics`](reference/output.qmd#default_metrics) method, so [`compare`](reference/output.qmd#compare) scores it without further arguments. The full signatures and defaults are on the reference page [Test problems](reference/problems.qmd).
+Every problem function in `Honghu.Problems` returns `(sim, tmax)`: a [`Simulation`](reference/simulation.qmd#Simulation) with its initial conditions set, and the end time of the test. Every problem takes `n` for the resolution (`nx` is accepted as an alias), and forwards its other keywords to `Simulation`. A problem marked "metrics" has a [`default_metrics`](reference/output.qmd#default_metrics) method, so [`compare`](reference/output.qmd#compare) scores it without further arguments. The full signatures and defaults are on the reference page [Test problems](reference/problems.qmd).
 
 ```julia
 sim, tmax = Honghu.Problems.kelvin_helmholtz(n = 512)

@@ -18,7 +18,7 @@ The force between two particles against Newton's, and two equal masses on a circ
 | Reference | $Gm/d^2$; in 3D the period $2\pi\sqrt{d^3/2Gm}$; in 2D (two lines of mass $m/L_z$ per length) $v^2 = Gm/L_z$ and the period $\pi d/v$; energy $\sum\tfrac12 mv^2 - Gm^2/r$ (3D) or $\sum\tfrac12 mv^2 + 2G(m/L_z)m\ln r$ (2D) and angular momentum constant |
 | Run | [`binary_orbit`](reference/problems.qmd#binary_orbit)`(n = 32, dims = 3, separation = 8, orbits = 10)`; `separation` is in cells, and the default is one orbit |
 
-**The Kepler orbit.** Each particle moves on a circle of radius $d/2$ about the centre of mass, so the circular speed follows from $v^2/(d/2) = Gm/d^2$: $v = \sqrt{Gm/2d}$, and the period is $P = 2\pi(d/2)/v = 2\pi\sqrt{d^3/2Gm}$. In 2D each particle is an infinite line of mass $\lambda = m/L_z$ per length, with $L_z = 2$ the box along $z$, whose field at distance $d$ is $2G\lambda/d$. Then $v^2/(d/2) = 2G\lambda/d$ gives $v^2 = G\lambda$, independent of $d$, and $P = \pi d/v$. At 8 cells of 32, $d = 1/2$, and in 3D $v = 1$ and $P = \pi/2$. [`binary_state`](reference/problems.qmd#binary_state) returns the separation, the polar angle, the energy with the exact (not the mesh) potential, and the angular momentum about the centre of mass; the phase error per orbit is the angle turned, counted over 10 orbits, against $2\pi$ per period.
+In the Kepler orbit, each particle moves on a circle of radius $d/2$ about the centre of mass, so the circular speed follows from $v^2/(d/2) = Gm/d^2$: $v = \sqrt{Gm/2d}$, and the period is $P = 2\pi(d/2)/v = 2\pi\sqrt{d^3/2Gm}$. In 2D each particle is an infinite line of mass $\lambda = m/L_z$ per length, with $L_z = 2$ the box along $z$, whose field at distance $d$ is $2G\lambda/d$. Then $v^2/(d/2) = 2G\lambda/d$ gives $v^2 = G\lambda$, independent of $d$, and $P = \pi d/v$. At 8 cells of 32, $d = 1/2$, and in 3D $v = 1$ and $P = \pi/2$. [`binary_state`](reference/problems.qmd#binary_state) returns the separation, the polar angle, the energy with the exact (not the mesh) potential, and the angular momentum about the centre of mass; the phase error per orbit is the angle turned, counted over 10 orbits, against $2\pi$ per period.
 
 ![Left: the error of the mesh force between two particles against their separation. Right: the binary's phase error per orbit and the largest changes of energy and angular momentum over 10 orbits.](figures/particles_binary.png)
 
@@ -66,7 +66,7 @@ In 1D the error is the leapfrog's alone, $-(\omega\Delta t)^2/24 = -4.11\times10
 
 ## 3. What the unit tests check
 
-The unit tests check properties rather than tuned numbers:
+The unit tests check:
 
 - the deposit holds the particles' mass to $10^{-14}$, in 1D, 2D and 3D, on every kind of boundary, for particles on faces and corners;
 - interpolation is the transpose of deposition: $\sum_p m_p\,\mathbf g(\mathbf x_p) = \sum_{\rm cells}\rho_p\,\mathbf g\,\Delta V$ for a random field $\mathbf g$;

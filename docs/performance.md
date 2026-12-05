@@ -4,14 +4,14 @@ The speed of Honghu against Athena++, the cost of one step per cell and per kern
 
 ## Speed against Athena++
 
-Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at **91% of Athena++'s speed**. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
+Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at 91% of Athena++'s speed. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
 
 | Code | Build | Mcell-updates/s |
 |:---|:---|---:|
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
-| **Honghu** | Julia 1.13 | **2.64** |
+| Honghu | Julia 1.13 | 2.64 |
 
-Honghu does no reassociation and no approximate division, so Athena++ is built with IEEE-precise floating point too: both codes then do the arithmetic the source says. The schemes are close but not the same: Athena++'s VL2 predictor is a first-order half step, cheaper than the first of Honghu's two PLM stages of SSP-RK2, Honghu's HLLD carries the Minoshima & Miyoshi (2021) low-Mach and carbuncle terms, and its constrained transport is Q26 with LD04 averaging rather than Gardiner & Stone's. The builds and the flags tried are in [`notes/performance-findings.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/performance-findings.md). Honghu's side of the table:
+Honghu does no reassociation and no approximate division, so Athena++ is built with IEEE-precise floating point too: both codes then do the arithmetic the source says. The schemes are close but not the same: Athena++'s VL2 predictor is a first-order half step, cheaper than the first of Honghu's two PLM stages of SSP-RK2, Honghu's HLLD carries the Minoshima & Miyoshi (2021) low-Mach and carbuncle terms, and its constrained transport is Q26 with LD04 averaging instead of Gardiner & Stone's. The builds and the flags tried are in [`notes/performance-findings.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/performance-findings.md). Honghu's side of the table:
 
 ```bash
 julia --project=. -t 1 notes/performance-experiments/athena_blast.jl 128 40
@@ -23,14 +23,14 @@ The cost of one step, per cell and per CPU core, for the same 3D blast wave at $
 
 | | Hydrodynamics (blast wave) | Radiation hydrodynamics (blast wave + grey M1) | Magnetohydrodynamics (magnetised blast wave) |
 |:---|---:|---:|---:|
-| **Mcell-updates per CPU-second** | **8.32** | **3.34** | **3.38** |
-| **CPU-ns per cell-update** | **120** | **299** | **296** |
+| Mcell-updates per CPU-second | 8.32 | 3.34 | 3.38 |
+| CPU-ns per cell-update | 120 | 299 | 296 |
 | reconstruction (PLM) | 16 | 17 | 28 |
 | Riemann solver (HLLC, HLLD) | 84 | 84 | 170 |
 | flux divergence and stage update | 10 | 10 | 11 |
-| EMF and induction (constrained transport) | — | — | 49 |
-| radiation transport (HLL) | — | 112 | — |
-| matter-radiation coupling (implicit) | — | 53 | — |
+| EMF and induction (constrained transport) | | | 49 |
+| radiation transport (HLL) | | 112 | |
+| matter-radiation coupling (implicit) | | 53 | |
 | conversions and floors | 6 | 11 | 13 |
 | ghost cells | 0.4 | 0.4 | 11 |
 | time step | 1 | 1 | 3 |
@@ -85,4 +85,4 @@ On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), th
 
 ## Memory
 
-**Memory.** Buffers scale as roughly `72 * ncells * 8` bytes when grey radiation is enabled and `35 * ncells * 8` without, where `ncells` includes ghost cells. A $128^3$ radiation-hydrodynamics run uses about 1.4 GB; pure hydrodynamics at $128^3$ uses about 0.7 GB. Every radiation buffer has `4 * ngroups` components per cell, so the radiation half of that footprint scales linearly with the number of frequency groups.
+Buffers scale as roughly `72 * ncells * 8` bytes when grey radiation is enabled and `35 * ncells * 8` without, where `ncells` includes ghost cells. A $128^3$ radiation-hydrodynamics run uses about 1.4 GB; pure hydrodynamics at $128^3$ uses about 0.7 GB. Every radiation buffer has `4 * ngroups` components per cell, so the radiation half of that footprint scales linearly with the number of frequency groups.
