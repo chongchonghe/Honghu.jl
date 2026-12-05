@@ -274,11 +274,11 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `boris = nothing` : with `mhd = true`, a Boris correction, [`GlobalBoris`](@ref),
     [`AdaptiveBoris`](@ref) or [`RempelBoris`](@ref): an extra inertia `rho_A`, frozen
     within each step, that slows the waves where the field is strong and the gas
-    light; the step then comes from the scalar bound of the correction. Not with
-    radiation or chemistry. Gravity, self or external, and `strang_sources` act on
-    the gas through its extra inertia: their momentum goes to `(rho + rho_A) u`, so a
-    corrected cell is accelerated by `1/gamma_A` of the force per mass, as by the
-    pressure and the Lorentz force.
+    light; the step then comes from the scalar bound of the correction. Gravity, self
+    or external, `strang_sources` and the radiation force act on the gas through its
+    extra inertia: their momentum goes to `(rho + rho_A) u`, so a corrected cell is
+    accelerated by `1/gamma_A` of the force per mass, as by the pressure and the
+    Lorentz force. Chemistry runs too; it moves no momentum.
   - `reconstruct_eint = false` : with `mhd = true`, reconstruct the specific internal
     energy instead of the pressure and take the face pressure from it, as Quokka does
     by default. It damps a grid-scale checkerboard at a strong unresolved contact that
@@ -451,7 +451,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                                   "$(nameof(typeof(riemann)))" :
                             "$(nameof(typeof(riemann))) is an MHD Riemann solver: pass mhd = true"))
     boris === nothing ||
-        _check_boris(boris, mhd, radiation)
+        _check_boris(boris, mhd)
     reconstruct_eint && !mhd &&
         throw(ArgumentError("reconstruct_eint is implemented for the MHD sweep only: pass mhd = true"))
     nscalars = chemistry === nothing ? Int(nscalars) : nspecies(chemistry.network)
@@ -515,15 +515,15 @@ function _check_external_gravity(g, kicks::Bool, grid::CartesianGrid{T}) where {
     return ntuple(d -> T(g[d]), 3)
 end
 
-# What the Boris correction needs: a magnetic field, and no radiation (the paper does not
-# cover the radiation force on a gas with extra inertia; chemistry needs radiation, so it is
-# refused with it). Gravity and `strang_sources` are allowed: their momentum goes to
-# (rho + rho_A) u (`_kick_cell!`, `_boris_source_cell!`).
+# What the Boris correction needs: a magnetic field. Every momentum source is allowed, because
+# each gives its impulse to (rho + rho_A) u: gravity and `strang_sources` (`_kick_cell!`,
+# `_boris_source_cell!`) and the radiation force (`radiation_source_step!` with `rhoA`).
+# Chemistry is allowed too: it moves no momentum (`Photochemistry` refuses `beta_order > 0`
+# and a thermal opacity, so neither the burn nor the coupling pushes the gas), and it changes
+# only the internal energy and the species, which the correction does not touch.
 # `c_B0 = Inf` is allowed: it gives rho_A = 0, ideal MHD with the step of the correction.
-function _check_boris(boris::AbstractBorisCorrection, mhd, radiation)
+function _check_boris(boris::AbstractBorisCorrection, mhd)
     mhd || throw(ArgumentError("the Boris correction needs mhd = true"))
-    radiation === nothing ||
-        throw(ArgumentError("the Boris correction does not run with radiation or chemistry"))
     boris.c > 0 || throw(ArgumentError("the Boris correction needs c_B0 > 0, got $(boris.c)"))
     return nothing
 end
@@ -951,6 +951,11 @@ function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     return sim
 end
 
+# The extra inertia the radiation's impulse on the gas respects: the frozen `rho_A` of the
+# step with a Boris correction, `nothing` without one or when hydrodynamics is off (the
+# coupling then moves no momentum, and `step!` sets no `rho_A`).
+@inline _rad_inertia(sim::Simulation) = sim.hydro_enabled ? _kick_inertia(sim) : nothing
+
 # Compute the local reduced speed of light for one IMEX substep from the state at
 # its start; both stages then use it. A no-op under `ConstantChat`, down to the
 # ghost fills -- which is what makes the default path bit-for-bit unchanged.
@@ -984,7 +989,7 @@ function _stage_chat!(sim::Simulation{T}, ::AbstractChatLimiter, U::Array{T,4},
     _fill_gas_ghosts!(sim, U, t)
     fill_ghosts!(R, sim.radiation_boundaries, g, t)
     update_chat!(sim.rw.chat, U, R, sim.eos, sim.radiation, g, sim.floors, dt;
-                 update_momentum=sim.hydro_enabled, bfield=sim.B)
+                 update_momentum=sim.hydro_enabled, bfield=sim.B, rhoA=_rad_inertia(sim))
     return nothing
 end
 
@@ -1030,7 +1035,8 @@ function imex_substep!(sim::Simulation{T}, dt::T, t::T) where {T}
                                            bfield=sim.B)
     s1 = radiation_source_step!(rw.Utmp, rw.Rtmp, rw.chat, sim.eos, phys, g,
                                 T(IMEX_AIM_22) * dt,
-                                sim.source, t + dt, fl; update_momentum=upd, bfield=sim.B)
+                                sim.source, t + dt, fl; update_momentum=upd, bfield=sim.B,
+                                rhoA=_rad_inertia(sim))
     d.repairs_postsolve += amend_rad_state!(rw.Rtmp, phys, g, fl)
 
     # --- stage 3: Shu-Osher combination + implicit coupling ------------------
@@ -1044,7 +1050,8 @@ function imex_substep!(sim::Simulation{T}, dt::T, t::T) where {T}
     d.floors_presolve += floor_rad_energy!(sim.R, sim.U, rw.chat, phys, g, fl; bfield=sim.B)
     s2 = radiation_source_step!(sim.U, sim.R, rw.chat, sim.eos, phys, g,
                                 T(IMEX_AIM_33) * dt,
-                                sim.source, t + dt, fl; update_momentum=upd, bfield=sim.B)
+                                sim.source, t + dt, fl; update_momentum=upd, bfield=sim.B,
+                                rhoA=_rad_inertia(sim))
     d.repairs_postsolve += amend_rad_state!(sim.R, phys, g, fl)
     return s1 + s2
 end

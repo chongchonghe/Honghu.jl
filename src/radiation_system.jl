@@ -617,7 +617,7 @@ end
 
 """
     update_chat!(chat, U, R, eos, phys, grid, floors, dt; update_momentum = true,
-                 bfield = nothing)
+                 bfield = nothing, rhoA = nothing)
 
 Fill the per-cell, per-group reduced speed of light `chat[g, i, j, k]` from the
 current state, over the *whole* array including ghost cells.
@@ -630,19 +630,23 @@ purely local, so filling them costs one extra loop and no communication. `U` and
 `update_momentum = false`, as for a run without hydrodynamics, means that the
 coupling freezes the gas momentum: the gas then has no inertia to share with the
 radiation, and the momentum block of [`StabilityBound`](@ref) loses its cap `K_F`.
+With a Boris correction, `rhoA` (`sim.mw.rhoA`) is the frozen extra inertia of the
+step, ghosts included: the gas inertia in that cap is then `rho + rho_A`, the one the
+coupling gives the impulse to.
 
 A [`ConstantChat`](@ref) limiter -- the default -- dispatches to a no-op: the
 array was filled with `phys.chat` when the simulation was built and cannot
 change.
 """
 @inline update_chat!(chat, U, R, eos, phys, g, floors, dt; update_momentum::Bool=true,
-                     bfield=nothing) =
-    _fill_chat!(chat, phys.chat_limiter, U, R, eos, phys, g, floors, dt, update_momentum, bfield)
+                     bfield=nothing, rhoA=nothing) =
+    _fill_chat!(chat, phys.chat_limiter, U, R, eos, phys, g, floors, dt, update_momentum, bfield,
+                rhoA)
 
 @inline _fill_chat!(chat::AbstractArray{T,4}, ::ConstantChat, U::AbstractArray{T,4},
                     R::AbstractArray{T,4}, eos::AbstractEOS,
                     phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T},
-                    floors::Floors{T}, dt::T, ::Bool, bfield) where {NG,M,T} = chat
+                    floors::Floors{T}, dt::T, ::Bool, bfield, rhoA) where {NG,M,T} = chat
 
 # The gas temperature of cell (i, j, k), with the same floors the coupling uses.
 @inline function _cell_temperature(U::AbstractArray{T,4}, eos, i, j, k,
@@ -705,7 +709,7 @@ function _fill_chat!(chat::AbstractArray{T,4}, lim::AbstractChatLimiter,
                      U::AbstractArray{T,4}, R::AbstractArray{T,4}, eos::AbstractEOS,
                      phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T},
                      floors::Floors{T}, dt::T, update_momentum::Bool,
-                     bfield) where {NG,M,T}
+                     bfield, rhoA) where {NG,M,T}
     n1, n2, n3 = g.dims
     c = phys.c
     phi0 = phys.chat / c
@@ -729,7 +733,10 @@ function _fill_chat!(chat::AbstractArray{T,4}, lim::AbstractChatLimiter,
             # sets how much damping the coupling can supply (see StabilityBound).
             hcap = 4 * arad * Tgas^3 / heat_capacity(eos, rho, Tgas)
             kappa = group_opacities(op, groups, rho, Tgas)
-            rinert = update_momentum ? _radiation_inertia(cl, R, i, j, k, c, rho, NG) : zero(T)
+            # the gas inertia is rho + rho_A with a Boris correction (rho + 0 is rho)
+            rinert = update_momentum ?
+                     _radiation_inertia(cl, R, i, j, k, c, rho + _extra_inertia(rhoA, i, j, k, T),
+                                        NG) : zero(T)
             if NG == 1 || per_group(lim)
                 for gr in 1:NG
                     kP, kE, kF = _limiter_opacities(op, groups, kappa, rho, Tgas, gr)
