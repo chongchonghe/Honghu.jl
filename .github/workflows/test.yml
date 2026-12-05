@@ -44,5 +44,15 @@ jobs:
         run: |
           lscpu | grep 'Model name'
           if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
+      # DIAGNOSTIC, dummy PR only, do not merge: do the flaky Boris tests fail on this runner
+      # with native code, and with code for AVX2 only (-C haswell)?
+      - name: Boris reproduction, native code
+        continue-on-error: true
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+          julia --project=. -t 4 .github/ci-diag/boris_repro.jl 2
+      - name: Boris reproduction, AVX2 code (-C haswell)
+        continue-on-error: true
+        run: julia --project=. -t 4 -C haswell .github/ci-diag/boris_repro.jl 2
       - name: Install the dependencies and run the test suite
         run: test/ci.sh --in-place
