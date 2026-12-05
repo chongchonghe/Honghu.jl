@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Run what GitHub CI runs, here or on GitHub: the test suite on every Julia version of
+# the matrix in .github/workflows/test.yml, and the documentation build of
+# .github/workflows/docs.yml. Both workflows call this script with --in-place, so the
+# commands below are the only copy of what CI does.
+#
+# Locally, each version runs as CI runs it: in a copy of the working tree (tracked and
+# untracked files, not the ignored ones, so no Manifest.toml), with the environment
+# resolved afresh by that Julia version, in a depot of its own. A [compat] entry, or a
+# package release, that the version cannot use therefore fails here as it fails on
+# GitHub. The depots are kept between runs, as CI's cache keeps its own, so only the
+# first run of a version downloads and precompiles everything.
+#
+#   test/ci.sh                    # the suite on every CI version, one after the other
+#   test/ci.sh -v 1.10            # one version
+#   test/ci.sh -j                 # all versions at the same time (a log file each)
+#   test/ci.sh -v 1.13 mhd boris  # some test files (see `TESTFILES` in runtests.jl)
+#   test/ci.sh --docs             # the documentation build as well
+#   test/ci.sh --docs-only        # the documentation build only
+#
+# Unlike CI, the local run tests the working tree, uncommitted changes included, and
+# runs on this machine's CPU: a failure that depends on the runner's hardware may not
+# show here.
+set -euo pipefail
+
+usage() {
+    sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+    cat <<'EOF'
+Options:
+  -v, --version V   a Julia version of the matrix (repeatable); default: all of them
+  -t, --threads N   threads of the suite (default 4, as on GitHub's runners)
+  -j, --parallel    run the versions at the same time, each into a log file
+  --docs            also build the documentation site, as docs.yml does
+  --docs-only       build only the documentation site
+  --fresh-depot     empty the depot of each version first (a first install: slow)
+  --in-place        run in this checkout with the `julia` on PATH and its depot (CI)
+  -h, --help        this text
+Arguments after the options are test files to run, as runtests.jl takes them.
+Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci.
+EOF
+}
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+versions=()
+threads=4
+parallel=0
+docs=0
+tests=1
+fresh=0
+inplace=0
+testfiles=()
+while (($#)); do
+    case $1 in
+        -v|--version) versions+=("$2"); shift 2 ;;
+        -t|--threads) threads=$2; shift 2 ;;
+        -j|--parallel) parallel=1; shift ;;
+        --docs) docs=1; shift ;;
+        --docs-only) docs=1; tests=0; shift ;;
+        --fresh-depot) fresh=1; shift ;;
+        --in-place) inplace=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
+        *) testfiles+=("$1"); shift ;;
+    esac
+done
+
+# The versions are read from the workflows, so the matrix stays the one place they are set.
+matrix_versions() {
+    sed -n "s/^ *julia: *\[\(.*\)\].*/\1/p" "$root/.github/workflows/test.yml" | tr -d "' " | tr ',' ' '
+}
+docs_version() {
+    grep -A2 'julia-actions/setup-julia' "$root/.github/workflows/docs.yml" |
+        sed -n "s/.*version: *'\([^']*\)'.*/\1/p" | head -n1
+}
+
+# A group in the GitHub log, a heading here.
+group() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::group::$*"; else echo "== $*"; fi; }
+endgroup() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi; }
+
+# --- the CI steps: the commands both workflows run --------------------------------------
+
+# The test suite, in the current directory, with the Julia command "$@".
+suite_steps() {
+    group "Install package dependencies"
+    "$@" --project=. -e 'using Pkg; Pkg.instantiate()'
+    endgroup
+    group "Install KernelAbstractions and FFTW for the suite"
+    "$@" --project=test/ka -e 'using Pkg; Pkg.instantiate()'
+    endgroup
+    # Not `Pkg.test`: it forces bounds checking on, which disables every `@inbounds`
+    # and so changes what test_performance.jl measures.
+    "$@" --project=. -t "$threads" test/runtests.jl ${testfiles[@]+"${testfiles[@]}"}
+}
+
+# The documentation build, in the current directory, with the Julia command "$@".
+docs_steps() {
+    group "Install package dependencies"
+    "$@" --project=. -e 'using Pkg; Pkg.instantiate()'
+    endgroup
+    "$@" --project=. docs/make.jl
+}
+
+if ((inplace)); then
+    cd "$root"
+    ((tests)) && suite_steps julia
+    ((docs)) && docs_steps julia
+    exit 0
+fi
+
+# --- locally: a copy of the tree, a juliaup channel and a depot per version --------------
+
+command -v juliaup >/dev/null || { echo "juliaup is needed to run several Julia versions" >&2; exit 1; }
+((${#versions[@]})) || read -r -a versions <<<"$(matrix_versions)"
+dv=$(docs_version)
+base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
+mkdir -p "$base"
+
+ensure_channel() {
+    juliaup status | awk 'NR > 2 {print ($1 == "*" ? $2 : $1)}' | grep -qx "$1" ||
+        { echo "installing Julia $1 with juliaup"; juliaup add "$1"; }
+}
+
+# The tracked and untracked files of the working tree, without the ignored ones.
+copy_tree() {
+    rm -rf "$2"
+    mkdir -p "$2"
+    (cd "$1" && git ls-files -z --cached --others --exclude-standard |
+        while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
+        tar --null -T - -cf -) | tar -xf - -C "$2"
+}
+
+# One task (`suite` or `docs`) on one version: a fresh copy, an isolated depot (the
+# version's bundled stdlib caches only, never ~/.julia), then the CI steps.
+run_task() {
+    local task=$1 v=$2 work="$base/work-$1-$2" depot="$base/depot-$2"
+    ensure_channel "$v"
+    ((fresh)) && rm -rf "$depot"
+    mkdir -p "$depot"
+    local share
+    share=$(julia +"$v" --startup-file=no -e 'print(normpath(Sys.BINDIR, "..", "share", "julia"))')
+    copy_tree "$root" "$work"
+    cd "$work"
+    echo "Julia $(julia +"$v" --startup-file=no -e 'print(VERSION)'), depot $depot, tree $work"
+    export JULIA_DEPOT_PATH="$depot:$share"
+    # docs/make.jl stamps the reference pages with the commit; the copy has no .git
+    GIT_DIR=$(git -C "$root" rev-parse --absolute-git-dir)
+    export GIT_DIR
+    if [[ $task == suite ]]; then suite_steps julia +"$v"; else docs_steps julia +"$v"; fi
+}
+
+jobs=()
+((tests)) && for v in "${versions[@]}"; do jobs+=("suite $v"); done
+((docs)) && jobs+=("docs $dv")
+
+for n in "${!jobs[@]}"; do
+    read -r task v <<<"${jobs[$n]}"
+    log="$base/$task-$v.log"
+    rm -f "$log.status"
+    if ((parallel)); then
+        ( start=$SECONDS; set +e; (run_task "$task" "$v") >"$log" 2>&1; rc=$?
+          echo "$rc $((SECONDS - start))" >"$log.status" ) &
+    else
+        group "$task on Julia $v (log: $log)"
+        start=$SECONDS
+        set +e; (run_task "$task" "$v") 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}; set -e
+        echo "$rc $((SECONDS - start))" >"$log.status"
+    fi
+done
+((parallel)) && { echo "running ${jobs[*]/%/;} logs in $base"; wait; }
+
+fail=0
+echo
+for job in "${jobs[@]}"; do
+    read -r task v <<<"$job"
+    read -r rc s <"$base/$task-$v.log.status"
+    ((rc)) && fail=1
+    printf '%-6s Julia %-6s %-5s %3d min %02d s   %s\n' "$task" "$v" \
+        "$( ((rc)) && echo FAIL || echo pass)" $((s / 60)) $((s % 60)) "$base/$task-$v.log"
+done
+exit $fail

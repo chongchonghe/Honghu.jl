@@ -34,10 +34,9 @@ jobs:
       - uses: quarto-dev/quarto-actions/setup@v2
         with:
           version: 1.9.38
-      - name: Install package dependencies
-        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - name: Build the site
-        run: julia --project=. docs/make.jl
+      # the steps of test/ci.sh --docs, which reads the Julia version above
+      - name: Install the dependencies and build the site
+        run: test/ci.sh --in-place --docs-only
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/_site
