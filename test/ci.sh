@@ -155,6 +155,7 @@ jobs=()
 for n in "${!jobs[@]}"; do
     read -r task v <<<"${jobs[$n]}"
     log="$base/$task-$v.log"
+    rm -f "$log.status"
     if ((parallel)); then
         ( start=$SECONDS; set +e; (run_task "$task" "$v") >"$log" 2>&1; rc=$?
           echo "$rc $((SECONDS - start))" >"$log.status" ) &
