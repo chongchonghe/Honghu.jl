@@ -10,51 +10,43 @@ Honghu is a 3D radiation-magnetohydrodynamics code in pure Julia. It solves the 
 
 ```bash
 julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'  # once: KernelAbstractions and FFTW for the suite
-julia --project=. -t 4 test/runtests.jl             # full suite, 2654 tests, ~3.5 min
+julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figures/
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
-julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # every number of the ARSA paper's Sec. 5
-julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2, centred 64^3 by default
-julia --project=. -t 8 docs/photoionization-experiments/measure.jl  # the tables of docs/photoionization-findings.md, parts 1 to 3 (writes measure.txt); needs commit cbf6fae, the last with HydrogenOTSA
-julia --project=. -t auto docs/photoionization-experiments/sphericity.jl  # R-type study of docs/source-kernel-findings.md (dtype.jl: D-type); writes to artifacts/<study>/
-julia --project=. -t auto docs/make_figures.jl      # every figure and number of the test problem pages (docs/tests-*.md), ~20 min (names select some: sod, mhd, gravity, ...)
-julia --project=. examples/mhd_shock_tubes.jl       # Brio-Wu and Ryu-Jones 2a against Quokka's runs in test/data/quokka
-julia --project=. -t auto examples/orszag_tang.jl [n]  # the Orszag-Tang vortex to t = 0.5
-julia --project=. -t auto examples/spherical_collapse.jl [n]  # Quokka's SphericalCollapse, 32^3 to t = 0.05
+julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
+julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2
+julia --project=. -t 8 docs/photoionization-experiments/measure.jl  # docs/photoionization-findings.md, parts 1-3; run from commit cbf6fae
+julia --project=. -t auto docs/photoionization-experiments/sphericity.jl  # docs/source-kernel-findings.md (dtype.jl: D-type)
+julia --project=. -t auto docs/make_figures.jl      # every figure and number of docs/tests-*.md, ~20 min (names select some)
+julia --project=. examples/mhd_shock_tubes.jl       # Brio-Wu and Ryu-Jones 2a against Quokka
+julia --project=. -t auto examples/orszag_tang.jl [n]  # Orszag-Tang to t = 0.5
+julia --project=. -t auto examples/spherical_collapse.jl [n]  # Quokka's SphericalCollapse
 networks/regenerate.sh --jaff-path ~/softwares/quokka/jaff  # regenerate the chemical networks with JAFF
-julia --project=. -t auto docs/make_animations.jl   # regenerate the front page's GIFs (kh, shadow, sedov, orszag_tang)
+julia --project=. -t auto docs/make_animations.jl   # the front page's GIFs
 julia --project=. docs/make.jl                      # build the docs site into docs/_site (needs quarto)
-julia --project=. -t 1 test/benchmarks.jl           # the per-kernel cost table of docs/performance.md at 128^3 (n as an argument)
+julia --project=. -t 1 test/benchmarks.jl           # per-kernel cost table of docs/performance.md (n as an argument)
 julia --project=. -t 32 test/benchmarks_parallel.jl [n] [--passes] [--tile=a,b,c|none]  # Sedov thread scaling
-julia --project=test/gpu -t 8 test/gpu/gpu_sweep.jl [n]  # the hydro sweep on a CUDA GPU against the CPU (instantiate test/gpu first)
+julia --project=test/gpu -t 8 test/gpu/gpu_sweep.jl [n]  # hydro sweep on a CUDA GPU against the CPU (instantiate test/gpu first)
 julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without precompiling
 ```
 
 ## Scripts and figures
 
-Examples share `examples/common.jl`, which handles the flags (`--no-plot`, `--outdir=DIR`), leaves positional arguments in `OPTS`, sets `GKSwstype` for headless GR, and exposes `PLOTTING`, `outpath`, `saveplot` and `plotting_note`. A new example should `include` it, guard its plotting block with `PLOTTING`, route every output path through `outpath`, and end with `plotting_note()`.
-
-Figures are **on by default** in examples: an example you have to post-process by hand is not much of an example. They are **off by default** in the test suite, because re-running every problem at production resolution costs a couple of minutes and writes files into the repo; `--figures` (or `HONGHU_FIGURES=1`) turns them on, and runs `docs/make_figures.jl` in a subprocess so its globals cannot collide with the test session.
-
-Prefer building example figures out of `plotstate` / `plotpanels` rather than raw Plots calls. It keeps the examples short and doubles as documentation for the plotting API.
+A new example `include`s `examples/common.jl` (flags `--no-plot`, `--outdir=DIR`; positional arguments in `OPTS`), guards its plotting with `PLOTTING`, routes every output path through `outpath`, ends with `plotting_note()`, and builds its figures from `plotstate` / `plotpanels` rather than raw Plots calls. Figures are on by default in examples and off in the test suite; `--figures` (or `HONGHU_FIGURES=1`) turns them on there, running `docs/make_figures.jl` in a subprocess.
 
 ## Documentation site
 
-`notes/` holds development records that stay in the repository but are not on the site, such as `notes/performance-findings.md` with its scripts in `notes/performance-experiments/`. A record meant for the site goes in `docs/` and in `SECTIONS` of `docs/make.jl`, under "Notes".
+`docs/documentation.md` explains the system and how to update each kind of page; follow it. The rules an agent most often needs:
 
-`docs/make.jl` writes one reference page per group of source files (its `PAGES` table) from the docstrings, uses the README as the front page and the hand-written pages in `docs/` listed in its `SECTIONS` as further pages, renders them with Quarto, and publishes every page twice: as HTML and as its own source, `<page>.md`, with `honghu-docs.md` bundling them all. CI deploys it to GitHub Pages from `main`. The build is strict, and three things fail it: a `[`name`](@ref)` whose target has no docstring, a file in `src/` with a docstring but no entry in `PAGES`, and any relative link or anchor in the output that does not resolve. So a new source file needs a line in `PAGES`, and a cross-reference to an undocumented name needs the docstring, not the brackets removed. `docs/documentation.md` (also a page on the site) explains how the system works and how to update each kind of page.
-
-**After every edit to the docs, the README or a docstring, rebuild the whole site with `julia --project=. docs/make.jl`** and check that it ends with "every link and anchor resolves". The full build is what checks links and anchors. The site's front page, `docs/index.qmd`, is a git-ignored copy of the README that the build rewrites, together with the reference pages; `--generate-only` rewrites only those, for a quick `quarto preview docs`.
-
-**Code blocks are self-contained.** Every code block a reader runs holds every line it needs, `using Honghu` included; no step that matters is left to the prose.
-
-The navbar has Home, Getting started, How-to guides, Physics, Test problems, Reference and Notes; a menu of several pages has its own sidebar in `docs/_quarto.yml`, and `SECTIONS` in `docs/make.jl` lists the same pages in the same order. **Few, long pages**: a new topic is a section of an existing page, and the table of contents on the right guides the reader; add a page only for a new kind of content. **A page has one purpose** (after Diataxis): Getting started is the one tutorial and starts with installing; the two how-to pages (`howto-setup.md`, `howto-run.md`) hold steps, not explanation; Physics holds equations and methods only, no usage; Test problems (`verification.md`, the list, and one page per area, `tests-<area>.md`) and Reference (the API, `performance.md`) describe and do not instruct; Notes holds what is not physics, the design records and `documentation.md`. "Which page a text goes in" in `docs/documentation.md` gives the rules. The README is a short front page. Pages already published keep their file names, because their URLs are cited.
-
-Each physics module has three places, and a change to its physics or algorithm changes all three in the same commit. Its **Physics page** (`docs/<module>.md`) starts with the governing equations, gives the numerical method at the level of techniques (operator splitting, the method of lines, error-controlled integrators), ends with the limitations, and links into the module's generated reference page rather than repeating the docstrings; which file or type does what, and implementation details, belong to the reference, not to it. `docs/photochemistry.md` is the model. Its **page of test problems**, `docs/tests-<area>.md`, documents each test problem with the template in `docs/documentation.md` ("A test problem": a setup table of physics, domain, initial and boundary conditions, source, evolution, reference and how to run it, then the physics of the problem and its reference solution, a figure and an error table), then lists what the unit tests check; each problem also has a row in its area's table in `docs/verification.md`, and every figure and number is made by a function in `docs/make_figures.jl`. Its **section of `docs/howto-setup.md`** shows how to set it up. A new module also gets a line in `INTROS` of `docs/make.jl`, which links its reference page to the other two.
-
-**The test problem pages are a reference for other codes, not only a record of Honghu's results.** They are meant to serve the author of a future radiation-MHD code as a set of RMHD test problems, so every problem states its initial and boundary conditions exactly, as equations with every constant, and its run parameters (resolution, end time, scheme, Courant number). The physics part of an entry, the problem and its reference solution, is as long as the problem's complexity and importance call for: a classic such as the Sod shock tube needs no explanation; a problem without a reference, such as Kelvin-Helmholtz, needs its exact initial conditions written as equations; a problem with a derived reference or a subtle one, such as a radiative shock or a Bonnor-Ebert sphere, is written as a tutorial, with the setup, the derivation of the reference and an analysis of the results.
-
-**A results table shows the scheme that fails beside the one that works**, as rows of the same table made by the same `docs/make_figures.jl` target (the old kick next to the fixed one, the run without a fix next to the run with it), not in a side sentence: a measured error alone says little. Name the Boris settings exactly "no Boris", "Boris correction" (`GlobalBoris`) and "adaptive Boris correction" (`AdaptiveBoris`); never "no correction", since the Boris correction is an approximation, not a correction of an error.
+- **After every edit to the docs, the README or a docstring, rebuild the whole site with `julia --project=. docs/make.jl`** and check that it ends with "every link and anchor resolves". Only the full build checks links and anchors; `--generate-only` rewrites the git-ignored `docs/index.qmd` (the README) and the reference pages, for a quick `quarto preview docs`.
+- **The build is strict** ("What fails the build" in `docs/documentation.md`). A new source file with docstrings needs a line in `PAGES` of `docs/make.jl`; a `[`name`](@ref)` to an undocumented name needs the docstring, not the brackets removed.
+- **Code blocks are self-contained.** Every code block a reader runs holds every line it needs, `using Honghu` included; no step that matters is left to the prose.
+- **Few, long pages, each with one purpose** ("Which page a text goes in"): a new topic is a section of an existing page. Pages already published keep their file names, because their URLs are cited. The README is a short front page.
+- **Each physics module has three places**, all changed in the same commit as its physics or algorithm: its Physics page `docs/<module>.md`, its test problems in `docs/tests-<area>.md` (with a row in `docs/verification.md`), and its section of `docs/howto-setup.md` ("A physics module").
+- **A test problem** follows "A test problem" in `docs/documentation.md`: exact initial and boundary conditions and run parameters, so another code can set it up from the page alone; every figure and number comes from `docs/make_figures.jl`.
+- **A results table shows the scheme that fails beside the one that works**, as rows of the same table made by the same `docs/make_figures.jl` target, not in a side sentence.
+- **Boris labels:** exactly "no Boris", "Boris correction" (`GlobalBoris`) and "adaptive Boris correction" (`AdaptiveBoris`); never "no correction", since the Boris correction is an approximation, not a correction of an error.
+- `notes/` holds development records that are not on the site (`notes/performance-findings.md`, `notes/dependencies.md`); a record meant for the site goes in `docs/` and under "Notes" in `SECTIONS`.
 
 ## Branches and worktrees
 
@@ -68,7 +60,7 @@ The feature lands on `main` as one squash commit once the suite passes.
 
 ## Releases
 
-`RELEASING.md` is the procedure. Zenodo archives every published GitHub release, takes its metadata from `CITATION.cff` and its version from the tag, so the version is written in `Project.toml`, `CITATION.cff` and the tag alike, and `CHANGELOG.md` needs a section for it; `test/test_metadata.jl` fails if the three files disagree. Record each user-visible change in the changelog's newest section as it is made, not at release time.
+`RELEASING.md` is the procedure. The version is written in `Project.toml`, `CITATION.cff` and the tag alike (Zenodo reads the last two), and `CHANGELOG.md` needs a section for it; `test/test_metadata.jl` fails if the three disagree. Record each user-visible change in the changelog's newest section as it is made, not at release time.
 
 ## Dependencies
 
@@ -85,69 +77,62 @@ The feature lands on `main` as one squash commit once the suite passes.
 - **Import selectively** (`using OrdinaryDiffEq: ODEProblem, ...`, never the whole package: it exports `step!`, as this package does). The list in `src/Honghu.jl` is the one to keep in step.
 - Hot kernels stay allocation-free; a library enters an inner loop only after it is measured there (bytes and evaluations per call). `test/test_rootfind.jl` pins what made `Brent` acceptable.
 
-`notes/dependencies.md` has the reasoning and the measurements: why OrdinaryDiffEq is a hard dependency (and its load cost), the `Brent` fix upstreamed to BracketingNonlinearSolve, why `SimpleLUFactorization` (OpenBLAS's lock serialised the threads), and what was written in-tree instead (`SVec`, the VTK writer, the arrowhead solve).
+`notes/dependencies.md` has the reasoning and the measurements.
 
 ## Source layout
 
-Include order in `src/Honghu.jl` matters, because later files use types defined earlier.
+Include order in `src/Honghu.jl` matters, because later files use types defined earlier. Each file's header and docstrings say more.
 
 | File | Contents |
 |:---|:---|
-| `staticvec.jl` | `SVec{N,T}`, a stack-allocated fixed-size vector. Deliberately *not* an `AbstractArray`, so a stray broadcast cannot allocate. |
-| `newton.jl` | The linear solve of one Newton step on a bordered (arrowhead) system — `ArrowheadSolve`, `DenseSolve`. No physics: the caller supplies the four Jacobian blocks. `QuokkaCoupling` is the only caller left. |
-| `constants.jl` | `CGS` submodule. The code itself is unit-agnostic. |
-| `planck.jl` | The normalised incomplete Planck integral (two series, no table), `RadiationGroups`, the group centres and the Planck fractions. Included before `opacity.jl`, which needs the group type. |
-| `eos.jl` | `AbstractEOS`, `IdealGas`. Energies are volumetric; `cv` is specific. |
-| `opacity.jl` | `AbstractOpacity` and four concrete laws. Planck / energy / flux means are distinguished; `dkappa_dT` is the optional temperature derivative the coupling's exact Jacobian needs. |
-| `dust.jl` | `AbstractDustModel`, `NoDust`, `BateKetoDust`: whether the radiation couples to the gas or to dust in instantaneous equilibrium, and the Keto & Field collision rate between dust and gas. The model only; the solve is in the coupling files. |
-| `rsla.jl` | The rule that makes the reduced speed of light local: `AbstractChatLimiter` (`ConstantChat`, `StabilityBound`, `OpticalDepthFit`), the `LocalCell` it reads, the pointwise `chat_factor`, and the `per_group` / `flux_form` traits. The array drivers that apply it are in `radiation_system.jl`, as `source_terms.jl` holds the loop over cells for `coupling.jl`'s physics. |
-| `coupling.jl` | `AbstractCoupling`, `CouplingState`, and the coupling physics in three layers: `coupling_coefficients` (the per-group emission rate and absorption coefficient — the single source of truth), `coupling_rhs` / `coupling_jacobian` built from it for the ODE, and `group_energies` / `energy_balance` built from it for the scalar reduction. |
-| `coupling_solvers.jl` | The two one-step solvers: `BracketedCoupling` (the default; its scalar equation goes to a bracketing root-finder, BracketingNonlinearSolve's `Brent` by default, in `E_gas` without dust and in `T_d` with it) and `QuokkaCoupling`. |
-| `coupling_ode.jl` | `AdaptiveCoupling`, the error-controlled reference solve, and the `ODEFunction` it is written against. |
-| `grid.jl` | `CartesianGrid`, sweep index ranges, and the threading helpers `threaded_jk` / `reduce_max_jk`. |
-| `poisson.jl` | `MultigridPoisson`: cell-centred geometric multigrid for `L phi = b`, periodic or Dirichlet per direction (AMReX's `maxorder` ghosts), V-cycles of red-black Gauss-Seidel, BiCGStab at the bottom, AMReX's stopping rule. No physics. |
-| `openbc.jl` | `OpenBoundaryPoisson`: isolated boundaries by James's method as AMReX's `OpenBCSolver` (two `MultigridPoisson`s, block moments to order 7 in 3D, a direct log sum in 2D, exact boundary values in 1D). |
-| `launch.jl` | `launch!(backend, box, f, args...)`, the one launch point of the cell kernels (AMReX's `ParallelFor`), and its backends: `CPUThreads` (rows over threads, the default), `CPUSerial` (inside a tile's task), `KABackend` (KernelAbstractions; its method is in `ext/HonghuKernelAbstractionsExt.jl`). |
+| `staticvec.jl` | `SVec{N,T}`, a stack-allocated vector, deliberately not an `AbstractArray`. |
+| `newton.jl` | The linear solve of a Newton step on an arrowhead system (`ArrowheadSolve`, `DenseSolve`), for `QuokkaCoupling`. |
+| `constants.jl` | `CGS` submodule; the code itself is unit-agnostic. |
+| `planck.jl` | Incomplete Planck integral, `RadiationGroups`, Planck fractions. |
+| `eos.jl` | `AbstractEOS`, `IdealGas`; energies volumetric, `cv` specific. |
+| `opacity.jl` | `AbstractOpacity`, four laws, Planck / energy / flux means, `dkappa_dT`. |
+| `dust.jl` | `AbstractDustModel`, `NoDust`, `BateKetoDust` (the model; the solve is in the coupling files). |
+| `rsla.jl` | The `chat` limiters (`ConstantChat`, `StabilityBound`, `OpticalDepthFit`) and `chat_factor`. |
+| `coupling.jl` | `AbstractCoupling`, `CouplingState`, and the coupling physics built on `coupling_coefficients`. |
+| `coupling_solvers.jl` | `BracketedCoupling` (the default) and `QuokkaCoupling`. |
+| `coupling_ode.jl` | `AdaptiveCoupling`, the error-controlled reference. |
+| `grid.jl` | `CartesianGrid`, sweep ranges, `threaded_jk` / `reduce_max_jk`. |
+| `poisson.jl` | `MultigridPoisson`, geometric multigrid, no physics. |
+| `openbc.jl` | `OpenBoundaryPoisson`, isolated boundaries by James's method. |
+| `launch.jl` | `launch!` and its backends `CPUThreads`, `CPUSerial`, `KABackend`. |
 | `variables.jl` | State-vector layout and pointwise conversions. |
 | `boundary.jl` | `BoundaryCondition` subtypes and ghost filling. |
-| `magnetic_field.jl` | `MagneticField` (`sim.B`, the face-centred field), `cell_centred_field`, `magnetic_energy` (the one helper every internal-energy site calls), `fast_magnetosonic_speed`, the face ghost fill (periodic, and outflow as Quokka's diode condition) with `mhd_ghost_energy!`, the initial field from keys or a vector potential, and `divergence_b`. |
+| `magnetic_field.jl` | `MagneticField` (`sim.B`), `magnetic_energy`, face ghost fill, `divergence_b`. |
 | `limiters.jl`, `reconstruction.jl` | Slope limiters; `PCM` / `PLM` / `PPM`. |
-| `flattening.jl` | Quokka's shock flattening (Miller & Colella 2002), `Simulation(flattening = true)`: `flattening_coefficients!` once per stage from the primitives of every direction, then `_flatten!` after each reconstruction, in the hydro sweep (tiled or not, any backend) and the MHD sweep (the gas only). Where a cell's stencil does not fit in the array its coefficient is 1, silently. |
-| `riemann/state.jl` | `HydroState` (field names match `quokka::HydroState`, the transverse field `by`, `bz` included), `AbstractRiemannSolver`, the `riemann_flux` generic, `AbstractMHDRiemannSolver` and its `mhd_flux` generic, and the direction permutation helpers. |
-| `riemann/hllc.jl`, `riemann/llf.jl` | One solver per file, mirroring Quokka's `HLLC.hpp` / `LLF.hpp`. Pointwise, canonical (normal = x) form. |
-| `riemann/llf_mhd.jl`, `riemann/hlld.jl` | The MHD solvers, Quokka's `LLF_mhd.hpp` / `HLLD.hpp` line for line; each returns the flux and the two bounding speeds. |
-| `boris.jl` | The Boris correction: `GlobalBoris`, `AdaptiveBoris`, `RempelBoris`, the characteristic speeds of the time-weighted system, the rule for `gamma_A`, the two-inertia HLL flux `boris_hll_flux`, and the drivers `boris_inertia!` (the frozen `rho_A` of a step) and `boris_timestep`. |
-| `riemann/hlld_boris.jl` | The two-inertia HLLD, Quokka's `HLLD_Boris` line for line. |
-| `riemann/hll_mhd.jl` | `HLLMHD`: the HLL flux inside `HLLD.hpp`, with HLLD's speeds, as a solver of its own for benchmarking HLLD; no Quokka counterpart. |
-| `riemann_radiation.jl` | M1 closure, Eddington tensor, `hll_radiation` (its `epsE` is the optional wave-speed correction). |
-| `hydro_system.jl` | `Floors`, `cons2prim!` / `enforce_floors!`, the flux sweep, flux divergence, hydro CFL; the carbuncle input `_transverse_jump`, shared with the MHD sweep. |
-| `tiling.jl` | The hydro sweep driver: `hydro_sweep!` runs the three cell kernels box by box (`_sweep_box!`), either tiled on the CPU (`tile_boxes`, a `TileArray` per task, AMReX's `Array4`) or as one whole-grid box on the workspace's backend, which is how a GPU runs it. Bit-identical either way. `Simulation(tile = :auto)` tiles from `TILE_MIN_THREADS` threads, and never on Apple Silicon, where it was measured slower. |
-| `mhd_system.jl` | Constrained transport: `MHDWorkspace` (the face arrays of `alpha^±` and `u*`, the edge EMFs, `B0`), the untiled MHD sweep (`_mhd_sweep!`, `_mhd_flux_cell!`), the Q26 + LD04 EMF kernel (`_emf_cell!`), the induction update, and `mhd_riemann_ghosts`. |
-| `radiation_system.jl` | `RadiationPhysics`, the group layout (`ngroups`, `nradvars`, `gbase`), state repair, the HLL flux sweep, radiation CFL, the two drivers of the `chat` limiter (`update_chat!`, `energy_exchange_dt`), `scale_by_phi!`, and `floor_rad_energy!`, the only repair allowed before a coupling solve. |
-| `source_terms.jl` | The implicit matter-radiation coupling — the hardest file. Two drivers, chosen by dispatch on `NG`: the grey 2×2 Newton written out inline, and `multigroup_source_step!`, which hands each cell to an `AbstractCoupling`. |
-| `chemistry.jl` | `AbstractNetwork`: what is evolved in one cell, with no integrator in it. The state is `u = [n_s, E, (N_b, f_b)]` in JAFF's order; this file holds what every network shares (`NetworkOptions`, unpacking with the clamp, the temperature with `isothermal` and `Tmin`, the frozen-temperature Jacobian correction, the tolerance scales) and calls the generated `jaff_rhs!` / `jaff_jacobian!`; also `ChemCell`, `ChemStats` and `AbstractChemSolver`. Emission, applying the flux factor and the clamp at zero are deliberately not terms of the ODE; they belong to the grid driver. |
-| `chemistry_solvers.jl` | The two integrators, written against `chem_rhs!` and `chem_jacobian!` and restating no physics: `RosenbrockChem` (the default; one reused OrdinaryDiffEq integrator per workspace, with LinearSolve's `SimpleLUFactorization`) and `BackwardEulerChem` (one Newton-solved backward-Euler step with a line search, 0 bytes per call, reports non-convergence). |
-| `networks/` | Networks generated by JAFF's `honghu` template, one module per file: `HydrogenIliev1`, `HydrogenIliev2`, and `HydrogenDType` (the network of Quokka's `DTypeFront_JAFF`). Never edited by hand; their sources are in the top-level `networks/`, and `test/networks/` holds a test-only one. |
-| `chemistry_step.jl` | `Photochemistry` and `chemistry_step!`, the grid driver: one workspace per interior `(j, k)` row, and in each cell the emission, the solve and the write-back to the scalars, the gas energy, the band and its flux. |
+| `flattening.jl` | Quokka's shock flattening (Miller & Colella 2002), `Simulation(flattening = true)`. |
+| `riemann/state.jl` | `HydroState`, the Riemann solver generics, direction permutation helpers. |
+| `riemann/hllc.jl`, `riemann/llf.jl` | One hydro solver per file, as Quokka's `HLLC.hpp` / `LLF.hpp`. |
+| `riemann/llf_mhd.jl`, `riemann/hlld.jl` | The MHD solvers, Quokka's `LLF_mhd.hpp` / `HLLD.hpp` line for line. |
+| `boris.jl` | The Boris corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`) and their drivers. |
+| `riemann/hlld_boris.jl` | The two-inertia HLLD, Quokka's `HLLD_Boris`. |
+| `riemann/hll_mhd.jl` | `HLLMHD`, for benchmarking HLLD; no Quokka counterpart. |
+| `riemann_radiation.jl` | M1 closure, Eddington tensor, `hll_radiation`. |
+| `hydro_system.jl` | `Floors`, `cons2prim!` / `enforce_floors!`, the flux sweep, hydro CFL. |
+| `tiling.jl` | `hydro_sweep!`, tiled on the CPU or one box on a backend, bit-identical. |
+| `mhd_system.jl` | Constrained transport: `MHDWorkspace`, the MHD sweep, the EMF, the induction update. |
+| `radiation_system.jl` | `RadiationPhysics`, group layout, radiation sweep and CFL, the `chat` drivers. |
+| `source_terms.jl` | The implicit matter-radiation coupling, grey and multigroup drivers. |
+| `chemistry.jl` | `AbstractNetwork`: what one cell evolves, no integrator. |
+| `chemistry_solvers.jl` | `RosenbrockChem` (the default) and `BackwardEulerChem`. |
+| `networks/` | JAFF-generated networks; never edited by hand (sources in the top-level `networks/`). |
+| `chemistry_step.jl` | `Photochemistry` and the grid driver `chemistry_step!`. |
 | `integrators.jl` | SSP-RK tableaux and the IMEX PD-ARS constants. |
-| `particles.jl` | The particle framework: `PARTICLE_COMPONENTS` (the vocabulary), `AbstractParticleType` with `particle_components` / `particle_physics`, `Gravitating` (Quokka's CIC particles), `ParticleSet` (a type's storage, a `NamedTuple` of vectors), `AbstractParticlePhysics` and its hooks, `CICGravity`, `add_particles!` / `remove_particles!`, the drift, the boundaries, `particle_timestep`, `particle_totals`. |
-| `gravity.jl` | `SelfGravity`, `GravityWorkspace` (the solver, chosen by `gravity_boundaries`, and the density its potential was solved for), the kick `_kick_cell!` (shared by `_gravity_kick_cell!`, which adds the uniform `external_gravity` to `-grad phi`, and `_uniform_kick_cell!` for the field alone), `apply_gravity!`, `update_potential!`, and `_step_quokka_order!` for comparing with Quokka. |
-| `particle_mesh.jl` | The particles' side of gravity: the CIC stencil (`_cic_axis`), `deposit_particles!` (serial, ghost layer folded back), `particle_acceleration!` and the kick. |
+| `particles.jl` | The particle framework: types, components, storage, drift, boundaries. |
+| `gravity.jl` | `SelfGravity`, `GravityWorkspace`, the kicks, `update_potential!`. |
+| `particle_mesh.jl` | CIC deposit and interpolation for particle gravity. |
 | `simulation.jl` | `Simulation`, workspaces, right-hand sides, stage drivers, `run!`. |
-| `output.jl` | VTK, text line-outs, `write_particles`, checkpoints (format 4: the face-centred field after `U` and `R`, then the particles). |
-| `plotting.jl` | `field` / `available_fields` / `coordinates`, plus the stubs and no-Plots fallbacks for the four plotting entry points. |
-| `metrics.jl` | `relative_l1` / `relative_l2` and the `default_metrics` generic. |
-| `compare.jl` | `compare`, `ComparisonTable`, and the table reader/writer. |
-| `problems/` | Built-in test problems: `Problems.jl` (the submodule), `hydro.jl`, `radiation.jl`, `exact.jl` (`sod_exact`, an exact Riemann solver, and the Lowrie & Edwards shock solution) and `metrics.jl` (`default_metrics` per problem), and the files below. |
-| `problems/stromgren.jl` | The Stromgren tests of Iliev et al. (2006), and Test 5 of Iliev et al. (2009): `stromgren_iliev` (its `kernel` deposits the source: `gaussian_kernel`, `wendland_kernel`), `ionized_radius`, and the two reference radii `stromgren_radius_analytic` and `stromgren_radius_finite_c`. |
-| `problems/dtype_front.jl` | Quokka's `DTypeFront_JAFF` test: `dtype_front`, with its checks `dtype_equilibrium_temperatures` and `dtype_front_reference` (the Spitzer radius). |
-| `problems/boris.jl` | The Boris paper's problems: `boris_wave`, `boris_pulse`, `orszag_tang_mmt19`, `jump_exact`, `coronal_loop` / `loop_measures`, `stratified_layer`. |
-| `problems/particles.jl` | `binary_orbit`, `binary_state`, `oscillation_in_sphere`, `oscillation_omega2`. |
-| `problems/gravity.jl` | `jeans_wave` and `jeans_amplitude`, and `spherical_collapse` (Quokka's `SphericalCollapse` without particles). |
-| `problems/hydrostatic.jl` | `isothermal_atmosphere` / `atmosphere_errors` (in the uniform `external_gravity`) and `bonnor_ebert` / `bonnor_ebert_measures` (the isothermal Lane-Emden equation integrated by RK4 at setup); both hold the ghost cells at the equilibrium with a `FunctionBC`. |
-| `problems/mhd.jl` | `brio_wu`, `ryu_jones_2a` (Quokka's states), `orszag_tang`, `alfven_wave` (Toth's oblique circularly polarised wave). |
+| `output.jl` | VTK, line-outs, `write_particles`, checkpoints. |
+| `plotting.jl` | `field` / `available_fields` / `coordinates`, plotting stubs. |
+| `metrics.jl` | `relative_l1` / `relative_l2`, `default_metrics`. |
+| `compare.jl` | `compare`, `ComparisonTable`, table IO. |
+| `problems/` | Built-in test problems, one file per area, and the exact solutions (`exact.jl`). |
 
-`ext/HonghuPlotsExt.jl` sits outside `src/` and is loaded by Julia's extension mechanism when Plots is present; `ext/HonghuKernelAbstractionsExt.jl` likewise with KernelAbstractions.
+`ext/HonghuPlotsExt.jl` and `ext/HonghuKernelAbstractionsExt.jl` are loaded by Julia's extension mechanism when Plots or KernelAbstractions is present.
 
 ## Invariants to preserve
 
@@ -157,11 +142,11 @@ Include order in `src/Honghu.jl` matters, because later files use types defined 
 
 **Degenerate directions.** `n[d] == 1` means direction `d` is inactive: zero ghost cells, skipped sweeps, no boundary condition needed. Anything that indexes `j±1` must check `grid.active[d]` first, or it will read out of bounds.
 
-**Ghost width.** `nghost = max(required_ghosts(reconstruction), required_ghosts(radiation_reconstruction))`, minimum 2, and with MHD at least `mhd_riemann_ghosts(reconstruction) + 1` (2, 3, 4 for PCM, PLM, PPM): the MHD sweep solves Riemann problems that many rows into the ghosts across it, and the carbuncle input of the outermost row reads one cell further. The minimum-2 rule exists so the reconstruction sweep can write `qL` at cell `hi+1` without leaving the array; PCM does not need the extra cell but gets it anyway. With `flattening` (not PCM) the width is at least 4, and with MHD `mhd_riemann_ghosts(reconstruction) + 3`: the coefficient of a reconstructed cell is the minimum over its neighbours of coefficients that read the pressure two cells away, and a cell whose stencil does not fit gets 1, so a width too small would switch flattening off in the outer rows without an error.
+**Ghost width.** `nghost = max(required_ghosts(reconstruction), required_ghosts(radiation_reconstruction))`, minimum 2 (so the reconstruction sweep can write `qL` at cell `hi+1`), and with MHD at least `mhd_riemann_ghosts(reconstruction) + 1` (2, 3, 4 for PCM, PLM, PPM): the MHD sweep solves Riemann problems that many rows into the ghosts, and the carbuncle input reads one cell further. With `flattening` (not PCM) the width is at least 4, and with MHD `mhd_riemann_ghosts(reconstruction) + 3`: a cell whose flattening stencil does not fit gets coefficient 1, so a width too small switches flattening off in the outer rows without an error.
 
-**Momentum index.** The momentum component for direction `d` is at index `d+1` in *both* the hydro and the radiation state vector. `fill_ghosts!` relies on this to serve both systems with one implementation. The hydro arrays now carry the mass-scalar rows after the five hydro variables, so every internal ghost fill of the gas state (`sim.U` and its Runge-Kutta stage copies) passes `momentum_blocks = 1`: the default, `size(A, 1) ÷ NRAD`, would read the scalar rows as extra momentum blocks and flip them on a `Reflecting` wall.
+**Momentum index.** The momentum component for direction `d` is at index `d+1` in *both* the hydro and the radiation state vector. `fill_ghosts!` relies on this to serve both systems with one implementation. The hydro arrays carry the mass-scalar rows after the five hydro variables, so every internal ghost fill of the gas state (`sim.U` and its Runge-Kutta stage copies) passes `momentum_blocks = 1`: the default, `size(A, 1) ÷ NRAD`, would read the scalar rows as extra momentum blocks and flip them on a `Reflecting` wall.
 
-**Conversion kernels are read-only.** `cons2prim!` and `rad_cons2prim!` only read the conserved state; projecting onto the admissible set is a separate operation, `enforce_floors!` / `enforce_rad_floors!` / `amend_rad_state!`. This mirrors Quokka's split between `EnforceLimits` and its `const`-qualified `ComputePrimVars`, and it is not stylistic: the two used to be fused, so *reading* a diagnostic field repaired the state being read, uncounted, and two runs differing only in plotting cadence could disagree. Cost of the split is ~3% of a step. `test_hydro.jl`'s "diagnostics do not perturb the state" is the guard. Never floor inside a conversion, an accessor, or `timestep`.
+**Conversion kernels are read-only.** `cons2prim!` and `rad_cons2prim!` only read the conserved state; projecting onto the admissible set is a separate operation, `enforce_floors!` / `enforce_rad_floors!` / `amend_rad_state!`, as Quokka splits `EnforceLimits` from its `const` `ComputePrimVars`. Fused, a diagnostic read would repair the state uncounted, and runs differing only in plotting cadence would disagree. `test_hydro.jl`'s "diagnostics do not perturb the state" is the guard. Never floor inside a conversion, an accessor, or `timestep`.
 
 **The state is admissible between steps.** `step!` and `set_initial_conditions!` both end with `enforce_state!`, so every diagnostic, every output writer and `timestep` can assume `U` and `R` are physical. Intermediate Runge-Kutta stages are *not* covered — that is why the right-hand sides still floor on entry. `set_initial_conditions!` must fill ghosts before enforcing; ghost cells are uninitialised memory until the boundary conditions have run once.
 
@@ -171,12 +156,11 @@ Include order in `src/Honghu.jl` matters, because later files use types defined 
 
 The inner loops must stay allocation-free, and the threaded ones race-free. Three traps have already bitten this code:
 
-1. **Closures inside the cell loop box their captured variables.** An `ntuple(Val(3)) do a … end` in `source_terms.jl` captured Newton-loop variables that were assigned in several places, so Julia boxed them; every assignment then heap-allocated. That cost 406 MB and 200 ms per source step at 32³. Write such kernels out component by component instead.
+1. **Closures inside the cell loop box their captured variables.** A closure (an `ntuple(Val(3)) do a … end`) that captures a variable assigned in several places makes Julia box it, and every assignment then heap-allocates (406 MB per source step at 32³ in `source_terms.jl`). Write such kernels out component by component instead.
 2. **Threaded reductions must not use `threadid()`.** `Threads.@threads` defaults to dynamic scheduling, so `threadid()` is not stable across a chunk. `reduce_max_jk` writes partial results to distinct slots keyed by the loop index instead.
+3. **A spawn loop must not assign a name the function also assigns elsewhere.** The locals are then shared across iterations, boxed, and the tasks race (`docs/parallel-findings.md` has the case). Pass the chunk number and let the task fetch what it owns (`_sweep_chunk!`). Kernels launched through `launch!` take their arguments explicitly, never by capture, which rules this out by construction. The allocation test cannot see this; the bit-identity tests of `test/test_parallel.jl` with several threads do.
 
-3. **A spawn loop must not assign a name the function also assigns elsewhere.** `hydro_sweep_tiled!` once destructured each task's scratch inside its `@sync for c … Threads.@spawn` loop, while its one-task branch assigned the same names: the locals were then shared across iterations, boxed, and the tasks raced on one scratch. Pass the chunk number and let the task fetch what it owns (`_sweep_chunk!`). Kernels launched through `launch!` take their arguments explicitly, never by capture, which rules this out for them by construction. The allocation test cannot see this (bytes per task, not per cell); the bit-identity tests of `test/test_parallel.jl` with several threads do.
-
-`test/test_performance.jl` guards the first two: it asserts that every hot kernel allocates under 8 bytes per interior cell, and that allocation per step does not grow with the grid. Those are the tests that would have caught the boxing bug, so extend them whenever you add a kernel. The one accepted exception is the default chemistry integrator: `chemistry_step!` with `RosenbrockChem` allocates about 350 bytes per cell inside OrdinaryDiffEq's `reinit!` and `solve!`, and the test only bounds it (under 2 kB per cell); with `BackwardEulerChem` it is held to the 8 bytes.
+`test/test_performance.jl` guards the first two: every hot kernel allocates under 8 bytes per interior cell, and allocation per step does not grow with the grid. Extend it whenever you add a kernel. The one accepted exception is `chemistry_step!` with the default `RosenbrockChem` (about 350 bytes per cell inside OrdinaryDiffEq, bounded at 2 kB); with `BackwardEulerChem` it is held to the 8 bytes.
 
 When changing a hot kernel, check with
 
@@ -186,7 +170,7 @@ a = @allocated some_kernel!(args...)   # after one warm-up call
 
 and profile with `Profile.Allocs.@profile sample_rate=0.02` if it is non-zero. `test/benchmarks.jl` gives the per-kernel timing breakdown.
 
-**Whole-grid passes are bandwidth-bound past about 8 threads.** On a 32-core node a pass that only streams arrays scales 3-4 times, while the HLLC arithmetic scales 18 times. So the hydro sweep is tiled (`src/tiling.jl`), and a new kernel that adds a whole-grid pass costs more than its arithmetic suggests. **Kernels are written for one cell and launched.** A hydro sweep kernel is an `@inline` function of one cell or face, `f(i, j, k, args...)` (`_reconstruct_cell!`, `_hydro_flux_cell!`, `_divergence_cell!`), run through `launch!` on a backend; the whole-grid kernels, the tiled CPU sweep and a GPU all run the same functions. Such a kernel writes only its own cell, takes every array as an argument (so a backend can move it to a device), and tests no loop-invariant flag at run time: lift it to a type (`Val(overwrite)`) before the launch, as `Val(D)` is. `test/test_portable.jl` runs whole simulations through `KABackend(KernelAbstractions.CPU())` and requires `==` with `CPUThreads`; `test/gpu/gpu_sweep.jl` runs the sweep on a CUDA GPU. `test/benchmarks_parallel.jl` is the scaling benchmark and `docs/parallel-findings.md` the record.
+**Whole-grid passes are bandwidth-bound past about 8 threads** (`docs/parallel-findings.md`), so the hydro sweep is tiled, and a new whole-grid pass costs more than its arithmetic suggests. **Kernels are written for one cell and launched:** an `@inline` function `f(i, j, k, args...)` (`_reconstruct_cell!`, `_hydro_flux_cell!`, `_divergence_cell!`) run through `launch!`, so the whole-grid, tiled and GPU paths run the same code. Such a kernel writes only its own cell, takes every array as an argument, and tests no loop-invariant flag at run time: lift it to a type (`Val(overwrite)`), as `Val(D)` is. `test/test_portable.jl` requires `KABackend(KernelAbstractions.CPU())` to give `==` with `CPUThreads`.
 
 Directional kernels take `Val(D)` so `D` is a compile-time constant. Call them from an explicit `grid.active[1] && sweep!(…, Val(1))` chain, never `for D in 1:3` with a runtime `Val(D)`.
 
