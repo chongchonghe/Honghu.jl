@@ -146,7 +146,10 @@ From a clone, install the test environment once, then run the suite, about 2900 
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'   # KernelAbstractions and FFTW; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl
 julia --project=. -t auto test/runtests.jl --figures         # also redraw the figures of the site
+julia --project=. -t 4 test/runtests.jl mhd boris           # some test files only
 ```
+
+`test/ci.sh` runs what GitHub CI runs, the suite on every Julia version of the CI matrix, each with its environment resolved afresh; `test/ci.sh --help` lists its options. [CONTRIBUTING.md](https://github.com/chongchonghe/Honghu.jl/blob/main/CONTRIBUTING.md) says more.
 
 The benchmarks are not part of the suite. The first prints the cost per cell and per kernel of [Performance](performance.md), on one thread; the second times one thread count of the scaling with threads:
 

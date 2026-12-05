@@ -19,7 +19,7 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run the test suite and, if you changed docstrings or documentation, the documentation build (see below).
-4. Open a pull request that refers to the issue. CI runs the test suite on Julia 1.10 and 1.13 and builds the documentation site; both must pass.
+4. Open a pull request that refers to the issue. CI runs the test suite on Julia 1.10 and 1.13 and builds the documentation site; both must pass. `test/ci.sh` runs the same checks locally (see below).
 
 What a change is expected to include:
 
@@ -36,6 +36,15 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl                       # the full suite, about 3.5 min
+```
+
+To check a change the way CI will, before pushing, run `test/ci.sh`. It runs the suite on every Julia version of the CI matrix (installing the missing ones with [juliaup](https://github.com/JuliaLang/juliaup)), each in a copy of the working tree with its environment resolved afresh in a depot of its own, so that a compat problem on the oldest version shows up here and not only on GitHub. Both workflows call the same script, so the two cannot drift apart.
+
+```bash
+test/ci.sh                    # every CI version, one after the other
+test/ci.sh -j                 # all at the same time, a log file each
+test/ci.sh -v 1.10 mhd boris  # one version, some test files
+test/ci.sh --docs             # and the documentation build
 ```
 
 The suite is run directly rather than through `Pkg.test`, because `Pkg.test` turns bounds checking on, and that changes what the allocation tests measure.

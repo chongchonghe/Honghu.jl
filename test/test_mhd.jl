@@ -138,6 +138,15 @@ end
     sim.U[1, i+1, j, k] = 0.0
     Honghu.enforce_floors!(sim.U, sim.eos, g, sim.floors; bfield=sim.B)
     @test sim.U[5, i+1, j, k] ≈ emin + emag
+    # a corrupt cell (a NaN or infinite kinetic energy) is left non-finite for `timestep` to
+    # report, instead of raising the energy an ulp at a time forever, which hung CI on Julia 1.13
+    for (mx, i1) in ((NaN, i + 2), (Inf, i + 3))
+        sim.U[2, i1, j, k] = mx
+        Honghu.enforce_floors!(sim.U, sim.eos, g, sim.floors; bfield=sim.B)
+        @test !isfinite(sim.U[5, i1, j, k])
+    end
+    @test_throws ErrorException timestep(sim)
+    @test !isfinite(Honghu._floored_energy(sim.B, 0.1, emin, Inf))
 
     # the time step uses the fast magnetosonic speed along each direction
     set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.5, p=1.0, bx=1.0, by=2.0), sim)
