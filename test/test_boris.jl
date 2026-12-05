@@ -3,6 +3,8 @@
 # is defined here, so the file also runs on its own:
 #   julia --project=. -t 4 -e 'using Test, Honghu; const P = Honghu.Problems; include("test/test_boris.jl")'
 
+using Random
+
 @testset "Boris speeds and the rule" begin
     for (u, c, g) in ((1.5, 3.04, 10.0), (-0.7, 1.2, 1.0), (0.0, 2.0, 4.0), (3.0, 0.5, 1e4))
         lm, lp = Honghu.boris_speeds(u, c, g)
@@ -274,6 +276,82 @@ function bsums(sim)
     v2 = v[1] .^ 2 .+ v[2] .^ 2 .+ v[3] .^ 2
     (sum(rho), [sum(U[1+d, :, :, :] .+ rA[1, :, :, :] .* v[d]) for d in 1:3]...,
      sum(U[5, :, :, :] .+ rA[1, :, :, :] .* v2 ./ 2))
+end
+
+# --- the kernels that update the state in place ------------------------------------------
+
+# An array that counts the loads of entries the current kernel call has already stored. A
+# kernel that loads such an entry is not a defect of the kernel in exact arithmetic, but LLVM's
+# loop vectoriser miscompiled one: on a CPU with AVX-512 it merged the loads of rho and the
+# momentum that the Boris stage update made after storing them into one wide load placed
+# before the wide store, so they read the old state (a uniform flow lost its velocity). This
+# is checked on every CPU, whereas the wrong answer appears only on AVX-512 ones.
+struct ReadBackCheck{T,A<:AbstractArray{T,4}} <: AbstractArray{T,4}
+    data::A
+    stored::Set{NTuple{4,Int}}
+    readbacks::Base.RefValue{Int}
+end
+ReadBackCheck(A::AbstractArray{T,4}) where {T} = ReadBackCheck(A, Set{NTuple{4,Int}}(), Ref(0))
+Base.size(A::ReadBackCheck) = size(A.data)
+function Base.getindex(A::ReadBackCheck, I::Vararg{Int,4})
+    I in A.stored && (A.readbacks[] += 1)
+    return A.data[I...]
+end
+function Base.setindex!(A::ReadBackCheck, v, I::Vararg{Int,4})
+    push!(A.stored, I)
+    return (A.data[I...] = v)
+end
+_readback_wrap(x) = x
+_readback_wrap(A::Array{<:Any,4}) = ReadBackCheck(A)
+_readback_wrap(t::Tuple) = map(_readback_wrap, t)
+_readback_arrays!(v, x) = v
+_readback_arrays!(v, A::ReadBackCheck) = push!(v, A)
+_readback_arrays!(v, t::Tuple) = (foreach(x -> _readback_arrays!(v, x), t); v)
+
+# The loads, over the cells of `box`, of entries the same call of the kernel `f` stored.
+function readbacks(f, box, args...)
+    w = map(_readback_wrap, args)
+    arrays = _readback_arrays!(ReadBackCheck[], w)
+    for k in box[3], j in box[2], i in box[1]
+        foreach(A -> empty!(A.stored), arrays)
+        f(i, j, k, w...)
+    end
+    return sum(A -> A.readbacks[], arrays)
+end
+
+@testset "in-place kernels read back nothing they stored" begin
+    rng = Random.MersenneTwister(7)
+    n = 16
+    box = (1:n, 1:1, 1:1)
+    for nvar in (5, 7)                                  # with two mass scalars
+        U0, U = 0.5 .+ rand(rng, nvar, n, 1, 1), 0.5 .+ rand(rng, nvar, n, 1, 1)
+        dU, flux = rand(rng, nvar, n, 1, 1), rand(rng, nvar, n + 1, 1, 1)
+        # every other cell ideal (rho_A = 0), the rest corrected up to rho_A/rho = 1e4
+        rhoA = reshape([isodd(i) ? 0.0 : 10.0^(4rand(rng)) for i in 1:n], 1, n, 1, 1)
+        for ow in (Val(true), Val(false))
+            upd = (0.25, U0, 0.75, U, 0.4)
+            @test readbacks(Honghu._divergence_cell!, box, dU, flux, Val(1), 0.3, Val(nvar), ow,
+                            upd, rhoA) == 0
+            @test readbacks(Honghu._divergence_cell!, box, dU, flux, Val(1), 0.3, Val(nvar), ow,
+                            upd, nothing) == 0
+            @test readbacks(Honghu._divergence_cell!, box, dU, flux, Val(1), 0.3, Val(nvar), ow,
+                            nothing) == 0
+
+            # through `launch!`, which runs a row as a vector loop, the same as a scalar loop
+            # over the cells, to the bit (this failed on AVX-512 CPUs only)
+            Ul, Us = copy(U), copy(U)
+            Honghu.launch!(Honghu.CPUThreads(), box, Honghu._divergence_cell!, dU, flux, Val(1), 0.3,
+                           Val(nvar), ow, (0.25, U0, 0.75, Ul, 0.4), rhoA)
+            for i in 1:n
+                Honghu._divergence_cell!(i, 1, 1, dU, flux, Val(1), 0.3, Val(nvar), ow,
+                                         (0.25, U0, 0.75, Us, 0.4), rhoA)
+            end
+            @test Ul == Us
+        end
+        @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), rhoA) == 0
+        @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), nothing) == 0
+        @test readbacks(Honghu._boris_source_cell!, box, U, U0, rhoA) == 0
+    end
 end
 
 @testset "the Boris stage" begin

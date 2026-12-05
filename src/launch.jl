@@ -60,6 +60,12 @@ Call `f(i, j, k, args...)` once for every cell `(i, j, k)` of
 `box = (irange, jrange, krange)`, on `backend`. The calls may run in any order
 and concurrently, so `f` must write only to cell `(i, j, k)`'s own entries (or
 to entries no other cell of the box writes).
+
+Within one call, `f` must not load an entry it has already stored: it reads what
+it needs, computes in registers, and stores each entry once. On the CPU the loop
+over `i` is vectorised, and with AVX-512 LLVM's vectoriser has merged a load made
+after a store into a wide load placed before it, so the load read the old value
+(the Boris stage update, `test/test_boris.jl`).
 """
 function launch!(::CPUThreads, box::NTuple{3,UnitRange{Int}}, f::F,
                  args::Vararg{Any,N}) where {F,N}

@@ -452,47 +452,60 @@ end
 # frozen `rho_A` of the cell, combined as `a Q0 + b Q + c d`, and taken back with the new
 # density. Written so that `rho_A = 0` gives the bits of the update above: `Q_m = m + rho_A u`,
 # not `(rho + rho_A) u`, and back `m = rho u` only where `rho_A > 0`.
+#
+# The new state is built in registers and each entry of `U` is stored once, after it has been
+# read: the kernel never loads an entry it has stored. An earlier form wrote `Q` to `U` and read
+# it back to convert it, which LLVM's loop vectoriser miscompiled on CPUs with AVX-512: with the
+# rows of `U` at a constant stride (`StaticRows`) it gathered the read-back loads of rho and the
+# momentum into one wide load placed before the wide store of `Q`, so the conversion read the
+# old state, and a uniform flow lost its velocity in one step. The scalar arithmetic, and so
+# every bit on other CPUs, is that of the earlier form. `test_boris.jl` checks that
+# no launched kernel reads back what it wrote.
 @inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
                                    update::Tuple, rhoA::AbstractArray) where {D,OW}
-    e1, e2, e3 = _shift(Val(D))
+    e = _shift(Val(D))
     a, U0, b, U, c = update
     @inbounds begin
         rA = rhoA[1, i, j, k]
         r0, r1 = U0[IRHO, i, j, k], U[IRHO, i, j, k]
         u0, v0, w0 = U0[IMX, i, j, k] / r0, U0[IMY, i, j, k] / r0, U0[IMZ, i, j, k] / r0
         u1, v1, w1 = U[IMX, i, j, k] / r1, U[IMY, i, j, k] / r1, U[IMZ, i, j, k] / r1
-        for n in 1:_count(nvar)
-            d = OW ? -(invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])) :
-                dU[n, i, j, k] - invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])
-            q0, q1 = if n == IMX
-                U0[n, i, j, k] + rA * u0, U[n, i, j, k] + rA * u1
-            elseif n == IMY
-                U0[n, i, j, k] + rA * v0, U[n, i, j, k] + rA * v1
-            elseif n == IMZ
-                U0[n, i, j, k] + rA * w0, U[n, i, j, k] + rA * w1
-            elseif n == IEGAS
-                U0[n, i, j, k] + rA * (u0 * u0 + v0 * v0 + w0 * w0) / 2,
-                U[n, i, j, k] + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2
-            else
-                U0[n, i, j, k], U[n, i, j, k]
-            end
-            U[n, i, j, k] = a * q0 + b * q1 + c * d
+        rho = a * U0[IRHO, i, j, k] + b * r1 +
+              c * _stage_divergence(Val(OW), dU, flux, IRHO, i, j, k, e, invdx)
+        mx = a * (U0[IMX, i, j, k] + rA * u0) + b * (U[IMX, i, j, k] + rA * u1) +
+             c * _stage_divergence(Val(OW), dU, flux, IMX, i, j, k, e, invdx)
+        my = a * (U0[IMY, i, j, k] + rA * v0) + b * (U[IMY, i, j, k] + rA * v1) +
+             c * _stage_divergence(Val(OW), dU, flux, IMY, i, j, k, e, invdx)
+        mz = a * (U0[IMZ, i, j, k] + rA * w0) + b * (U[IMZ, i, j, k] + rA * w1) +
+             c * _stage_divergence(Val(OW), dU, flux, IMZ, i, j, k, e, invdx)
+        E = a * (U0[IEGAS, i, j, k] + rA * (u0 * u0 + v0 * v0 + w0 * w0) / 2) +
+            b * (U[IEGAS, i, j, k] + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2) +
+            c * _stage_divergence(Val(OW), dU, flux, IEGAS, i, j, k, e, invdx)
+        # the mass scalars, rows the conversion does not touch
+        for n in (IEGAS + 1):_count(nvar)
+            U[n, i, j, k] = a * U0[n, i, j, k] + b * U[n, i, j, k] +
+                            c * _stage_divergence(Val(OW), dU, flux, n, i, j, k, e, invdx)
         end
         # back to the physical state with the new density. With rho_A > 0 the momentum is
         # rho u, as in Quokka: m_B - rho_A u cancels when rho_A >> rho (at rho_A/rho = 1e16 it
         # loses the momentum entirely). With rho_A = 0 nothing is subtracted, so the ideal bits
         # are kept. The energy is safe: rho_A u^2/2 <= (u/c_B0)^2 B^2/2.
-        rho = U[IRHO, i, j, k]
         m = rho + rA
-        u, v, w = U[IMX, i, j, k] / m, U[IMY, i, j, k] / m, U[IMZ, i, j, k] / m
-        if rA > 0
-            U[IMX, i, j, k] = rho * u
-            U[IMY, i, j, k] = rho * v
-            U[IMZ, i, j, k] = rho * w
-        end
-        U[IEGAS, i, j, k] -= rA * (u * u + v * v + w * w) / 2
+        u, v, w = mx / m, my / m, mz / m
+        U[IRHO, i, j, k] = rho
+        U[IMX, i, j, k] = ifelse(rA > 0, rho * u, mx)
+        U[IMY, i, j, k] = ifelse(rA > 0, rho * v, my)
+        U[IMZ, i, j, k] = ifelse(rA > 0, rho * w, mz)
+        U[IEGAS, i, j, k] = E - rA * (u * u + v * v + w * w) / 2
     end
     return nothing
+end
+
+# `d` of row `n` of a stage update: the flux divergence along the sweep, `Val(true)`, or
+# added to `dU`, `Val(false)`; `e` is the unit step along the sweep direction.
+@inline function _stage_divergence(::Val{OW}, dU, flux, n, i, j, k, e, invdx) where {OW}
+    @inbounds return OW ? -(invdx * (flux[n, i+e[1], j+e[2], k+e[3]] - flux[n, i, j, k])) :
+                     dU[n, i, j, k] - invdx * (flux[n, i+e[1], j+e[2], k+e[3]] - flux[n, i, j, k])
 end
 
 @inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
