@@ -43,7 +43,7 @@ This is one problem on one core, with schemes that are close but not the same. O
 
 ## Verification
 
-More than 2500 tests check exact Riemann solutions, analytic diffusion and Marshak waves, the Sedov blast, the Lowrie & Edwards radiative shocks (including the Zel'dovich spike), measured convergence orders, and properties that must hold exactly: conservation, directional isotropy and positivity. [Test problems](docs/verification.md) lists every built-in problem with its reference solution, and links one page per area that gives each setup exactly, so that another code can reproduce it. Every figure and number on these pages is made by scripts in `docs/`.
+Nearly 3000 tests check exact Riemann solutions, analytic diffusion and Marshak waves, the Sedov blast, the Lowrie & Edwards radiative shocks (including the Zel'dovich spike), measured convergence orders, and properties that must hold exactly: conservation, directional isotropy and positivity. [Test problems](docs/verification.md) lists every built-in problem with its reference solution, and links one page per area that gives each setup exactly, so that another code can reproduce it. Every figure and number on these pages is made by scripts in `docs/`.
 
 ## Why Honghu
 
