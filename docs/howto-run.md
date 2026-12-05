@@ -140,7 +140,7 @@ plotcompare("sod_shock_tube_riemann_compare.txt", "smooth_advection_riemann_comp
 
 ## Run the tests and the benchmarks
 
-From a clone, install the test environment once, then run the suite, about 2650 tests in about 3.5 minutes on 4 threads:
+From a clone, install the test environment once, then run the suite, about 2900 tests in about 3.5 minutes on 4 threads:
 
 ```bash
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'   # KernelAbstractions and FFTW; again when test/ka/Project.toml changes
