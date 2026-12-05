@@ -68,7 +68,7 @@ export marshak_vaytet, radhydro_pulse_dyn, total_erad
 export stromgren_iliev, gaussian_kernel, wendland_kernel, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
 export dtype_front, dtype_equilibrium_temperatures, dtype_front_reference
 export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
-export boris_wave, boris_pulse, orszag_tang_mmt19, jump_exact
+export boris_wave, boris_pulse, orszag_tang_mmt19, jump_exact, boris_radiation_drag
 export coronal_loop, loop_measures, stratified_layer, strat_driver
 export jeans_wave, jeans_amplitude, spherical_collapse
 export isothermal_atmosphere, atmosphere_errors, bonnor_ebert, bonnor_ebert_measures

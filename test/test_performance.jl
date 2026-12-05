@@ -201,6 +201,21 @@ end
     @test bytes_per_cell(() -> Honghu.radiation_source_step!(sim.U, sim.R, rw.chat,
                                                              sim.eos, radd, g, 1e-3,
                                                              nothing, 0.0, sim.floors), sim) < LIMIT
+    # with a Boris inertia, in the grey driver, the multigroup one and the limiter
+    rhoA = fill(0.5, 1, size(sim.U)[2:end]...)
+    radm = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0),
+                            beta_order=1, groups=RadiationGroups(0.1, 20.0, 2))
+    simm = Simulation(n=(24, 24, 24), radiation=radm, boundaries=Boundaries(Periodic()))
+    set_initial_conditions!(simm) do x, y, z
+        (rho=1 + 0.2 * sinpi(2x), vx=0.3, p=1.0, Erad=1.0, Fx=0.5)
+    end
+    for (s, r) in ((sim, rad), (simm, radm))
+        @test bytes_per_cell(() -> Honghu.radiation_source_step!(s.U, s.R, s.rw.chat, s.eos, r,
+                                                                 s.grid, 1e-3, nothing, 0.0,
+                                                                 s.floors; rhoA), s) < LIMIT
+    end
+    @test bytes_per_cell(() -> Honghu.update_chat!(rw.chat, sim.U, sim.R, sim.eos, lrad,
+                                                   g, sim.floors, 1e-3; rhoA), sim) < LIMIT
 end
 
 @testset "a full step scales linearly in cells" begin
