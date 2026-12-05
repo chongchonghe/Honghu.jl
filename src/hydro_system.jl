@@ -99,12 +99,15 @@ end
 # what cons2prim! computes, rounds to below `emin`, even below zero, once `emag` is
 # large enough that `emin` is below its round-off; the energy is then raised an ulp at
 # a time until the internal energy cons2prim! will see is above `emin`. Each ulp raises
-# that internal energy by about one ulp of `E`, so the loop stops within a few.
+# that internal energy by about one ulp of `E`, so the loop stops within a few. A corrupt
+# cell, with a NaN or infinite `ekin` or `emag`, has a non-finite `E` that no ulp changes
+# and no test passes: it is returned as it is, for `timestep` to report, rather than looped
+# on forever.
 @inline _floored_energy(::Nothing, ekin, emin, emag) = ekin + emin
 
 @inline function _floored_energy(::MagneticField, ekin, emin, emag)
     E = ekin + emin + emag
-    while !(E - ekin - emag > emin)
+    while isfinite(E) && !(E - ekin - emag > emin)
         E = nextfloat(E)
     end
     return E
