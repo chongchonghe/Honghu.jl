@@ -2,6 +2,8 @@
 
 A record of what was asked for and what was built, written at the end of the session that produced this package.
 
+Frozen at v0.1.0 (2026-10-23): it covers the code up to that release and is no longer updated. Later work is recorded in the commit history, the documentation site and the other notes here.
+
 ## The request
 
 > Rewrite Hydro.jl into a complete, usable 3D radiation hydrodynamics code. Write the new code in a new folder hydro3d.jl

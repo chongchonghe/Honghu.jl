@@ -13,9 +13,8 @@ These steps need the maintainer's own accounts.
 ## Each release
 
 1. **Choose the version**, following [Semantic Versioning](https://semver.org/). Before 1.0, a breaking change raises the minor version (`0.1.0` to `0.2.0`), anything else the patch version.
-2. **Write it in two places**: `version` in `Project.toml` and `version` in `CITATION.cff`. `test/test_metadata.jl` fails if they differ, or if `CHANGELOG.md` has no section for the version.
-3. **Date the changelog**: in `CHANGELOG.md`, replace `Unreleased` in the version's heading by the release date, `YYYY-MM-DD`, and start a new `## [Unreleased]` section above it for what comes next.
-4. **Check**:
+2. **Write it in two places**: `version` in `Project.toml` and `version` in `CITATION.cff`. `test/test_metadata.jl` fails if they differ.
+3. **Check**:
 
    ```bash
    uvx --from cffconvert cffconvert --validate -i CITATION.cff   # the metadata Zenodo will read
@@ -24,17 +23,19 @@ These steps need the maintainer's own accounts.
    julia --project=. docs/make.jl
    ```
 
-5. **Commit and push** to `main`, and wait for both CI workflows (Tests, Docs) to pass.
-6. **Publish the release**, with the changelog section as its notes:
+4. **Commit and push** to `main`, and wait for both CI workflows (Tests, Docs) to pass.
+5. **Publish the release**, with `next-release.md` as its notes. First complete the file: read the commits since the previous release, bodies included (a squash commit lists its parts in its body), and add every change a user would notice that is not there yet, above all a change of results or defaults, with how to get the old behaviour back. Leave out internal commits (`CLAUDE.md`, notes, CI).
 
    ```bash
-   v=0.1.0
-   awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > /tmp/notes-$v.md
-   gh release create v$v --target main --title "Honghu.jl v$v" --notes-file /tmp/notes-$v.md
+   v=0.2.0
+   prev=$(git describe --tags --abbrev=0 --match 'v*' main)   # the previous release tag
+   git log --no-merges "$prev..main"                           # what next-release.md must cover
+   sed -n '/^## /,$p' next-release.md > /tmp/notes-$v.md        # the file without its title and preamble
+   gh release create v$v --target main --title "Honghu.jl v$v" --notes-file /tmp/notes-$v.md --generate-notes
    ```
 
-   Do not mark it as a draft: Zenodo archives published releases.
-7. **Check the record.** Within a few minutes the release appears at <https://zenodo.org/account/settings/github/repository/chongchonghe/Honghu.jl> with a DOI. If it failed, the *Errors* panel there says why; it is usually the metadata. Fix the metadata, then publish a new patch release.
+   `--generate-notes` appends GitHub's generated notes (pull requests merged since the previous release, if any, and a link comparing the two tags) after ours. Do not mark the release as a draft: Zenodo archives published releases. Then reset `next-release.md` to its title and preamble, with the new version in "The changes since vX.Y.Z", and commit.
+6. **Check the record.** Within a few minutes the release appears at <https://zenodo.org/account/settings/github/repository/chongchonghe/Honghu.jl> with a DOI. If it failed, the *Errors* panel there says why; it is usually the metadata. Fix the metadata, then publish a new patch release.
 
 ## After the first release
 
@@ -44,4 +45,4 @@ Done after v0.1.0 (2026-10-23), whose record is <https://zenodo.org/records/2356
 
 ## If Honghu is registered in Julia's General registry
 
-Registration is a separate step (comment `@JuliaRegistrator register` on a commit). Once the package is registered, a version becomes public through the registry, and the TagBot GitHub Action creates the GitHub release and tag for it, which Zenodo then archives as above. Steps 1 to 5 still apply; step 6 becomes the registration comment. Neither JuliaRegistrator's app nor TagBot is set up yet.
+Registration is a separate step (comment `@JuliaRegistrator register` on a commit). Once the package is registered, a version becomes public through the registry, and the TagBot GitHub Action creates the GitHub release and tag for it, which Zenodo then archives as above. Steps 1 to 4 still apply; step 5 becomes the registration comment. Neither JuliaRegistrator's app nor TagBot is set up yet.

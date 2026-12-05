@@ -1,10 +1,8 @@
-# Changelog
+# Next release
 
-All notable changes to Honghu.jl are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). `RELEASING.md` describes how a release is made.
+The changes since v0.1.0, written for users, to become the notes of the next GitHub release. Add an entry here when a change alters results, defaults or the interface, and say how to get the old behaviour back; `RELEASING.md` (step 5) says how the notes are finished and published, and how this file is reset after the release.
 
-## [Unreleased]
-
-### Added
+## Added
 
 - A uniform external gravitational field: `Simulation(external_gravity = (gx, gy, gz))`. It is kicked in the two half-steps of self-gravity with the same update (momentum $+\Delta t\,\rho\mathbf g$, total energy $+$ the change of kinetic energy, internal energy untouched), added to $-\nabla\phi$ when `gravity` is set too, and felt by gravitating particles; `field` gains `:gx`, `:gy`, `:gz` with it alone. A component along an inactive direction is refused. Quokka has no built-in uniform field; its problems kick one in `addStrangSplitSources` by the same update.
 - Two hydrostatic equilibria with analytic profiles, `Problems.isothermal_atmosphere` (in the uniform field, along any axis or oblique) and `Problems.bonnor_ebert` (a stable Bonnor-Ebert sphere with isolated self-gravity in a hotter medium, its profile integrated from the isothermal Lane-Emden equation at setup), with `atmosphere_errors` and `bonnor_ebert_measures`. Their ghost cells hold the equilibrium (`FunctionBC`). With PLM the atmosphere's spurious flow and density error converge at second order, in 1D and oblique 2D; the sphere's central density changes by 3.4% and its radius by 1.7% over two sound-crossing times at $64^3$. With PPM, HLLC and SSP-RK2 together, Honghu's default scheme, the atmosphere grows a spurious flow of Mach numbers up to 0.03 that does not converge, which SSP-RK3, LLF or a Courant number of 0.1 remove; both problems therefore default to PLM.
@@ -40,7 +38,7 @@ All notable changes to Honghu.jl are recorded here. The format follows [Keep a C
 - The Stromgren-sphere tests of Iliev et al. (2006) as built-in problems: `stromgren_iliev(; test, n, centered, chat_factor, solver)` returns the simulation and `tmax` = 500 Myr for Test 1 (`HydrogenIliev1`, isothermal $10^4$ K, $\alpha_B = 2.59\times10^{-13}$ cm$^3$ s$^{-1}$, $x_0 = 1.2\times10^{-3}$) or Test 2 (`HydrogenIliev2`, a single band at 29.65 eV with $\sigma = 1.63\times10^{-18}$ cm$^2$, starting neutral at 100 K), in the paper's corner-source octant with reflecting low faces and $\dot N/8$ emitted, or with `centered = true` as the whole sphere. The source is a Gaussian of width $1.5\,\Delta x$, cut at 2.5 widths and normalised over the grid to the exact photon rate. `ionized_radius(sim; centered, x0)` is the volume-equivalent radius of the ionized gas; `stromgren_radius_analytic` is the paper's $r_I(t)$ and `stromgren_radius_finite_c` integrates the front equation of Shapiro et al. (2006), the reference for a reduced speed of light, as Quokka's `integrate_radius` does; it is approximate, because it counts the photons in flight as $\dot N R/\hat c$ and ignores their depletion by recombinations inside $R$. Test 1 is checked against the finite-$\hat c$ front to within 4.5% (measured 2.7% to 2.9% at $n = 16$, $\hat c = 3\times10^{-4}c$), and Test 2 for its shape only: a front that grows, hot gas behind it, cold gas ahead.
 - `examples/stromgren_sphere.jl`, the Stromgren sphere of Iliev et al. (2006) with the hydrogen network: `julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]` runs Test 1 or 2 to 500 Myr with $\hat c = 3\times10^{-4}c$, centred by default (the whole sphere in a 13.2 kpc box, $n = 64$) or in the paper's octant, prints the ionized radius at 10, 30, 100, 200 and 500 Myr, writes `stromgren_test<k>_radius.txt` with the finite-$\hat c$ and $\hat c = c$ references beside it, and draws a slice of the neutral fraction (and of the temperature in Test 2) and $r_I(t)$ against both references.
 
-### Changed
+## Changed
 
 - Faster on one core: the 3D blast at $128^3$ (PLM, SSPRK2) runs at 7.4 Mcell-updates/s for hydrodynamics, 2.7 with grey radiation and 3.3 with MHD on one Zen 4 core (Threadripper PRO 7975WX), where it ran at 3.5, 1.6 and 1.4; on Athena++'s own MHD blast input Honghu runs at 3.4 against Athena++'s 2.1 (g++ 14, `-march=native`) on the same core. The cell loops now run eight cells per AVX-512 instruction. `launch!` on the CPU loops over `i` with `@simd ivdep`, which its contract (independent calls) licenses, and hands each kernel its `Array{T,4}` arguments as `StaticRows`, the same memory with the row count in the type, so that a vector load is a contiguous load and not a gather. The flux kernels (`_hydro_flux_cell!`, `_mhd_flux_cell!`) are straight-line code: the fallback to the cell state is a select of two loaded states, the passive-scalar fluxes are a kernel of their own (`_scalar_flux_cell!`), and `_sqrt`, the IEEE square root without Julia's `DomainError` branch, replaces `sqrt` in the sound and fast speeds, HLLC, HLLD and the M1 closure. The reconstruction and divergence kernels take `Val(nvar)`. The radiation flux sweep is a cell kernel, `_rad_flux_cell!`. HLLD multiplies by reciprocals formed once, as Athena++'s does (26 divisions to 14). Every result is bit for bit what the scalar loop computes, except HLLD's, which differ at round-off; the agreement with Quokka's `test/data/quokka` runs is unchanged. `notes/performance-findings.md` holds the measurements and `notes/performance-experiments/` the scripts.
 - `Simulation(flush_subnormals = true)`: `step!` runs with subnormal numbers flushed to zero, on the calling thread and on every task the threaded loops spawn, and restores the caller's mode on return. A shock spreads values like $10^{-200}$ ahead of itself, whose products in the Riemann solvers underflow into the subnormal range, which x86 handles in microcode: the $64^3$ MHD blast over 60 steps ran 1.4 times slower without the flush. Only results that would have been subnormal change. `KABackend` launches do not copy the mode.
@@ -49,13 +47,13 @@ All notable changes to Honghu.jl are recorded here. The format follows [Keep a C
 - `amend_rad` counts a radiation cell as repaired only when the state was inadmissible: an energy density below the floor or NaN, or a flux that had to be rescaled. An energy density exactly at the floor is admissible and is no longer counted, where it was counted in every call. `nrepaired(sim)` and `Diagnostics.floors_rad` therefore report fewer hits, only the exactly-at-floor ones, which matters for a run whose dark cells hold the floor, as in photoionization (101,969 counts for 10,240 cell updates in 20 steps of Stromgren Test 1 at $n = 8$, which `run!` called unphysical, now 0). Only the counts change: the state of every run is bit for bit what it was.
 - `animate_run` titles each frame `label   t = …` with a fixed number of decimals, enough to tell frames apart, and without the step count, so the title keeps its width and no longer jitters as the animation plays. A `title` keyword still overrides it. The README animations are drawn at twice the DPI, and Kelvin-Helmholtz at $512^2$.
 
-### Fixed
+## Fixed
 
 - `Problems.sedov_blast` deposited less energy than asked for: it set the pressure for `energy` in a sphere of radius `3.5 dx` but applied it to the cells whose centre lies inside, which hold 0.89 of the sphere's volume at `n = 96`. The pressure is now set from the volume of those cells, so the box holds `energy` exactly. `default_metrics(sedov_blast)` placed the shock one cell too far out (it counted cells from the last one below the centre as if it were the first above), and took `xi = 1.15`; it now takes the radius from the cell coordinates and `xi = 1.152`. The two errors had nearly cancelled: the radius error at `96^3` is now 0.42%, where 0.57% was reported. `test/test_hydro.jl` and `examples/sedov_3d.jl` had the same off-by-one-cell radius and are fixed too. `docs/figures/kh.png` is redrawn with the scheme it states, SSP-RK2.
 - `StabilityBound`, the ARSA limiter, keeps the inertia cap $K_F = (1 + T_{\max})\,E/(\rho c^2)\,c\,\Delta t\,\chi_F$ in the momentum condition, as in the paper's limiter, where it was dropped as small. In a thick cell the bound is a difference of two large terms, so dropping even $K_F \sim 10^{-4}$ could move it by more than $1 - \beta$ and let the limiter pick $\phi = 1$ where the momentum block is unstable (an example by B. Wibking is now a test in `test_rsla.jl`). `LocalCell` gains the field `rinert`, the ratio of radiation to gas inertia, which is zero, as before, when the gas momentum is frozen (`hydro = false`). The runs of the ARSA paper are unchanged.
 - `load_checkpoint!` read the clock (`sim.t`, `sim.dt`, `sim.step`) into the simulation before it checked the number of variables and the radiation setting, so a refused file moved the clock. It now assigns the clock after the checks and the read, and a refused file leaves the simulation as it was.
 
-### Documentation
+## Documentation
 
 - The Boris paper is out: He (2026), [arXiv:2612.00378](https://scixplorer.org/abs/2026arXiv261200378H/abstract). The README (with an entry in its references), `docs/boris.md`, `CLAUDE.md`, `src/problems/boris.jl` and `examples/boris_paper.jl` cite it in place of "in preparation".
 - The test problems have a navbar menu of their own, "Test problems", with one page per area: `docs/tests-hydrodynamics.md`, `tests-radiation.md`, `tests-mhd.md` (with the Boris correction), `tests-gravity.md`, `tests-particles.md` and `tests-photochemistry.md`. `docs/verification.md`, which held them all, keeps its URL and its area anchors and is now the index: one table of problems per area, linking to its page. The hydrodynamics page gives every problem's exact initial and boundary conditions, its run parameters and its reference solution, with the Kelvin-Helmholtz initial condition written out and the Sedov-Taylor similarity solution derived.
@@ -69,31 +67,3 @@ All notable changes to Honghu.jl are recorded here. The format follows [Keep a C
 - `docs/photoionization-findings.md`, a note on the Stromgren tests and the two chemistry integrators, and `docs/photoionization-experiments/measure.jl`, the script that makes the numbers in its tables (its output is `measure.txt`): the cost of the chemistry step per cell, `BackwardEulerChem` against `RosenbrockChem` on Test 2, the reduced speed of light against the finite-$\hat c$ front on Test 1, and how much the default heating per ionization overheats Test 2.
 - The default `RosenbrockChem` allocates (about 350 bytes per cell, inside OrdinaryDiffEq's `reinit!` and `solve!`), unlike `BackwardEulerChem`: its docstring says so, `test/test_performance.jl` bounds it at 2 kB per cell, and `CLAUDE.md` records it as the one accepted exception to the 8-byte rule. Its docstring and the dependency notes (`CLAUDE.md`, `Project.toml`, the README) also say that OrdinaryDiffEq serves `RosenbrockChem` as well as `AdaptiveCoupling`, and that `Honghu.SimpleLUFactorization` needs no `using LinearSolve`.
 - The Zenodo concept DOI, `10.5281/zenodo.23569081`, in `CITATION.cff` and as a badge in the README.
-
-## [0.1.0] - 2026-10-23
-
-The first public release.
-
-### Hydrodynamics
-
-- The compressible Euler equations in one, two or three dimensions on a uniform Cartesian grid, with an ideal-gas equation of state and an interface for others.
-- Method-of-lines finite-volume scheme: `PCM`, `PLM` (four limiters) or `PPM` reconstruction; the `HLLC` Riemann solver with Batten wave speeds, Rider's correction and the Minoshima & Miyoshi carbuncle cure, or `LLF`; SSP Runge-Kutta integrators up to third order.
-- Boundary conditions: periodic, outflow, reflecting, fixed and user-defined functions.
-
-### Radiation hydrodynamics
-
-- Two-moment (M1) radiation transport with the Levermore closure, grey or in frequency groups, with an HLL Riemann solver; the Eddington closure for P1 reference problems.
-- The IMEX PD-ARS integrator: explicit transport, implicit matter-radiation coupling, second order and asymptotic-preserving.
-- Three multigroup coupling solvers: `BracketedCoupling` (the default; one scalar equation per cell, solved with BracketingNonlinearSolve's `Brent`), `QuokkaCoupling` (Quokka's Newton formulation) and `AdaptiveCoupling` (an error-controlled reference through OrdinaryDiffEq).
-- Dust-gas thermal coupling (`BateKetoDust`), solved as one equation in the dust temperature.
-- The reduced speed of light: the standard RSLA (`ConstantChat`) and the adaptive reduced speed of light approximation (`StabilityBound`), with a stability bound exact for the scheme.
-- Grey and multigroup opacity laws, and `O(v/c)` terms in the coupling.
-
-### Problems, verification and output
-
-- Fourteen built-in problems in `Honghu.Problems`, from the Sod shock tube and the Sedov blast to Marshak waves and the Lowrie & Edwards radiative shocks, with exact or reference solutions where they exist.
-- A test suite of over 1400 tests, run in CI on Julia 1.10 and 1.12.
-- `compare` and `ComparisonTable` for scheme-comparison studies; relative L1 and L2 metrics.
-- VTK output for ParaView, text line-outs, and checkpoints that can be restarted from.
-- Plotting through a package extension, loaded only with Plots: `plotstate`, `plotpanels`, `animate_run`, `plotcompare`.
-- A documentation site built from the docstrings, the README and the technical notes, with every page also published as Markdown.

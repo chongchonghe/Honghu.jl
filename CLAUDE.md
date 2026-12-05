@@ -56,11 +56,11 @@ Never edit `main` directly. Implement every feature on its own branch, in its ow
 git worktree add .claude/worktrees/<name> -b feat/<name>
 ```
 
-The feature lands on `main` as one squash commit once the suite passes.
+The feature lands on `main` as one squash commit once the suite passes. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check.
 
 ## Releases
 
-`RELEASING.md` is the procedure. The version is written in `Project.toml`, `CITATION.cff` and the tag alike (Zenodo reads the last two), and `CHANGELOG.md` needs a section for it; `test/test_metadata.jl` fails if the three disagree. Record each user-visible change in the changelog's newest section as it is made, not at release time.
+`RELEASING.md` is the procedure. The version is written in `Project.toml`, `CITATION.cff` and the tag alike (Zenodo reads the last two); `test/test_metadata.jl` fails if the two files disagree. `next-release.md` holds the notes of the next release: a change that alters results, defaults or the interface gets an entry there, with how to get the old behaviour back.
 
 ## Dependencies
 
