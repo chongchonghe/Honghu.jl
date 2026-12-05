@@ -433,7 +433,7 @@ Two properties the tests pin, and that a change here must keep:
 
 ## The Boris correction
 
-`Simulation(mhd = true, boris = AdaptiveBoris(c_B0))` (He, in preparation; `docs/boris.md` is the Physics page and its tests are in `docs/tests-mhd.md`; `examples/boris_paper.jl` makes every number of the paper's tests). The paper is the specification, the Quokka branch `chong/adaptive-boris` the reference, and neither is pushed until the user says so. Things not obvious from the code:
+`Simulation(mhd = true, boris = AdaptiveBoris(c_B0))` (He 2026, arXiv:2612.00378; `docs/boris.md` is the Physics page and its tests are in `docs/tests-mhd.md`; `examples/boris_paper.jl` makes every number of the paper's tests). The paper is the specification, the Quokka branch `chong/adaptive-boris` the reference, and neither is pushed until the user says so. Things not obvious from the code:
 
 - **`rho_A` is frozen for the whole step and the physical state is kept when it changes.** `boris_inertia!` sets it once per step, ghosts included, at the start of `_step!` before the first half-kick (so a kick never reads another step's `rho_A`, or the NaN a checkpoint load leaves); the stage update of the last sweep (`_divergence_cell!` with `rhoA`) converts `U0` and `U` to `(rho, (rho + rho_A) u, E + rho_A u^2/2)`, combines and converts back. Everything else reads physical states. The conversions are written so that `rho_A = 0` gives the ideal bits, which `GlobalBoris(Inf)` against ideal MHD pins.
 - **Each side of a face keeps the inertia of its own cell.** One common face value fails (Quokka crashed with it); the two-inertia fluxes return the physical flux for a uniform state with any pair of inertias. With no inertia on either side every solver returns its ideal flux.

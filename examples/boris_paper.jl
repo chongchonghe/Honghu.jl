@@ -1,5 +1,5 @@
 # Every number and data file behind the numerical tests of the adaptive Boris correction
-# paper (He, in preparation).
+# paper (He 2026, arXiv:2612.00378).
 #
 # This script reproduces the paper's results bit for bit, except stability, the tube profiles,
 # tube_res, the vortex table, pulse, jump, standing and rempel, which agree within 1e-3, and

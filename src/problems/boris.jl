@@ -1,4 +1,4 @@
-# The test problems of the adaptive Boris correction (He, in preparation), as in Quokka's
+# The test problems of the adaptive Boris correction (He 2026, arXiv:2612.00378), as in Quokka's
 # MHDBoris problem (src/problems/MHDBoris/testMHDBoris.cpp, branch chong/adaptive-boris).
 # Every problem takes `boris` and the other keywords of `Simulation`.
 

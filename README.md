@@ -89,6 +89,7 @@ Each page is also published as Markdown, and `honghu-docs.md` holds all of them 
 - [He, Wibking & Krumholz (2024b)](https://scixplorer.org/abs/2024MNRAS.535.3059H/abstract), *MNRAS* 535, 3059: mixed-frame multigroup radiation hydrodynamics, in Quokka
 - [He et al. (2026)](https://scixplorer.org/abs/2026OJAp....959235H/abstract), *The Open Journal of Astrophysics* 9, 159235: GPU-accelerated particle-mesh interactions, in Quokka
 - [He, Krumholz & Wibking (2026)](https://scixplorer.org/abs/2026arXiv261121353H/abstract), arXiv:2611.21353: the adaptive reduced speed of light approximation (`StabilityBound`), in Honghu
+- [He (2026)](https://scixplorer.org/abs/2026arXiv261200378H/abstract), arXiv:2612.00378: the adaptive Boris correction (`AdaptiveBoris`)
 - [Kriel et al. (2026)](https://scixplorer.org/abs/2026arXiv260910816K/abstract), arXiv:2609.10816: Quokka's MHD module, its constrained transport and the Q26 EMF
 - [Stone et al. (2020)](https://scixplorer.org/abs/2020ApJS..249....4S/abstract), *ApJS* 249, 4: Athena++, in the speed comparison
 - [Colella & Woodward (1984)](https://scixplorer.org/abs/1984JCoPh..54..174C/abstract), *JCP* 54, 174: PPM

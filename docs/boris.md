@@ -1,6 +1,6 @@
 # Boris correction
 
-A strong field in light gas makes the Alfvén speed, and with it the time step of explicit MHD, set by a few cells. The Boris correction adds an extra inertia $\rho_A$ to the gas, which slows the waves there. Honghu implements the time-weighted form and its adaptive choice of $\rho_A$ (He, in preparation), with the classical global correction and Rempel's form for comparison. The adaptive correction takes the step of the global one, but adds inertia only where a cell's signal speed does not fit that step, so the rest of the grid evolves by ideal MHD: a pulse in dense gas beside a light, magnetised region keeps the error of ideal MHD (0.8%) at fifty times fewer steps, where the global correction slows the pulse and is wrong by 55% ([Test problems and verification](tests-mhd.md#boris-correction)). The functions and types are on the reference page [Magnetohydrodynamics](reference/mhd.qmd); the MHD scheme itself is on the Physics page [Magnetohydrodynamics](mhd.md).
+A strong field in light gas makes the Alfvén speed, and with it the time step of explicit MHD, set by a few cells. The Boris correction adds an extra inertia $\rho_A$ to the gas, which slows the waves there. Honghu implements the time-weighted form and its adaptive choice of $\rho_A$ ([He 2026](https://scixplorer.org/abs/2026arXiv261200378H/abstract)), with the classical global correction and Rempel's form for comparison. The adaptive correction takes the step of the global one, but adds inertia only where a cell's signal speed does not fit that step, so the rest of the grid evolves by ideal MHD: a pulse in dense gas beside a light, magnetised region keeps the error of ideal MHD (0.8%) at fifty times fewer steps, where the global correction slows the pulse and is wrong by 55% ([Test problems and verification](tests-mhd.md#boris-correction)). The functions and types are on the reference page [Magnetohydrodynamics](reference/mhd.qmd); the MHD scheme itself is on the Physics page [Magnetohydrodynamics](mhd.md).
 
 ## 1. Governing equations
 
@@ -64,9 +64,10 @@ The test problems and their results are in [MHD test problems](tests-mhd.md#bori
 ## References
 
 - Boris, J. P. 1970, NRL Memorandum Report 2167.
+- He, C.-C. 2026, An adaptive Boris correction for magnetohydrodynamics, arXiv:2612.00378.
 - Matsumoto, T., Miyoshi, T. & Takasao, S. 2019, ApJ 874, 37 (MMT19).
 - Rempel, M. 2017, ApJ 834, 10.
 - Miller, G. H. & Colella, P. 2002, J. Comput. Phys. 183, 26.
 - Minoshima, T. & Miyoshi, T. 2021, J. Comput. Phys. 446, 110639.
 - Miyoshi, T. & Kusano, K. 2005, J. Comput. Phys. 208, 315.
-- Quokka, `src/hydro/boris.hpp` and `src/hydro/HLLD_boris.hpp` (branch `chong/adaptive-boris`, public on acceptance of the paper).
+- Quokka, `src/hydro/boris.hpp` and `src/hydro/HLLD_boris.hpp` (`quokka-astro/quokka`, branch `feature/adaptive-boris-correction`).
