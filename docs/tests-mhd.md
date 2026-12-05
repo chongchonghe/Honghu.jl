@@ -99,7 +99,7 @@ Interacting MHD shocks in 2D; the test of robustness and of $\nabla\cdot\mathbf 
 
 ## 5. Boris correction
 
-The test problems of the Boris correction ([Boris correction](boris.md)). Each takes `boris`: "ideal" is `GlobalBoris(Inf)`, ideal MHD by the step rule of the corrected runs; "global" is `GlobalBoris(c_B0)`; "adaptive" is `AdaptiveBoris(c_B0)`. Unless a row says otherwise, the settings are PPM of the specific internal energy with shock flattening (`reconstruct_eint = true, flattening = true`, as Quokka), SSP-RK2, HLLD, a Courant number of 0.3 and $\gamma = 5/3$. Where the problem has no exact solution, the reference is ideal MHD on the same grid. With the specific internal energy reconstructed, a corrected contact with a transverse field is unstable (the fast pulse); such runs reconstruct the pressure instead. The Alfvén pulse has no transverse field at the contact, so both reconstructions are safe for it.
+The test problems of the Boris correction ([Boris correction](boris.md); [He 2026](https://scixplorer.org/abs/2026arXiv261200378H/abstract)). Each takes `boris`: "ideal" is `GlobalBoris(Inf)`, ideal MHD by the step rule of the corrected runs; "global" is `GlobalBoris(c_B0)`; "adaptive" is `AdaptiveBoris(c_B0)`. Unless a row says otherwise, the settings are PPM of the specific internal energy with shock flattening (`reconstruct_eint = true, flattening = true`, as Quokka), SSP-RK2, HLLD, a Courant number of 0.3 and $\gamma = 5/3$. Where the problem has no exact solution, the reference is ideal MHD on the same grid. With the specific internal energy reconstructed, a corrected contact with a transverse field is unstable (the fast pulse); such runs reconstruct the pressure instead. The Alfvén pulse has no transverse field at the contact, so both reconstructions are safe for it.
 
 The figures and the numbers in the tables are made by `julia --project=. -t auto docs/make_figures.jl boris`.
 
@@ -307,7 +307,8 @@ The unit tests check properties rather than tuned numbers:
 - Brio, M. & Wu, C. C. 1988, J. Comput. Phys., 75, 400.
 - Felker, K. G. & Stone, J. M. 2018, J. Comput. Phys., 375, 1365.
 - Gardiner, T. A. & Stone, J. M. 2005, J. Comput. Phys., 205, 509.
-- Matsumoto, Y., Miyoshi, T. & Takasao, S. 2019, ApJ, 874, 37.
+- He, C.-C. 2026, An adaptive Boris correction for magnetohydrodynamics, arXiv:2612.00378.
+- Matsumoto, T., Miyoshi, T. & Takasao, S. 2019, ApJ, 874, 37.
 - Kriel, N., Cole-Kodikara, E., Wibking, B., Krumholz, M. R., He, C.-C., Sarkar, A. & Li, P. S. 2026, arXiv:2609.10816 (Quokka's MHD module).
 - Londrillo, P. & Del Zanna, L. 2004, J. Comput. Phys., 195, 17.
 - Mignone, A. & Del Zanna, L. 2021, J. Comput. Phys., 424, 109748.
