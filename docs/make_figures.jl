@@ -672,6 +672,44 @@ function table_boris_sources()
     end
 end
 
+# The radiation drag on a gas with Boris inertia, `boris_radiation_drag` (docs/tests-mhd.md,
+# "Boris: radiation force"): with no Boris, with GlobalBoris(1) (rho_A = 1), and with the
+# impulse given to rho u, which in this uniform box is the run with no Boris, measured against
+# the corrected solution. At the step dt: u at the end, the largest |u - u_exact| / v0 over the
+# run, and the relative changes of (rho + rho_A) u + F/(c chat), E + rho_A u^2/2 + (c/chat) E
+# and E + (c/chat) E from the end of the first step to the end, with rho_A = `rA`.
+function brad_run(boris, ref, rA, dt)
+    sim, tmax, _ = P.boris_radiation_drag(; boris)
+    _, _, exact = P.boris_radiation_drag(; boris=ref)
+    g = sim.grid
+    function sums()
+        I = (g.lo[1]:g.hi[1], 1, 1)
+        rho, u = sim.U[1, I...], sim.U[2, I...] ./ sim.U[1, I...]
+        e, er, f = sim.U[5, I...], sim.R[Honghu.IERAD, I...], sim.R[Honghu.IFRX, I...]
+        (sum((rho .+ rA) .* u .+ f ./ 100), sum(e .+ rA .* u .^ 2 ./ 2 .+ er), sum(e .+ er))  # c = chat = 10
+    end
+    err = 0.0
+    s0 = nothing
+    for n in 1:round(Int, tmax / dt)
+        step!(sim, dt)
+        n == 1 && (s0 = sums())
+        err = max(err, abs(field(sim, :vx)[1][1] - exact(sim.t)) / 0.1)
+    end
+    (u=field(sim, :vx)[1][1], exact=exact(sim.t), err=err, drift=(sums() .- s0) ./ s0,
+     repaired=nrepaired(sim))
+end
+
+function table_boris_radiation()
+    for (lbl, b, ref, rA) in (("no Boris", nothing, nothing, 0.0),
+                              ("Boris correction", GlobalBoris(1.0), GlobalBoris(1.0), 1.0),
+                              ("Boris correction, impulse to rho u", nothing, GlobalBoris(1.0), 1.0))
+        r2 = brad_run(b, ref, rA, 2e-3)
+        r1 = brad_run(b, ref, rA, 1e-3)
+        @printf("  boris_radiation %-35s u/v0 %.5f, exact %.5f, max error/v0 %.2e (dt = 2e-3) %.2e (dt = 1e-3), drift P_B %+.1e, E_B %+.1e, E %+.1e, repairs %d\n",
+                lbl, r1.u / 0.1, r1.exact / 0.1, r2.err, r1.err, r1.drift..., r1.repaired)
+    end
+end
+
 # --- Self-gravity: analytic potentials, the Jeans wave, the collapse against Quokka ---
 
 include(joinpath(@__DIR__, "..", "test", "quokka_hllc.jl"))   # Quokka's current HLLC
@@ -1166,6 +1204,7 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
     figure_boris_tube()
 end
 (want("boris") || "boris_sources" in ARGS) && table_boris_sources()
+(want("boris") || "boris_radiation" in ARGS) && table_boris_radiation()
 # `gravity` makes all three and the warm-start table, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()

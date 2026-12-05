@@ -276,6 +276,30 @@ The Mach number is the largest over 20 samples of the run; the density error is 
 
 $\omega = \pi/(2t_0)$, with $t_0$ the first zero of the mode amplitude (interpolated between steps); a growth rate is $\cosh^{-1}(A/A_0)/t$, at $\gamma t = 2$ of the relation, or, for the old kick at $k_J/k = 1/2$, whose amplitude never crosses zero, at the time the relation puts the zero. The mode amplitude is that of [`jeans_amplitude`](reference/problems.qmd#jeans_amplitude). With the Boris correction the wave is as close to its relation as with no Boris; with the old kick the stable wave grows, at the rate of $\omega^2 = c_s^2k^2/\gamma_A - 4\pi G\rho_0$ (1.405 and 12.25).
 
+### Boris: radiation force
+
+The radiation drag on a gas with Boris inertia ([Boris correction](boris.md#the-radiation-force)): a uniform magnetised gas moves along its field through radiation at rest, and the gas velocity must relax with the inertia $\rho + \rho_A$. It is run three ways: no Boris; with the Boris correction, where the radiation's impulse goes to $(\rho + \rho_A)\mathbf u$ (the method); and with the impulse given to $\rho\mathbf u$. Nothing varies in space, so the hydrodynamics changes nothing, and the third run is the run with no Boris, measured against the corrected solution.
+
+| Setup | |
+|:---|:---|
+| Physics | MHD (PPM, HLLD, SSP-RK2) and grey radiation transport (M1 closure, IMEX PD-ARS, `beta_order = 1`), $c = \hat c = 10$, $a_r = 37.5$, $\kappa_P = \kappa_E = \kappa_F = 1$; ideal gas, $\gamma = 5/3$, $c_v = 1$; no Boris, or the Boris correction `GlobalBoris(1.0)` |
+| Domain | $[0, 1]$, 4 cells |
+| Initial condition | $\rho = 1$, $T = 1$ ($p = 2/3$), $u_x = u_0 = 0.1$, $b_x = 1$, $E = 37.5$ (so $a_rT^4 = E$), $\mathbf F = 0$; the Boris correction gives $\rho_A = b_x^2/c_{B0}^2 = 1$, so $\gamma_A = 2$ |
+| Boundary conditions | periodic |
+| Evolution | to $t = 0.4$ with a fixed step $\Delta t = 2\times10^{-3}$ or $10^{-3}$ (one radiation substep each) |
+| Reference | $u(t) = [M + r e^{-\lambda t}]\,u_0/(M + r)$, with $M = \rho + \rho_A$, $r = 4E/(3c\hat c) = 0.5$ and $\lambda = \hat c\rho\kappa(1 + r/M)$ |
+| Run | `julia --project=. -t 8 docs/make_figures.jl boris_radiation` (`table_boris_radiation`, 10 s); the setup is [`boris_radiation_drag`](reference/problems.qmd#boris_radiation_drag) |
+
+The gas shares its momentum with the radiation, whose inertia is $r$ here, so it slows from $u_0$ to $u_0 M/(M + r)$: to $2/3$ of $u_0$ with no Boris and to $4/5$ with $\gamma_A = 2$.
+
+| Run | $M$ of the reference | $u/u_0$ at $t = 0.4$ | reference | largest error$/u_0$, $\Delta t = 2\times10^{-3}$ | $\Delta t = 10^{-3}$ | change of $\sum[\mathbf m_B + \mathbf F/(c\hat c)]$ | of $\sum[E_B + (c/\hat c)E]$ | of $\sum[E + (c/\hat c)E]$ |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|
+| no Boris | 1 | 0.66750 | 0.66749 | $8.99\times10^{-4}$ | $4.45\times10^{-4}$ | $7\times10^{-16}$ | $1.8\times10^{-8}$ | $1.8\times10^{-8}$ |
+| Boris correction | 2 | 0.80137 | 0.80135 | $6.30\times10^{-4}$ | $3.12\times10^{-4}$ | $-2.1\times10^{-15}$ | $3.9\times10^{-8}$ | $4.5\times10^{-5}$ |
+| Boris correction, impulse to $\rho\mathbf u$ | 2 | 0.66750 | 0.80135 | 0.134 | 0.134 | $-0.16$ | $-7.0\times10^{-5}$ | $1.8\times10^{-8}$ |
+
+The error is the largest $\lvert u - u_{\rm ref}\rvert/u_0$ over the steps; the changes are relative, from the end of the first step to $t = 0.4$, with $\rho_A = 1$ in the last two rows. With the Boris correction the velocity follows the solution with $M = \rho + \rho_A$ as closely as the run with no Boris follows its own, and halves its error when the step is halved (the flux update reads the velocity of the start of each solve, so the coupling is first order). The Boris momentum and the radiation momentum together are conserved to round-off, and $E_B$ with the radiation energy to the lag of the work term; the physical energy is not, by $\tfrac12\rho_A(u_0^2 - u^2)$, the share of the work that goes to $\tfrac12\rho_A u^2$. Given to $\rho\mathbf u$, the impulse makes the corrected gas slow as if it had no extra inertia.
+
 ### What the Boris unit tests check
 
 - the characteristic speeds against the roots of $(\gamma_A\lambda - u_n)(\lambda - u_n) = c_k^2$, and the adaptive rule: never above the floor, finite for any step, no inertia without a field;
@@ -286,7 +310,9 @@ $\omega = \pi/(2t_0)$, with $t_0$ the first zero of the mode amplitude (interpol
 - waves on a moving background at their closed-form speeds, converging at second order;
 - momentum sources: a magnetised periodic isothermal atmosphere with $\gamma_A$ up to 15 in its light half drifts no more than 1.5 times as much as with no Boris (kicking $\rho\mathbf u$ drives Mach numbers of 2); a Jeans wave along the field follows $\omega^2 = (c_s^2k^2 - 4\pi G\rho_0)/\gamma_A$; $c_{B0} = \infty$ with gravity or a user's source equals the run with no Boris to the bit; a constant acceleration through `strang_sources` equals `external_gravity`; each kick keeps the internal energy and adds its work to $E_B$; a run with gravity continues from a checkpoint to the bit;
 - Brio-Wu against Quokka's Boris branch with both corrections, to $10^{-11}$;
-- the refusal of radiation, chemistry, self-gravity and `strang_sources`.
+- radiation: the drag of the problem above in two groups as in grey; $c_{B0} = \infty$ with radiation equal to the run with no Boris to the bit, grey with the stability-bound $\hat c$ and the terms of order $v/c$, and in two groups; a radiating Orszag-Tang vortex with the adaptive correction, about half its cells corrected, with no repair and every step conserving $\sum[\mathbf m_B + \mathbf F/(c\hat c)]$ to $10^{-13}$; the momentum block of the stability-bound $\hat c$ with the gas inertia $\rho + \rho_A$ (at $\rho_A = \infty$ equal to a gas that cannot move);
+- photoionization chemistry with the correction: $c_{B0} = \infty$ equal to the run with no Boris to the bit, and a box with $\gamma_A$ from 85 to 124 that burns with no repair;
+- the refusal of a correction without MHD or with $c_{B0} \le 0$.
 
 ## 6. What the unit tests check
 

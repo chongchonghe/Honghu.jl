@@ -17,6 +17,16 @@
 # done analytically. The velocity-dependent work term couples the two, and is
 # handled by a short lagged outer iteration.
 #
+# With a Boris correction (`rhoA`, the frozen extra inertia of the step) the gas
+# momentum the radiation gives up goes to (rho + rho_A) u, as every other momentum
+# source's does (`_kick_cell!`): the physical momentum changes by rho/(rho + rho_A)
+# of the impulse -Delta F/(c chat), and the work of the impulse on the mean velocity,
+# (rho + rho_A)(u1^2 - u0^2)/2, leaves the internal energy, of which only the
+# physical part rho (u1^2 - u0^2)/2 is kinetic. The flux update reads the velocity of
+# the start of the solve, never the new one, so scaling the impulse after the flux is
+# found is the same as solving with the inertia rho + rho_A. Conserved:
+# (rho + rho_A) u + F/(c chat) and E + rho_A u^2/2 + (c/chat) E_rad (docs/boris.md §2.5).
+#
 # There are two drivers, selected by dispatch on the number of groups.
 #
 #   NG == 1  the grey driver below, with the 2x2 Newton written out inline. It is
@@ -53,9 +63,18 @@ Base.:+(a::SourceStats, b::SourceStats) = SourceStats(a.cells + b.cells,
                                                       max(a.max_newton, b.max_newton),
                                                       a.failures + b.failures)
 
+# The work of the radiation's impulse on the gas, which the drivers move from the internal to
+# the kinetic energy: `mom1 = mom0 - dmom * rho/(rho + rA)`. Without inertia the change of
+# rho u^2/2, as it always was (the ideal bits). With it, the change of E_B's kinetic energy
+# (rho + rho_A) u^2/2, which is the impulse -dmom times the mean velocity (u0 + u1)/2, the
+# exact work of `_kick_cell!`. Formed from the impulse rather than as gamma_A (Ekin1 - Ekin0),
+# which would amplify the round-off of that difference by gamma_A.
+@inline _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA) =
+    iszero(rA) ? Ekin1 - Ekin0 : -dot(dmom, mom0 + mom1) / (2 * rho)
+
 """
     radiation_source_step!(U, R, eos, phys, grid, dt, source, t, floors;
-                           update_momentum = true, bfield = nothing)
+                           update_momentum = true, bfield = nothing, rhoA = nothing)
 
 Apply the implicit matter-radiation coupling to the conserved gas state `U` and
 radiation state `R` over a time `dt`, in every interior cell.
@@ -73,6 +92,13 @@ does not change the field, so the magnetic energy is taken out of the total
 energy before the solve and put back after it, and the gas sees only its internal
 energy.
 
+With a Boris correction, `rhoA` is the frozen extra inertia of the step
+(`sim.mw.rhoA`, `(1, i, j, k)`): the impulse the radiation gives the gas goes to
+`(rho + rho_A) u`, so the velocity changes by `rho/(rho + rho_A)` of what it would
+without one, and the work of the impulse beyond the physical kinetic energy goes to
+`rho_A u^2/2`, not to heat. `nothing` (the default) or `rho_A = 0` is the ideal
+coupling, to the bit.
+
 This method is the grey (`NG == 1`) driver; a multigroup `phys` selects
 [`multigroup_source_step!`](@ref) instead, by dispatch on the group count, and
 so does a grey `phys` with a dust model, which this driver does not have.
@@ -84,7 +110,7 @@ function radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                                 g::CartesianGrid{T}, dt::T, source::S, t::T,
                                 floors::Floors{T};
                                 update_momentum::Bool=true,
-                                bfield=nothing) where {M,T,A<:AbstractArray{T,4},S,O,C,SC,L}
+                                bfield=nothing, rhoA=nothing) where {M,T,A<:AbstractArray{T,4},S,O,C,SC,L}
     c = phys.c
     arad = phys.a_rad
     op = phys.opacity
@@ -114,6 +140,10 @@ function radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
             Eint0 = U[IEGAS, i, j, k] - Ekin0 - Emag
             Erad0 = R[IERAD, i, j, k]
             Frad0 = SVec(R[IFRX, i, j, k], R[IFRY, i, j, k], R[IFRZ, i, j, k])
+            # The share of an impulse that the physical momentum keeps: exactly 1
+            # without inertia.
+            rA = _extra_inertia(rhoA, i, j, k, T)
+            share = rho / (rho + rA)
 
             # The reduced speed of light is a per-cell quantity under a `chat`
             # limiter; the matter source terms are never scaled by it, which is
@@ -137,6 +167,7 @@ function radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
             Erad = Erad0
             Frad = Frad0
             mom1 = mom0
+            dmom = zero(SVec{3,T})    # minus the impulse on the gas
             citers = 0                # Newton iterations spent on *this* cell
 
             for outer in 1:maxouter
@@ -247,8 +278,10 @@ function radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                     Frad = Frad0 / (1 + Fcoeff)
                 end
 
+                # The impulse -Delta F/(c chat) goes to (rho + rho_A) u.
                 if update_momentum
-                    mom1 = mom0 - (Frad - Frad0) / (c * chat)
+                    dmom = (Frad - Frad0) / (c * chat)
+                    mom1 = mom0 - dmom * share
                 else
                     mom1 = mom0
                 end
@@ -256,9 +289,10 @@ function radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                 keep_beta || break
 
                 # The work done by the radiation force went into the internal
-                # energy above; move it to the kinetic energy instead.
+                # energy above; move it to the kinetic energy instead (E_B's, with
+                # a Boris correction).
                 Ekin1 = dot(mom1, mom1) / (2 * rho)
-                Eint -= Ekin1 - Ekin0
+                Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
 
                 work_prev = work
                 work = dot(mom1, Frad) * chat / (c * c) * (2 * kE - kF) * dt
@@ -374,7 +408,7 @@ end
 
 """
     multigroup_source_step!(U, R, eos, phys, grid, dt, source, t, floors;
-                            update_momentum = true, bfield = nothing)
+                            update_momentum = true, bfield = nothing, rhoA = nothing)
 
 The multigroup matter-radiation coupling: what [`radiation_source_step!`](@ref)
 dispatches to when `phys` has more than one frequency group. Same arguments,
@@ -397,7 +431,7 @@ function multigroup_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                                  g::CartesianGrid{T}, dt::T, source::S, t::T,
                                  floors::Floors{T};
                                  update_momentum::Bool=true,
-                                 bfield=nothing) where {NG,M,T,A<:AbstractArray{T,4},S}
+                                 bfield=nothing, rhoA=nothing) where {NG,M,T,A<:AbstractArray{T,4},S}
     c = phys.c
     arad = phys.a_rad
     kB = phys.k_B
@@ -432,6 +466,9 @@ function multigroup_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
             F0x = _group_component(R, i, j, k, Val(NG), Val(IFRX))
             F0y = _group_component(R, i, j, k, Val(NG), Val(IFRY))
             F0z = _group_component(R, i, j, k, Val(NG), Val(IFRZ))
+            # the Boris inertia, as in the grey driver: `share` is exactly 1 without it
+            rA = _extra_inertia(rhoA, i, j, k, T)
+            share = rho / (rho + rA)
 
             # The reduced speed of light is per cell *and* per group under a
             # `chat` limiter: the groups form independent hyperbolic subsystems,
@@ -479,6 +516,7 @@ function multigroup_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
             Fy = F0y
             Fz = F0z
             mom1 = mom0
+            dmom = zero(SVec{3,T})    # minus the impulse on the gas
             citers = 0                # coupling iterations spent on *this* cell
 
             for _ in 1:maxouter
@@ -516,18 +554,24 @@ function multigroup_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                 end
 
                 # the gas feels the sum of the per-group flux changes, each
-                # converted back at its own group's reduced speed
-                mom1 = update_momentum ?
-                       mom0 - SVec(sumvec(divide(Fx - F0x, chatv)),
-                                   sumvec(divide(Fy - F0y, chatv)),
-                                   sumvec(divide(Fz - F0z, chatv))) / c : mom0
+                # converted back at its own group's reduced speed; with a Boris
+                # correction the impulse goes to (rho + rho_A) u
+                if update_momentum
+                    dmom = SVec(sumvec(divide(Fx - F0x, chatv)),
+                                sumvec(divide(Fy - F0y, chatv)),
+                                sumvec(divide(Fz - F0z, chatv))) / c
+                    mom1 = mom0 - dmom * share
+                else
+                    mom1 = mom0
+                end
 
                 keep_beta || break
 
                 # The work done by the radiation force went into the internal
-                # energy above; move it to the kinetic energy instead.
+                # energy above; move it to the kinetic energy instead (E_B's, as
+                # in the grey driver).
                 Ekin1 = dot(mom1, mom1) / (2 * rho)
-                Eint -= Ekin1 - Ekin0
+                Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
 
                 # The convergence test is on the work as the *gas* sees it, so
                 # that a per-group `chat` cannot make one group's contribution
@@ -581,6 +625,6 @@ radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                        phys::RadiationPhysics{NG,M,T},
                        g::CartesianGrid{T}, dt::T, source::S, t::T, floors::Floors{T};
                        update_momentum::Bool=true,
-                       bfield=nothing) where {NG,M,T,A<:AbstractArray{T,4},S} =
+                       bfield=nothing, rhoA=nothing) where {NG,M,T,A<:AbstractArray{T,4},S} =
     multigroup_source_step!(U, R, chatarr, eos, phys, g, dt, source, t, floors;
-                            update_momentum, bfield)
+                            update_momentum, bfield, rhoA)

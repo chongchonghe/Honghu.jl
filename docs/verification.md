@@ -52,6 +52,7 @@ The setups and the results: [Radiation test problems](tests-radiation.md).
 | [`orszag_tang_mmt19`](reference/problems.qmd#orszag_tang_mmt19) | Boris correction on the Orszag-Tang vortex of Matsumoto et al. (2019) | ideal MHD on the same grid | |  |
 | [`coronal_loop`](reference/problems.qmd#coronal_loop) | Boris correction: flows through a corrected region in 3D | ideal MHD on the same grid | |  |
 | [`stratified_layer`](reference/problems.qmd#stratified_layer) | Boris correction: waves driven up a stratified atmosphere | ideal MHD on the same grid | |  |
+| [`boris_radiation_drag`](reference/problems.qmd#boris_radiation_drag) | Boris correction with radiation: the radiation drag on a gas with extra inertia | the exact relaxation with the inertia $\rho + \rho_A$ | |  |
 
 The setups and the results: [Magnetohydrodynamics test problems](tests-mhd.md).
 
