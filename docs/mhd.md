@@ -56,7 +56,7 @@ Quokka runs MHD in 3D only. Here a direction with one cell carries one face per 
 
 Periodic boundaries treat face $hi + 1$ as face $lo$. An outflow boundary is Quokka's MHD diode condition for outflowing gas: ghost cells copy the boundary cell and the transverse ghost faces the boundary row, the normal ghost faces are integrated outward so that $\nabla\cdot\mathbf b = 0$ in every ghost cell, and each ghost cell's total energy is corrected by the difference of its magnetic energy and its source's, so that it has the source's pressure. A static equilibrium then stays at rest up to the boundary.
 
-The total energy contains $b^2/2$, so where $b^2 \gg p$ the internal energy is a small difference of large numbers. A cell floored to the minimum pressure is given the smallest total energy whose internal energy, computed as the conversion to primitives computes it, is above the floor.
+The total energy contains $b^2/2$, so where $b^2 \gg p$ the internal energy is a small difference of large numbers. A cell floored to the minimum pressure is given the smallest total energy whose internal energy, computed as the conversion to primitives computes it, is above the floor. A cell whose kinetic or magnetic energy is not finite (NaN or infinite) has no such energy: the floor leaves its total energy non-finite, and the next `timestep` stops the run with its "timestep is not finite" error, as it does without a field.
 
 ### 2.7 Radiation and chemistry
 
