@@ -41,6 +41,17 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 
 This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the cost of each kernel and the scaling with threads.
 
+On a GPU, the whole hydrodynamic step runs on the device, with the same kernels as on the CPU and the same answer to the bit. On one GCD of an AMD MI250X (Setonix), the 3D Sedov blast at $256^3$ with PLM, HLLC and SSP-RK2 runs at 420 million cell updates per second, above the 405 million of Athena++ on a single MI250X:
+
+```julia
+using Honghu, AMDGPU, KernelAbstractions
+sim, tend = Honghu.Problems.sedov_blast(n = 256, reconstruction = PLM())
+gpu = Honghu.on_backend(sim, Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...))
+while gpu.t < tend
+    step!(gpu)
+end
+```
+
 ## Verification
 
 Nearly 3000 tests check exact Riemann solutions, analytic diffusion and Marshak waves, the Sedov blast, the Lowrie & Edwards radiative shocks (including the Zel'dovich spike), measured convergence orders, and properties that must hold exactly: conservation, directional isotropy and positivity. [Test problems](docs/verification.md) lists every built-in problem with its reference solution, and links one page per area that gives each setup exactly, so that another code can reproduce it. Every figure and number on these pages is made by scripts in `docs/`.

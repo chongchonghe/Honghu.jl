@@ -1,0 +1,45 @@
+# Honghu on an AMD GPU
+
+`sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: five
+steps against the CPU, which must agree to the bit (it exits non-zero past `1e-12` of
+each variable's scale), then the device's throughput. Not part of the test suite,
+which never needs a GPU; `test/test_portable.jl` runs the same device path through
+KernelAbstractions' CPU backend.
+
+```bash
+julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
+julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM]
+```
+
+## ROCm
+
+AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no
+bundle for every architecture (none for the MI250X's gfx90a). On a machine with ROCm
+installed, load it and tell AMDGPU.jl to use it, once per environment; this writes
+`test/amdgpu/LocalPreferences.toml`, which is not committed, being a property of the
+machine:
+
+```bash
+julia --project=test/amdgpu -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)'
+```
+
+On Setonix (Pawsey), after Quokka's `scripts/hpc_profiles/setonix-gpu.profile`:
+
+```bash
+source /opt/cray/pe/cpe/25.03/restore_lmod_system_defaults.sh
+module load cpe/25.03 pawseyenv/2025.08 craype-accel-amd-gfx90a rocm/6.4.1
+srun -A <project>-gpu -p gpu-dev -N1 -n1 --gres=gpu:1 --time=00:20:00 \
+    julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl 256 20 PLM
+```
+
+A GPU job there may not ask for CPUs (each GCD comes with eight cores), and the script
+must be on a shared file system, not in `/tmp`. A one-GCD job has an eighth of a node's
+memory, which holds the CPU simulation `on_backend` copies from up to about 256^3.
+
+## Workgroups
+
+`Honghu.MI250X_WORKGROUPS` are the workgroup boxes measured best on an MI250X:
+`(32, 2, 4)` cells for every kernel, and `(64, 4, 1)`, `(16, 8, 2)`, `(16, 2, 8)` for
+the Riemann kernels of the sweeps along x, y and z. KernelAbstractions' own choice, a
+row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5); `notes/amdgpu-performance.md` has
+the scans.

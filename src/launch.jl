@@ -74,7 +74,7 @@ The workgroup boxes of [`KABackend`](@ref) measured best for a hydrodynamic step
 one GCD of an AMD MI250X, as keywords: `KABackend(ROCBackend(); MI250X_WORKGROUPS...)`.
 `(32, 2, 4)` for every kernel, and for the Riemann kernels of the sweeps along `x`,
 `y` and `z` `(64, 4, 1)`, `(16, 8, 2)` and `(16, 2, 8)`. On a 256^3 Sedov blast with
-PLM they made a step 1.3 times faster than KernelAbstractions' own rows along `i`
+PLM they made a step 1.33 times faster than KernelAbstractions' own rows along `i`
 (`test/amdgpu/README.md`).
 """
 const MI250X_WORKGROUPS = (workgroupsize=(32, 2, 4),
