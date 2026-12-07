@@ -1,9 +1,11 @@
 # Run the test suite on every pull request and on every push to main.
 #
-# The suite runs the way CLAUDE.md runs it, `julia --project=. -t 4
-# test/runtests.jl`, rather than through `Pkg.test`: Pkg.test forces bounds
-# checking on, which disables every `@inbounds` and so changes what
-# test_performance.jl measures. GitHub's ubuntu runners have four cores.
+# The steps are those of test/ci.sh, which a contributor runs locally to check every
+# version of this matrix before pushing; `--in-place` runs them in this checkout with
+# the Julia set up below. It runs the suite as CLAUDE.md does, `julia --project=. -t 4
+# test/runtests.jl`, rather than through `Pkg.test`: Pkg.test forces bounds checking
+# on, which disables every `@inbounds` and so changes what test_performance.jl
+# measures. GitHub's ubuntu runners have four cores.
 name: Tests
 
 on:
@@ -28,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         # 1.10 is the lowest version Project.toml allows (the long-term-support
-        # release), 1.13 the one development uses.
+        # release), 1.13 the one development uses. test/ci.sh reads this line.
         julia: ['1.10', '1.13']
     steps:
       - uses: actions/checkout@v7
@@ -36,9 +38,11 @@ jobs:
         with:
           version: ${{ matrix.julia }}
       - uses: julia-actions/cache@v3
-      - name: Install package dependencies
-        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - name: Install KernelAbstractions for the device-path tests
-        run: julia --project=test/ka -e 'using Pkg; Pkg.instantiate()'
-      - name: Run the test suite
-        run: julia --project=. -t 4 test/runtests.jl
+      # The runner's CPU, for a failure that depends on the hardware: GitHub's runners are not
+      # all the same model, and Julia compiles for the one it runs on.
+      - name: Runner CPU
+        run: |
+          lscpu | grep 'Model name'
+          if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
+      - name: Install the dependencies and run the test suite
+        run: test/ci.sh --in-place

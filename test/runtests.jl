@@ -17,34 +17,39 @@ push!(LOAD_PATH, joinpath(@__DIR__, "ka"))
 # against all come from BracketingNonlinearSolve, a dependency of the package.
 import BracketingNonlinearSolve
 
+# Every file of the suite, in the order it runs.
+const TESTFILES = [
+    "test_utils.jl", "test_grid.jl", "test_reconstruction.jl", "test_riemann.jl",
+    "test_hydro.jl", "test_scalars.jl", "test_radiation.jl", "test_rootfind.jl",
+    "test_radiation_multigroup.jl", "test_dust.jl", "test_rsla.jl",
+    "test_coupling_adaptive.jl",        # after test_radiation_multigroup.jl, whose helper it borrows
+    "test_chemistry.jl", "test_stromgren.jl",
+    "test_mhd.jl",                      # after test_chemistry.jl, whose helpers it borrows
+    "test_boris.jl", "test_gravity.jl", "test_hydrostatic.jl", "test_particles.jl",
+    "test_io.jl", "test_plotting.jl", "test_extensions.jl", "test_compare.jl",
+    "test_parallel.jl", "test_portable.jl", "test_performance.jl", "test_metadata.jl",
+]
+
+# Files named on the command line (`test_mhd.jl`, `test_mhd` or `mhd`) run alone, in the
+# order above, with the files whose helpers they borrow; none named runs them all.
+const BORROWS = Dict("test_coupling_adaptive.jl" => ["test_radiation_multigroup.jl"],
+                     "test_mhd.jl" => ["test_chemistry.jl"])
+function selected_testfiles(args)
+    names = [a for a in args if !startswith(a, "--")]
+    isempty(names) && return TESTFILES
+    files = map(names) do a
+        f = endswith(a, ".jl") ? a : startswith(a, "test_") ? a * ".jl" : "test_" * a * ".jl"
+        f in TESTFILES || error("no test file $f; the files are $(join(TESTFILES, ", "))")
+        f
+    end
+    files = union(files, (b for f in files for b in get(BORROWS, f, String[])))
+    return filter(in(files), TESTFILES)
+end
+
 @testset "Honghu" begin
-    include("test_utils.jl")
-    include("test_grid.jl")
-    include("test_reconstruction.jl")
-    include("test_riemann.jl")
-    include("test_hydro.jl")
-    include("test_scalars.jl")
-    include("test_radiation.jl")
-    include("test_rootfind.jl")
-    include("test_radiation_multigroup.jl")
-    include("test_dust.jl")
-    include("test_rsla.jl")
-    include("test_coupling_adaptive.jl")
-    include("test_chemistry.jl")
-    include("test_stromgren.jl")
-    include("test_mhd.jl")              # after test_chemistry.jl, whose helpers it borrows
-    include("test_boris.jl")
-    include("test_gravity.jl")
-    include("test_hydrostatic.jl")
-    include("test_particles.jl")
-    include("test_io.jl")
-    include("test_plotting.jl")
-    include("test_extensions.jl")
-    include("test_compare.jl")
-    include("test_parallel.jl")
-    include("test_portable.jl")
-    include("test_performance.jl")
-    include("test_metadata.jl")
+    for file in selected_testfiles(ARGS)
+        include(file)
+    end
 end
 
 # `test_coupling_adaptive.jl` used to run in a subprocess, and only when

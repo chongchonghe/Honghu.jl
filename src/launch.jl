@@ -60,6 +60,12 @@ Call `f(i, j, k, args...)` once for every cell `(i, j, k)` of
 `box = (irange, jrange, krange)`, on `backend`. The calls may run in any order
 and concurrently, so `f` must write only to cell `(i, j, k)`'s own entries (or
 to entries no other cell of the box writes).
+
+Within one call, `f` must not load an entry it has already stored: it reads what
+it needs, computes in registers, and stores each entry once. On the CPU the loop
+over `i` is vectorised, and with AVX-512 LLVM's vectoriser has merged a load made
+after a store into a wide load placed before it, so the load read the old value
+(the Boris stage update, `test/test_boris.jl`).
 """
 function launch!(::CPUThreads, box::NTuple{3,UnitRange{Int}}, f::F,
                  args::Vararg{Any,N}) where {F,N}
@@ -74,8 +80,11 @@ function _launch_threads!(box::NTuple{3,UnitRange{Int}}, f::F, args::Vararg{Any,
     # `ivdep`: the calls are independent, which is this function's contract, but
     # LLVM cannot see it through the kernel's array arguments, which may alias, and
     # without it leaves the loop scalar. With it a straight-line kernel runs over
-    # eight cells at a time (AVX-512). Each lane does the same IEEE arithmetic as
-    # the scalar loop, so the answer is the same to the bit.
+    # eight cells at a time (AVX-512). For a kernel that keeps the rule of the
+    # docstring above (no load of an entry it has stored), each lane does the same
+    # IEEE arithmetic as the scalar loop, so the answer is the same to the bit. One
+    # that breaks it can read a stale value on AVX-512, with or without `ivdep`
+    # (`readbacks` in `test/test_boris.jl` checks the kernels for it).
     threaded_jk(box[2], box[3]) do j, k
         @simd ivdep for i in ir
             f(i, j, k, args...)

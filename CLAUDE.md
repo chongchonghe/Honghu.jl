@@ -12,6 +12,8 @@ Honghu is a 3D radiation-magnetohydrodynamics code in pure Julia. It solves the 
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figures/
+julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
+test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # what GitHub CI runs, on every matrix version, before pushing
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
 julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2
