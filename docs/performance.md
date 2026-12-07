@@ -27,8 +27,8 @@ Both codes run the scheme of AthenaK's input files: PLM of the primitive variabl
 |:---|:---|:---|---:|---:|
 | AthenaK | Apple M1 Pro | 8 | 34 | 11 |
 | AthenaK | Intel Xeon Gold 6326 | 32 | 63 | 33 |
-| Honghu | Apple M5 Max | 1 | 12.9 | 5.4 |
-| Honghu | Apple M5 Max | 4 | 34.1 | 14.3 |
+| Honghu | Apple M5 Max | 1 | 13.3 | 5.4 |
+| Honghu | Apple M5 Max | 4 | 34.4 | 14.5 |
 
 The CPUs differ, so the table compares codes only as far as that allows: AthenaK's numbers use all the cores of each CPU (8 on the M1 Pro, 32 on the Xeon), Honghu's 1 and 4 cores of an M5 Max, a CPU four generations newer than the M1 Pro. Each number is the mean over 10 steps after two warm-up steps, the best of three runs; AthenaK's is the mean over a whole run.
 
