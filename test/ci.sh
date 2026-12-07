@@ -49,10 +49,11 @@ tests=1
 fresh=0
 inplace=0
 testfiles=()
+need_value() { (($# >= 2)) || { echo "option $1 needs a value (see --help)" >&2; exit 2; }; }
 while (($#)); do
     case $1 in
-        -v|--version) versions+=("$2"); shift 2 ;;
-        -t|--threads) threads=$2; shift 2 ;;
+        -v|--version) need_value "$@"; versions+=("$2"); shift 2 ;;
+        -t|--threads) need_value "$@"; threads=$2; shift 2 ;;
         -j|--parallel) parallel=1; shift ;;
         --docs) docs=1; shift ;;
         --docs-only) docs=1; tests=0; shift ;;
@@ -70,7 +71,7 @@ matrix_versions() {
 }
 docs_version() {
     grep -A2 'julia-actions/setup-julia' "$root/.github/workflows/docs.yml" |
-        sed -n "s/.*version: *'\([^']*\)'.*/\1/p" | head -n1
+        sed -n "s/.*version: *['\"]\{0,1\}\([^'\" ]*\).*/\1/p" | head -n1
 }
 
 # A group in the GitHub log, a heading here.
@@ -101,6 +102,10 @@ docs_steps() {
 }
 
 if ((inplace)); then
+    if ((${#versions[@]} || parallel || fresh)); then
+        echo "--in-place runs the julia on PATH in its own depot: -v, -j and --fresh-depot do not apply" >&2
+        exit 2
+    fi
     cd "$root"
     ((tests)) && suite_steps julia
     ((docs)) && docs_steps julia
@@ -111,7 +116,11 @@ fi
 
 command -v juliaup >/dev/null || { echo "juliaup is needed to run several Julia versions" >&2; exit 1; }
 ((${#versions[@]})) || read -r -a versions <<<"$(matrix_versions)"
-dv=$(docs_version)
+dv=
+if ((docs)); then
+    dv=$(docs_version || true)
+    [[ -n $dv ]] || { echo "no Julia version under setup-julia in .github/workflows/docs.yml" >&2; exit 1; }
+fi
 base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
 mkdir -p "$base"
 
@@ -144,7 +153,9 @@ run_task() {
     export JULIA_DEPOT_PATH="$depot:$share"
     # docs/make.jl stamps the reference pages with the commit; the copy has no .git
     GIT_DIR=$(git -C "$root" rev-parse --absolute-git-dir)
-    export GIT_DIR
+    # ... and `git status` from the copy must not write its stat data into the real
+    # index, or hold index.lock while you commit
+    export GIT_DIR GIT_OPTIONAL_LOCKS=0
     if [[ $task == suite ]]; then suite_steps julia +"$v"; else docs_steps julia +"$v"; fi
 }
 
@@ -156,13 +167,17 @@ for n in "${!jobs[@]}"; do
     read -r task v <<<"${jobs[$n]}"
     log="$base/$task-$v.log"
     rm -f "$log.status"
+    # `set +e` to collect the status, `set -e` again inside the job, so that it stops at
+    # its first failed step
     if ((parallel)); then
-        ( start=$SECONDS; set +e; (run_task "$task" "$v") >"$log" 2>&1; rc=$?
+        # the docs job, last, may share a depot with a suite job: it starts after them
+        [[ $task == docs ]] && wait
+        ( start=$SECONDS; set +e; (set -e; run_task "$task" "$v") >"$log" 2>&1; rc=$?
           echo "$rc $((SECONDS - start))" >"$log.status" ) &
     else
         group "$task on Julia $v (log: $log)"
         start=$SECONDS
-        set +e; (run_task "$task" "$v") 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}; set -e
+        set +e; (set -e; run_task "$task" "$v") 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}; set -e
         echo "$rc $((SECONDS - start))" >"$log.status"
     fi
 done

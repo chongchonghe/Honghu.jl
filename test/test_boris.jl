@@ -286,22 +286,23 @@ end
 # momentum that the Boris stage update made after storing them into one wide load placed
 # before the wide store, so they read the old state (a uniform flow lost its velocity). This
 # is checked on every CPU, whereas the wrong answer appears only on AVX-512 ones.
-struct ReadBackCheck{T,A<:AbstractArray{T,4}} <: AbstractArray{T,4}
+struct ReadBackCheck{T,N,A<:AbstractArray{T,N}} <: AbstractArray{T,N}
     data::A
-    stored::Set{NTuple{4,Int}}
+    stored::Set{NTuple{N,Int}}
     readbacks::Base.RefValue{Int}
 end
-ReadBackCheck(A::AbstractArray{T,4}) where {T} = ReadBackCheck(A, Set{NTuple{4,Int}}(), Ref(0))
+ReadBackCheck(A::AbstractArray{T,N}) where {T,N} = ReadBackCheck(A, Set{NTuple{N,Int}}(), Ref(0))
 Base.size(A::ReadBackCheck) = size(A.data)
-function Base.getindex(A::ReadBackCheck, I::Vararg{Int,4})
+function Base.getindex(A::ReadBackCheck{T,N}, I::Vararg{Int,N}) where {T,N}
     I in A.stored && (A.readbacks[] += 1)
     return A.data[I...]
 end
-function Base.setindex!(A::ReadBackCheck, v, I::Vararg{Int,4})
+function Base.setindex!(A::ReadBackCheck{T,N}, v, I::Vararg{Int,N}) where {T,N}
     push!(A.stored, I)
     return (A.data[I...] = v)
 end
 _readback_wrap(x) = x
+_readback_wrap(A::Array{<:Any,3}) = ReadBackCheck(A)
 _readback_wrap(A::Array{<:Any,4}) = ReadBackCheck(A)
 _readback_wrap(t::Tuple) = map(_readback_wrap, t)
 _readback_arrays!(v, x) = v
@@ -351,6 +352,25 @@ end
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), rhoA) == 0
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), nothing) == 0
         @test readbacks(Honghu._boris_source_cell!, box, U, U0, rhoA) == 0
+
+        # the other in-place kernels that update an array they also read
+        phi = rand(rng, n + 2, 3, 3)
+        @test readbacks(Honghu._gravity_kick_cell!, box, U, phi, 0.1, (0.5, 0.5, 0.5), (-1, -1, -1),
+                        (0.3, -0.2, 0.5), rhoA, Val((true, true, true))) == 0
+        qL, qR, prim = (rand(rng, nvar, n + 1, 1, 1) for _ in 1:3)
+        chi = reshape(rand(rng, n), n, 1, 1)
+        @test readbacks(Honghu._flatten_cell!, box, qL, qR, prim, chi, Val(1), Val(nvar)) == 0
+    end
+    Bd, B0d, E1, E2 = (rand(rng, 1, n + 1, 2, 2) for _ in 1:4)
+    @test readbacks(Honghu._induction_face!, box, Bd, B0d, E1, E2, (0, 1, 0), (0, 0, 1),
+                    0.1, 0.2, 0.25, 0.75, 0.4) == 0
+    out, x, y = (rand(rng, n, 1, 1) for _ in 1:3)
+    @test readbacks(Honghu._xpay_cell!, box, out, x, 0.3, y) == 0
+    phi, rhs = rand(rng, n + 2, 3, 3), rand(rng, n + 2, 3, 3)
+    lo, hi, idx2 = (2, 2, 2), (n + 1, 2, 2), (1.0, 1.0, 1.0)
+    for colour in 0:1
+        @test readbacks(Honghu._gsrb_cell!, (1:cld(n, 2), 2:2, 2:2), phi, rhs, lo, hi, idx2, -6.0,
+                        (0.0, 0.0, 0.0), colour, Val((true, true, true))) == 0
     end
 end
 

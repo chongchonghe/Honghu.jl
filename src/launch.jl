@@ -80,8 +80,11 @@ function _launch_threads!(box::NTuple{3,UnitRange{Int}}, f::F, args::Vararg{Any,
     # `ivdep`: the calls are independent, which is this function's contract, but
     # LLVM cannot see it through the kernel's array arguments, which may alias, and
     # without it leaves the loop scalar. With it a straight-line kernel runs over
-    # eight cells at a time (AVX-512). Each lane does the same IEEE arithmetic as
-    # the scalar loop, so the answer is the same to the bit.
+    # eight cells at a time (AVX-512). For a kernel that keeps the rule of the
+    # docstring above (no load of an entry it has stored), each lane does the same
+    # IEEE arithmetic as the scalar loop, so the answer is the same to the bit. One
+    # that breaks it can read a stale value on AVX-512, with or without `ivdep`
+    # (`readbacks` in `test/test_boris.jl` checks the kernels for it).
     threaded_jk(box[2], box[3]) do j, k
         @simd ivdep for i in ir
             f(i, j, k, args...)
