@@ -155,6 +155,17 @@ states would not.
     return FL + SL * (Us - UL)
 end
 
+# --- the inertia a momentum source sees -------------------------------------------------------
+
+# The extra inertia of cell (i, j, k) for a kernel that changes the gas momentum outside the
+# fluxes (the matter-radiation coupling, the `chat` limiter's momentum block): the frozen rho_A
+# of the step, `rhoA` being `sim.mw.rhoA`, or zero without a correction (`rhoA === nothing`).
+# Dispatch, not a flag, so the kernel tests nothing at run time; and since rho + 0 is rho and
+# rho / (rho + 0) is 1 to the bit, the ideal arithmetic is unchanged wherever rho_A = 0.
+@inline _extra_inertia(::Nothing, i, j, k, ::Type{T}) where {T} = zero(T)
+@inline _extra_inertia(rhoA::AbstractArray{T,4}, i, j, k, ::Type{T}) where {T} =
+    @inbounds rhoA[1, i, j, k]
+
 # --- the inertia of a step, and the time step -------------------------------------------------
 
 """

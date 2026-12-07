@@ -58,7 +58,7 @@ It is second order, and asymptotic-preserving: in the diffusion limit it gives t
 
 ## 4. Matter-radiation coupling
 
-Each implicit solve is a backward-Euler step of the local system of section 1, cell by cell, with the transport held fixed. The energy exchange is solved first; given the new temperature, the update of the flux and the gas momentum is linear and done in closed form, $\mathbf{F}^{n+1} = \mathbf{F}^\star/(1 + \hat c\rho\kappa_F\Delta t)$ plus the terms of order $v/c$. The work done by the radiation force couples the two, and is handled by a short outer iteration that lags it. Energy floors, where needed, move energy between the gas and the radiation, so the total is conserved.
+Each implicit solve is a backward-Euler step of the local system of section 1, cell by cell, with the transport held fixed. The energy exchange is solved first; given the new temperature, the update of the flux and the gas momentum is linear and done in closed form, $\mathbf{F}^{n+1} = \mathbf{F}^\star/(1 + \hat c\rho\kappa_F\Delta t)$ plus the terms of order $v/c$. The work done by the radiation force couples the two, and is handled by a short outer iteration that lags it. Energy floors, where needed, move energy between the gas and the radiation, so the total is conserved. With a Boris correction the momentum change goes to $(\rho + \rho_A)\mathbf u$, so the gas inertia in the update is $\rho + \rho_A$ ([Boris correction](boris.md#the-radiation-force)).
 
 ### 4.1 Grey
 
@@ -102,7 +102,7 @@ The adaptive reduced speed of light approximation (ARSA; He, Krumholz & Wibking 
 
 $$\phi = \min\!\left[1, \max\!\left(\phi_0, \frac{\beta}{c\,\Delta t\,\Lambda}\right)\right], \qquad \Lambda = \max\left[\sum_d \frac{\sigma_d}{\Delta x_d} - \frac{\chi_E}{2 + K},\; \sum_d \frac{\sigma_d}{\Delta x_d} - \frac{\chi_F}{2 + K_F}\right],$$
 
-with the safety factor $\beta = 0.9$. A von Neumann analysis of one substep with HLL transport finds that the worst mode is the grid-scale checkerboard, for which the coupling splits into an energy block and a momentum block, each with this closed-form bound. In it, $\sigma_d$ is the signal speed of the closure along direction $d$, $\chi_E = \rho\kappa_E$ and $\chi_F = \rho\kappa_F$ are the absorption coefficients, $K = 4a_r T^3\kappa_P c\,\Delta t/c_v$ is the substep divided by the gas cooling time, and $K_F$ is its analogue for the momentum, smaller by about $(c_s/c)^2$. The bound is exact for this scheme: a checkerboard grows at 1.1 times it and decays at 0.9 times it, in one, two and three dimensions.
+with the safety factor $\beta = 0.9$. A von Neumann analysis of one substep with HLL transport finds that the worst mode is the grid-scale checkerboard, for which the coupling splits into an energy block and a momentum block, each with this closed-form bound. In it, $\sigma_d$ is the signal speed of the closure along direction $d$, $\chi_E = \rho\kappa_E$ and $\chi_F = \rho\kappa_F$ are the absorption coefficients, $K = 4a_r T^3\kappa_P c\,\Delta t/c_v$ is the substep divided by the gas cooling time, and $K_F$ is its analogue for the momentum, smaller by about $(c_s/c)^2$. With a Boris correction the gas inertia in $K_F$ is $\rho + \rho_A$ ([Boris correction](boris.md#the-radiation-force)). The bound is exact for this scheme: a checkerboard grows at 1.1 times it and decays at 0.9 times it, in one, two and three dimensions.
 
 Three properties follow from the analysis:
 

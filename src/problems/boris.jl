@@ -332,3 +332,48 @@ function stratified_layer(; kind::Symbol=:alfven, amplitude=1e-3, n::Integer=480
     end
     return sim, (kind === :alfven ? 30 : 20) * period, after_step!
 end
+
+"""
+    boris_radiation_drag(; n = 4, v0 = 0.1, E = 37.5, c = 10.0, kappa = 1.0, bx = 1.0,
+                         groups = Honghu.GREY, dust = Honghu.NoDust(), boris = nothing, kwargs...)
+        -> (sim, tmax, exact)
+
+The radiation drag on a gas with extra inertia: a uniform gas (`rho = 1`, `T = 1`, `c_v = 1`,
+`gamma = 5/3`) moving at `v0` along a uniform field `b_x` through radiation at rest (`E`,
+`F = 0`) in equilibrium with it (`a_r = E`, so `a_r T^4 = E`), on the periodic unit interval in
+`n` cells, to `tmax = 0.4`. `chat = c`, opacity `kappa` for every mean, `beta_order = 1`, the
+M1 closure; `groups` splits the radiation into groups and `dust` couples it through a dust
+model (the drag solution below is then approximate). Nothing varies in space, so the
+hydrodynamics changes nothing and only the matter-radiation coupling acts. With the inertia
+`M = rho + rho_A` of the background under `boris` (`rho_A = b_x^2/c_B0^2` for the global
+correction) and `r = 4E/(3 c chat)`, the flux relaxes to `(4/3) E u` at the rate
+`lambda = chat rho kappa (1 + r/M)` while `M u + F/(c chat)` is conserved, so
+
+    u(t) = (M + r exp(-lambda t)) v0 / (M + r),
+
+which `exact(t)` returns. The reference needs `M` before the run, so `boris` is `nothing`,
+`GlobalBoris` or `RempelBoris`; `AdaptiveBoris` is refused, its `rho_A` depending on the step
+(at the steps this problem runs with it is zero, and the run would follow `M = rho`). The drag on a gas with extra inertia is the test (`docs/boris.md`
+§2.5): a correction that gave the radiation's impulse to `rho u` would follow the curve of
+`M = rho`.
+"""
+function boris_radiation_drag(; n::Integer=4, v0=0.1, E=37.5, c=10.0, kappa=1.0, bx=1.0,
+                              groups=Honghu.GREY, dust=Honghu.NoDust(), boris=nothing, kwargs...)
+    # `exact` needs the background inertia before the run, which only a correction set by the
+    # field gives: the adaptive one takes min(base, needed(S*)), which depends on the step
+    # (rho_A = 0 at the steps this problem runs with, against M = 2 from the base).
+    boris isa Honghu.AdaptiveBoris &&
+        throw(ArgumentError("boris_radiation_drag: the reference holds for GlobalBoris and RempelBoris, not AdaptiveBoris, whose rho_A depends on the step"))
+    M = _background_gamma(boris, 1.0, bx^2)            # rho = 1
+    r = 4E / (3c * c)
+    lam = c * kappa * (1 + r / M)
+    exact(t) = (M + r * exp(-lam * t)) * v0 / (M + r)
+    rad = RadiationPhysics(; c, chat=c, a_rad=E, opacity=ConstantOpacity(kappa), beta_order=1, groups,
+                           dust)
+    sim = Simulation(; n=(n, 1, 1), mhd=true, boris, radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.0),
+                     boundaries=Boundaries(Periodic()), kwargs...)
+    set_initial_conditions!(sim) do x, y, z
+        (rho=1.0, p=2 / 3, vx=v0, bx=bx, Erad=E, Fx=0.0)
+    end
+    return sim, 0.4, exact
+end

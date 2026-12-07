@@ -152,10 +152,9 @@ end
 @testset "Boris configuration and inertia" begin
     gam = 5 / 3
     @test_throws ArgumentError Simulation(n=(8, 1, 1), boris=GlobalBoris(1.0))       # no MHD
-    rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0))
-    @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, radiation=rad, boris=GlobalBoris(1.0))
     @test_throws ArgumentError Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(0.0))
-    # momentum sources are allowed: they kick (rho + rho_A) u (testset "Boris with momentum sources")
+    # momentum sources are allowed: they kick (rho + rho_A) u (testsets "Boris with momentum
+    # sources" and "Boris with radiation")
     @test Simulation(n=(8, 1, 1), mhd=true, boris=AdaptiveBoris(1.0), gravity=SelfGravity(G=1.0),
                      external_gravity=(-1.0, 0.0, 0.0), boundaries=Boundaries(Periodic()),
                      strang_sources=(s, t, dt, o) -> nothing).boris == AdaptiveBoris(1.0)
@@ -642,6 +641,203 @@ end
     end
     @test a.U == b.U && all(isfinite, b.U)
     rm(path)
+end
+
+# --- the radiation force on a gas with extra inertia ------------------------------------------
+
+# The radiation drag of `boris_radiation_drag`: the largest error of u(t) over the run, in units
+# of v0, at the step dt, against the exact solution with the inertia `M_of`'s background
+# (`boris` itself by default). GlobalBoris(1) with b_x = 1 gives rho_A = 1, gamma_A = 2.
+function brad_drag_error(boris, dt; groups=Honghu.GREY, M_of=boris)
+    sim, tmax, _ = P.boris_radiation_drag(; boris, groups)
+    _, _, exact = P.boris_radiation_drag(; boris=M_of)
+    err = 0.0
+    for _ in 1:round(Int, tmax / dt)
+        step!(sim, dt)
+        err = max(err, abs(field(sim, :vx)[1][1] - exact(sim.t)) / 0.1)
+    end
+    err, sim
+end
+
+# Sum over the interior of (rho + rho_A) u_x + sum_g F_g,x / (c chat), E + rho_A u^2/2 +
+# (c/chat) sum_g E_g, and E + (c/chat) sum_g E_g, with the rho_A of the last step and one
+# constant chat.
+function brad_sums(sim, c, chat)
+    U, R = binterior(sim, sim.U), binterior(sim, sim.R)
+    rA = sim.mw.rhoA === nothing ? zeros(size(U)[2:end]) : binterior(sim, sim.mw.rhoA)[1, :, :, :]
+    rho = U[1, :, :, :]
+    u = [U[1+d, :, :, :] ./ rho for d in 1:3]
+    u2 = u[1] .^ 2 .+ u[2] .^ 2 .+ u[3] .^ 2
+    ng = ngroups(sim.radiation)
+    F = sum(R[Honghu.gbase(g)+Honghu.IFRX, :, :, :] for g in 1:ng)
+    Er = sum(R[Honghu.gbase(g)+Honghu.IERAD, :, :, :] for g in 1:ng)
+    (P=sum((rho .+ rA) .* u[1] .+ F ./ (c * chat)),
+     EB=sum(U[5, :, :, :] .+ rA .* u2 ./ 2 .+ (c / chat) .* Er),
+     E=sum(U[5, :, :, :] .+ (c / chat) .* Er))
+end
+
+# The Orszag-Tang vortex of `bot`, radiating, with a uniform flux along x (0.3 c E in every
+# group) so that the radiation pushes the gas as a whole: grey or two groups, constant or
+# limited chat.
+function brad_ot(; boris=nothing, groups=Honghu.GREY, limiter=ConstantChat(), beta=1, n=32)
+    sim = bot(; n, boris, radiation=RadiationPhysics(c=10.0, chat=2.0, a_rad=1.0,
+                                                     opacity=ConstantOpacity(5.0), groups=groups,
+                                                     chat_limiter=limiter, beta_order=beta))
+    for g in 1:ngroups(sim.radiation)
+        b = Honghu.gbase(g)
+        @views sim.R[b+Honghu.IFRX, :, :, :] .= 0.3 * 10.0 .* sim.R[b+Honghu.IERAD, :, :, :]
+    end
+    sim
+end
+
+# A photoionized hydrogen box, its gas moving across a field strong enough to correct every cell.
+function bchem(boris)
+    CGS = Honghu.CGS
+    net = HydrogenIliev1(photon_energy=13.6 * CGS.eV, isothermal=1e4)
+    rad = RadiationPhysics(c=CGS.c_light, chat=1e-3 * CGS.c_light, a_rad=CGS.a_rad, k_B=CGS.k_B,
+                           opacity=ConstantOpacity(0.0), beta_order=0)
+    sim = Simulation(n=(8, 1, 1), xhi=(1e20, 1.0, 1.0), mhd=true, boris=boris, radiation=rad,
+                     eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)), boundaries=Boundaries(Periodic()),
+                     chemistry=Photochemistry(net; solver=BackwardEulerChem()))
+    m = species_masses(net)
+    rho = 1e-3 * m[1]
+    set_initial_conditions!(sim) do x, y, z
+        (rho=rho * (1 + 0.2 * sinpi(2x / 1e20)), T=1e4, vx=1e6 * sinpi(2x / 1e20),
+         by=sqrt(rho) * 1e7, X=(1 - 1e-3, 1e-3 * m[2] / m[1], 1e-3 * m[3] / m[1]),
+         Erad=1e-3 * 13.6 * CGS.eV)
+    end
+    sim
+end
+@testset "Boris with radiation" begin
+    rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0))
+    @test Simulation(n=(8, 1, 1), mhd=true, radiation=rad, boris=AdaptiveBoris(1.0)).boris ==
+          AdaptiveBoris(1.0)
+    # The drag reference needs rho_A before the run, which the adaptive correction does not fix.
+    @test_throws ArgumentError P.boris_radiation_drag(boris=AdaptiveBoris(10.0))
+
+    # The drag of radiation on a gas with extra inertia relaxes as the exact solution with
+    # M = rho + rho_A, at first order in dt (the flux update reads the velocity of the start of
+    # the solve), grey and in two groups. Giving the impulse to rho u instead is, in this
+    # uniform box, the run with no Boris, 0.13 v0 away from the corrected solution.
+    for groups in (Honghu.GREY, RadiationGroups(0.1, 20.0, 2))
+        for boris in (nothing, GlobalBoris(1.0))
+            e2, _ = brad_drag_error(boris, 2e-3; groups)
+            e1, sim = brad_drag_error(boris, 1e-3; groups)
+            @test e1 < 5e-4 && e1 < 0.6 * e2                    # 4.5e-4 and 3.1e-4
+            @test nrepaired(sim) == 0
+        end
+    end
+    @test first(brad_drag_error(nothing, 1e-3; M_of=GlobalBoris(1.0))) > 0.1
+
+    # What the coupling conserves with the correction: (rho + rho_A) u + F/(c chat), to
+    # round-off, and E + rho_A u^2/2 + (c/chat) E_rad, to the Newton tolerance less what the IMEX
+    # stage combination drops (alpha (1 - alpha) (rho + rho_A) |Delta u|^2/2); the physical
+    # energy loses rho_A (u0^2 - u^2)/2, as under a gravity kick. Grey, two groups, and grey with
+    # dust (through the multigroup driver).
+    for kw in ((;), (groups=RadiationGroups(0.1, 20.0, 2),), (dust=BateKetoDust(coefficient=1.0),)),
+        boris in (nothing, GlobalBoris(1.0))
+        sim, _, _ = P.boris_radiation_drag(; boris, kw...)
+        step!(sim, 1e-3)
+        s0 = brad_sums(sim, 10.0, 10.0)
+        for _ in 1:200
+            step!(sim, 1e-3)
+        end
+        s1 = brad_sums(sim, 10.0, 10.0)
+        @test isapprox(s1.P, s0.P; rtol=1e-14)
+        @test isapprox(s1.EB, s0.EB; rtol=1e-7)                       # <= 3.9e-8
+        boris === nothing || @test !isapprox(s1.E, s0.E; rtol=1e-5)    # 4.5e-5
+    end
+
+    # c_B0 = Inf is the run without a correction, to the bit: grey with the velocity terms and the
+    # stability-bound chat (whose momentum block reads the gas inertia), and two groups with and
+    # without the velocity terms (the multigroup driver's work bookkeeping at rho_A = 0)
+    for kw in ((;), (limiter=StabilityBound(),), (groups=RadiationGroups(0.1, 20.0, 2), beta=0),
+               (groups=RadiationGroups(0.1, 20.0, 2), beta=1))
+        a, b = brad_ot(; n=16, kw...), brad_ot(; n=16, boris=GlobalBoris(Inf), kw...)
+        dt = timestep(b)
+        for _ in 1:5
+            step!(a, dt)
+            step!(b, dt)
+        end
+        @test a.U == b.U && a.R == b.R && a.B.b == b.B.b
+    end
+
+    # A radiating Orszag-Tang vortex with the adaptive correction, refused before: it runs with
+    # no repairs, about half its cells corrected, and every step conserves the momentum of the
+    # Boris system and the radiation together
+    sim = brad_ot(boris=AdaptiveBoris(1.0))
+    c, chat = 10.0, 2.0
+    @test brad_sums(sim, c, chat).P > 0.1                # 0.3 c E / (c chat) summed, E ~ 0.66
+    for _ in 1:10
+        U0, R0 = copy(sim.U), copy(sim.R)
+        step!(sim)
+        P1 = brad_sums(sim, c, chat).P
+        U1, R1 = copy(sim.U), copy(sim.R)
+        copyto!(sim.U, U0)                         # the state before the step, with its rho_A
+        copyto!(sim.R, R0)
+        P0 = brad_sums(sim, c, chat).P
+        copyto!(sim.U, U1)
+        copyto!(sim.R, R1)
+        @test isapprox(P1, P0; rtol=1e-13)
+    end
+    @test count(>(0), binterior(sim, sim.mw.rhoA)) > length(binterior(sim, sim.mw.rhoA)) / 4
+    @test nrepaired(sim) == 0 && sim.diag.newton_failures == 0
+
+    # The momentum block of the stability-bound chat reads the gas inertia rho + rho_A: with
+    # rho_A = Inf the gas cannot move, as with the momentum frozen; rho_A = 1 lies between
+    # that and no correction, in a cell where the momentum block binds (a gas of large heat
+    # capacity, so the energy block does not)
+    rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0),
+                           chat_limiter=StabilityBound(), beta_order=1)
+    sim = Simulation(n=(8, 1, 1), mhd=true, boris=GlobalBoris(1.0), radiation=rad,
+                     eos=IdealGas(gamma=5 / 3, cv=1e3), boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, T=1.0, vx=0.1, bx=1.0, Erad=1.0 + 0.5sinpi(2x)), sim)
+    function bchat(; kw...)
+        a = similar(sim.rw.chat)
+        Honghu.update_chat!(a, sim.U, sim.R, sim.eos, sim.radiation, sim.grid, sim.floors, 0.1;
+                            bfield=sim.B, kw...)
+        a
+    end
+    rA(x) = fill(x, 1, size(sim.U)[2:end]...)
+    ideal, frozen, corrected = bchat(), bchat(update_momentum=false), bchat(rhoA=rA(1.0))
+    @test bchat(rhoA=rA(0.0)) == ideal && bchat(rhoA=rA(Inf)) == frozen
+    @test all(ideal .<= corrected .<= frozen) && corrected != ideal && corrected != frozen
+    # and the value: the limiter's formula on a hand-built LocalCell whose inertia ratio is
+    # taken at rho + rho_A; at rho + 2 rho_A (a wrong factor) it differs
+    function bchat_cell(i, inertia)
+        H = Honghu
+        rho, Tg = H._cell_temperature(sim.U, sim.eos, i, 1, 1, sim.floors.rho, sim.floors.pressure, sim.B)
+        dxmin, _, inv3 = H._grid_scales(sim.grid)
+        hcap = 4 * rad.a_rad * Tg^3 / H.heat_capacity(sim.eos, rho, Tg)
+        k = H.planck_opacity(rad.opacity, rho, Tg)
+        w = H.LocalCell(rad.c * 0.1, H._signal_sum(rad.closure, sim.R, i, 1, 1, 1, rad.c, inv3), rho * k,
+                        rho * k, hcap, dxmin, H._radiation_inertia(rad.closure, sim.R, i, 1, 1, rad.c, inertia(rho), 1))
+        rad.c * H.chat_factor(rad.chat_limiter, rad.chat / rad.c, w)
+    end
+    binding = 0
+    for i in sim.grid.lo[1]:sim.grid.hi[1]
+        @test corrected[1, i, 1, 1] == bchat_cell(i, r -> r + 1.0)
+        # where the momentum block still binds at rho + rho_A (the energy block sets the rest)
+        if corrected[1, i, 1, 1] != frozen[1, i, 1, 1]
+            binding += 1
+            @test corrected[1, i, 1, 1] != bchat_cell(i, r -> r + 2.0)
+        end
+    end
+    @test binding >= 4
+
+    # Chemistry runs with the correction: it moves no momentum (no thermal opacity, no velocity
+    # terms), so c_B0 = Inf is the run without one to the bit, and a box with gamma_A of 85 to
+    # 124 burns cleanly
+    a, b, c = bchem(nothing), bchem(GlobalBoris(Inf)), bchem(GlobalBoris(1e6))
+    dt = 6e11
+    for _ in 1:3
+        step!(a, dt)
+        step!(b, dt)
+        step!(c, dt)
+    end
+    @test a.U == b.U && a.R == b.R
+    @test minimum(field(c, :gamma_A)[1]) > 50
+    @test nrepaired(c) == 0 && c.diag.chem_failures == 0 && c.diag.chem_cells > 0
 end
 
 # --- linear waves on a moving background ------------------------------------------------------
