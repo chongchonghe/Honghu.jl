@@ -47,7 +47,7 @@ The setups differ in these points:
 - The step: every row runs at a Courant number of 0.3. Honghu's time step uses a sum over directions, $\Delta t = C/\sum_d(s_d/\Delta x_d)$, and AthenaK's uses a minimum, so Honghu's step is the smaller. The benchmark times steps, and the cost of a cell update does not depend on the step size.
 - RK2: AthenaK's `rk2` is Heun's method, SSP-RK2, as Honghu's `SSPRK2()`.
 
-The GPU columns of AthenaK's table (V100, A100, MI250, H100, Grace Hopper) have no Honghu counterpart. On a GPU, Honghu runs only the hydrodynamic sweep (`hydro_sweep!` with `KABackend`, `test/gpu/gpu_sweep.jl`). The ghost cells, floors, conversions, time step and MHD sweep of a step are not ported, so Honghu cannot time a whole step there. The script below measures the table on your machine, Honghu's rows first and then AthenaK's. It builds AthenaK as above if `build-omp/src/athena` is missing, and takes the thread counts and the number of cycles:
+The GPU columns of AthenaK's table (V100, A100, MI250, H100, Grace Hopper) have no Honghu counterpart. On a GPU, Honghu runs only the hydrodynamic sweep (`hydro_sweep!` with `KABackend`, `test/gpu/gpu_sweep.jl`). The ghost cells, floors, conversions, time step and MHD sweep of a step are not ported, so Honghu cannot time a whole step there. To measure Honghu's rows on your machine:
 
 ```bash
 julia --project=. test/benchmarks_athenak.jl                    # 1, 4 and 8 threads
