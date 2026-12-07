@@ -728,10 +728,13 @@ end
     @test first(brad_drag_error(nothing, 1e-3; M_of=GlobalBoris(1.0))) > 0.1
 
     # What the coupling conserves with the correction: (rho + rho_A) u + F/(c chat), to
-    # round-off, and E + rho_A u^2/2 + (c/chat) E_rad, to the work term's lag; the physical
-    # energy loses rho_A (u0^2 - u^2)/2, as under a gravity kick.
-    for boris in (nothing, GlobalBoris(1.0))
-        sim, _, _ = P.boris_radiation_drag(; boris)
+    # round-off, and E + rho_A u^2/2 + (c/chat) E_rad, to the Newton tolerance less what the IMEX
+    # stage combination drops (alpha (1 - alpha) (rho + rho_A) |Delta u|^2/2); the physical
+    # energy loses rho_A (u0^2 - u^2)/2, as under a gravity kick. Grey, two groups, and grey with
+    # dust (through the multigroup driver).
+    for kw in ((;), (groups=RadiationGroups(0.1, 20.0, 2),), (dust=BateKetoDust(coefficient=1.0),)),
+        boris in (nothing, GlobalBoris(1.0))
+        sim, _, _ = P.boris_radiation_drag(; boris, kw...)
         step!(sim, 1e-3)
         s0 = brad_sums(sim, 10.0, 10.0)
         for _ in 1:200
@@ -739,13 +742,15 @@ end
         end
         s1 = brad_sums(sim, 10.0, 10.0)
         @test isapprox(s1.P, s0.P; rtol=1e-14)
-        @test isapprox(s1.EB, s0.EB; rtol=1e-7)                       # 3.8e-8
+        @test isapprox(s1.EB, s0.EB; rtol=1e-7)                       # <= 3.9e-8
         boris === nothing || @test !isapprox(s1.E, s0.E; rtol=1e-5)    # 4.5e-5
     end
 
     # c_B0 = Inf is the run without a correction, to the bit: grey with the velocity terms and the
-    # stability-bound chat (whose momentum block reads the gas inertia), and two groups
-    for kw in ((;), (limiter=StabilityBound(),), (groups=RadiationGroups(0.1, 20.0, 2), beta=0))
+    # stability-bound chat (whose momentum block reads the gas inertia), and two groups with and
+    # without the velocity terms (the multigroup driver's work bookkeeping at rho_A = 0)
+    for kw in ((;), (limiter=StabilityBound(),), (groups=RadiationGroups(0.1, 20.0, 2), beta=0),
+               (groups=RadiationGroups(0.1, 20.0, 2), beta=1))
         a, b = brad_ot(; n=16, kw...), brad_ot(; n=16, boris=GlobalBoris(Inf), kw...)
         dt = timestep(b)
         for _ in 1:5
@@ -795,6 +800,28 @@ end
     ideal, frozen, corrected = bchat(), bchat(update_momentum=false), bchat(rhoA=rA(1.0))
     @test bchat(rhoA=rA(0.0)) == ideal && bchat(rhoA=rA(Inf)) == frozen
     @test all(ideal .<= corrected .<= frozen) && corrected != ideal && corrected != frozen
+    # and the value: the limiter's formula on a hand-built LocalCell whose inertia ratio is
+    # taken at rho + rho_A; at rho + 2 rho_A (a wrong factor) it differs
+    function bchat_cell(i, inertia)
+        H = Honghu
+        rho, Tg = H._cell_temperature(sim.U, sim.eos, i, 1, 1, sim.floors.rho, sim.floors.pressure, sim.B)
+        dxmin, _, inv3 = H._grid_scales(sim.grid)
+        hcap = 4 * rad.a_rad * Tg^3 / H.heat_capacity(sim.eos, rho, Tg)
+        k = H.planck_opacity(rad.opacity, rho, Tg)
+        w = H.LocalCell(rad.c * 0.1, H._signal_sum(rad.closure, sim.R, i, 1, 1, 1, rad.c, inv3), rho * k,
+                        rho * k, hcap, dxmin, H._radiation_inertia(rad.closure, sim.R, i, 1, 1, rad.c, inertia(rho), 1))
+        rad.c * H.chat_factor(rad.chat_limiter, rad.chat / rad.c, w)
+    end
+    binding = 0
+    for i in sim.grid.lo[1]:sim.grid.hi[1]
+        @test corrected[1, i, 1, 1] == bchat_cell(i, r -> r + 1.0)
+        # where the momentum block still binds at rho + rho_A (the energy block sets the rest)
+        if corrected[1, i, 1, 1] != frozen[1, i, 1, 1]
+            binding += 1
+            @test corrected[1, i, 1, 1] != bchat_cell(i, r -> r + 2.0)
+        end
+    end
+    @test binding >= 4
 
     # Chemistry runs with the correction: it moves no momentum (no thermal opacity, no velocity
     # terms), so c_B0 = Inf is the run without one to the bit, and a box with gamma_A of 85 to

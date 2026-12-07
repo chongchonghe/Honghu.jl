@@ -335,13 +335,15 @@ end
 
 """
     boris_radiation_drag(; n = 4, v0 = 0.1, E = 37.5, c = 10.0, kappa = 1.0, bx = 1.0,
-                         groups = Honghu.GREY, boris = nothing, kwargs...) -> (sim, tmax, exact)
+                         groups = Honghu.GREY, dust = Honghu.NoDust(), boris = nothing, kwargs...)
+        -> (sim, tmax, exact)
 
 The radiation drag on a gas with extra inertia: a uniform gas (`rho = 1`, `T = 1`, `c_v = 1`,
 `gamma = 5/3`) moving at `v0` along a uniform field `b_x` through radiation at rest (`E`,
 `F = 0`) in equilibrium with it (`a_r = E`, so `a_r T^4 = E`), on the periodic unit interval in
 `n` cells, to `tmax = 0.4`. `chat = c`, opacity `kappa` for every mean, `beta_order = 1`, the
-M1 closure; `groups` splits the radiation into groups. Nothing varies in space, so the
+M1 closure; `groups` splits the radiation into groups and `dust` couples it through a dust
+model (the drag solution below is then approximate). Nothing varies in space, so the
 hydrodynamics changes nothing and only the matter-radiation coupling acts. With the inertia
 `M = rho + rho_A` of the background under `boris` (`rho_A = b_x^2/c_B0^2` for the global
 correction) and `r = 4E/(3 c chat)`, the flux relaxes to `(4/3) E u` at the rate
@@ -354,12 +356,13 @@ which `exact(t)` returns. The drag on a gas with extra inertia is the test (`doc
 `M = rho`.
 """
 function boris_radiation_drag(; n::Integer=4, v0=0.1, E=37.5, c=10.0, kappa=1.0, bx=1.0,
-                              groups=Honghu.GREY, boris=nothing, kwargs...)
+                              groups=Honghu.GREY, dust=Honghu.NoDust(), boris=nothing, kwargs...)
     M = _background_gamma(boris, 1.0, bx^2)            # rho = 1
     r = 4E / (3c * c)
     lam = c * kappa * (1 + r / M)
     exact(t) = (M + r * exp(-lam * t)) * v0 / (M + r)
-    rad = RadiationPhysics(; c, chat=c, a_rad=E, opacity=ConstantOpacity(kappa), beta_order=1, groups)
+    rad = RadiationPhysics(; c, chat=c, a_rad=E, opacity=ConstantOpacity(kappa), beta_order=1, groups,
+                           dust)
     sim = Simulation(; n=(n, 1, 1), mhd=true, boris, radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.0),
                      boundaries=Boundaries(Periodic()), kwargs...)
     set_initial_conditions!(sim) do x, y, z
