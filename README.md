@@ -39,7 +39,9 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
 | Honghu | Julia 1.13 | 2.64 |
 
-This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. On the 3D linear-wave test of AthenaK's performance tables ($128^3$ as one block), with PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, the same setup as the AthenaK paper's or almost ([settings](docs/performance.md#speed-against-athenak)), in million cell updates per second on 8 cores; the AthenaK row is the number its paper reports:
+This is one problem on one core, and the two schemes are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. On four cores, hydrodynamics reaches 23 million.
+
+The AthenaK paper gives speeds for the 3D linear-wave test, as one $128^3$ block. Honghu ran the same test with PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. This is the paper's setup, or almost ([settings](docs/performance.md#speed-against-athenak)). The table gives million cell updates per second on 8 cores. The AthenaK row is the number its paper reports.
 
 | Code | CPU, 8 cores | Hydro | MHD |
 |:---|:---|---:|---:|
