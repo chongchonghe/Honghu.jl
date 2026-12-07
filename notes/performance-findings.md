@@ -35,9 +35,7 @@ means the Riemann row must fall to about 100 ns, i.e. ~15 ns per HLLD solve.
 In `notes/performance-experiments/`, each with its usage in its header:
 `bench.jl` (steps per second of one configuration), `vec.jl` (does a kernel's row
 loop vectorise, and with how many gathers), `micro.jl` (the MHD Riemann solvers
-alone), `athena_blast.jl` (Athena++'s MHD blast input in Honghu),
-`athenak_linear_wave.sh` (builds AthenaK and times it on the linear wave of its Table 1, the
-AthenaK rows of `docs/performance.md`).
+alone), `athena_blast.jl` (Athena++'s MHD blast input in Honghu).
 
 ## Parameter changes (no code change)
 
