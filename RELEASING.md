@@ -24,7 +24,7 @@ These steps need the maintainer's own accounts.
    ```
 
 4. **Commit and push** to `main`, and wait for both CI workflows (Tests, Docs) to pass.
-5. **Publish the release**, with `next-release.md` as its notes. First complete the file: read the commits since the previous release, bodies included (a squash commit lists its parts in its body), and add every change a user would notice that is not there yet, above all a change of results or defaults, with how to get the old behaviour back. Leave out internal commits (`CLAUDE.md`, notes, CI).
+5. **Publish the release**, with `next-release.md` as its notes. First complete the file: read the commits since the previous release, bodies included (a squash commit's body is its pull request's description, with a section on the effect on results), and add every change a user would notice that is not there yet, above all a change of results or defaults, with how to get the old behaviour back. Leave out internal commits (`CLAUDE.md`, notes, CI).
 
    ```bash
    v=0.2.0

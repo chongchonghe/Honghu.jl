@@ -28,7 +28,7 @@ What a change is expected to include:
 - **A docstring for every exported name**, saying what it is for. Cross-references are written as ``[`name`](@ref)``, and the documentation build fails if `name` has no docstring.
 - **Matching style.** Follow the code around the change, and keep comments to the reasons that are not obvious from the code. `CLAUDE.md` describes the layout of the source, the invariants the code relies on and the performance rules.
 
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`). A pull request is squash-merged into one commit on `main`, whose title is the pull request's title and whose body is its description. So give the pull request a Conventional Commits title, and fill in the sections of the description template in place of their guidance text: say why the change is needed, what it does, its effect on results, and how it was tested. Write it to be read in `git log` years later, and keep it current when the change grows during review. Do not start a line of the description with `#`: git drops such lines from a commit message when it is amended or rebased.
 
 ## Running the tests
 

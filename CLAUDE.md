@@ -58,7 +58,7 @@ Never edit `main` directly. Implement every feature on its own branch, in its ow
 git worktree add .claude/worktrees/<name> -b feat/<name>
 ```
 
-The feature lands on `main` as one squash commit once the suite passes. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check.
+The feature lands on `main` as one squash commit once the suite passes. The commit's title is the PR's title (Conventional Commits), and its body is the PR's description, written to `.github/pull_request_template.md` and kept current until the merge. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check.
 
 ## Releases
 
