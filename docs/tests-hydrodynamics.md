@@ -119,18 +119,52 @@ At $t = 0.05$ the shock is at $R = 0.347$, 33 cells from the centre and inside t
 
 The density peak lies 0.4% inside the similarity radius, a seventh of a cell. Every cell falls on one radial profile, so the grid leaves no visible imprint on the blast. The peak density is about 3.1, below the jump value of 4, because the scheme spreads the shock over a few cells while the post-shock density falls steeply behind it.
 
-## 5. What the unit tests check
+## 5. Linear sound wave in 3D
+
+The linear-wave convergence test of Athena (Stone et al. 2008; Gardiner & Stone 2008) as AthenaK sets it up: an exact eigenmode of the linearised equations travelling obliquely to all three axes, compared after one period with the initial condition. It is also the problem of AthenaK's performance table (Stone et al. 2024), on which [Performance](performance.md#speed-against-athenak) measures Honghu.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, ideal gas, $\gamma = 5/3$ |
+| Domain | $[0, 3]\times[0, 1.5]\times[0, 1.5]$, $2n\times n\times n$ cubic cells, $n$ = 16, 32, 64 and 128 |
+| Initial condition | $\mathbf W(\mathbf x) = \mathbf W_0 + A\sin(\mathbf k\cdot\mathbf x)\,\mathbf R_0$ at each cell centre, in the primitive variables $\mathbf W = (\rho, u_\parallel, u_{\perp 1}, u_{\perp 2}, p)$ of the frame of the wave; background $\rho_0 = 1$, $p_0 = 0.6$, $\mathbf u_0 = 0$ (sound speed $a = 1$); $\mathbf R_0 = (1, -a/\rho_0, 0, 0, a^2) = (1, -1, 0, 0, 1)$, the left-going sound wave; $A = 10^{-6}$; $\mathbf k = 2\pi(1, 2, 2)/3$ |
+| Boundary conditions | periodic |
+| Evolution | one period, $t = \lambda/a = 1$; SSPRK2; AthenaK's scheme, PLM of the primitive variables with the van Leer limiter, LLF and a Courant number of 0.9 in Honghu's sum over directions (AthenaK's 0.3 of the minimum over directions, on cubic cells); or Honghu's default, PPM, HLLC and 0.4 |
+| Reference | the initial condition |
+| Run | [`linear_wave`](reference/problems.qmd#linear_wave)`(n = 64, amplitude = 1e-6, reconstruction = PLM(VanLeer()), riemann = LLF(), cfl = 0.9)` |
+
+The wave vector is AthenaK's: the unit vector $\hat{\mathbf k} = (\cos\alpha_2\cos\alpha_3, \cos\alpha_2\sin\alpha_3, \sin\alpha_2)$ with $\tan\alpha_3 = L_x/L_y = 2$ and $\tan\alpha_2 = (L_x\cos\alpha_3 + L_y\sin\alpha_3)/(2L_z) = 2/\sqrt5$, which gives $\hat{\mathbf k} = (1, 2, 2)/3$, and the wavelength $\lambda$ the smallest projection of a side of the box on $\hat{\mathbf k}$, here $\lambda = 1$ on all three. So $\mathbf k\cdot\mathbf x/2\pi = x/3 + 2y/3 + 2z/3$, one wavelength across each side, and the mode is periodic in the box. A primitive vector of the frame of the wave is rotated to the grid by $u_x = u_\parallel\cos\alpha_2\cos\alpha_3 - u_{\perp 1}\sin\alpha_3 - u_{\perp 2}\sin\alpha_2\cos\alpha_3$, $u_y = u_\parallel\cos\alpha_2\sin\alpha_3 + u_{\perp 1}\cos\alpha_3 - u_{\perp 2}\sin\alpha_2\sin\alpha_3$, $u_z = u_\parallel\sin\alpha_2 + u_{\perp 2}\cos\alpha_2$.
+
+The wave moves along $-\hat{\mathbf k}$ at $a$, and after one period the exact solution is the initial state again. The error is AthenaK's: for each conserved variable $q$ (density, three momenta, total energy) the $L_1$ norm $\epsilon_q = N^{-1}\sum_{\rm cells}|q - q_0|$ over the $N$ cells, and the RMS of these, $(\sum_q\epsilon_q^2)^{1/2}$, here divided by $A$. AthenaK's input file has $A = 10^{-3}$; then the nonlinear steepening of the wave in one period, of relative order $\tfrac12(\gamma + 1)Aka t = \tfrac43\cdot 2\pi A \approx 8\times10^{-3}$, is as large as the truncation error at $n = 128$, so the convergence runs take $A = 10^{-6}$. The performance runs keep $10^{-3}$, which costs the same.
+
+![The RMS of the $L_1$ errors after one period, over the amplitude, against $n$; left the sound wave, right the fast wave of [the MHD version](tests-mhd.md#linear-fast-wave-in-3d).](figures/linear_wave.png)
+
+| $n$ | AthenaK's scheme (PLM van Leer, LLF) | order | Honghu's default (PPM, HLLC) | order |
+|---:|---:|---:|---:|---:|
+| 16 | $2.22\times10^{-1}$ |  | $1.54\times10^{-1}$ |  |
+| 32 | $7.88\times10^{-2}$ | 1.49 | $4.32\times10^{-2}$ | 1.84 |
+| 64 | $2.24\times10^{-2}$ | 1.81 | $1.22\times10^{-2}$ | 1.82 |
+| 128 | $6.11\times10^{-3}$ | 1.88 | $3.42\times10^{-3}$ | 1.83 |
+
+Both schemes converge at close to second order, the order of SSPRK2, with no floor repairs: 1.88 and 1.83 between the two finest grids. AthenaK's scheme gets there more slowly (1.49 from $n = 16$ to 32), and its error at $n = 128$ is 1.8 times that of the default, whose PPM and HLLC are both less dissipative than PLM with the van Leer limiter and LLF.
+
+## 6. What the unit tests check
 
 The unit tests check:
 
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
+- second-order convergence of the 3D linear sound wave of section 5 with the default scheme, from $n = 16$ to 32, without floor repairs;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
 - conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$.
 
 ## References
 
+- Gardiner, T. A. & Stone, J. M. 2008, J. Comput. Phys., 227, 4123.
 - Sedov, L. I. 1959, Similarity and Dimensional Methods in Mechanics (New York: Academic Press).
 - Sod, G. A. 1978, J. Comput. Phys., 27, 1.
 - Springel, V. 2010, MNRAS, 401, 791.
+- Stone, J. M., Gardiner, T. A., Teuben, P., Hawley, J. F. & Simon, J. B. 2008, ApJS, 178, 137.
+- Stone, J. M., Mullen, P. D., Fielding, D., et al. 2024, AthenaK: a performance-portable version of the Athena++ AMR framework, arXiv:2409.16053.
+- AthenaK, `src/pgen/tests/linear_wave.cpp` and `inputs/tests/linear_wave_hydro.athinput`, commit c5a0d7f (github.com/IAS-Astrophysics/athenak).
 - Taylor, G. I. 1950, Proc. R. Soc. Lond. A, 201, 159.
 - Toro, E. F. 2009, Riemann Solvers and Numerical Methods for Fluid Dynamics (Springer).

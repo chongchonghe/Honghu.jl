@@ -625,6 +625,27 @@ end
     @test log2(e32 / e64) > 1.8          # measured 1.87; 2.00 from 64 to 128
 end
 
+@testset "3D oblique linear fast wave converges at second order" begin
+    # AthenaK's linear-wave test (Problems.linear_wave) with MHD: the left fast wave along
+    # k = 2 pi (1, 2, 2)/3, one period, with the default PPM, HLLD and SSPRK2; RMS of the L1
+    # errors of the conserved variables and of the cell-centred field, over the amplitude
+    function err(n)
+        sim, tmax = P.linear_wave(; n, mhd=true, amplitude=1e-6)
+        # the potential has a part linear in x, up to |A| ~ 5 across the box, whose
+        # differences leave div b at 6e-14 at n = 32; constrained transport keeps it there
+        d0 = divb_norm(sim)
+        @test d0 < 1e-13
+        U0, B0 = copy(sim.U), deepcopy(sim.B)
+        run!(sim; tmax, verbose=false)
+        @test divb_norm(sim) < 2d0
+        @test nrepaired(sim) == 0
+        return P.linear_wave_errors(sim, U0, B0).rms / 1e-6
+    end
+    e16, e32 = err(16), err(32)
+    @test e32 < 0.035                    # measured 0.029
+    @test log2(e16 / e32) > 1.8          # measured 2.04; 2.06 from 32 to 64
+end
+
 # The x line of a Quokka MHD shock tube, as test/data/quokka holds it: columns
 # x rho vx vy vz p by bz.
 read_quokka_line(name) =

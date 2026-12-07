@@ -420,3 +420,19 @@ runs each:
 
 On the M5 the branch is now even with `3b89a4b` for hydro and RHD and 7% faster for MHD.
 The single-core gains of this branch are an x86 (AVX) result.
+
+## AthenaK's linear-wave test on the M5 Max (2026-12-08)
+
+`test/benchmarks_athenak.jl` runs the problem of AthenaK's Table 1 (Stone et al. 2024): the 3D linear wave on one $128^3$ block, AthenaK's PLM, LLF and RK2, and Honghu's default scheme for comparison. Julia 1.13.4, 10 steps per run, best of three runs, Mzcps:
+
+| threads | hydro, PLM + LLF | MHD, PLM + LLF | hydro, PPM + HLLC | MHD, PPM + HLLD |
+|---:|---:|---:|---:|---:|
+| 1 | 13.1 | 5.4 | 5.6 | 2.0 |
+| 6 | 45.5 | 19.3 | 23.2 | 8.5 |
+| 18 | 58.9 | 24.5 | 36.4 | 13.9 |
+
+Three things the table shows:
+
+- On one core, PLM with LLF is 2.3 times faster than PPM with HLLC, and 2.7 times faster with MHD (LLF against HLLD). The default scheme is the expensive one; a comparison of codes on one scheme says little about the other.
+- The 12 efficiency cores add 30% to the 6 performance cores with the cheap scheme, and 55-65% with the default one, which does more arithmetic per byte moved. With 6 threads macOS keeps them on the performance cores (macOS has no thread pinning; the throughput of 6 threads, 3.5 times one, is consistent with that, but not a proof).
+- A second run gave 64.2 and 26.0 at 18 threads and the same at 6: the spread on all cores is up to 9%, so the last digit of the 18-thread numbers is noise.

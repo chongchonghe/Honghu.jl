@@ -1,6 +1,6 @@
 # Performance
 
-The speed of Honghu against Athena++, the cost of one step per cell and per kernel, its scaling with threads, and its memory. [Shared-memory parallelism: what the measurements say](parallel-findings.md) records how these numbers were reached.
+The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, and its memory. [Shared-memory parallelism: what the measurements say](parallel-findings.md) records how these numbers were reached.
 
 ## Speed against Athena++
 
@@ -15,6 +15,39 @@ Honghu does no reassociation and no approximate division, so Athena++ is built w
 
 ```bash
 julia --project=. -t 1 notes/performance-experiments/athena_blast.jl 128 40
+```
+
+## Speed against AthenaK
+
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is the Kokkos version of Athena++, for CPUs and GPUs. Its Table 1 gives the speed of its hydrodynamic and MHD solvers in million cell updates per second (Mzcps) on the [3D linear-wave test](tests-hydrodynamics.md#linear-sound-wave-in-3d), on CPUs as one $128^3$ block with all the cores of the CPU. Honghu has the same problem built in, `Honghu.Problems.linear_wave`, with AthenaK's setup: the box $[0, 3]\times[0, 1.5]^2$ (AthenaK's input file, with the mesh and the block set to $128^3$ cells), the left fast wave (MHD) or left sound wave (hydrodynamics) of amplitude $10^{-3}$, and AthenaK's scheme, PLM of the primitive variables with the van Leer limiter, LLF and RK2 (SSP-RK2) at a Courant number of 0.3 in AthenaK's rule, $\Delta t = 0.3\min_d(\Delta x_d/s_d)$. The paper does not state these settings; they are those of AthenaK's input files `inputs/tests/linear_wave_{hydro,mhd}.athinput` (commit c5a0d7f), which also set `wave_flag = 0`, $\rho = 1$, $p = 0.6$ and $\mathbf b = (1, 1.4142136, 0.5)$ in the frame of the wave.
+
+Honghu on an Apple M5 Max (6 performance and 12 efficiency cores, 128 GB), Julia 1.13.4, measured 2026-12-08, beside AthenaK's published CPU numbers:
+
+| Code | CPU | Cores used | Scheme | Hydro (Mzcps) | MHD (Mzcps) |
+|:---|:---|:---|:---|---:|---:|
+| AthenaK | Apple M1 Pro | 8 | PLM, LLF, RK2 | 34 | 11 |
+| AthenaK | Intel Xeon Gold 6326 | 32 | PLM, LLF, RK2 | 63 | 33 |
+| Honghu | Apple M5 Max | 18 (all) | PLM (van Leer), LLF, SSP-RK2 | 58.9 | 24.5 |
+| Honghu | Apple M5 Max | 18 (all) | PPM, HLLC / HLLD, SSP-RK2 (default) | 36.4 | 13.9 |
+| Honghu | Apple M5 Max | 6 (performance) | PLM (van Leer), LLF, SSP-RK2 | 45.5 | 19.3 |
+| Honghu | Apple M5 Max | 6 (performance) | PPM, HLLC / HLLD, SSP-RK2 (default) | 23.2 | 8.5 |
+| Honghu | Apple M5 Max | 1 | PLM (van Leer), LLF, SSP-RK2 | 13.1 | 5.4 |
+| Honghu | Apple M5 Max | 1 | PPM, HLLC / HLLD, SSP-RK2 (default) | 5.6 | 2.0 |
+
+The CPUs differ, so the table compares codes only as far as that allows: the M5 Max is four generations newer than AthenaK's M1 Pro and has more than twice its cores. AthenaK's "all cores" on the M1 Pro (6 performance and 2 efficiency cores) corresponds to the 18-thread rows here; the 6-thread rows use the performance cores alone (macOS has no thread pinning, but keeps 6 busy threads on them). A second run gave 64.2 and 26.0 Mzcps at 18 threads, so the spread there is up to 9%; at 6 threads it was up to 5%. Each number is the mean over 10 steps after two warm-up steps, the best of three runs; AthenaK's is the mean over a whole run.
+
+The schemes are as close as Honghu allows, and differ in these points:
+
+- MHD: Honghu's constrained transport is Quokka's, the Q26 EMF with LD04 averaging; AthenaK's is Gardiner & Stone's upwind CT. AthenaK's MHD LLF is the same Rusanov flux as Honghu's `LLFMHD`.
+- The step: Honghu's Courant number is a sum over directions, $\Delta t = C/\sum_d(s_d/\Delta x_d)$. On this grid ($\Delta x = 2\Delta y = 2\Delta z$) $C = 0.75$ gives AthenaK's step; the cost per cell update does not depend on it.
+- RK2: AthenaK's `rk2` is Heun's method, SSP-RK2, as Honghu's `SSPRK2()`.
+- Honghu's default row uses PPM and HLLC or HLLD (with the Minoshima & Miyoshi low-Mach and carbuncle terms), which AthenaK's Table 1 does not; it is the cost of the scheme Honghu runs by default.
+
+The GPU columns of AthenaK's table (V100, A100, MI250, H100, Grace Hopper) have no Honghu counterpart: Honghu runs only the hydrodynamic sweep on a GPU (`hydro_sweep!` with `KABackend`, `test/gpu/gpu_sweep.jl`); the ghost cells, floors, conversions, time step and the MHD sweep of a step are not ported, so it cannot time a whole step there. To measure the table on your machine:
+
+```bash
+julia --project=. test/benchmarks_athenak.jl                    # all cores, and the performance cores alone
+julia --project=. test/benchmarks_athenak.jl --threads=18,6,1   # chosen thread counts
 ```
 
 ## Cost per cell and per kernel
