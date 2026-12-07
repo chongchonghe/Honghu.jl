@@ -13,8 +13,9 @@
 #
 # The setup is AthenaK's inputs/tests/linear_wave_{hydro,mhd}.athinput (commit c5a0d7f) with
 # the mesh and the MeshBlock set to 128^3: the box [0, 3] x [0, 1.5] x [0, 1.5], the left
-# fast (MHD) or sound (hydro) wave of amplitude 1e-3, PLM, LLF and RK2 (SSP-RK2), a Courant
-# number of 0.3 in AthenaK's rule, dt = 0.3 min_d(dx_d / s_d). Honghu's closest scheme is the
+# fast (MHD) or sound (hydro) wave of amplitude 1e-3, PLM, LLF and RK2 (SSP-RK2). Every case
+# runs at a Courant number of 0.3: the timing is per step, so the step size does not enter the
+# cost of a cell update. Honghu's closest scheme is the
 # first row of each thread count; its default (PPM, HLLC or HLLD) the second.
 #
 # Each measurement is the mean over `--steps` steps (10 by default) after two warm-up steps,
@@ -40,14 +41,11 @@ end
 
 function worker(nsteps)
     P = Honghu.Problems
-    # Honghu's directional-sum Courant number that gives AthenaK's step on a 128^3 grid of
-    # the 3 x 1.5 x 1.5 box: cfl / sum_d(s/dx_d) = 0.3 min_d(dx_d/s)
-    dx = (3.0, 1.5, 1.5) ./ N
-    cfl = 0.3 * sum(1 ./ dx) * minimum(dx)
+    cfl = 0.3
     cases = (("athenak", false, (reconstruction=PLM(VanLeer()), riemann=LLF(), cfl)),
              ("athenak", true, (reconstruction=PLM(VanLeer()), riemann=LLFMHD(), cfl)),
-             ("default", false, (;)),
-             ("default", true, (;)))
+             ("default", false, (; cfl)),
+             ("default", true, (; cfl)))
     for (scheme, mhd, kw) in cases
         sim, _ = P.linear_wave(; nx=N, ny=N, nz=N, mhd, integrator=SSPRK2(), kw...)
         step!(sim); step!(sim)                      # compile

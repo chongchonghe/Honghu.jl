@@ -43,8 +43,8 @@ This is one problem on one core, with schemes that are close but not the same. O
 
 | Solver | Apple M5 Max, all 18 cores (6 performance + 12 efficiency) |
 |:---|---:|
-| Hydro | 59 |
-| MHD | 25 |
+| Hydro | 63 |
+| MHD | 28 |
 
 [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the comparison with AthenaK's published numbers, the cost of each kernel and the scaling with threads.
 
