@@ -6,10 +6,10 @@
 #
 #   julia --project=. test/benchmarks_athenak.jl [--threads=a,b,...] [--steps=N]
 #
-# The driver starts one Julia process per thread count (by default all cores, and the
-# performance cores alone where the CPU has two kinds), runs the worker in it, and prints the
-# table with AthenaK's published CPU numbers beside the measured rows (docs/performance.md), then
-# the README's table: the solvers as rows and this CPU, all cores, AthenaK's scheme, as column.
+# The driver starts one Julia process per thread count (by default 1 and 4), runs the worker in
+# it, and prints the table with AthenaK's published CPU numbers beside the measured rows
+# (docs/performance.md), then the README's table: this CPU at each thread count as rows and the
+# physics (hydro, MHD) as columns, with AthenaK's scheme.
 #
 # The setup is AthenaK's inputs/tests/linear_wave_{hydro,mhd}.athinput (commit c5a0d7f) with
 # the mesh and the MeshBlock set to 128^3: the box [0, 3] x [0, 1.5] x [0, 1.5], the left
@@ -89,7 +89,7 @@ function driver()
     kinds = core_kinds()
     ncores = kinds === nothing ? Sys.CPU_THREADS : sum(kinds)
     threads = let t = opt("threads", nothing)
-        t === nothing ? (kinds === nothing ? [ncores] : [ncores, kinds[1]]) : parse.(Int, split(t, ","))
+        parse.(Int, split(t === nothing ? "1,4" : t, ","))
     end
     julia = Base.julia_cmd()
     proj = dirname(dirname(SCRIPT))
@@ -116,9 +116,7 @@ function driver()
     println("|:---|:---|:---|:---|---:|---:|")
     println("| AthenaK | Apple M1 Pro | 8 | PLM, LLF, RK2 | 34 | 11 |")
     println("| AthenaK | Intel Xeon Gold 6326 | 32 | PLM, LLF, RK2 | 63 | 33 |")
-    label(nt) = kinds === nothing ? string(nt) :
-                nt == ncores ? "$nt (all)" :
-                nt == kinds[1] ? "$nt (performance)" : string(nt)
+    label(nt) = string(nt)
     schemes = (("athenak", "PLM (van Leer), LLF, SSP-RK2"),
                ("default", "PPM, HLLC / HLLD, SSP-RK2 (default)"))
     for nt in threads, (s, name) in schemes
@@ -126,16 +124,16 @@ function driver()
         @printf("| Honghu | %s | %s | %s | %.1f | %.1f |\n", model, label(nt), name,
                 res[(s, "hydro", nt)], res[(s, "mhd", nt)])
     end
-    # the README's table: AthenaK's Tables 1 and 2 transposed, solvers as rows, one column
-    # for this CPU with all its cores and AthenaK's scheme
-    nt = ncores in threads ? ncores : maximum(threads)
-    haskey(res, ("athenak", "hydro", nt)) || return
+    # the README's table: as AthenaK's Table 2, devices as rows and the physics as columns;
+    # the devices are this CPU at each thread count, with AthenaK's scheme
     println()
-    @printf("| Solver | %s, %s cores |\n", model, kinds === nothing || nt != ncores ? string(nt) :
-            "all $nt ($(kinds[1]) performance + $(kinds[2]) efficiency)")
-    println("|:---|---:|")
-    @printf("| Hydro | %.0f |\n", res[("athenak", "hydro", nt)])
-    @printf("| MHD | %.0f |\n", res[("athenak", "mhd", nt)])
+    println("| Device | Hydro | MHD |")
+    println("|:---|---:|---:|")
+    for nt in threads
+        haskey(res, ("athenak", "hydro", nt)) || continue
+        @printf("| %s, %d core%s | %.0f | %.0f |\n", model, nt, nt == 1 ? "" : "s",
+                res[("athenak", "hydro", nt)], res[("athenak", "mhd", nt)])
+    end
 end
 
 "--worker" in ARGS ? worker(parse(Int, opt("steps", "10"))) : driver()

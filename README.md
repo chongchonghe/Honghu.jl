@@ -39,12 +39,12 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
 | Honghu | Julia 1.13 | 2.64 |
 
-This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. On all its cores, on AthenaK's linear-wave test ($128^3$ as one block, AthenaK's PLM, LLF and RK2; [settings](docs/performance.md#speed-against-athenak)), in million cell updates per second:
+This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. On AthenaK's linear-wave test ($128^3$ as one block, AthenaK's PLM, LLF and RK2; [settings](docs/performance.md#speed-against-athenak)), in million cell updates per second:
 
-| Solver | Apple M5 Max, all 18 cores (6 performance + 12 efficiency) |
-|:---|---:|
-| Hydro | 63 |
-| MHD | 28 |
+| Device | Hydro | MHD |
+|:---|---:|---:|
+| Apple M5 Max, 1 core | 13 | 5 |
+| Apple M5 Max, 4 cores | 35 | 14 |
 
 [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the comparison with AthenaK's published numbers, the cost of each kernel and the scaling with threads.
 
