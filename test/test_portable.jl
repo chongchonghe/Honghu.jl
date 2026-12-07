@@ -45,3 +45,61 @@ end
         @test ok
     end
 end
+
+# A whole simulation moved to the device path with `on_backend`: every pass of the
+# step (ghosts, floors, conversion, the fused fluxes and update, the time step) runs
+# as a KernelAbstractions kernel on KA's CPU backend, and must give the bits of
+# `CPUThreads`, whatever the workgroup boxes. `test/amdgpu/sedov_gpu.jl` runs it on
+# an AMD GPU.
+function _reflecting_blast()
+    sim = Simulation(; n=(12, 10, 8), boundaries=Boundaries(Reflecting()), reconstruction=PLM())
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.3)^2 + (y - 0.6)^2 + (z - 0.5)^2
+        (rho=1.0 + x, vx=0.3, vy=-0.2, p=r2 < 0.04 ? 10.0 : 0.1)
+    end
+    return sim
+end
+
+@testset "on_backend runs the whole step on the device path" begin
+    P = Honghu.Problems
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    makers = [
+        "sedov PLM" => () -> P.sedov_blast(; n=16, reconstruction=PLM())[1],
+        "sedov PPM" => () -> P.sedov_blast(; n=16)[1],
+        "reflecting" => _reflecting_blast,
+        "kh 2D" => () -> P.kelvin_helmholtz(; n=32)[1],
+        "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
+    ]
+    for (name, mk) in makers, be in backends
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        @test b.hw.backend === be
+        for _ in 1:3
+            dt = Honghu.timestep(a)
+            @test Honghu.timestep(b) == dt
+            step!(a, dt)
+            step!(b, dt)
+        end
+        ok = a.U == b.U
+        ok || @info "on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
+        @test ok
+        @test nrepaired(b) == nrepaired(a)
+        # and back: the host copy continues the run as the CPU one does
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        @test c.U == a.U && c.t == a.t && c.step == a.step
+        step!(a)
+        step!(c)
+        @test c.U == a.U
+    end
+    ka = Honghu.KABackend(KernelAbstractions.CPU())
+    for (what, mk) in [
+        "radiation" => () -> P.marshak_wave(; n=16)[1],
+        "MHD" => () -> P.brio_wu(; n=32)[1],
+        "mass scalars" => _portable_blast,
+        "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
+    ]
+        @test_throws ArgumentError Honghu.on_backend(mk(), ka)
+    end
+end

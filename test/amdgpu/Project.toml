@@ -1,0 +1,10 @@
+[deps]
+AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+Honghu = "dadb9192-06c8-4952-8646-5842d530648b"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+
+[extras]
+ROCm_Runtime = "3129f4d2-de71-4ff3-9833-76037e3ea355"
+
+[sources.Honghu]
+path = "../.."

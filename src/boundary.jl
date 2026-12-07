@@ -149,13 +149,63 @@ as part of a second block and flip it; the simulation passes
 ghosts of such an array.
 """
 function fill_ghosts!(A::AbstractArray{T,4}, b::Boundaries, g::CartesianGrid, t=zero(T);
-                      momentum_blocks::Integer=size(A, 1) ÷ NRAD) where {T}
+                      momentum_blocks::Integer=size(A, 1) ÷ NRAD,
+                      backend::AbstractBackend=CPUThreads()) where {T}
     for dir in 1:3
         g.active[dir] || continue
-        _fill_face!(A, facebc(b, dir, 1), g, dir, 1, t, momentum_blocks)
-        _fill_face!(A, facebc(b, dir, 2), g, dir, 2, t, momentum_blocks)
+        _fill_face!(backend, A, facebc(b, dir, 1), g, dir, 1, t, momentum_blocks)
+        _fill_face!(backend, A, facebc(b, dir, 2), g, dir, 2, t, momentum_blocks)
     end
     return A
+end
+
+# On the CPU a face is filled by whole-slab copies. Any other backend launches one
+# cell kernel per face for the conditions that have one (`_ghost_cell!`), which
+# copies the same numbers; the others fall back to `fill_face!`, which only a host
+# array can run.
+@inline _fill_face!(::CPUThreads, A, bc, g, dir, side, t, momentum_blocks) =
+    _fill_face!(A, bc, g, dir, side, t, momentum_blocks)
+@inline _fill_face!(::AbstractBackend, A, bc, g, dir, side, t, momentum_blocks) =
+    _fill_face!(A, bc, g, dir, side, t, momentum_blocks)
+function _fill_face!(backend::AbstractBackend, A, bc::Union{Periodic,Outflow,Reflecting},
+                     g::CartesianGrid, dir::Int, side::Int, t, momentum_blocks)
+    ng, lo, hi = g.ng[dir], g.lo[dir], g.hi[dir]
+    ghosts = side == 1 ? ((lo - ng):(lo - 1)) : ((hi + 1):(hi + ng))
+    box = ntuple(d -> d == dir ? ghosts : (1:g.dims[d]), Val(3))
+    nflip = bc isa Reflecting ? Int(momentum_blocks) : 0
+    if dir == 1
+        launch!(backend, box, _ghost_cell!, A, bc, Val(1), side, lo, hi, nflip)
+    elseif dir == 2
+        launch!(backend, box, _ghost_cell!, A, bc, Val(2), side, lo, hi, nflip)
+    else
+        launch!(backend, box, _ghost_cell!, A, bc, Val(3), side, lo, hi, nflip)
+    end
+    return nothing
+end
+_fill_face!(::CPUThreads, A, bc::Union{Periodic,Outflow,Reflecting}, g::CartesianGrid,
+            dir::Int, side::Int, t, momentum_blocks) =
+    _fill_face!(A, bc, g, dir, side, t, momentum_blocks)
+
+# The index along the face's direction of the cell a ghost cell copies, as the slab
+# copies of `fill_face!` and `_reflect!` choose it.
+@inline _ghost_source(::Periodic, idx, side, lo, hi) =
+    side == 1 ? idx + (hi - lo + 1) : idx - (hi - lo + 1)
+@inline _ghost_source(::Outflow, idx, side, lo, hi) = side == 1 ? lo : hi
+@inline _ghost_source(::Reflecting, idx, side, lo, hi) =
+    side == 1 ? 2lo - 1 - idx : 2hi + 1 - idx
+
+# One ghost cell of a face along `D`: every row copied from its source cell, and on
+# a reflecting wall the normal component of each of the first `nflip` blocks of
+# `NRAD` rows negated, as `_reflect!` does.
+@inline function _ghost_cell!(i, j, k, A, bc, ::Val{D}, side, lo, hi, nflip) where {D}
+    s = _ghost_source(bc, D == 1 ? i : D == 2 ? j : k, side, lo, hi)
+    si, sj, sk = D == 1 ? (s, j, k) : D == 2 ? (i, s, k) : (i, j, s)
+    @inbounds for n in 1:size(A, 1)
+        v = A[n, si, sj, sk]
+        m = n - D - 1
+        A[n, i, j, k] = (m >= 0 && m % NRAD == 0 && m ÷ NRAD < nflip) ? -v : v
+    end
+    return nothing
 end
 
 # Only a reflecting wall needs to know the layout of `A`; every other condition

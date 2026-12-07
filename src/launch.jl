@@ -41,17 +41,51 @@ sweep.
 struct CPUSerial <: AbstractBackend end
 
 """
-    KABackend(backend)
+    KABackend(backend; workgroupsize = nothing, sweep_workgroupsize = nothing)
 
 Runs a cell kernel as a KernelAbstractions kernel on `backend`, one work-item
-per cell: `KABackend(CUDABackend())` on an NVIDIA GPU, with the arrays given as
-`CuArray`s, or `KABackend(KernelAbstractions.CPU())` on the CPU, which is how
-the test suite checks the device path without a device. Its `launch!` lives in
-the extension `HonghuKernelAbstractionsExt`, loaded with KernelAbstractions.
+per cell: `KABackend(ROCBackend())` on an AMD GPU, with the arrays given as
+`ROCArray`s, `KABackend(CUDABackend())` on an NVIDIA GPU, with `CuArray`s, or
+`KABackend(KernelAbstractions.CPU())` on the CPU, which is how the test suite
+checks the device path without a device. Its `launch!` lives in the extension
+`HonghuKernelAbstractionsExt`, loaded with KernelAbstractions.
+
+`workgroupsize`, a tuple of three, is the box of cells one workgroup takes;
+`nothing` leaves it to KernelAbstractions, which takes a row along `i`. A box
+along all three directions keeps the neighbours a stencil reads along `j` and `k`
+in cache. `sweep_workgroupsize`, three such tuples, gives the Riemann kernel of the
+sweep along `D` a box of its own, longer along `D`, where its reconstruction
+stencil lies. The step is the same to the bit whatever the boxes; only its speed
+changes. [`MI250X_WORKGROUPS`](@ref) holds the boxes measured on an AMD MI250X.
 """
-struct KABackend{B} <: AbstractBackend
+struct KABackend{B,W<:Union{Nothing,NTuple{3,Int}},S<:Union{Nothing,NTuple{3,NTuple{3,Int}}}} <: AbstractBackend
     backend::B
+    workgroupsize::W
+    sweep_workgroupsize::S
 end
+KABackend(backend; workgroupsize::Union{Nothing,NTuple{3,Int}}=nothing,
+          sweep_workgroupsize::Union{Nothing,NTuple{3,NTuple{3,Int}}}=nothing) =
+    KABackend(backend, workgroupsize, sweep_workgroupsize)
+
+"""
+    MI250X_WORKGROUPS
+
+The workgroup boxes of [`KABackend`](@ref) measured best for a hydrodynamic step on
+one GCD of an AMD MI250X, as keywords: `KABackend(ROCBackend(); MI250X_WORKGROUPS...)`.
+`(32, 2, 4)` for every kernel, and for the Riemann kernels of the sweeps along `x`,
+`y` and `z` `(64, 4, 1)`, `(16, 8, 2)` and `(16, 2, 8)`. On a 256^3 Sedov blast with
+PLM they made a step 1.3 times faster than KernelAbstractions' own rows along `i`
+(`test/amdgpu/README.md`).
+"""
+const MI250X_WORKGROUPS = (workgroupsize=(32, 2, 4),
+                           sweep_workgroupsize=((64, 4, 1), (16, 8, 2), (16, 2, 8)))
+
+# The backend that launches the Riemann kernel of the sweep along `D`: the backend
+# itself, or a `KABackend` with the box `sweep_workgroupsize` gives that sweep.
+@inline _sweep_backend(b::AbstractBackend, ::Val) = b
+@inline _sweep_backend(b::KABackend{<:Any,<:Any,Nothing}, ::Val) = b
+@inline _sweep_backend(b::KABackend{B,W,NTuple{3,NTuple{3,Int}}}, ::Val{D}) where {B,W,D} =
+    KABackend(b.backend, b.sweep_workgroupsize[D], nothing)
 
 """
     launch!(backend, box, f, args...)
@@ -113,6 +147,18 @@ end
 @inline _count(::Val{N}) where {N} = N
 @inline _val(n::Integer) = Val(n)
 @inline _val(v::Val) = v
+
+# The rows `1:N` of cell `(i, j, k)` of a `(n, i, j, k)` array as a tuple, and a tuple
+# stored back: what a cell kernel uses to load every row it needs before it stores any
+# (see `launch!`). For any array a kernel is handed, `TileArray` included, which is not
+# an `AbstractArray`.
+@inline _load_rows(A, ::Val{N}, i, j, k) where {N} = ntuple(n -> @inbounds(A[n, i, j, k]), Val(N))
+@inline function _store_rows!(A, v::NTuple{N,Any}, i, j, k) where {N}
+    @inbounds for n in 1:N
+        A[n, i, j, k] = v[n]
+    end
+    return nothing
+end
 
 """
     StaticRows{R}(data, dims, offset)
@@ -176,6 +222,101 @@ function _static_row(A::Array{T,4}, ::Val{R}) where {T,R}
     size(A, 1) == R || throw(DimensionMismatch("expected $R rows, got $(size(A, 1))"))
     return StaticRows{R,T,Array{T,4}}(A, size(A), (0, 0, 0))
 end
+
+# --- reductions -------------------------------------------------------------------
+
+"""
+    launch_reduce(op, init, backend, box, f, args...)
+
+The `op`-reduction, from `init`, of `f(i, j, k, args...)` over every cell of
+`box = (irange, jrange, krange)`, on `backend`: AMReX's `ParallelReduce`, as
+[`launch!`](@ref) is its `ParallelFor`. A device combines the values in an order
+of its own, so `op` must be exactly associative and commutative, such as `max` of
+floats or `+` of integers, for the answer not to depend on where it ran. `f` may
+also write its own cell, as [`launch!`](@ref)'s kernels do (the floors count the
+cells they repair this way), but not under the vectorised loop: the CPU runs the
+loop over `i` in order, one cell at a time.
+"""
+function launch_reduce(op::O, init::V, ::CPUThreads, box::NTuple{3,UnitRange{Int}}, f::F,
+                       args::Vararg{Any,N}) where {O,V,F,N}
+    any(isempty, box) && return init
+    return _reduce_threads(op, init, box, f, _static_rows(args)...)
+end
+
+# One partial result per task, each over a fixed run of rows (`_chunk`), written to
+# its own slot (never keyed by `threadid()`, CLAUDE.md performance rule 2) and combined
+# in order: the allocation is one slot per thread, whatever the grid.
+function _reduce_threads(op::O, init::V, box::NTuple{3,UnitRange{Int}}, f::F,
+                         args::Vararg{Any,N}) where {O,V,F,N}
+    nrow = length(box[2]) * length(box[3])
+    nch = min(Threads.nthreads(), nrow)
+    nch <= 1 && return _reduce_rows(op, init, box, 1:nrow, f, args...)
+    parts = Vector{V}(undef, nch)
+    ftz = get_zero_subnormals()
+    @sync for c in 1:nch
+        Threads.@spawn _reduce_part!(parts, c, nch, ftz, op, init, box, f, args...)
+    end
+    return reduce(op, parts; init)
+end
+
+function _reduce_part!(parts, c::Int, nch::Int, ftz::Bool, op::O, init, box, f::F,
+                       args::Vararg{Any,N}) where {O,F,N}
+    nrow = length(box[2]) * length(box[3])
+    @inbounds parts[c] = _with_ftz(_reduce_rows, ftz, op, init, box, _chunk(nrow, nch, c), f,
+                                   args...)
+    return nothing
+end
+
+# The reduction over the rows `rows` of `box`, numbered `j` fastest from 1.
+function _reduce_rows(op::O, init::V, box::NTuple{3,UnitRange{Int}}, rows::UnitRange{Int},
+                      f::F, args::Vararg{Any,N}) where {O,V,F,N}
+    ir, jr, kr = box
+    nj = length(jr)
+    m = init
+    for r in rows
+        j = first(jr) + (r - 1) % nj
+        k = first(kr) + (r - 1) ÷ nj
+        for i in ir
+            m = op(m, f(i, j, k, args...))
+        end
+    end
+    return m
+end
+
+function launch_reduce(op::O, init::V, ::CPUSerial, box::NTuple{3,UnitRange{Int}}, f::F,
+                       args::Vararg{Any,N}) where {O,V,F,N}
+    m = init
+    for k in box[3], j in box[2], i in box[1]
+        m = op(m, f(i, j, k, args...))
+    end
+    return m
+end
+
+function launch_reduce(op, init, b::KABackend, box::NTuple{3,UnitRange{Int}}, f, args...)
+    error("KABackend($(b.backend)) needs KernelAbstractions: `using KernelAbstractions` " *
+          "(and the package of the device, such as AMDGPU) loads the extension that runs it")
+end
+
+# --- arrays on a backend ------------------------------------------------------------
+
+"""
+    to_backend(backend, A)
+
+`A` as an array that `backend` launches kernels on: a host `Array` for
+[`CPUThreads`](@ref) and [`CPUSerial`](@ref), and for a [`KABackend`](@ref) an
+array of that device (a `ROCArray` with `ROCBackend()`), allocated by
+KernelAbstractions and filled from `A`. It is how [`on_backend`](@ref) moves a
+simulation's arrays.
+"""
+to_backend(::Union{CPUThreads,CPUSerial}, A::AbstractArray) = Array(A)
+to_backend(b::KABackend, A::AbstractArray) =
+    error("KABackend($(b.backend)) needs KernelAbstractions: `using KernelAbstractions` " *
+          "(and the package of the device, such as AMDGPU) loads the extension that runs it")
+
+# `copyto!(dst, src)` on `backend`: spread over the threads on the CPU, the device's
+# own copy elsewhere (in order with the kernels launched before and after it).
+_copyto!(::CPUThreads, dst::Array, src::Array) = threaded_copyto!(dst, src)
+_copyto!(::AbstractBackend, dst::AbstractArray, src::AbstractArray) = copyto!(dst, src)
 
 # --- particle kernels ------------------------------------------------------------
 

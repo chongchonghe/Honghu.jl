@@ -152,16 +152,18 @@ Scratch arrays for the hydrodynamic sweeps. Allocated once per simulation.
 `backend` is the [`AbstractBackend`](@ref) the sweeps launch their cell kernels
 on, [`CPUThreads`](@ref) unless the constructor's `backend` keyword says
 otherwise; it is the one field that may be changed after construction, which is
-how the tests run a whole simulation's sweeps through [`KABackend`](@ref). Any
-backend but `CPUThreads` runs the sweep as one whole-grid box, never tiled.
+how the tests run a whole simulation's hydrodynamic passes through
+[`KABackend`](@ref). Any backend but `CPUThreads` runs the sweep as one whole-grid
+box, never tiled. The arrays are of type `A`: `Array` on the CPU, a device array
+after [`on_backend`](@ref).
 """
-mutable struct HydroWorkspace{T<:AbstractFloat}
-    const prim::Array{T,4}
-    const qL::Array{T,4}
-    const qR::Array{T,4}
-    const flux::Array{T,4}
-    const dU::Array{T,4}
-    const U0::Array{T,4}
+mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4}}
+    const prim::A
+    const qL::A
+    const qR::A
+    const flux::A
+    const dU::A
+    const U0::A
     const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
     const chi::Union{Nothing,Array{T,3}}         # shock flattening: the coefficient of each cell
@@ -357,7 +359,8 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple}
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,
+                          A<:AbstractArray{T,4},HW<:HydroWorkspace{T,A}}
     const grid::CartesianGrid{T}
     const eos::E
     const radiation::RP
@@ -377,10 +380,10 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const max_radiation_substeps::Int
     const hydro_enabled::Bool
     const nscalars::Int
-    const U::Array{T,4}
+    const U::A
     const R::Array{T,4}
     const B::MB
-    const hw::HydroWorkspace{T}
+    const hw::HW
     const rw::RW
     const cw::CW
     const mw::MW
@@ -814,7 +817,7 @@ end
 # current: an outflow ghost cell keeps the internal energy of the cell it copies,
 # which depends on its faces (`mhd_ghost_energy!`).
 function _fill_gas_ghosts!(sim::Simulation, U, t)
-    fill_ghosts!(U, sim.boundaries, sim.grid, t; momentum_blocks=1)
+    fill_ghosts!(U, sim.boundaries, sim.grid, t; momentum_blocks=1, backend=sim.hw.backend)
     has_mhd(sim) && mhd_ghost_energy!(U, sim.B, sim.boundaries, sim.grid)
     return U
 end
@@ -833,6 +836,11 @@ function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
     return nothing
 end
 
+# Whether `hydro_rhs!` runs the device form, `_fused_hydro_rhs!`: off the CPU, for
+# the hydrodynamics whose sweep has cell kernels throughout.
+_fuses_rhs(sim::Simulation) = _fuses_faces(sim.hw.backend) && !has_mhd(sim) &&
+                              has_tiled_method(sim.reconstruction) && sim.hw.chi === nothing
+
 """
     hydro_rhs!(dU, U, sim; update = nothing)
 
@@ -849,15 +857,22 @@ With MHD the stage also fills the ghost faces of `sim.B`, takes the EMFs after t
 sweeps, and, with `update`, the same stage of the field from `sim.mw.B0`
 ([`constrained_transport!`](@ref)).
 """
-function hydro_rhs!(dU::Array{T,4}, U::Array{T,4}, sim::Simulation{T};
+function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulation{T};
                     update=nothing) where {T}
     g = sim.grid
+    backend = sim.hw.backend
     has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g)    # first: U's ghosts read them
     _fill_gas_ghosts!(sim, U, sim.t)
-    sim.diag.floors_hydro += enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars;
-                                             bfield=sim.B)
-    sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing)
-    cons2prim!(sim.hw.prim, U, sim.eos, g, sim.nscalars; bfield=sim.B)
+    if sim.nscalars == 0 && _fuses_rhs(sim)
+        # a device: the two passes in one (`_floor_cons2prim!`)
+        sim.diag.floors_hydro += _floor_cons2prim!(sim.hw.prim, U, sim.eos, g, sim.floors,
+                                                   sim.B, backend)
+    else
+        sim.diag.floors_hydro += enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars;
+                                                 bfield=sim.B, backend)
+        sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing)
+        cons2prim!(sim.hw.prim, U, sim.eos, g, sim.nscalars; bfield=sim.B, backend)
+    end
     has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g)
     sim.hw.chi === nothing ||
         flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g, Val(has_mhd(sim) && sim.mw.eint))
@@ -872,9 +887,16 @@ function hydro_rhs!(dU::Array{T,4}, U::Array{T,4}, sim::Simulation{T};
         upd === nothing ||
             combine!(U, upd[1], upd[2], upd[3], U, upd[5], dU, g, nhydrovars(sim))
     end
-    g.active[1] && _hydro_sweep!(dU, sim, Val(1), dfirst == 1, dlast == 1 ? upd : nothing)
-    g.active[2] && _hydro_sweep!(dU, sim, Val(2), dfirst == 2, dlast == 2 ? upd : nothing)
-    g.active[3] && _hydro_sweep!(dU, sim, Val(3), dfirst == 3, dlast == 3 ? upd : nothing)
+    if dfirst !== nothing && _fuses_rhs(sim)
+        # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
+        hw = sim.hw
+        _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
+                          sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend)
+    else
+        g.active[1] && _hydro_sweep!(dU, sim, Val(1), dfirst == 1, dlast == 1 ? upd : nothing)
+        g.active[2] && _hydro_sweep!(dU, sim, Val(2), dfirst == 2, dlast == 2 ? upd : nothing)
+        g.active[3] && _hydro_sweep!(dU, sim, Val(3), dfirst == 3, dlast == 3 ? upd : nothing)
+    end
     has_mhd(sim) && constrained_transport!(sim, update)
     return dU
 end
@@ -930,7 +952,7 @@ inertia in `sim.mw.rhoA`, which [`step!`](@ref) sets at the start of the step
 function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     g = sim.grid
     hw = sim.hw
-    threaded_copyto!(hw.U0, sim.U)
+    _copyto!(hw.backend, hw.U0, sim.U)
     if has_mhd(sim)
         for d in 1:3
             threaded_copyto!(sim.mw.B0[d], sim.B.b[d])
@@ -1134,10 +1156,13 @@ function timestep(sim::Simulation{T}) where {T}
     if sim.hydro_enabled
         # `sim.U` is admissible here: `step!` and `set_initial_conditions!` both
         # leave it that way, so this conversion needs no floors of its own.
-        cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B)
-        dt = has_boris(sim) ?
-             boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris) :
-             hydro_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl; bfield=sim.B)
+        backend = sim.hw.backend
+        if has_boris(sim)
+            cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B, backend)
+            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris)
+        else
+            dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
+        end
     end
     if has_radiation(sim)
         dtr = _rad_dt(sim)
@@ -1320,7 +1345,8 @@ driver.
 function enforce_state!(sim::Simulation)
     n = 0
     if sim.hydro_enabled
-        m = enforce_floors!(sim.U, sim.eos, sim.grid, sim.floors, sim.nscalars; bfield=sim.B)
+        m = enforce_floors!(sim.U, sim.eos, sim.grid, sim.floors, sim.nscalars; bfield=sim.B,
+                            backend=sim.hw.backend)
         sim.diag.floors_hydro += m
         n += m
     end
@@ -1337,6 +1363,83 @@ function enforce_state!(sim::Simulation)
         n += m
     end
     return n
+end
+
+"""
+    on_backend(sim, backend) -> Simulation
+
+A copy of `sim` whose hydrodynamic state and scratch live where `backend` runs:
+`on_backend(sim, KABackend(ROCBackend()))` puts them on an AMD GPU as
+`ROCArray`s (with `using AMDGPU, KernelAbstractions`), and
+`on_backend(sim, CPUThreads())` brings them back to host `Array`s, for output,
+plots or any diagnostic. Everything else is shared with `sim`, and the copy
+continues it: the same time, step count and (copied) diagnostics.
+
+Build a simulation and set its initial conditions on the CPU, then move it:
+
+```julia
+using Honghu, AMDGPU, KernelAbstractions
+sim, tend = Honghu.Problems.sedov_blast(n = 256, reconstruction = PLM())
+gpu = Honghu.on_backend(sim, Honghu.KABackend(ROCBackend()))
+while gpu.t < tend
+    step!(gpu)
+end
+sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
+```
+
+A step on the device runs every pass of the hydrodynamic step as a cell kernel
+through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
+conversion, the sweeps, the stage update and the time step, with no copy to the
+host but the floor count and the time step. It covers the hydrodynamics alone
+(PCM, PLM or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries),
+and refuses a simulation with anything else: radiation, MHD, gravity,
+particles, mass scalars, chemistry, user sources or shock flattening. On the
+CPU, the tile of `tile = :auto` is chosen again.
+"""
+function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
+    backend isa CPUThreads || _check_device(sim)
+    g = sim.grid
+    hw = sim.hw
+    host = backend isa CPUThreads
+    nvar = nhydrovars(sim)
+    tiles = host && sim.hydro_enabled && !has_mhd(sim) ? _resolve_tile(:auto, g) : nothing
+    mv(A) = to_backend(backend, A)
+    nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
+                         tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
+                         hw.chi, hw.chid)
+    return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
+                      sim.radiation_reconstruction, sim.riemann, sim.integrator,
+                      sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
+                      sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
+                      sim.R, sim.B, nhw, sim.rw, sim.cw, sim.mw, sim.boris, sim.gw,
+                      sim.external_gravity, sim.particles, deepcopy(sim.diag),
+                      sim.flush_subnormals, sim.t, sim.dt, sim.step)
+end
+
+# What a device step does not run, refused by name.
+function _check_device(sim::Simulation)
+    no(what) = throw(ArgumentError("on_backend: a device runs the hydrodynamics alone; " *
+                                   "this simulation has $what"))
+    sim.hydro_enabled || no("hydro = false")
+    has_radiation(sim) && no("radiation")
+    has_mhd(sim) && no("MHD")
+    sim.gw === nothing || no("self-gravity")
+    sim.external_gravity === nothing || no("an external field")
+    has_particles(sim) && no("particles")
+    sim.nscalars > 0 && no("mass scalars")
+    sim.chemistry === nothing || no("chemistry")
+    sim.strang_sources === nothing || no("user sources (strang_sources)")
+    sim.hw.chi === nothing || no("shock flattening")
+    has_tiled_method(sim.reconstruction) ||
+        no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
+    for d in 1:3, side in 1:2
+        sim.grid.active[d] || continue
+        bc = facebc(sim.boundaries, d, side)
+        bc isa Union{Periodic,Outflow,Reflecting} ||
+            no("a $(nameof(typeof(bc))) boundary, which has no cell kernel")
+    end
+    return nothing
 end
 
 """
