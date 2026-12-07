@@ -80,13 +80,16 @@ endgroup() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi; }
 
 # --- the CI steps: the commands both workflows run --------------------------------------
 
-# The test suite, in the current directory, with the Julia command "$@".
+# The test suite, in the current directory, with the Julia command "$@". `Pkg.resolve()`
+# first: on CI and in a fresh copy there is no manifest and it changes nothing, but with
+# --in-place in a checkout an old manifest would leave out a package newly added to a
+# Project.toml, and instantiate alone stops on it.
 suite_steps() {
     group "Install package dependencies"
-    "$@" --project=. -e 'using Pkg; Pkg.instantiate()'
+    "$@" --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
     endgroup
     group "Install KernelAbstractions and FFTW for the suite"
-    "$@" --project=test/ka -e 'using Pkg; Pkg.instantiate()'
+    "$@" --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
     endgroup
     # Not `Pkg.test`: it forces bounds checking on, which disables every `@inbounds`
     # and so changes what test_performance.jl measures.
@@ -96,7 +99,7 @@ suite_steps() {
 # The documentation build, in the current directory, with the Julia command "$@".
 docs_steps() {
     group "Install package dependencies"
-    "$@" --project=. -e 'using Pkg; Pkg.instantiate()'
+    "$@" --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
     endgroup
     "$@" --project=. docs/make.jl
 }
