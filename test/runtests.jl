@@ -42,7 +42,7 @@ function selected_testfiles(args)
         f in TESTFILES || error("no test file $f; the files are $(join(TESTFILES, ", "))")
         f
     end
-    files = union(files, (b for f in files for b in get(BORROWS, f, String[]))...)
+    files = union(files, (b for f in files for b in get(BORROWS, f, String[])))
     return filter(in(files), TESTFILES)
 end
 
