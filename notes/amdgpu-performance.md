@@ -144,6 +144,29 @@ instead of a buffer; fusing the Riemann solve into the update (each face solved 
 384^3 and 512^3 ran out of *host* memory: a one-GCD job gets an eighth of a node, and
 the CPU simulation that `on_backend` copies from holds its whole workspace.
 
+## AthenaK's own problem: the linear wave
+
+After merging `Problems.linear_wave` (AthenaK's Table 1 problem) the same device ran it
+with no change to the code, with AthenaK's scheme: PLM of the primitives with the van
+Leer limiter, LLF, SSP-RK2, Courant number 0.3, periodic boundaries.
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 256,256,256 512,256,256
+```
+
+| Grid | ms/step | Mzcps (two runs) |
+|---|---:|---:|
+| 128^3 | 5.1 | 412.2, 411.1 |
+| 256^3 | 37.1 | 452.7, 452.6 |
+| 512x256x256 | 72.7 | 461.4, 461.6 |
+
+A 64x32x32 wave is the CPU's to the bit after five steps. 512x256x256 (AthenaK's GPU
+grid, here one block, theirs 128^3 blocks) beats AthenaK's 405 by 14% per GCD; if
+AthenaK's "MI250" is the whole card, its rate per GCD is about 200. Its 33.5 M cells
+fit the host memory of a one-GCD job where 384^3 (56.6 M) did not. The wave is faster
+than the 256^3 Sedov blast (420) because its scheme is cheaper (LLF and van Leer
+against HLLC and MC); nothing was tuned for it.
+
 ## The CPU path
 
 The device work changed shared kernels, so the CPU was measured before and after on

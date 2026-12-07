@@ -1,0 +1,66 @@
+#!/usr/bin/env julia
+#
+# AthenaK's 3D linear wave (Stone et al. 2024, Table 1) on an AMD GPU, hydrodynamics, with
+# the scheme of AthenaK's input file and of test/benchmarks_athenak.jl: PLM of the primitive
+# variables with the van Leer limiter, LLF, SSP-RK2, Courant number 0.3. Not part of the
+# test suite:
+#
+#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [steps] [nx,ny,nz ...]
+#
+# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+#
+# First a 64 x 32 x 32 wave runs five steps on the CPU and five on the GPU and the states
+# are compared (the script exits non-zero if they differ by more than 1e-12 of each
+# variable's scale). Then each grid (by default 128^3, AthenaK's CPU block, and
+# 512 x 256 x 256, AthenaK's GPU mesh, run here as one block) is stepped `steps` times
+# (default 20) after two warm-up steps, and the throughput printed in million cell
+# updates per second (Mzcps), each step a full SSP-RK2 step with its time step.
+
+using Honghu, AMDGPU, KernelAbstractions, Printf
+
+AMDGPU.functional() || error("AMDGPU is not functional on this machine")
+nsteps = length(ARGS) >= 1 ? parse(Int, ARGS[1]) : 20
+grids = length(ARGS) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in ARGS[2:end]] :
+        [(128, 128, 128), (512, 256, 256)]
+gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
+P = Honghu.Problems
+wave(nx, ny, nz; kw...) = first(P.linear_wave(; nx, ny, nz, reconstruction=PLM(VanLeer()),
+                                              riemann=LLF(), integrator=SSPRK2(), cfl=0.3, kw...))
+
+println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads())
+
+# --- agreement ---------------------------------------------------------------
+cpu = wave(64, 32, 32)
+dev = Honghu.on_backend(cpu, gpu)
+for _ in 1:5
+    step!(cpu)
+    step!(dev)
+end
+a, b = Array(dev.U), cpu.U
+worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
+                for v in axes(b, 1))
+@printf("64x32x32, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
+        a == b, worst, dev.t, cpu.t)
+
+# --- throughput --------------------------------------------------------------
+for (nx, ny, nz) in grids
+    local sim = wave(nx, ny, nz; tile=nothing)
+    local dev = Honghu.on_backend(sim, gpu)
+    sim = nothing
+    GC.gc()
+    step!(dev)
+    step!(dev)
+    AMDGPU.synchronize()
+    t = @elapsed begin
+        for _ in 1:nsteps
+            step!(dev)
+        end
+        AMDGPU.synchronize()
+    end
+    @printf("%dx%dx%d, %d steps: %.4f s per step, %.1f Mzcps, floors %d\n", nx, ny, nz, nsteps,
+            t / nsteps, nx * ny * nz * nsteps / t / 1e6, nrepaired(dev))
+    dev = nothing
+    GC.gc()
+end
+println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
+exit(worst <= 1e-12 ? 0 : 1)

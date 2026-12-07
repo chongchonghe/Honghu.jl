@@ -11,6 +11,14 @@ julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
 julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM]
 ```
 
+`linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
+(PLM with the van Leer limiter, LLF, SSP-RK2), the GPU rows of the AthenaK table in
+`docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and 512x256x256:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [steps] [nx,ny,nz ...]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

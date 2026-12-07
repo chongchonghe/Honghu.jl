@@ -19,18 +19,22 @@ julia --project=. -t 1 notes/performance-experiments/athena_blast.jl 128 40
 
 ## Speed against AthenaK
 
-AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is the Kokkos version of Athena++, for CPUs and GPUs. Its Table 1 gives the speed of its hydrodynamic and MHD solvers in million cell updates per second (Mzcps) on the [3D linear-wave test](tests-hydrodynamics.md#linear-sound-wave-in-3d), on CPUs as one $128^3$ block with all the cores of the CPU. Honghu has the same problem built in, `Honghu.Problems.linear_wave`, with AthenaK's setup: the box $[0, 3]\times[0, 1.5]^2$ (AthenaK's input file, with the mesh and the block set to $128^3$ cells), the left fast wave (MHD) or left sound wave (hydrodynamics) of amplitude $10^{-3}$. The paper does not state these settings; they are those of AthenaK's input files `inputs/tests/linear_wave_{hydro,mhd}.athinput` (commit c5a0d7f), which also set `wave_flag = 0`, $\rho = 1$, $p = 0.6$ and $\mathbf b = (1, 1.4142136, 0.5)$ in the frame of the wave.
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is the Kokkos version of Athena++, for CPUs and GPUs. Its Table 1 gives the speed of its hydrodynamic and MHD solvers in million cell updates per second (Mzcps) on the [3D linear-wave test](tests-hydrodynamics.md#linear-sound-wave-in-3d), on CPUs as one $128^3$ block with all the cores of the CPU, and on GPUs as a $512\times256\times256$ grid tiled with $128^3$ blocks. Honghu has the same problem built in, `Honghu.Problems.linear_wave`, with AthenaK's setup: the box $[0, 3]\times[0, 1.5]^2$ (AthenaK's input file, with the mesh and the block set to $128^3$ cells), the left fast wave (MHD) or left sound wave (hydrodynamics) of amplitude $10^{-3}$. The paper does not state these settings; they are those of AthenaK's input files `inputs/tests/linear_wave_{hydro,mhd}.athinput` (commit c5a0d7f), which also set `wave_flag = 0`, $\rho = 1$, $p = 0.6$ and $\mathbf b = (1, 1.4142136, 0.5)$ in the frame of the wave.
 
-Both codes run the scheme of AthenaK's input files: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3; for MHD, constrained transport of the face-centred field. This is the same setup as the AthenaK paper's, or almost: the points where Honghu differs are listed below the table. Honghu on an Apple M5 Max (6 performance and 12 efficiency cores, 128 GB), Julia 1.13.4, measured 2026-12-08, beside AthenaK's published CPU numbers:
+Both codes run the scheme of AthenaK's input files: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3; for MHD, constrained transport of the face-centred field. This is the same setup as the AthenaK paper's, or almost: the points where Honghu differs are listed below the table. Honghu on an Apple M5 Max (6 performance and 12 efficiency cores, 128 GB), Julia 1.13.4, measured 2026-12-08, and on one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 7.0.1, AMDGPU.jl 2.13, Julia 1.13.4), measured 2026-12-08, beside AthenaK's published numbers for the same devices or their nearest:
 
-| Code | CPU | Cores used | Hydro (Mzcps) | MHD (Mzcps) |
-|:---|:---|:---|---:|---:|
-| AthenaK | Apple M1 Pro | 8 | 34 | 11 |
-| AthenaK | Intel Xeon Gold 6326 | 32 | 63 | 33 |
-| Honghu | Apple M5 Max | 1 | 13.3 | 5.4 |
-| Honghu | Apple M5 Max | 4 | 34.4 | 14.5 |
+| Code | Device | Cores used | Grid | Hydro (Mzcps) | MHD (Mzcps) |
+|:---|:---|:---|:---|---:|---:|
+| AthenaK | Apple M1 Pro | 8 | $128^3$ | 34 | 11 |
+| AthenaK | Intel Xeon Gold 6326 | 32 | $128^3$ | 63 | 33 |
+| Honghu | Apple M5 Max | 1 | $128^3$ | 13.3 | 5.4 |
+| Honghu | Apple M5 Max | 4 | $128^3$ | 34.4 | 14.5 |
+| AthenaK | AMD MI250 | | $512\times256\times256$ | 405 | 190 |
+| Honghu | AMD MI250X, one GCD | | $128^3$ | 412 | |
+| Honghu | AMD MI250X, one GCD | | $256^3$ | 453 | |
+| Honghu | AMD MI250X, one GCD | | $512\times256\times256$ | 461 | |
 
-The CPUs differ, so the table compares codes only as far as that allows: AthenaK's numbers use all the cores of each CPU (8 on the M1 Pro, 32 on the Xeon), Honghu's 1 and 4 cores of an M5 Max, a CPU four generations newer than the M1 Pro. Each number is the mean over 10 steps after two warm-up steps, the best of three runs; AthenaK's is the mean over a whole run.
+The CPUs differ, so the table compares codes only as far as that allows: AthenaK's numbers use all the cores of each CPU (8 on the M1 Pro, 32 on the Xeon), Honghu's 1 and 4 cores of an M5 Max, a CPU four generations newer than the M1 Pro. Each CPU number is the mean over 10 steps after two warm-up steps, the best of three runs; each GPU number the mean over 50 steps after two warm-up steps, the same to 0.3% in two runs; AthenaK's is the mean over a whole run. On the GPU, Honghu runs the grid as one block, AthenaK as $128^3$ blocks; AthenaK's paper calls its device "AMD MI250" and does not say whether it is one GCD or the whole card of two (an MI250X GCD has 110 compute units, an MI250 GCD 104). Honghu's MHD does not run on a GPU.
 
 The setups differ in these points:
 
@@ -38,11 +42,12 @@ The setups differ in these points:
 - The step: every row runs at a Courant number of 0.3. Honghu's is a sum over directions, $\Delta t = C/\sum_d(s_d/\Delta x_d)$, AthenaK's a minimum, so Honghu's step is the smaller; the benchmark times steps, and the cost of a cell update does not depend on the step size.
 - RK2: AthenaK's `rk2` is Heun's method, SSP-RK2, as Honghu's `SSPRK2()`.
 
-The GPU columns of AthenaK's table (V100, A100, MI250, H100, Grace Hopper) have no Honghu counterpart: Honghu runs only the hydrodynamic sweep on a GPU (`hydro_sweep!` with `KABackend`, `test/gpu/gpu_sweep.jl`); the ghost cells, floors, conversions, time step and the MHD sweep of a step are not ported, so it cannot time a whole step there. To measure the table on your machine:
+To measure the CPU rows on your machine, and the GPU rows on an AMD GPU ([On a GPU](#on-a-gpu) has the setup):
 
 ```bash
 julia --project=. test/benchmarks_athenak.jl                    # 1 and 4 threads
 julia --project=. test/benchmarks_athenak.jl --threads=1,8      # chosen thread counts
+julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 256,256,256 512,256,256
 ```
 
 ## Cost per cell and per kernel
@@ -124,7 +129,7 @@ The 3D Sedov blast of `Honghu.Problems.sedov_blast` with HLLC and SSP-RK2, on on
 | $256^3$ | PLM | 40.0 ms | 420 |
 | $256^3$ | PPM | 46.5 ms | 361 |
 
-For comparison, AthenaK, the GPU version of Athena++ written with Kokkos ([Stone et al. 2024](https://arxiv.org/abs/2409.16053), Table 1), gives 405 million cell updates per device-second for hydrodynamics on a device it calls "AMD MI250", running a linear wave convergence test on a $512\times256\times256$ grid tiled with $128^3$ MeshBlocks (190 million for MHD). The paper does not say which reconstruction, Riemann solver, integrator or precision that row used, nor whether its device is one GCD of the card or both; the numbers above are for one GCD, `Float64`, and the Sedov blast on one block. They are therefore of the same order as AthenaK's, not a like-for-like comparison; if AthenaK's device is the whole card, its rate per GCD is about half. A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states as it reads them (`FaceStates`) instead of a reconstruction pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does, instead of one pass per direction; and the workgroups are boxes along all three directions, a longer one along the sweep direction for each Riemann kernel (`MI250X_WORKGROUPS`), instead of rows along `i`. Most of the speed came from two changes that are not about arithmetic at all: kernels that load every value they need before they store any, and launches that do not wait for the device. Together they took a step from 355 ms to 68 ms. [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought and where the time goes now.
+On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2), the same device runs at 412 million cell updates per second at $128^3$ and 461 million at $512\times256\times256$, AthenaK's GPU grid, against AthenaK's 405 million on an "AMD MI250" ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). Its scheme is cheaper than the Sedov blast's above: LLF instead of HLLC, and the van Leer limiter instead of the monotonized-central limiter of Honghu's default `PLM()`. A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states as it reads them (`FaceStates`) instead of a reconstruction pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does, instead of one pass per direction; and the workgroups are boxes along all three directions, a longer one along the sweep direction for each Riemann kernel (`MI250X_WORKGROUPS`), instead of rows along `i`. Most of the speed came from two changes that are not about arithmetic at all: kernels that load every value they need before they store any, and launches that do not wait for the device. Together they took a step from 355 ms to 68 ms. [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought and where the time goes now.
 
 ```julia
 using Honghu, AMDGPU, KernelAbstractions
