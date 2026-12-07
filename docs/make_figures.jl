@@ -466,6 +466,38 @@ function figure_mhd_alfven(ns=(16, 32, 64, 128))
     save(plot(pl; size=(520, 400)), "mhd_alfven.png")
 end
 
+# AthenaK's 3D linear wave (Problems.linear_wave), hydrodynamics (left sound wave) and MHD
+# (left fast wave), after one period: the RMS of the L1 errors over the amplitude, with
+# PLM with the van Leer limiter, LLF and SSPRK2 at AthenaK's step, and with
+# Honghu's default (PPM, HLLC or HLLD, SSPRK2, Courant number 0.4). Amplitude 1e-6, so that
+# the nonlinear distortion stays below the truncation error at n = 128.
+function figure_linear_wave(ns=(16, 32, 64, 128); amplitude=1e-6)
+    schemes = (("PLM (van Leer), LLF", mhd -> (reconstruction=PLM(VanLeer()),
+                                                         riemann=mhd ? LLFMHD() : LLF(), cfl=0.9)),
+               ("default: PPM, HLLC / HLLD", mhd -> (;)))
+    panels = map((false, true)) do mhd
+        pl = plot(xscale=:log10, yscale=:log10, xlabel="n (the grid is 2n x n x n)",
+                  ylabel="RMS L1 error / amplitude", legend=:bottomleft,
+                  title=mhd ? "MHD, left fast wave" : "hydrodynamics, left sound wave")
+        for (lbl, kw) in schemes
+            e = map(collect(ns)) do n
+                sim, tmax = P.linear_wave(; n, mhd, amplitude, kw(mhd)...)
+                U0, B0 = copy(sim.U), mhd ? deepcopy(sim.B) : nothing
+                run!(sim; tmax, verbose=false)
+                nrepaired(sim) == 0 || @warn "floor repairs" n mhd lbl nrepaired(sim)
+                P.linear_wave_errors(sim, U0, B0).rms / amplitude
+            end
+            println("  linear wave, ", mhd ? "MHD" : "hydro", ", ", lbl, ": ",
+                    join((@sprintf("n=%d %.3e", n, x) for (n, x) in zip(ns, e)), ", "),
+                    "; orders ", join((@sprintf("%.2f", log2(e[i] / e[i+1])) for i in 1:length(e)-1), ", "))
+            plot!(pl, collect(ns), e; marker=:o, label=lbl)
+        end
+        plot!(pl, collect(ns), 0.2 .* (16 ./ collect(ns)) .^ 2; ls=:dash, c=:gray, label="second order")
+    end
+    save(plot(panels...; layout=(1, 2), size=(1000, 400), left_margin=4Plots.mm,
+              bottom_margin=4Plots.mm), "linear_wave.png")
+end
+
 function figure_mhd_orszag_tang(n=256)
     sim, tmax = P.orszag_tang(; n, integrator=SSPRK2())
     t0 = conserved_totals(sim)
@@ -1185,6 +1217,7 @@ want("radshock") && figure_radshock()
 want("shadow") && figure_shadow()
 want("kh") && figure_kh()
 want("sedov") && figure_sedov()
+want("linear_wave") && figure_linear_wave()
 for t in (1, 2)          # `stromgren` makes both, `stromgren1` or `stromgren2` one
     (want("stromgren") || "stromgren$t" in ARGS) && figure_stromgren(t)
 end

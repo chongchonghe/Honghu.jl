@@ -30,7 +30,7 @@ Both methods replace a global approximation that slows waves everywhere with a l
 
 The [overview of the methods](docs/overview.md) says how a step combines the modules, and lists the limitations: no adaptive mesh refinement and no MPI.
 
-## Speed against Athena++
+## Speed
 
 Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at 91% of Athena++'s speed. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
 
@@ -39,7 +39,14 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
 | Honghu | Julia 1.13 | 2.64 |
 
-This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the cost of each kernel and the scaling with threads.
+This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. On the 3D linear-wave test of AthenaK's performance tables ($128^3$ as one block), with PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, the same setup as the AthenaK paper's or almost ([settings](docs/performance.md#speed-against-athenak)), in million cell updates per second:
+
+| Device | Hydro | MHD |
+|:---|---:|---:|
+| Apple M5 Max, 1 core | 13 | 5 |
+| Apple M5 Max, 4 cores | 34 | 14 |
+
+[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the comparison with AthenaK's published numbers, the cost of each kernel and the scaling with threads.
 
 ## Verification
 

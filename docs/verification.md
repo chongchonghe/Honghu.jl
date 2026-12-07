@@ -17,6 +17,7 @@ The example scripts are in [`examples/`](https://github.com/chongchonghe/Honghu.
 |:---|:---|:---|:---:|:---|
 | [`sod_shock_tube`](reference/problems.qmd#sod_shock_tube) | shocks, contacts, rarefactions in 1D | [`sod_exact`](reference/problems.qmd#sod_exact) | yes |  |
 | [`smooth_advection`](reference/problems.qmd#smooth_advection) | order of accuracy of the reconstruction | the initial condition, after one crossing | yes |  |
+| [`linear_wave`](reference/problems.qmd#linear_wave) | AthenaK's 3D oblique linear wave (sound wave): second-order convergence in 3D; also AthenaK's performance test | the initial condition, after one period | | [performance](performance.md#speed-against-athenak) |
 | [`kelvin_helmholtz`](reference/problems.qmd#kelvin_helmholtz) | 2D shear instability, exact conservation | none | | |
 | [`sedov_blast`](reference/problems.qmd#sedov_blast) | 3D strong explosion, spherical symmetry on a Cartesian grid | the Sedov-Taylor radius | yes |  |
 
@@ -46,6 +47,7 @@ The setups and the results: [Radiation test problems](tests-radiation.md).
 | [`brio_wu`](reference/problems.qmd#brio_wu) | MHD shock tube | Quokka's run, in `test/data/quokka` | |  |
 | [`ryu_jones_2a`](reference/problems.qmd#ryu_jones_2a) | MHD shock tube with all seven waves | Quokka's run, in `test/data/quokka` | |  |
 | [`alfven_wave`](reference/problems.qmd#alfven_wave) | oblique circularly polarised Alfven wave: second-order convergence of MHD | the initial condition, after one period | |  |
+| [`linear_wave`](reference/problems.qmd#linear_wave)`(mhd = true)` | AthenaK's 3D oblique linear wave (fast wave): second-order convergence of 3D MHD | the initial condition, after one period | | [performance](performance.md#speed-against-athenak) |
 | [`orszag_tang`](reference/problems.qmd#orszag_tang) | 2D MHD vortex with interacting shocks, $\nabla\cdot\mathbf{b}$ at round-off | none | |  |
 | [`boris_pulse`](reference/problems.qmd#boris_pulse) | Boris correction: a pulse crossing from dense gas into a magnetised low-density region | the linear solution, [`jump_exact`](reference/problems.qmd#jump_exact) | |  |
 | [`boris_wave`](reference/problems.qmd#boris_wave) | Boris correction: linear waves on a moving background, the stability boundary | the linear solution | |  |

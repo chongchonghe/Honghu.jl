@@ -15,7 +15,8 @@ of the two-moment system in turn: free streaming, static diffusion, stiff
 matter coupling, dust-gas coupling, a Marshak wave, a shadow, and the Mach 3 radiative shock.
 The photoionization problem is the Stromgren sphere of Iliev et al. (2006), Tests 1 and 2.
 The MHD problems are the Brio-Wu and Ryu-Jones 2a shock tubes, the Orszag-Tang
-vortex and an oblique circularly polarised Alfven wave. The self-gravity problems
+vortex and an oblique circularly polarised Alfven wave; the linear waves of every
+hydrodynamic and MHD family, oblique in 3D, are AthenaK's convergence test. The self-gravity problems
 are a Jeans wave and Quokka's pressureless spherical collapse; the hydrostatic ones an
 isothermal atmosphere in a uniform field and a Bonnor-Ebert sphere.
 
@@ -54,6 +55,7 @@ include("hydro.jl")
 include("radiation.jl")
 include("stromgren.jl")
 include("mhd.jl")
+include("linear_wave.jl")
 include("boris.jl")
 include("gravity.jl")
 include("hydrostatic.jl")
@@ -68,6 +70,7 @@ export marshak_vaytet, radhydro_pulse_dyn, total_erad
 export stromgren_iliev, gaussian_kernel, wendland_kernel, ionized_radius, stromgren_radius_analytic, stromgren_radius_finite_c
 export dtype_front, dtype_equilibrium_temperatures, dtype_front_reference
 export brio_wu, ryu_jones_2a, orszag_tang, alfven_wave
+export linear_wave, linear_wave_errors
 export boris_wave, boris_pulse, orszag_tang_mmt19, jump_exact, boris_radiation_drag
 export coronal_loop, loop_measures, stratified_layer, strat_driver
 export jeans_wave, jeans_amplitude, spherical_collapse

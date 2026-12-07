@@ -28,6 +28,7 @@ networks/regenerate.sh --jaff-path ~/softwares/quokka/jaff  # regenerate the che
 julia --project=. -t auto docs/make_animations.jl   # the front page's GIFs
 julia --project=. docs/make.jl                      # build the docs site into docs/_site (needs quarto)
 julia --project=. -t 1 test/benchmarks.jl           # per-kernel cost table of docs/performance.md (n as an argument)
+julia --project=. test/benchmarks_athenak.jl [--threads=a,b] # AthenaK's Table 1 test (linear wave, 128^3), Mzcps per thread count
 julia --project=. -t 32 test/benchmarks_parallel.jl [n] [--passes] [--tile=a,b,c|none]  # Sedov thread scaling
 julia --project=test/gpu -t 8 test/gpu/gpu_sweep.jl [n]  # hydro sweep on a CUDA GPU against the CPU (instantiate test/gpu first)
 julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without precompiling

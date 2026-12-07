@@ -78,7 +78,33 @@ A circularly polarised Alfvén wave is an exact solution of ideal MHD at any amp
 
 Both converge at second order, the order of SSPRK2.
 
-## 4. Orszag-Tang vortex
+## 4. Linear fast wave in 3D
+
+AthenaK's linear-wave test with MHD, the fast wave: as the [sound wave](tests-hydrodynamics.md#linear-sound-wave-in-3d), with a magnetic field, the face-centred field set from a vector potential. It measures the order of the MHD scheme in 3D, and is the MHD problem of AthenaK's performance table.
+
+| Setup | |
+|:---|:---|
+| Physics | MHD, $\gamma = 5/3$ |
+| Domain | as the sound wave: $[0, 3]\times[0, 1.5]\times[0, 1.5]$, $2n\times n\times n$ cubic cells, $n$ = 16, 32, 64 and 128, periodic |
+| Initial condition | $\mathbf W = \mathbf W_0 + A\sin(\mathbf k\cdot\mathbf x)\,\mathbf R_0$, $\mathbf W = (\rho, u_\parallel, u_{\perp 1}, u_{\perp 2}, p, b_{\perp 1}, b_{\perp 2})$ in the frame of the wave, $\mathbf k = 2\pi(1, 2, 2)/3$ as for the sound wave; background $\rho_0 = 1$, $p_0 = 0.6$, $\mathbf u_0 = 0$, $(b_\parallel, b_{\perp 1}, b_{\perp 2}) = (1, \sqrt2, 0.5)$; $\mathbf R_0 = \left(\tfrac{1}{\sqrt5}, -\tfrac{2}{\sqrt5}, \tfrac{2\sqrt2}{3\sqrt5}, \tfrac{1}{3\sqrt5}, \tfrac{1}{\sqrt5}, \tfrac{4\sqrt2}{3\sqrt5}, \tfrac{2}{3\sqrt5}\right)$, the left-going fast wave; $A = 10^{-6}$; the field from the vector potential below |
+| Evolution | one period, $t = \lambda/c_f = 0.5$; SSPRK2; PLM of the primitive variables with the van Leer limiter, `LLFMHD` and a Courant number of 0.9 (AthenaK's 0.3); or Honghu's default, PPM, HLLD and 0.4; Q26 EMF with LD04 averaging in both |
+| Reference | the initial condition |
+| Run | [`linear_wave`](reference/problems.qmd#linear_wave)`(n = 64, mhd = true, amplitude = 1e-6, reconstruction = PLM(VanLeer()), riemann = LLFMHD(), cfl = 0.9)` |
+
+With $a^2 = \gamma p_0/\rho_0 = 1$, $v_A^2 = b_\parallel^2/\rho_0 = 1$ and $b_\perp^2/\rho_0 = 2.25$, the fast and slow speeds along $\mathbf k$ are $c_{f,s}^2 = \tfrac12\left[a^2 + b^2/\rho_0 \pm \sqrt{(a^2 + b^2/\rho_0)^2 - 4a^2v_A^2}\right]$, so $c_f = 2$, $v_A = 1$ and $c_s = 1/2$, well separated. $\mathbf R_0$ is the left fast eigenvector of the primitive system of Stone et al. (2008, eq. A12): $(\rho\alpha_f, -c_f\alpha_f, Q_s\beta_2, Q_s\beta_3, \rho a^2\alpha_f, A_s\beta_2, A_s\beta_3)$ with $\alpha_f^2 = (a^2 - c_s^2)/(c_f^2 - c_s^2) = 1/5$, $\alpha_s^2 = (c_f^2 - a^2)/(c_f^2 - c_s^2) = 4/5$, $Q_s = c_s\alpha_s\,\mathrm{sign}(b_\parallel)$, $A_s = a\alpha_s\sqrt\rho$, and $(\beta_2, \beta_3) = (b_{\perp 1}, b_{\perp 2})/b_\perp = (2\sqrt2, 1)/3$. AthenaK's input file gives $b_{\perp 1} = 1.4142136$, which Honghu takes too; it moves the speeds by $3\times10^{-8}$.
+
+The field comes from AthenaK's vector potential, in the frame of the wave $\mathbf A = (0, A_{\perp 1}, A_{\perp 2})$ with $A_{\perp 1} = b_{\perp 2}x_\parallel - (\delta b_{\perp 2}/k)\cos(kx_\parallel)$ and $A_{\perp 2} = -b_{\perp 1}x_\parallel + (\delta b_{\perp 1}/k)\cos(kx_\parallel) + b_\parallel x_{\perp 1}$, where $x_\parallel = \hat{\mathbf k}\cdot\mathbf x$, $x_{\perp 1} = -x\sin\alpha_3 + y\cos\alpha_3$ and $\delta b_{\perp i} = A R_{0, b_{\perp i}}$, rotated to the grid as $A_x = -A_{\perp 1}\sin\alpha_3 - A_{\perp 2}\sin\alpha_2\cos\alpha_3$, $A_y = A_{\perp 1}\cos\alpha_3 - A_{\perp 2}\sin\alpha_2\sin\alpha_3$, $A_z = A_{\perp 2}\cos\alpha_2$. Each face takes the discrete curl of $\mathbf A$ from the edge centres, uniform part included, so $\nabla\cdot\mathbf b$ is round-off from the start: $6\times10^{-14}$ of $\max|\mathbf b|/\Delta x$ at $n = 32$, set by the part of $\mathbf A$ linear in $x_\parallel$, which reaches 5 across the box. The error is that of the sound wave with three more terms, the $L_1$ errors of the three components of the cell-centred field.
+
+| $n$ | PLM (van Leer), LLF | order | Honghu's default (PPM, HLLD) | order |
+|---:|---:|---:|---:|---:|
+| 16 | $2.57\times10^{-1}$ |  | $1.21\times10^{-1}$ |  |
+| 32 | $9.15\times10^{-2}$ | 1.49 | $2.94\times10^{-2}$ | 2.04 |
+| 64 | $2.61\times10^{-2}$ | 1.81 | $7.05\times10^{-3}$ | 2.06 |
+| 128 | $6.89\times10^{-3}$ | 1.92 | $1.77\times10^{-3}$ | 1.99 |
+
+Both converge at second order, with no floor repairs; the default, with HLLD, from the coarsest grid on and with errors 2.1 to 3.9 times smaller. $\nabla\cdot\mathbf b$ stays at its initial round-off (the unit test checks it at $n = 16$ and 32).
+
+## 5. Orszag-Tang vortex
 
 Interacting MHD shocks in 2D; the test of robustness and of $\nabla\cdot\mathbf b$.
 
@@ -97,7 +123,7 @@ Interacting MHD shocks in 2D; the test of robustness and of $\nabla\cdot\mathbf 
 |---:|---:|---:|---:|---:|
 | 1440 | $1.5\times10^{-14}$ | $2.3\times10^{-13}$ | $1.9\times10^{-14}$ | 0 |
 
-## 5. Boris correction
+## 6. Boris correction
 
 The test problems of the Boris correction ([Boris correction](boris.md); [He 2026](https://scixplorer.org/abs/2026arXiv261200378H/abstract)). Each takes `boris`: "ideal" is `GlobalBoris(Inf)`, ideal MHD by the step rule of the corrected runs; "global" is `GlobalBoris(c_B0)`; "adaptive" is `AdaptiveBoris(c_B0)`. Unless a row says otherwise, the settings are PPM of the specific internal energy with shock flattening (`reconstruct_eint = true, flattening = true`, as Quokka), SSP-RK2, HLLD, a Courant number of 0.3 and $\gamma = 5/3$. Where the problem has no exact solution, the reference is ideal MHD on the same grid. With the specific internal energy reconstructed, a corrected contact with a transverse field is unstable (the fast pulse); such runs reconstruct the pressure instead. The Alfvén pulse has no transverse field at the contact, so both reconstructions are safe for it.
 
@@ -314,7 +340,7 @@ The error is the largest $\lvert u - u_{\rm ref}\rvert/u_0$ over the steps; the 
 - photoionization chemistry with the correction: $c_{B0} = \infty$ equal to the run with no Boris to the bit, and a box with $\gamma_A$ from 85 to 124 that burns with no repair;
 - the refusal of a correction without MHD or with $c_{B0} \le 0$.
 
-## 6. What the unit tests check
+## 7. What the unit tests check
 
 The unit tests check:
 
@@ -326,13 +352,14 @@ The unit tests check:
 - HLLD's flux exact at a stationary contact and a rotational discontinuity, a contact that stays sharp with HLLD and smears with HLL and LLF, HLL equal to HLLD with its blending weight at zero, and LD04 equal to the HLL flux of $b_t$ in 1D;
 - radiation and chemistry steps in a magnetised cell that give the internal energy of the same run without a field;
 - a checkpoint, which holds the face-centred field as well as the cells, from which a run continues to the bit;
-- the comparisons with Quokka and the convergence of sections 1 to 3, and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
+- the comparisons with Quokka and the convergence of sections 1 to 4 (section 4 from $n = 16$ to 32 with the default scheme), and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
 
 ## References
 
 - Brio, M. & Wu, C. C. 1988, J. Comput. Phys., 75, 400.
 - Felker, K. G. & Stone, J. M. 2018, J. Comput. Phys., 375, 1365.
 - Gardiner, T. A. & Stone, J. M. 2005, J. Comput. Phys., 205, 509.
+- Gardiner, T. A. & Stone, J. M. 2008, J. Comput. Phys., 227, 4123.
 - He, C.-C. 2026, An adaptive Boris correction for magnetohydrodynamics, arXiv:2612.00378.
 - Matsumoto, T., Miyoshi, T. & Takasao, S. 2019, ApJ, 874, 37.
 - Kriel, N., Cole-Kodikara, E., Wibking, B., Krumholz, M. R., He, C.-C., Sarkar, A. & Li, P. S. 2026, arXiv:2609.10816 (Quokka's MHD module).
@@ -342,5 +369,8 @@ The unit tests check:
 - Miyoshi, T. & Kusano, K. 2005, J. Comput. Phys., 208, 315.
 - Orszag, S. A. & Tang, C.-M. 1979, J. Fluid Mech., 90, 129.
 - Ryu, D. & Jones, T. W. 1995, ApJ, 442, 228.
+- Stone, J. M., Gardiner, T. A., Teuben, P., Hawley, J. F. & Simon, J. B. 2008, ApJS, 178, 137.
+- Stone, J. M., Mullen, P. D., Fielding, D., et al. 2024, AthenaK: a performance-portable version of the Athena++ AMR framework, arXiv:2409.16053.
 - Toth, G. 2000, J. Comput. Phys., 161, 605.
+- AthenaK, `src/pgen/tests/linear_wave.cpp` and `inputs/tests/linear_wave_mhd.athinput`, commit c5a0d7f (github.com/IAS-Astrophysics/athenak).
 - Quokka, `src/hydro/mhd_system.hpp`, `src/hydro/HLLD.hpp` and `src/hydro/LLF_mhd.hpp`.
