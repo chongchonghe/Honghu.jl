@@ -9,7 +9,8 @@
 # The driver starts one Julia process per thread count (by default 1 and 4), runs the worker in
 # it, and prints the table with AthenaK's published CPU numbers beside the measured rows
 # (docs/performance.md), then the README's table: this CPU at each thread count as rows and the
-# physics (hydro, MHD) as columns.
+# physics (hydro, MHD) as columns. AthenaK's rows on the same CPU come from
+# notes/performance-experiments/athenak_linear_wave.sh, which builds and runs AthenaK.
 #
 # The setup is AthenaK's inputs/tests/linear_wave_{hydro,mhd}.athinput (commit c5a0d7f) with
 # the mesh and the MeshBlock set to 128^3: the box [0, 3] x [0, 1.5] x [0, 1.5], the left
@@ -112,20 +113,20 @@ function driver()
     println()
     println("| Code | CPU | Cores used | Hydro (Mzcps) | MHD (Mzcps) |")
     println("|:---|:---|:---|---:|---:|")
-    println("| AthenaK | Apple M1 Pro | 8 | 34 | 11 |")
-    println("| AthenaK | Intel Xeon Gold 6326 | 32 | 63 | 33 |")
+    println("| AthenaK (published) | Apple M1 Pro | 8 | 34 | 11 |")
+    println("| AthenaK (published) | Intel Xeon Gold 6326 | 32 | 63 | 33 |")
     for nt in threads
         haskey(res, ("hydro", nt)) || continue
         @printf("| Honghu | %s | %d | %.1f | %.1f |\n", model, nt, res[("hydro", nt)], res[("mhd", nt)])
     end
     # the README's table: as AthenaK's Table 2, devices as rows and the physics as columns;
-    # the devices are this CPU at each thread count
+    # the devices are this CPU at each thread count, with AthenaK's rows added by hand
     println()
-    println("| Device | Hydro | MHD |")
-    println("|:---|---:|---:|")
+    println("| Device | Code | Hydro | MHD |")
+    println("|:---|:---|---:|---:|")
     for nt in threads
         haskey(res, ("hydro", nt)) || continue
-        @printf("| %s, %d core%s | %.0f | %.0f |\n", model, nt, nt == 1 ? "" : "s",
+        @printf("| %s, %d core%s | Honghu | %.1f | %.1f |\n", model, nt, nt == 1 ? "" : "s",
                 res[("hydro", nt)], res[("mhd", nt)])
     end
 end
