@@ -468,11 +468,11 @@ end
 
 # AthenaK's 3D linear wave (Problems.linear_wave), hydrodynamics (left sound wave) and MHD
 # (left fast wave), after one period: the RMS of the L1 errors over the amplitude, with
-# AthenaK's scheme (PLM with the van Leer limiter, LLF, SSPRK2, AthenaK's step) and with
+# PLM with the van Leer limiter, LLF and SSPRK2 at AthenaK's step, and with
 # Honghu's default (PPM, HLLC or HLLD, SSPRK2, Courant number 0.4). Amplitude 1e-6, so that
 # the nonlinear distortion stays below the truncation error at n = 128.
 function figure_linear_wave(ns=(16, 32, 64, 128); amplitude=1e-6)
-    schemes = (("AthenaK's: PLM (van Leer), LLF", mhd -> (reconstruction=PLM(VanLeer()),
+    schemes = (("PLM (van Leer), LLF", mhd -> (reconstruction=PLM(VanLeer()),
                                                          riemann=mhd ? LLFMHD() : LLF(), cfl=0.9)),
                ("default: PPM, HLLC / HLLD", mhd -> (;)))
     panels = map((false, true)) do mhd

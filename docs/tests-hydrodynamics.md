@@ -129,7 +129,7 @@ The linear-wave convergence test of Athena (Stone et al. 2008; Gardiner & Stone 
 | Domain | $[0, 3]\times[0, 1.5]\times[0, 1.5]$, $2n\times n\times n$ cubic cells, $n$ = 16, 32, 64 and 128 |
 | Initial condition | $\mathbf W(\mathbf x) = \mathbf W_0 + A\sin(\mathbf k\cdot\mathbf x)\,\mathbf R_0$ at each cell centre, in the primitive variables $\mathbf W = (\rho, u_\parallel, u_{\perp 1}, u_{\perp 2}, p)$ of the frame of the wave; background $\rho_0 = 1$, $p_0 = 0.6$, $\mathbf u_0 = 0$ (sound speed $a = 1$); $\mathbf R_0 = (1, -a/\rho_0, 0, 0, a^2) = (1, -1, 0, 0, 1)$, the left-going sound wave; $A = 10^{-6}$; $\mathbf k = 2\pi(1, 2, 2)/3$ |
 | Boundary conditions | periodic |
-| Evolution | one period, $t = \lambda/a = 1$; SSPRK2; AthenaK's scheme, PLM of the primitive variables with the van Leer limiter, LLF and a Courant number of 0.9 in Honghu's sum over directions (AthenaK's 0.3 of the minimum over directions, on cubic cells); or Honghu's default, PPM, HLLC and 0.4 |
+| Evolution | one period, $t = \lambda/a = 1$; SSPRK2; PLM of the primitive variables with the van Leer limiter, LLF and a Courant number of 0.9 in Honghu's sum over directions (AthenaK's 0.3 of the minimum over directions, on cubic cells); or Honghu's default, PPM, HLLC and 0.4 |
 | Reference | the initial condition |
 | Run | [`linear_wave`](reference/problems.qmd#linear_wave)`(n = 64, amplitude = 1e-6, reconstruction = PLM(VanLeer()), riemann = LLF(), cfl = 0.9)` |
 
@@ -139,14 +139,14 @@ The wave moves along $-\hat{\mathbf k}$ at $a$, and after one period the exact s
 
 ![The RMS of the $L_1$ errors after one period, over the amplitude, against $n$; left the sound wave, right the fast wave of [the MHD version](tests-mhd.md#linear-fast-wave-in-3d).](figures/linear_wave.png)
 
-| $n$ | AthenaK's scheme (PLM van Leer, LLF) | order | Honghu's default (PPM, HLLC) | order |
+| $n$ | PLM (van Leer), LLF | order | Honghu's default (PPM, HLLC) | order |
 |---:|---:|---:|---:|---:|
 | 16 | $2.22\times10^{-1}$ |  | $1.54\times10^{-1}$ |  |
 | 32 | $7.88\times10^{-2}$ | 1.49 | $4.32\times10^{-2}$ | 1.84 |
 | 64 | $2.24\times10^{-2}$ | 1.81 | $1.22\times10^{-2}$ | 1.82 |
 | 128 | $6.11\times10^{-3}$ | 1.88 | $3.42\times10^{-3}$ | 1.83 |
 
-Both schemes converge at close to second order, the order of SSPRK2, with no floor repairs: 1.88 and 1.83 between the two finest grids. AthenaK's scheme gets there more slowly (1.49 from $n = 16$ to 32), and its error at $n = 128$ is 1.8 times that of the default, whose PPM and HLLC are both less dissipative than PLM with the van Leer limiter and LLF.
+Both schemes converge at close to second order, the order of SSPRK2, with no floor repairs: 1.88 and 1.83 between the two finest grids. PLM with LLF gets there more slowly (1.49 from $n = 16$ to 32), and its error at $n = 128$ is 1.8 times that of the default, whose PPM and HLLC are both less dissipative than PLM with the van Leer limiter and LLF.
 
 ## 6. What the unit tests check
 

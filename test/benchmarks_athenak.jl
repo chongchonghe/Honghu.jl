@@ -9,13 +9,13 @@
 # The driver starts one Julia process per thread count (by default 1 and 4), runs the worker in
 # it, and prints the table with AthenaK's published CPU numbers beside the measured rows
 # (docs/performance.md), then the README's table: this CPU at each thread count as rows and the
-# physics (hydro, MHD) as columns, with AthenaK's scheme.
+# physics (hydro, MHD) as columns.
 #
 # The setup is AthenaK's inputs/tests/linear_wave_{hydro,mhd}.athinput (commit c5a0d7f) with
 # the mesh and the MeshBlock set to 128^3: the box [0, 3] x [0, 1.5] x [0, 1.5], the left
 # fast (MHD) or sound (hydro) wave of amplitude 1e-3, PLM, LLF and RK2 (SSP-RK2). Every case
 # runs at a Courant number of 0.3: the timing is per step, so the step size does not enter the
-# cost of a cell update. Honghu's closest scheme is the
+# cost of a cell update.
 # first row of each thread count; its default (PPM, HLLC or HLLD) the second.
 #
 # Each measurement is the mean over `--steps` steps (10 by default) after two warm-up steps,
@@ -42,11 +42,9 @@ end
 function worker(nsteps)
     P = Honghu.Problems
     cfl = 0.3
-    cases = (("athenak", false, (reconstruction=PLM(VanLeer()), riemann=LLF(), cfl)),
-             ("athenak", true, (reconstruction=PLM(VanLeer()), riemann=LLFMHD(), cfl)),
-             ("default", false, (; cfl)),
-             ("default", true, (; cfl)))
-    for (scheme, mhd, kw) in cases
+    cases = ((false, (reconstruction=PLM(VanLeer()), riemann=LLF(), cfl)),
+             (true, (reconstruction=PLM(VanLeer()), riemann=LLFMHD(), cfl)))
+    for (mhd, kw) in cases
         sim, _ = P.linear_wave(; nx=N, ny=N, nz=N, mhd, integrator=SSPRK2(), kw...)
         step!(sim); step!(sim)                      # compile
         GC.gc()
@@ -55,7 +53,7 @@ function worker(nsteps)
                 step!(sim)
             end
         end
-        @printf("RESULT %s %s %d %.3f\n", scheme, mhd ? "mhd" : "hydro", Threads.nthreads(),
+        @printf("RESULT %s %d %.3f\n", mhd ? "mhd" : "hydro", Threads.nthreads(),
                 nsteps * N^3 / t / 1e6)
         flush(stdout)
     end
@@ -93,13 +91,13 @@ function driver()
     end
     julia = Base.julia_cmd()
     proj = dirname(dirname(SCRIPT))
-    res = Dict{Tuple{String,String,Int},Float64}()
+    res = Dict{Tuple{String,Int},Float64}()
     for nt in threads
         cmd = `$julia --project=$proj -t $nt $SCRIPT --worker --steps=$nsteps`
         for line in eachline(cmd)
             startswith(line, "RESULT") || (println(line); continue)
-            _, scheme, phys, t, z = split(line)
-            res[(scheme, phys, parse(Int, t))] = parse(Float64, z)
+            _, phys, t, z = split(line)
+            res[(String(phys), parse(Int, t))] = parse(Float64, z)
             println("  ", line[8:end])
         end
     end
@@ -112,27 +110,23 @@ function driver()
             ncores, kinds === nothing ? "" : " ($(kinds[1]) performance + $(kinds[2]) efficiency)",
             Sys.total_memory() / 2^30, nsteps)
     println()
-    println("| Code | CPU | Cores used | Scheme | Hydro (Mzcps) | MHD (Mzcps) |")
-    println("|:---|:---|:---|:---|---:|---:|")
-    println("| AthenaK | Apple M1 Pro | 8 | PLM, LLF, RK2 | 34 | 11 |")
-    println("| AthenaK | Intel Xeon Gold 6326 | 32 | PLM, LLF, RK2 | 63 | 33 |")
-    label(nt) = string(nt)
-    schemes = (("athenak", "PLM (van Leer), LLF, SSP-RK2"),
-               ("default", "PPM, HLLC / HLLD, SSP-RK2 (default)"))
-    for nt in threads, (s, name) in schemes
-        haskey(res, (s, "hydro", nt)) || continue
-        @printf("| Honghu | %s | %s | %s | %.1f | %.1f |\n", model, label(nt), name,
-                res[(s, "hydro", nt)], res[(s, "mhd", nt)])
+    println("| Code | CPU | Cores used | Hydro (Mzcps) | MHD (Mzcps) |")
+    println("|:---|:---|:---|---:|---:|")
+    println("| AthenaK | Apple M1 Pro | 8 | 34 | 11 |")
+    println("| AthenaK | Intel Xeon Gold 6326 | 32 | 63 | 33 |")
+    for nt in threads
+        haskey(res, ("hydro", nt)) || continue
+        @printf("| Honghu | %s | %d | %.1f | %.1f |\n", model, nt, res[("hydro", nt)], res[("mhd", nt)])
     end
     # the README's table: as AthenaK's Table 2, devices as rows and the physics as columns;
-    # the devices are this CPU at each thread count, with AthenaK's scheme
+    # the devices are this CPU at each thread count
     println()
     println("| Device | Hydro | MHD |")
     println("|:---|---:|---:|")
     for nt in threads
-        haskey(res, ("athenak", "hydro", nt)) || continue
+        haskey(res, ("hydro", nt)) || continue
         @printf("| %s, %d core%s | %.0f | %.0f |\n", model, nt, nt == 1 ? "" : "s",
-                res[("athenak", "hydro", nt)], res[("athenak", "mhd", nt)])
+                res[("hydro", nt)], res[("mhd", nt)])
     end
 end
 

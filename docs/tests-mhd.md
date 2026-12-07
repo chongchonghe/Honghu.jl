@@ -87,7 +87,7 @@ AthenaK's linear-wave test with MHD, the fast wave: as the [sound wave](tests-hy
 | Physics | MHD, $\gamma = 5/3$ |
 | Domain | as the sound wave: $[0, 3]\times[0, 1.5]\times[0, 1.5]$, $2n\times n\times n$ cubic cells, $n$ = 16, 32, 64 and 128, periodic |
 | Initial condition | $\mathbf W = \mathbf W_0 + A\sin(\mathbf k\cdot\mathbf x)\,\mathbf R_0$, $\mathbf W = (\rho, u_\parallel, u_{\perp 1}, u_{\perp 2}, p, b_{\perp 1}, b_{\perp 2})$ in the frame of the wave, $\mathbf k = 2\pi(1, 2, 2)/3$ as for the sound wave; background $\rho_0 = 1$, $p_0 = 0.6$, $\mathbf u_0 = 0$, $(b_\parallel, b_{\perp 1}, b_{\perp 2}) = (1, \sqrt2, 0.5)$; $\mathbf R_0 = \left(\tfrac{1}{\sqrt5}, -\tfrac{2}{\sqrt5}, \tfrac{2\sqrt2}{3\sqrt5}, \tfrac{1}{3\sqrt5}, \tfrac{1}{\sqrt5}, \tfrac{4\sqrt2}{3\sqrt5}, \tfrac{2}{3\sqrt5}\right)$, the left-going fast wave; $A = 10^{-6}$; the field from the vector potential below |
-| Evolution | one period, $t = \lambda/c_f = 0.5$; SSPRK2; AthenaK's scheme, PLM of the primitive variables with the van Leer limiter, `LLFMHD` and a Courant number of 0.9 (AthenaK's 0.3); or Honghu's default, PPM, HLLD and 0.4; Q26 EMF with LD04 averaging in both |
+| Evolution | one period, $t = \lambda/c_f = 0.5$; SSPRK2; PLM of the primitive variables with the van Leer limiter, `LLFMHD` and a Courant number of 0.9 (AthenaK's 0.3); or Honghu's default, PPM, HLLD and 0.4; Q26 EMF with LD04 averaging in both |
 | Reference | the initial condition |
 | Run | [`linear_wave`](reference/problems.qmd#linear_wave)`(n = 64, mhd = true, amplitude = 1e-6, reconstruction = PLM(VanLeer()), riemann = LLFMHD(), cfl = 0.9)` |
 
@@ -95,7 +95,7 @@ With $a^2 = \gamma p_0/\rho_0 = 1$, $v_A^2 = b_\parallel^2/\rho_0 = 1$ and $b_\p
 
 The field comes from AthenaK's vector potential, in the frame of the wave $\mathbf A = (0, A_{\perp 1}, A_{\perp 2})$ with $A_{\perp 1} = b_{\perp 2}x_\parallel - (\delta b_{\perp 2}/k)\cos(kx_\parallel)$ and $A_{\perp 2} = -b_{\perp 1}x_\parallel + (\delta b_{\perp 1}/k)\cos(kx_\parallel) + b_\parallel x_{\perp 1}$, where $x_\parallel = \hat{\mathbf k}\cdot\mathbf x$, $x_{\perp 1} = -x\sin\alpha_3 + y\cos\alpha_3$ and $\delta b_{\perp i} = A R_{0, b_{\perp i}}$, rotated to the grid as $A_x = -A_{\perp 1}\sin\alpha_3 - A_{\perp 2}\sin\alpha_2\cos\alpha_3$, $A_y = A_{\perp 1}\cos\alpha_3 - A_{\perp 2}\sin\alpha_2\sin\alpha_3$, $A_z = A_{\perp 2}\cos\alpha_2$. Each face takes the discrete curl of $\mathbf A$ from the edge centres, uniform part included, so $\nabla\cdot\mathbf b$ is round-off from the start: $6\times10^{-14}$ of $\max|\mathbf b|/\Delta x$ at $n = 32$, set by the part of $\mathbf A$ linear in $x_\parallel$, which reaches 5 across the box. The error is that of the sound wave with three more terms, the $L_1$ errors of the three components of the cell-centred field.
 
-| $n$ | AthenaK's scheme (PLM van Leer, LLF) | order | Honghu's default (PPM, HLLD) | order |
+| $n$ | PLM (van Leer), LLF | order | Honghu's default (PPM, HLLD) | order |
 |---:|---:|---:|---:|---:|
 | 16 | $2.57\times10^{-1}$ |  | $1.21\times10^{-1}$ |  |
 | 32 | $9.15\times10^{-2}$ | 1.49 | $2.94\times10^{-2}$ | 2.04 |
