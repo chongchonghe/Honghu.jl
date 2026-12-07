@@ -351,12 +351,19 @@ correction) and `r = 4E/(3 c chat)`, the flux relaxes to `(4/3) E u` at the rate
 
     u(t) = (M + r exp(-lambda t)) v0 / (M + r),
 
-which `exact(t)` returns. The drag on a gas with extra inertia is the test (`docs/boris.md`
+which `exact(t)` returns. The reference needs `M` before the run, so `boris` is `nothing`,
+`GlobalBoris` or `RempelBoris`; `AdaptiveBoris` is refused, its `rho_A` depending on the step
+(at the steps this problem runs with it is zero, and the run would follow `M = rho`). The drag on a gas with extra inertia is the test (`docs/boris.md`
 §2.5): a correction that gave the radiation's impulse to `rho u` would follow the curve of
 `M = rho`.
 """
 function boris_radiation_drag(; n::Integer=4, v0=0.1, E=37.5, c=10.0, kappa=1.0, bx=1.0,
                               groups=Honghu.GREY, dust=Honghu.NoDust(), boris=nothing, kwargs...)
+    # `exact` needs the background inertia before the run, which only a correction set by the
+    # field gives: the adaptive one takes min(base, needed(S*)), which depends on the step
+    # (rho_A = 0 at the steps this problem runs with, against M = 2 from the base).
+    boris isa Honghu.AdaptiveBoris &&
+        throw(ArgumentError("boris_radiation_drag: the reference holds for GlobalBoris and RempelBoris, not AdaptiveBoris, whose rho_A depends on the step"))
     M = _background_gamma(boris, 1.0, bx^2)            # rho = 1
     r = 4E / (3c * c)
     lam = c * kappa * (1 + r / M)

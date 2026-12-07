@@ -65,6 +65,8 @@ What a limiter may read about one cell and one group, all local:
     inertia that caps the damping of the momentum block, with `E` the radiation
     energy density of all groups and `T_max` the largest diagonal element of
     their Eddington tensor (see [`StabilityBound`](@ref)). Zero drops the cap.
+    With a Boris correction the gas inertia is `rho + rho_A` in place of `rho`
+    (`docs/boris.md`, "The radiation force").
 """
 struct LocalCell{T<:AbstractFloat}
     cdt::T

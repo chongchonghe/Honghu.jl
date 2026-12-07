@@ -712,6 +712,8 @@ end
     rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0))
     @test Simulation(n=(8, 1, 1), mhd=true, radiation=rad, boris=AdaptiveBoris(1.0)).boris ==
           AdaptiveBoris(1.0)
+    # The drag reference needs rho_A before the run, which the adaptive correction does not fix.
+    @test_throws ArgumentError P.boris_radiation_drag(boris=AdaptiveBoris(10.0))
 
     # The drag of radiation on a gas with extra inertia relaxes as the exact solution with
     # M = rho + rho_A, at first order in dt (the flux update reads the velocity of the start of
