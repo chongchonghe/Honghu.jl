@@ -113,7 +113,6 @@ function driver()
     println("| Code | CPU | Cores used | Hydro (Mzcps) | MHD (Mzcps) |")
     println("|:---|:---|:---|---:|---:|")
     println("| AthenaK (published) | Apple M1 Pro | 8 | 34 | 11 |")
-    println("| AthenaK (published) | Intel Xeon Gold 6326 | 32 | 63 | 33 |")
     for nt in threads
         haskey(res, ("hydro", nt)) || continue
         @printf("| Honghu | %s | %d | %.1f | %.1f |\n", model, nt, res[("hydro", nt)], res[("mhd", nt)])

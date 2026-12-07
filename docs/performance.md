@@ -21,18 +21,17 @@ julia --project=. -t 1 notes/performance-experiments/athena_blast.jl 128 40
 
 AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is the Kokkos version of Athena++, for CPUs and GPUs. Its Table 1 gives the speed of its hydrodynamic and MHD solvers in million cell updates per second (Mzcps) on the [3D linear-wave test](tests-hydrodynamics.md#linear-sound-wave-in-3d), on CPUs as one $128^3$ block with all the cores of the CPU. Honghu has the same problem built in, `Honghu.Problems.linear_wave`, with AthenaK's setup: the box $[0, 3]\times[0, 1.5]^2$ (AthenaK's input file, with the mesh and the block set to $128^3$ cells), the left fast wave (MHD) or left sound wave (hydrodynamics) of amplitude $10^{-3}$. The paper does not state these settings; they are those of AthenaK's input files `inputs/tests/linear_wave_{hydro,mhd}.athinput` (commit c5a0d7f), which also set `wave_flag = 0`, $\rho = 1$, $p = 0.6$ and $\mathbf b = (1, 1.4142136, 0.5)$ in the frame of the wave.
 
-Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, as AthenaK's input files set them; for MHD, constrained transport of the face-centred field. This is the same setup as the AthenaK paper's, or almost: the points where Honghu differs are listed below the table. The AthenaK rows are the numbers its paper reports (Table 1), measured by its authors on their CPUs with all the cores of each. Honghu was measured on 2026-12-08 on 1, 4 and 8 cores of two machines: an Apple M5 Max laptop (6 performance and 12 efficiency cores, 128 GB, high power mode, on AC power) and an Apple M2 Max Mac Studio (8 performance and 4 efficiency cores, 64 GB), both with Julia 1.13.4:
+Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, as AthenaK's input files set them; for MHD, constrained transport of the face-centred field. This is the same setup as the AthenaK paper's, or almost: the points where Honghu differs are listed below the table. The AthenaK rows are the numbers its paper reports (Table 1), measured by its authors on their CPUs with all the cores of each. Honghu was measured on 2026-12-08 on 1, 4 and 8 cores of two machines: an Apple M2 Max Mac Studio (8 performance and 4 efficiency cores, 64 GB) and an Apple M5 Max laptop (6 performance and 12 efficiency cores, 128 GB, high power mode, on AC power), both with Julia 1.13.4:
 
 | Code | CPU | Cores used | Hydro (Mzcps) | MHD (Mzcps) |
 |:---|:---|:---|---:|---:|
 | AthenaK (published) | Apple M1 Pro | 8 | 34 | 11 |
-| AthenaK (published) | Intel Xeon Gold 6326 | 32 | 63 | 33 |
-| Honghu | Apple M5 Max | 1 | 13.3 | 5.5 |
-| Honghu | Apple M5 Max | 4 | 34.4 | 14.4 |
-| Honghu | Apple M5 Max | 8 | 52.7 | 23.0 |
 | Honghu | Apple M2 Max | 1 | 9.0 | 3.8 |
 | Honghu | Apple M2 Max | 4 | 27.2 | 11.5 |
 | Honghu | Apple M2 Max | 8 | 34.8 | 17.0 |
+| Honghu | Apple M5 Max | 1 | 13.3 | 5.5 |
+| Honghu | Apple M5 Max | 4 | 34.4 | 14.4 |
+| Honghu | Apple M5 Max | 8 | 52.7 | 23.0 |
 
 The CPUs differ, so the table compares the codes only as far as that allows; the 8-core rows are the closest in core count to AthenaK's M1 Pro row. Each Honghu number is the mean over 10 steps after two warm-up steps, the best of three runs. macOS does not pin threads to cores, so the scheduler places Honghu's threads on performance or efficiency cores.
 
