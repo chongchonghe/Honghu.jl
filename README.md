@@ -41,7 +41,7 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 
 This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the cost of each kernel and the scaling with threads.
 
-On a GPU, the whole hydrodynamic step runs on the device, with the same kernels as on the CPU and the same answer to the bit. On one GCD of an AMD MI250X (Setonix), the 3D Sedov blast at $256^3$ with PLM, HLLC and SSP-RK2 runs at 420 million cell updates per second, above the 405 million of Athena++ on a single MI250X:
+On a GPU, the whole hydrodynamic step runs on the device, with the same kernels as on the CPU and the same answer to the bit. On one GCD of an AMD MI250X (Setonix), the 3D Sedov blast at $256^3$ with PLM, HLLC and SSP-RK2 runs at 420 million cell updates per second. AthenaK, the GPU version of Athena++ written with Kokkos ([Stone et al. 2024](https://arxiv.org/abs/2409.16053)), gives 405 million for hydrodynamics on an "AMD MI250", a linear wave on a $512\times256\times256$ grid; the two problems and schemes differ, and [Performance](docs/performance.md) says how:
 
 ```julia
 using Honghu, AMDGPU, KernelAbstractions
