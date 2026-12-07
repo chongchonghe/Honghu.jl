@@ -13,7 +13,8 @@ julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # Kern
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figures/
 julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
-test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # what GitHub CI runs, on every matrix version, before pushing
+test/ci.sh -j                                       # the local check before pushing: the suite on Julia 1.10 and 1.13 at once, as CI runs it
+test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs build, or some test files
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
 julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2
@@ -27,6 +28,7 @@ networks/regenerate.sh --jaff-path ~/softwares/quokka/jaff  # regenerate the che
 julia --project=. -t auto docs/make_animations.jl   # the front page's GIFs
 julia --project=. docs/make.jl                      # build the docs site into docs/_site (needs quarto)
 julia --project=. -t 1 test/benchmarks.jl           # per-kernel cost table of docs/performance.md (n as an argument)
+julia --project=. test/benchmarks_athenak.jl [--threads=a,b] # AthenaK's Table 1 test (linear wave, 128^3), Mzcps per thread count
 julia --project=. -t 32 test/benchmarks_parallel.jl [n] [--passes] [--tile=a,b,c|none]  # Sedov thread scaling
 julia --project=test/gpu -t 8 test/gpu/gpu_sweep.jl [n]  # hydro sweep on a CUDA GPU against the CPU (instantiate test/gpu first)
 julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without precompiling
@@ -58,7 +60,7 @@ Never edit `main` directly. Implement every feature on its own branch, in its ow
 git worktree add .claude/worktrees/<name> -b feat/<name>
 ```
 
-The feature lands on `main` as one squash commit once the suite passes. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check.
+The feature lands on `main` as one squash commit of its pull request once GitHub CI passes. Before pushing code, run the local check, `test/ci.sh -j`: the suite on every Julia version of the CI matrix (1.10, the long-term-support release kept for HPC systems, and 1.13) at the same time, each in a fresh copy with its environment resolved afresh, as CI does. It cannot replace CI, which runs on x86 Linux with AVX-512, where Honghu takes code paths (`StaticRows`, auto-tiling) that Apple Silicon does not. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check.
 
 ## Releases
 

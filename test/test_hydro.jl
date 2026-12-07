@@ -189,6 +189,22 @@ end
     @test 0.9 < R / (1.152 * (tmax^2)^(1 / 5)) < 1.1
 end
 
+@testset "3D oblique linear sound wave converges at second order" begin
+    # AthenaK's linear-wave test (Problems.linear_wave): the left sound wave along
+    # k = 2 pi (1, 2, 2)/3, one period, with the default PPM, HLLC and SSPRK2; the amplitude
+    # is 1e-6 so that the nonlinear distortion stays below the truncation error
+    function err(n)
+        sim, tmax = P.linear_wave(; n, amplitude=1e-6)
+        U0 = copy(sim.U)
+        run!(sim; tmax, verbose=false)
+        @test nrepaired(sim) == 0
+        return P.linear_wave_errors(sim, U0).rms / 1e-6
+    end
+    e16, e32 = err(16), err(32)
+    @test e32 < 0.05                     # measured 0.043
+    @test log2(e16 / e32) > 1.7          # measured 1.84; 1.82 from 32 to 64
+end
+
 @testset "integrators" begin
     # all three integrators are stable and agree to their formal accuracy
     ref = nothing
