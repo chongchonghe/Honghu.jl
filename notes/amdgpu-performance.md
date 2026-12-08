@@ -4,8 +4,8 @@ The record of bringing Honghu's hydrodynamics to one GCD of an AMD MI250X (Seton
 Pawsey), from the sweep alone on the device to a whole step at 420 Mcell-updates/s.
 The goal was AthenaK's 405 Mcell-updates/s for hydrodynamics on an "AMD MI250"
 (Stone et al. 2024, arXiv:2409.16053, Table 1: a linear wave on a 512x256x256 grid in
-128^3 MeshBlocks; the paper states neither the scheme and precision of that row nor
-whether its device is one GCD or the whole card). `docs/performance.md` has the result; this note has the path, so that the next device (or the next
+128^3 MeshBlocks, on one GCD; the paper does not state the scheme and precision of that
+row). `docs/performance.md` has the result; this note has the path, so that the next device (or the next
 regression) starts from what is known.
 
 ## The problem and the machine
@@ -161,8 +161,8 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 2
 | 512x256x256 | 72.7 | 461.4, 461.6 |
 
 A 64x32x32 wave is the CPU's to the bit after five steps. 512x256x256 (AthenaK's GPU
-grid, here one block, theirs 128^3 blocks) beats AthenaK's 405 by 14% per GCD; if
-AthenaK's "MI250" is the whole card, its rate per GCD is about 200. Its 33.5 M cells
+grid, here one block, theirs 128^3 blocks) beats AthenaK's 405 by 14% per GCD (an MI250X
+GCD has 110 compute units, an MI250 GCD 104, 6% more). Its 33.5 M cells
 fit the host memory of a one-GCD job where 384^3 (56.6 M) did not. The wave is faster
 than the 256^3 Sedov blast (420) because its scheme is cheaper (LLF and van Leer
 against HLLC and MC); nothing was tuned for it.
