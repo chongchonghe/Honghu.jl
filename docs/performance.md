@@ -29,21 +29,15 @@ AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abst
 
 Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, as AthenaK's input files set them. For MHD it uses constrained transport of the face-centred field. This is the AthenaK paper's setup, or almost. The points where Honghu differs are listed below the table. The AthenaK rows are the numbers in the paper (Table 1), measured by its authors on their CPUs with all the cores of each. Honghu was measured on 2026-12-08 on 1, 4 and 8 cores of two machines, both with Julia 1.13.4. One is an Apple M2 Max Mac Studio (8 performance and 4 efficiency cores, 64 GB). The other is an Apple M5 Max laptop (6 performance and 12 efficiency cores, 128 GB, high power mode, on AC power). On a GPU, Honghu was measured the same day on one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 7.0.1, AMDGPU.jl 2.13, Julia 1.13.4).
 
-| Code                | Device                     | Grid                    | Hydro (Mzcps) | MHD (Mzcps) |
-|:--------------------|:---------------------------|:------------------------|--------------:|------------:|
-| AthenaK (published) | Apple M1 Pro (8 CPU cores) | $128^3$                 |            34 |          11 |
-| Honghu              | Apple M2 Max (1 CPU core)  | $128^3$                 |           9.0 |         3.8 |
-| Honghu              | Apple M2 Max (4 CPU cores) | $128^3$                 |          27.2 |        11.5 |
-| Honghu              | Apple M2 Max (8 CPU cores) | $128^3$                 |          34.8 |        17.0 |
-| Honghu              | Apple M5 Max (1 CPU core)  | $128^3$                 |          13.3 |         5.5 |
-| Honghu              | Apple M5 Max (4 CPU cores) | $128^3$                 |          34.4 |        14.4 |
-| Honghu              | Apple M5 Max (8 CPU cores) | $128^3$                 |          52.7 |        23.0 |
-| AthenaK (published) | AMD MI250 GPU (one GCD)    | $512\times256\times256$ |           405 |         190 |
-| Honghu              | AMD MI250X GPU (one GCD)   | $128^3$                 |           412 |           — |
-| Honghu              | AMD MI250X GPU (one GCD)   | $256^3$                 |           453 |           — |
-| Honghu              | AMD MI250X GPU (one GCD)   | $512\times256\times256$ |           461 |           — |
+| Code                | Device                             | Grid                                        |      Hydro (Mzcps) |       MHD (Mzcps) |
+|:--------------------|:-----------------------------------|:--------------------------------------------|-------------------:|------------------:|
+| AthenaK (published) | Apple M1 Pro (8 CPU cores)         | $128^3$                                     |                 34 |                11 |
+| Honghu              | Apple M2 Max (1 / 4 / 8 CPU cores) | $128^3$                                     |  9.0 / 27.2 / 34.8 | 3.8 / 11.5 / 17.0 |
+| Honghu              | Apple M5 Max (1 / 4 / 8 CPU cores) | $128^3$                                     | 13.3 / 34.4 / 52.7 | 5.5 / 14.4 / 23.0 |
+| AthenaK (published) | AMD MI250 GPU (one GCD)            | $512\times256\times256$                     |                405 |               190 |
+| Honghu              | AMD MI250X GPU (one GCD)           | $128^3$ / $256^3$ / $512\times256\times256$ |    412 / 453 / 461 |                 — |
 
-The CPUs differ, so the table compares the codes only as far as that allows. The 8-core rows are the closest in core count to AthenaK's M1 Pro row. Each Honghu number is the mean over 10 steps after two warm-up steps, and is the best of three runs. macOS does not pin threads to cores, so the scheduler decides whether Honghu's threads run on performance or efficiency cores. Each GPU number is the mean over 50 steps after two warm-up steps, the same to 0.3% in two runs. On the GPU, Honghu runs the grid as one block and AthenaK as $128^3$ blocks. AthenaK's paper calls its device "AMD MI250"; its number is for one GCD, as Honghu's are. The GCDs differ slightly: an MI250X GCD has 110 compute units, an MI250 GCD 104. Honghu's MHD does not run on a GPU yet.
+The CPUs differ, so the table compares the codes only as far as that allows. The 8-core numbers are the closest in core count to AthenaK's M1 Pro row. Each Honghu number is the mean over 10 steps after two warm-up steps, and is the best of three runs. macOS does not pin threads to cores, so the scheduler decides whether Honghu's threads run on performance or efficiency cores. Each GPU number is the mean over 50 steps after two warm-up steps, the same to 0.3% in two runs. On the GPU, Honghu runs the grid as one block and AthenaK as $128^3$ blocks. AthenaK's paper calls its device "AMD MI250"; its number is for one GCD, as Honghu's are. The GCDs differ slightly: an MI250X GCD has 110 compute units, an MI250 GCD 104. Honghu's MHD does not run on a GPU yet.
 
 The setups differ in these points:
 

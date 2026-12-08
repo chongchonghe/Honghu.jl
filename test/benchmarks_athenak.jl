@@ -110,15 +110,15 @@ function driver()
             ncores, kinds === nothing ? "" : " ($(kinds[1]) performance + $(kinds[2]) efficiency)",
             Sys.total_memory() / 2^30, nsteps)
     println()
-    cores(nt) = nt == 1 ? "1 CPU core" : "$nt CPU cores"
+    # one row for the machine, its thread counts joined by " / " (the docs' compact form)
+    done = [nt for nt in threads if haskey(res, ("hydro", nt))]
+    isempty(done) && return
+    joined(phys) = join((@sprintf("%.1f", res[(phys, nt)]) for nt in done), " / ")
+    ncore = join(done, " / ") * (done == [1] ? " CPU core" : " CPU cores")
     println("| Code | Device | Grid | Hydro (Mzcps) | MHD (Mzcps) |")
     println("|:---|:---|:---|---:|---:|")
     println("| AthenaK (published) | Apple M1 Pro (8 CPU cores) | \$128^3\$ | 34 | 11 |")
-    for nt in threads
-        haskey(res, ("hydro", nt)) || continue
-        @printf("| Honghu | %s (%s) | \$128^3\$ | %.1f | %.1f |\n", model, cores(nt), res[("hydro", nt)],
-                res[("mhd", nt)])
-    end
+    println("| Honghu | $model ($ncore) | \$128^3\$ | $(joined("hydro")) | $(joined("mhd")) |")
     # the README's table: 8 cores, beside AthenaK's published 8-core row (rows of other
     # machines and the GPU rows, test/amdgpu/linear_wave_gpu.jl, are added by hand)
     haskey(res, ("hydro", 8)) || return
