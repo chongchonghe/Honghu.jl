@@ -61,6 +61,7 @@ The changes since v0.1.0, written for users, to become the notes of the next Git
 
 ## Documentation
 
+- `docs/performance.md` ("Speed against AthenaK") gives Honghu on 1, 4 and 8 cores of an Apple M5 Max and an Apple M2 Max beside the numbers AthenaK's paper reports, and the README's "Speed" table the 8-core rows beside AthenaK's published 8-core M1 Pro row.
 - The Boris paper is out: He (2026), [arXiv:2612.00378](https://scixplorer.org/abs/2026arXiv261200378H/abstract). The README (with an entry in its references), `docs/boris.md`, `CLAUDE.md`, `src/problems/boris.jl` and `examples/boris_paper.jl` cite it in place of "in preparation".
 - The test problems have a navbar menu of their own, "Test problems", with one page per area: `docs/tests-hydrodynamics.md`, `tests-radiation.md`, `tests-mhd.md` (with the Boris correction), `tests-gravity.md`, `tests-particles.md` and `tests-photochemistry.md`. `docs/verification.md`, which held them all, keeps its URL and its area anchors and is now the index: one table of problems per area, linking to its page. The hydrodynamics page gives every problem's exact initial and boundary conditions, its run parameters and its reference solution, with the Kelvin-Helmholtz initial condition written out and the Sedov-Taylor similarity solution derived.
 - Quokka's MHD paper is out: Kriel et al. (2026), [arXiv:2609.10816](https://scixplorer.org/abs/2026arXiv260910816K/abstract). The README (with an entry in its references), `docs/mhd.md`, `docs/verification.md` and `CLAUDE.md` cite it in place of "in preparation".

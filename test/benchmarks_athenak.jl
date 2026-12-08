@@ -6,10 +6,10 @@
 #
 #   julia --project=. test/benchmarks_athenak.jl [--threads=a,b,...] [--steps=N]
 #
-# The driver starts one Julia process per thread count (by default 1 and 4), runs the worker in
-# it, and prints the table with AthenaK's published CPU numbers beside the measured rows
-# (docs/performance.md), then the README's table: this CPU at each thread count as rows and the
-# physics (hydro, MHD) as columns.
+# The driver starts one Julia process per thread count (by default 1, 4 and 8), runs the worker
+# in it, and prints the table with AthenaK's published CPU numbers beside the measured rows
+# (docs/performance.md), then the README's rows: this CPU on 8 cores, beside AthenaK's published
+# 8-core M1 Pro row.
 #
 # The setup is AthenaK's inputs/tests/linear_wave_{hydro,mhd}.athinput (commit c5a0d7f) with
 # the mesh and the MeshBlock set to 128^3: the box [0, 3] x [0, 1.5] x [0, 1.5], the left
@@ -87,7 +87,7 @@ function driver()
     kinds = core_kinds()
     ncores = kinds === nothing ? Sys.CPU_THREADS : sum(kinds)
     threads = let t = opt("threads", nothing)
-        parse.(Int, split(t === nothing ? "1,4" : t, ","))
+        parse.(Int, split(t === nothing ? "1,4,8" : t, ","))
     end
     julia = Base.julia_cmd()
     proj = dirname(dirname(SCRIPT))
@@ -112,22 +112,19 @@ function driver()
     println()
     println("| Code | CPU | Cores used | Hydro (Mzcps) | MHD (Mzcps) |")
     println("|:---|:---|:---|---:|---:|")
-    println("| AthenaK | Apple M1 Pro | 8 | 34 | 11 |")
-    println("| AthenaK | Intel Xeon Gold 6326 | 32 | 63 | 33 |")
+    println("| AthenaK (published) | Apple M1 Pro | 8 | 34 | 11 |")
     for nt in threads
         haskey(res, ("hydro", nt)) || continue
         @printf("| Honghu | %s | %d | %.1f | %.1f |\n", model, nt, res[("hydro", nt)], res[("mhd", nt)])
     end
-    # the README's table: as AthenaK's Table 2, devices as rows and the physics as columns;
-    # the devices are this CPU at each thread count
+    # the README's table: 8 cores, beside AthenaK's published 8-core row (rows of other
+    # machines are added by hand)
+    haskey(res, ("hydro", 8)) || return
     println()
-    println("| Device | Hydro | MHD |")
-    println("|:---|---:|---:|")
-    for nt in threads
-        haskey(res, ("hydro", nt)) || continue
-        @printf("| %s, %d core%s | %.0f | %.0f |\n", model, nt, nt == 1 ? "" : "s",
-                res[("hydro", nt)], res[("mhd", nt)])
-    end
+    println("| Code | CPU, 8 cores | Hydro | MHD |")
+    println("|:---|:---|---:|---:|")
+    println("| AthenaK (published) | Apple M1 Pro | 34 | 11 |")
+    @printf("| Honghu | %s | %.1f | %.1f |\n", model, res[("hydro", 8)], res[("mhd", 8)])
 end
 
 "--worker" in ARGS ? worker(parse(Int, opt("steps", "10"))) : driver()
