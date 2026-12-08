@@ -47,9 +47,9 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 
 **Compared with AthenaK, a code for GPUs and CPUs**
 
-AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)), the Kokkos version of Athena++, reports its speed on the 3D linear-wave test. Honghu ran the same test with the paper's setup, or almost ([settings](docs/performance.md#speed-against-athenak)).
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)), is a performance-portable version of Athena++ based on Kokkos, optimized for GPUs. AthenaK reports its speed on the 3D linear-wave test. Honghu ran the same test with [the paper's setup](docs/performance.md#speed-against-athenak).
 
-> 3D linear wave at $128^3$ as one block, on 8 cores: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. Speed in million cell updates per second. The AthenaK row is the number its paper reports, on its authors' machine.
+> 3D linear wave at $128^3$ as one block, on 8 cores: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. The AthenaK row is the number its paper reports, on its authors' machine. Speed in million cell updates per second.
 
 | Code | CPU, 8 cores | Hydro | MHD |
 |:---|:---|---:|---:|
@@ -57,7 +57,7 @@ AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abst
 | Honghu | Apple M2 Max | 34.8 | 17.0 |
 | Honghu | Apple M5 Max | 52.7 | 23.0 |
 
-The CPUs differ, so these rows compare the codes only roughly. [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores, the cost of each kernel and the scaling with threads.
+[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores, the cost of each kernel and the scaling with threads.
 
 ## Verification
 
