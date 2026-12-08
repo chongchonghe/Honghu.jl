@@ -161,7 +161,8 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 2
 | 512x256x256 |    72.7 |     461.4, 461.6 |
 
 A 64x32x32 wave is the CPU's to the bit after five steps. 512x256x256 (AthenaK's GPU
-grid, here one block, theirs 128^3 blocks) beats AthenaK's 405 by 14% per GCD (an MI250X
+grid, here one uniform block with ghost cells only at the domain boundary; theirs
+128^3 MeshBlocks, each with ghost cells filled from its neighbours every stage) beats AthenaK's 405 by 14% per GCD (an MI250X
 GCD has 110 compute units, an MI250 GCD 104, 6% more). Its 33.5 M cells
 fit the host memory of a one-GCD job where 384^3 (56.6 M) did not. The wave is faster
 than the 256^3 Sedov blast (420) because its scheme is cheaper (LLF and van Leer
