@@ -1,12 +1,13 @@
 # A hydrodynamic step on an AMD MI250X: what each change bought
 
-The record of bringing Honghu's hydrodynamics to one GCD of an AMD MI250X (Setonix,
-Pawsey), from the sweep alone on the device to a whole step at 420 Mcell-updates/s.
-The goal was AthenaK's 405 Mcell-updates/s for hydrodynamics on an "AMD MI250"
-(Stone et al. 2024, arXiv:2409.16053, Table 1: a linear wave on a 512x256x256 grid in
-128^3 MeshBlocks, taken to be one GCD, which the paper does not state, nor the scheme and
-precision of that row). `docs/performance.md` has the result; this note has the path, so that the next device (or the next
-regression) starts from what is known.
+This note records bringing Honghu's hydrodynamics to one GCD of an AMD MI250X
+(Setonix, Pawsey), from the sweep alone on the device to a whole step at
+420 Mcell-updates/s. The target was AthenaK's 405 Mcell-updates/s for
+hydrodynamics on an AMD MI250 (Stone et al. 2024, arXiv:2409.16053, Table 1):
+a linear wave on a $512\times256\times256$ grid in $128^3$ MeshBlocks. That
+row is taken to be one GCD; the paper states neither that, nor the scheme or
+precision. `docs/performance.md` has the result; this note has the path, so
+that the next device or the next regression starts from what is known.
 
 ## The problem and the machine
 
@@ -41,8 +42,8 @@ blast, five steps, `a.U == b.U`).
 | 7 | Floors and `cons2prim` in one kernel; the time step from `U` directly                                                                            |        43.1 |             389 | 1.07x |
 | 8 | A workgroup per sweep direction for the Riemann kernel (`MI250X_WORKGROUPS`)                                                                     |        40.0 |             420 | 1.08x |
 
-Changes 2 and 3 are 87% of the time saved (231 and 56 of the 315 ms); both are the
-host and the memory system getting out of the kernels' way, not faster arithmetic.
+Changes 2 and 3 are 87% of the time saved (231 and 56 of the 315 ms). Both cut
+host and memory stalls rather than arithmetic.
 
 **2. Load before store.** The reconstruction and divergence kernels were loops over
 the five variables that loaded a row and stored it, then loaded the next. The device
@@ -160,13 +161,7 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 2
 | 256^3       |    37.1 |     452.7, 452.6 |
 | 512x256x256 |    72.7 |     461.4, 461.6 |
 
-A 64x32x32 wave is the CPU's to the bit after five steps. 512x256x256 (AthenaK's GPU
-grid, here one uniform block with ghost cells only at the domain boundary; theirs
-128^3 MeshBlocks, each with ghost cells filled from its neighbours every stage) beats AthenaK's 405 by 14% per GCD (an MI250X
-GCD has 110 compute units, an MI250 GCD 104, 6% more). Its 33.5 M cells
-fit the host memory of a one-GCD job where 384^3 (56.6 M) did not. The wave is faster
-than the 256^3 Sedov blast (420) because its scheme is cheaper (LLF and van Leer
-against HLLC and MC); nothing was tuned for it.
+We verify that a 64x32x32 wave running on a GPU agrees with that on CPUs bit by bit after five steps. On AthenaK's GPU grid ($512\times256\times256$), Honghu uses one uniform block with ghost cells only at the domain boundary; AthenaK uses $128^3$ MeshBlocks and fills each block's ghosts from its neighbours at every stage. Honghu's 461 Mzcps beats AthenaK's 405 by 14% (an MI250X GCD has 110 compute units, an MI250 GCD 104, 6% more). 
 
 ## The CPU path
 

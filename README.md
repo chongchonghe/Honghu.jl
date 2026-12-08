@@ -6,7 +6,7 @@
 
 Honghu is named after 鸿鹄 (hóng hú), an ancient Chinese term for the large, high-flying swan.
 
-Honghu is a code for three-dimensional radiation magnetohydrodynamics in pure Julia, created and developed by [Chong-Chong He](https://chongchonghe.github.io/) ([He 2026](https://doi.org/10.5281/zenodo.23569082)). It solves the Euler equations or ideal MHD with constrained transport, coupled to two-moment (M1) radiation transport (grey or multigroup), self-gravity, gravitating particles and photoionization chemistry, in one, two or three dimensions on a uniform Cartesian grid. Its purpose is research on numerical methods: new algorithms for astrophysical radiation MHD are designed, tested and validated in Honghu before they are used in large simulations.
+Honghu is a three-dimensional radiation-magnetohydrodynamics code in pure Julia, created and written by [Chong-Chong He](https://chongchonghe.github.io/) ([He 2026](https://doi.org/10.5281/zenodo.23569082)). It solves the Euler equations or ideal MHD with constrained transport, coupled to two-moment (M1) radiation transport (grey or multigroup), self-gravity, gravitating particles and photoionization chemistry, in one, two or three dimensions on a uniform Cartesian grid. New algorithms for astrophysical radiation MHD are designed and tested here before they are used in large simulations.
 
 Honghu complements [Quokka](https://github.com/quokka-astro/quokka), a GPU-accelerated adaptive-mesh code for astrophysical radiation hydrodynamics and MHD ([Wibking & Krumholz 2022](https://scixplorer.org/abs/2022MNRAS.512.1430W/abstract)). The author is a core developer of Quokka and the first author of the papers on its radiation time integration, multigroup radiation and particle methods ([He, Wibking & Krumholz 2024a](https://scixplorer.org/abs/2024MNRAS.531.1228H/abstract), [2024b](https://scixplorer.org/abs/2024MNRAS.535.3059H/abstract); [He et al. 2026](https://scixplorer.org/abs/2026OJAp....959235H/abstract)). Honghu shares Quokka's baseline algorithms and writes them as compact Julia kernels that transliterate to Quokka's C++ and back, so a method proven here on a uniform grid can move into Quokka's adaptive-mesh GPU runs. Honghu itself runs on one shared-memory node. Its short kernels also make it a code that students can read and run on a laptop.
 
@@ -34,7 +34,7 @@ The [overview of the methods](docs/overview.md) says how a step combines the mod
 
 On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
 
-**Compared with the CPU code Athena++**
+### Compared with the CPU code Athena++
 
 Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, written for CPUs. On one core, Honghu runs Athena++'s own MHD blast wave at 91% of Athena++'s speed.
 
@@ -45,11 +45,11 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` |  2.91 |
 | Honghu   | Julia 1.13                                                           |  2.64 |
 
-**Compared with the GPU code AthenaK**
+### Compared with the GPU code AthenaK
 
-AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is a performance-portable version of Athena++, built on Kokkos and optimised for GPUs. The paper reports its speed on CPUs and GPUs, for the 3D linear-wave test. Honghu ran the same test with [AthenaK's setup](docs/performance.md#speed-against-athenak), on CPUs and on one GCD of an AMD MI250X, where the whole hydrodynamic step runs on the device and gives the CPU's answer to the bit.
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is a performance-portable version of Athena++, built on Kokkos and optimised for GPUs. The paper reports its speed on CPUs and GPUs for the 3D linear-wave test. Honghu ran the same test with [the same setup](docs/performance.md#speed-against-athenak), on CPUs and on one GCD of an AMD MI250X, where the whole hydrodynamic step runs on the device and gives the CPU's answer to the bit.
 
-> 3D linear wave: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. On CPUs, $128^3$ as one block; on GPUs, $512\times256\times256$. Honghu's grid is one uniform block, with ghost cells only at the domain boundary; AthenaK divides the GPU grid into $128^3$ MeshBlocks, each with its own layer of ghost cells, which it fills from the neighbouring blocks at every stage. The AthenaK rows are the numbers its paper reports, on its authors' machines; AthenaK's GPU number is taken to be for one GCD of an MI250 (its paper does not say), as Honghu's is for one GCD of an MI250X. Honghu's MHD does not run on a GPU yet. Speed in million cell updates per second.
+> Performance of AthenaK and Honghu on 8 CPUs and 1 GPU. Speed in million cell updates per second. 3D linear wave: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. On CPUs, $128^3$ as one block; on GPUs, $512\times256\times256$. Honghu's grid is one uniform block, with ghost cells only at the domain boundary; AthenaK divides the GPU grid into $128^3$ MeshBlocks, each with its own layer of ghost cells, which it fills from the neighbouring blocks at every stage. The AthenaK rows are the numbers its paper reports, on its authors' machines; AthenaK's GPU number is taken to be for one GCD of an MI250 (its paper does not say), as Honghu's is for one GCD of an MI250X. Honghu's MHD does not run on a GPU yet.
 
 | Code                | Device                     | Hydro |  MHD |
 |:--------------------|:---------------------------|------:|-----:|
@@ -79,16 +79,16 @@ Nearly 3000 tests check exact Riemann solutions, analytic diffusion and Marshak 
 
 For over a decade, [pyro](https://github.com/python-hydro/pyro2) ([Zingale 2014](https://scixplorer.org/abs/2014A%26C.....6...52Z/abstract); [Harpole et al. 2019](https://scixplorer.org/abs/2019JOSS....4.1265H/abstract)) has been a standard way to learn computational hydrodynamics through readable 2D finite-volume solvers in Python. Honghu brings that style (short kernels, built-in test problems, and single-call execution and plotting) to three dimensions, ideal MHD with constrained transport, and grey or multigroup M1 radiation.
 
-- Methods shared with Quokka: Honghu runs the methods of Quokka's production simulations, including the stiffly accurate IMEX integrator for radiation hydrodynamics ([He, Wibking & Krumholz 2024a](https://scixplorer.org/abs/2024MNRAS.531.1228H/abstract)), second order and accurate in the diffusion limit even in cells many mean free paths thick; mixed-frame multigroup radiation transport ([He, Wibking & Krumholz 2024b](https://scixplorer.org/abs/2024MNRAS.535.3059H/abstract)); the constrained transport of Quokka's MHD module ([Kriel et al. 2026](https://scixplorer.org/abs/2026arXiv260910816K/abstract)), whose EMF scheme matches the accuracy of existing schemes, is more stable in reconnection-dominated flows, runs 25 to 60% faster on GPUs, and keeps $\nabla\cdot\mathbf{B}$ at round-off; and HLLC and HLLD with the low-dissipation and carbuncle corrections of [Minoshima & Miyoshi (2021)](https://scixplorer.org/abs/2021JCoPh.44610639M/abstract).
-- C++ performance in Julia: every hot kernel is multithreaded and allocation-free, guarded by allocation tests in the suite. A Brent's method fix found in Honghu was upstreamed to SciML's BracketingNonlinearSolve.
-- Extensible without overhead: adding an equation of state, opacity law, Riemann solver, reconstruction scheme, coupling solver, or speed-of-light limiter takes a type and a few methods. Julia's multiple dispatch compiles user types into the core kernels without overhead; see [How to add your own physics](docs/howto-setup.md#add-your-own-physics).
-- Small dependency list and full docs: Honghu depends on three standard libraries and four SciML packages; plotting is a package extension that loads only when you load Plots. It is tested on Julia 1.10 (LTS) and newer in CI, and every page of the [documentation site](https://chongchonghe.github.io/Honghu.jl/) is published as both HTML and Markdown (bundled in `honghu-docs.md` and indexed by `llms.txt`).
+- Honghu runs the methods of Quokka's production simulations, including the stiffly accurate IMEX integrator for radiation hydrodynamics ([He, Wibking & Krumholz 2024a](https://scixplorer.org/abs/2024MNRAS.531.1228H/abstract)), second order and accurate in the diffusion limit even in cells many mean free paths thick; mixed-frame multigroup radiation transport ([He, Wibking & Krumholz 2024b](https://scixplorer.org/abs/2024MNRAS.535.3059H/abstract)); the constrained transport of Quokka's MHD module ([Kriel et al. 2026](https://scixplorer.org/abs/2026arXiv260910816K/abstract)), whose EMF scheme matches the accuracy of existing schemes, is more stable in reconnection-dominated flows, runs 25 to 60% faster on GPUs, and keeps $\nabla\cdot\mathbf{B}$ at round-off; and HLLC and HLLD with the low-dissipation and carbuncle corrections of [Minoshima & Miyoshi (2021)](https://scixplorer.org/abs/2021JCoPh.44610639M/abstract).
+- Every hot kernel is multithreaded and allocation-free, guarded by allocation tests in the suite.
+- Adding an equation of state, opacity law, Riemann solver, reconstruction scheme, coupling solver, or speed-of-light limiter takes a type and a few methods. Julia's multiple dispatch compiles user types into the core kernels; see [How to add your own physics](docs/howto-setup.md#add-your-own-physics).
+- Honghu depends on three standard libraries and four SciML packages; plotting is a package extension that loads only when you load Plots. It is tested on Julia 1.10 (LTS) and newer in CI, and every page of the [documentation site](https://chongchonghe.github.io/Honghu.jl/) is published as both HTML and Markdown (bundled in `honghu-docs.md` and indexed by `llms.txt`).
 
 | Kelvin-Helmholtz instability | Sedov blast |
 |:---:|:---:|
 | ![Kelvin-Helmholtz](docs/figures/kh.gif) | ![Sedov blast](docs/figures/sedov.gif) |
 | $512^2$, PPM + SSPRK3 | density in the mid-plane slice, $64^3$, PPM + SSPRK3 |
-| **M1 radiation shadow** | **Orszag-Tang MHD vortex** |
+| M1 radiation shadow | Orszag-Tang MHD vortex |
 | ![shadow](docs/figures/shadow.gif) | ![Orszag-Tang](docs/figures/orszag_tang.gif) |
 | $500\times200$, a beam striking an opaque clump; colour is $\log_{10}E_r$ over ten decades | density, $256^2$, HLLD + constrained transport, PPM + SSPRK2 |
 
