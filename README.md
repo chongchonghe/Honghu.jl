@@ -45,9 +45,9 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
 | Honghu | Julia 1.13 | 2.64 |
 
-**Compared with AthenaK, a code for GPUs and CPUs**
+**Compared with the GPU code AthenaK**
 
-AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)), is a performance-portable version of Athena++ based on Kokkos, optimized for GPUs. AthenaK reports its speed on the 3D linear-wave test. Honghu ran the same test with [the paper's setup](docs/performance.md#speed-against-athenak).
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is a performance-portable version of Athena++, built on Kokkos and optimised for GPUs. The paper also reports its speed on CPUs, for the 3D linear-wave test. Honghu ran the same test with [AthenaK's setup](docs/performance.md#speed-against-athenak).
 
 > 3D linear wave at $128^3$ as one block, on 8 cores: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. The AthenaK row is the number its paper reports, on its authors' machine. Speed in million cell updates per second.
 
