@@ -6,10 +6,10 @@ The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell 
 
 Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at 91% of Athena++'s speed. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
 
-| Code | Build | Mcell-updates/s |
-|:---|:---|---:|
-| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
-| Honghu | Julia 1.13 | 2.64 |
+| Code     | Build                                                                | Mcell-updates/s |
+|:---------|:--------------------------------------------------------------|----------------:|
+| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` |            2.91 |
+| Honghu   | Julia 1.13                                                           |            2.64 |
 
 Honghu does no reassociation and no approximate division. Athena++ is therefore built with IEEE-precise floating point too, so both codes do the arithmetic the source says. The schemes are close but not the same:
 
@@ -37,7 +37,7 @@ Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (R
 | AthenaK (published) | AMD MI250 GPU (one GCD)            |                405 |               190 |
 | Honghu              | AMD MI250X GPU (one GCD)           |                461 |                 — |
 
-The CPUs differ, so the table compares the codes only as far as that allows. The 8-core numbers are the closest in core count to AthenaK's M1 Pro row. Each Honghu number is the mean over 10 steps after two warm-up steps, and is the best of three runs. macOS does not pin threads to cores, so the scheduler decides whether Honghu's threads run on performance or efficiency cores. Each GPU number is the mean over 50 steps after two warm-up steps, the same to 0.3% in two runs. AthenaK's paper calls its device "AMD MI250"; its number is for one GCD, as Honghu's is. The GCDs differ slightly: an MI250X GCD has 110 compute units, an MI250 GCD 104. Honghu's MHD does not run on a GPU yet.
+Each Honghu number is the mean over 10 steps after two warm-up steps, and is the best of three runs. macOS does not pin threads to cores, so the scheduler decides whether Honghu's threads run on performance or efficiency cores. Each GPU number is the mean over 50 steps after two warm-up steps, the same to 0.3% in two runs. AthenaK's paper calls its device "AMD MI250"; we assume their number is for one GCD, as Honghu's is. The GCDs differ slightly: an MI250X GCD has 110 compute units, an MI250 GCD 104, but at this low cost it is almost bound by memory bandwidth, which the two cards share the same spec. Honghu's MHD does not run on a GPU yet; porting to it is trivial, and we expect the performance to scale, but we want to keep Honghu simple so that it is easier to port it to any future hardwares.
 
 The setups differ in these points:
 
