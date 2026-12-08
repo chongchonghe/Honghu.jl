@@ -37,12 +37,18 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia }}
-      - uses: julia-actions/cache@v3
       # The runner's CPU, for a failure that depends on the hardware: GitHub's runners are not
-      # all the same model, and Julia compiles for the one it runs on.
+      # all the same model, and Julia compiles for the one it runs on. The model also names
+      # the cache: precompiled packages are valid only on the CPU that built them, so a cache
+      # shared by all models was rebuilt in full (6 to 9 minutes) whenever the runner changed.
       - name: Runner CPU
+        id: cpu
         run: |
           lscpu | grep 'Model name'
           if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
+          echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
+      - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
       - name: Install the dependencies and run the test suite
         run: test/ci.sh --in-place
