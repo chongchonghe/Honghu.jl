@@ -40,10 +40,10 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 
 > Athena++'s MHD blast wave (`inputs/mhd/athinput.blast`: PLM, HLLD, CFL 0.3, periodic boundaries) at $128^3$ as one block, 40 steps with no output, on one core of an AMD Threadripper PRO 7975WX (Zen 4). Speed in million cell updates per second.
 
-| Code | Build | Speed |
-|:---|:---|---:|
-| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
-| Honghu | Julia 1.13 | 2.64 |
+| Code     | Build                                                                | Speed |
+|:---------|:---------------------------------------------------------------------|------:|
+| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` |  2.91 |
+| Honghu   | Julia 1.13                                                           |  2.64 |
 
 **Compared with the GPU code AthenaK**
 
@@ -51,13 +51,13 @@ AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abst
 
 > 3D linear wave: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. On CPUs, $128^3$ as one block; on GPUs, $512\times256\times256$ (AthenaK in $128^3$ blocks, Honghu as one block). The AthenaK rows are the numbers its paper reports, on its authors' machines; AthenaK's GPU number is for one GCD of an MI250, as Honghu's is for one GCD of an MI250X. Honghu's MHD does not run on a GPU yet. Speed in million cell updates per second.
 
-| Code | Device | Hydro | MHD |
-|:---|:---|---:|---:|
-| AthenaK (published) | Apple M1 Pro (8 cores) | 34 | 11 |
-| Honghu | Apple M2 Max (8 cores) | 34.8 | 17.0 |
-| Honghu | Apple M5 Max (8 cores) | 52.7 | 23.0 |
-| AthenaK (published) | AMD MI250 (one GCD) | 405 | 190 |
-| Honghu | AMD MI250X (one GCD) | 461 | — |
+| Code                | Device                     | Hydro |  MHD |
+|:--------------------|:---------------------------|------:|-----:|
+| AthenaK (published) | Apple M1 Pro (8 CPU cores) |    34 |   11 |
+| Honghu              | Apple M2 Max (8 CPU cores) |  34.8 | 17.0 |
+| Honghu              | Apple M5 Max (8 CPU cores) |  52.7 | 23.0 |
+| AthenaK (published) | AMD MI250 GPU (one GCD)    |   405 |  190 |
+| Honghu              | AMD MI250X GPU (one GCD)   |   461 |    — |
 
 [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores and on other GPU grids, the cost of each kernel and the scaling with threads. To run on a GPU, build the simulation on the CPU and move it to the device:
 
