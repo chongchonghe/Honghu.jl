@@ -28,7 +28,15 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
+      # One cache per runner CPU model: precompiled packages are valid only on the CPU that
+      # built them (see test.yml).
+      - name: Runner CPU
+        id: cpu
+        run: |
+          echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
       # Pinned to the version the site is built and checked with locally;
       # Quarto's link handling and llms-txt have changed between releases.
       - uses: quarto-dev/quarto-actions/setup@v2
