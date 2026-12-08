@@ -29,19 +29,19 @@ AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abst
 
 Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, as AthenaK's input files set them. For MHD it uses constrained transport of the face-centred field. This is the AthenaK paper's setup, or almost. The points where Honghu differs are listed below the table. The AthenaK rows are the numbers in the paper (Table 1), measured by its authors on their CPUs with all the cores of each. Honghu was measured on 2026-12-08 on 1, 4 and 8 cores of two machines, both with Julia 1.13.4. One is an Apple M2 Max Mac Studio (8 performance and 4 efficiency cores, 64 GB). The other is an Apple M5 Max laptop (6 performance and 12 efficiency cores, 128 GB, high power mode, on AC power). On a GPU, Honghu was measured the same day on one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 7.0.1, AMDGPU.jl 2.13, Julia 1.13.4).
 
-| Code | Device | Grid | Hydro (Mzcps) | MHD (Mzcps) |
-|:---|:---|:---|---:|---:|
-| AthenaK (published) | Apple M1 Pro (8 cores) | $128^3$ | 34 | 11 |
-| Honghu | Apple M2 Max (1 core) | $128^3$ | 9.0 | 3.8 |
-| Honghu | Apple M2 Max (4 cores) | $128^3$ | 27.2 | 11.5 |
-| Honghu | Apple M2 Max (8 cores) | $128^3$ | 34.8 | 17.0 |
-| Honghu | Apple M5 Max (1 core) | $128^3$ | 13.3 | 5.5 |
-| Honghu | Apple M5 Max (4 cores) | $128^3$ | 34.4 | 14.4 |
-| Honghu | Apple M5 Max (8 cores) | $128^3$ | 52.7 | 23.0 |
-| AthenaK (published) | AMD MI250 (one GCD) | $512\times256\times256$ | 405 | 190 |
-| Honghu | AMD MI250X (one GCD) | $128^3$ | 412 | — |
-| Honghu | AMD MI250X (one GCD) | $256^3$ | 453 | — |
-| Honghu | AMD MI250X (one GCD) | $512\times256\times256$ | 461 | — |
+| Code                | Device                     | Grid                    | Hydro (Mzcps) | MHD (Mzcps) |
+|:--------------------|:---------------------------|:------------------------|--------------:|------------:|
+| AthenaK (published) | Apple M1 Pro (8 CPU cores) | $128^3$                 |            34 |          11 |
+| Honghu              | Apple M2 Max (1 CPU core)  | $128^3$                 |           9.0 |         3.8 |
+| Honghu              | Apple M2 Max (4 CPU cores) | $128^3$                 |          27.2 |        11.5 |
+| Honghu              | Apple M2 Max (8 CPU cores) | $128^3$                 |          34.8 |        17.0 |
+| Honghu              | Apple M5 Max (1 CPU core)  | $128^3$                 |          13.3 |         5.5 |
+| Honghu              | Apple M5 Max (4 CPU cores) | $128^3$                 |          34.4 |        14.4 |
+| Honghu              | Apple M5 Max (8 CPU cores) | $128^3$                 |          52.7 |        23.0 |
+| AthenaK (published) | AMD MI250 GPU (one GCD)    | $512\times256\times256$ |           405 |         190 |
+| Honghu              | AMD MI250X GPU (one GCD)   | $128^3$                 |           412 |           — |
+| Honghu              | AMD MI250X GPU (one GCD)   | $256^3$                 |           453 |           — |
+| Honghu              | AMD MI250X GPU (one GCD)   | $512\times256\times256$ |           461 |           — |
 
 The CPUs differ, so the table compares the codes only as far as that allows. The 8-core rows are the closest in core count to AthenaK's M1 Pro row. Each Honghu number is the mean over 10 steps after two warm-up steps, and is the best of three runs. macOS does not pin threads to cores, so the scheduler decides whether Honghu's threads run on performance or efficiency cores. Each GPU number is the mean over 50 steps after two warm-up steps, the same to 0.3% in two runs. On the GPU, Honghu runs the grid as one block and AthenaK as $128^3$ blocks. AthenaK's paper calls its device "AMD MI250"; its number is for one GCD, as Honghu's are. The GCDs differ slightly: an MI250X GCD has 110 compute units, an MI250 GCD 104. Honghu's MHD does not run on a GPU yet.
 
@@ -131,12 +131,12 @@ On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), th
 
 The 3D Sedov blast of `Honghu.Problems.sedov_blast` with HLLC and SSP-RK2, on one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 7.0.1, AMDGPU.jl 2.13, Julia 1.13), 20 steps after two warm-up steps, each with its time step, measured 2026-12-07:
 
-| Grid | Reconstruction | per step | Mcell-updates/s |
-|:---|:---|---:|---:|
-| $128^3$ | PLM | 5.4 ms | 390 |
-| $256^3$ | PCM | 32.5 ms | 516 |
-| $256^3$ | PLM | 40.0 ms | 420 |
-| $256^3$ | PPM | 46.5 ms | 361 |
+| Grid    | Reconstruction | per step | Mcell-updates/s |
+|:--------|:---------------|---------:|----------------:|
+| $128^3$ | PLM            |   5.4 ms |             390 |
+| $256^3$ | PCM            |  32.5 ms |             516 |
+| $256^3$ | PLM            |  40.0 ms |             420 |
+| $256^3$ | PPM            |  46.5 ms |             361 |
 
 On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2), the same device runs at 412 million cell updates per second at $128^3$ and 461 million at $512\times256\times256$, AthenaK's GPU grid, against AthenaK's 405 million on one GCD of an MI250 ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). Its scheme is cheaper than the Sedov blast's above: LLF instead of HLLC, and the van Leer limiter instead of the monotonized-central limiter of Honghu's default `PLM()`. A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states as it reads them (`FaceStates`) instead of a reconstruction pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does, instead of one pass per direction; and the workgroups are boxes along all three directions, a longer one along the sweep direction for each Riemann kernel (`MI250X_WORKGROUPS`), instead of rows along `i`. Most of the speed came from two changes that are not about arithmetic at all: kernels that load every value they need before they store any, and launches that do not wait for the device. Together they took a step from 355 ms to 68 ms. [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought and where the time goes now.
 

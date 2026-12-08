@@ -110,10 +110,10 @@ function driver()
             ncores, kinds === nothing ? "" : " ($(kinds[1]) performance + $(kinds[2]) efficiency)",
             Sys.total_memory() / 2^30, nsteps)
     println()
-    cores(nt) = nt == 1 ? "1 core" : "$nt cores"
+    cores(nt) = nt == 1 ? "1 CPU core" : "$nt CPU cores"
     println("| Code | Device | Grid | Hydro (Mzcps) | MHD (Mzcps) |")
     println("|:---|:---|:---|---:|---:|")
-    println("| AthenaK (published) | Apple M1 Pro (8 cores) | \$128^3\$ | 34 | 11 |")
+    println("| AthenaK (published) | Apple M1 Pro (8 CPU cores) | \$128^3\$ | 34 | 11 |")
     for nt in threads
         haskey(res, ("hydro", nt)) || continue
         @printf("| Honghu | %s (%s) | \$128^3\$ | %.1f | %.1f |\n", model, cores(nt), res[("hydro", nt)],
@@ -125,8 +125,8 @@ function driver()
     println()
     println("| Code | Device | Hydro | MHD |")
     println("|:---|:---|---:|---:|")
-    println("| AthenaK (published) | Apple M1 Pro (8 cores) | 34 | 11 |")
-    @printf("| Honghu | %s (8 cores) | %.1f | %.1f |\n", model, res[("hydro", 8)], res[("mhd", 8)])
+    println("| AthenaK (published) | Apple M1 Pro (8 CPU cores) | 34 | 11 |")
+    @printf("| Honghu | %s (8 CPU cores) | %.1f | %.1f |\n", model, res[("hydro", 8)], res[("mhd", 8)])
 end
 
 "--worker" in ARGS ? worker(parse(Int, opt("steps", "10"))) : driver()

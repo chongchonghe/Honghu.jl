@@ -30,16 +30,16 @@ system (`/opt/rocm-7.0.1`), Julia 1.13.4, AMDGPU.jl 2.13.1, KernelAbstractions 0
 Each row is the state after the change; every state gives the CPU's bits (a 64^3
 blast, five steps, `a.U == b.U`).
 
-| # | Change | ms per step | Mcell-updates/s | gain |
-|---:|:---|---:|---:|---:|
-| 1 | The whole step on the device: ghosts, floors, `cons2prim`, time step and stage copy made cell kernels (`launch!`, `launch_reduce`), `on_backend` | 355 | 47 | |
-| 2 | Reconstruction and divergence load every row before storing any | 124 | 135 | 2.86x |
-| 3 | A launch no longer waits for the device | 68.4 | 245 | 1.81x |
-| 4 | The Riemann kernel reconstructs as it reads (`FaceStates`); no `qL`/`qR` pass | 60.2 | 279 | 1.14x |
-| 5 | Workgroups of `(32, 2, 4)` cells instead of KernelAbstractions' rows along `i` | 50.7 | 331 | 1.19x |
-| 6 | One update for all three directions and the stage (Quokka's `PredictStep`) | 46.2 | 363 | 1.10x |
-| 7 | Floors and `cons2prim` in one kernel; the time step from `U` directly | 43.1 | 389 | 1.07x |
-| 8 | A workgroup per sweep direction for the Riemann kernel (`MI250X_WORKGROUPS`) | 40.0 | 420 | 1.08x |
+| # | Change                                                                                                                                           | ms per step | Mcell-updates/s |  gain |
+|--:|:-------------------------------------------------------------------------------------------------------------------------------------------------|------------:|----------------:|------:|
+| 1 | The whole step on the device: ghosts, floors, `cons2prim`, time step and stage copy made cell kernels (`launch!`, `launch_reduce`), `on_backend` |         355 |              47 |       |
+| 2 | Reconstruction and divergence load every row before storing any                                                                                  |         124 |             135 | 2.86x |
+| 3 | A launch no longer waits for the device                                                                                                          |        68.4 |             245 | 1.81x |
+| 4 | The Riemann kernel reconstructs as it reads (`FaceStates`); no `qL`/`qR` pass                                                                    |        60.2 |             279 | 1.14x |
+| 5 | Workgroups of `(32, 2, 4)` cells instead of KernelAbstractions' rows along `i`                                                                   |        50.7 |             331 | 1.19x |
+| 6 | One update for all three directions and the stage (Quokka's `PredictStep`)                                                                       |        46.2 |             363 | 1.10x |
+| 7 | Floors and `cons2prim` in one kernel; the time step from `U` directly                                                                            |        43.1 |             389 | 1.07x |
+| 8 | A workgroup per sweep direction for the Riemann kernel (`MI250X_WORKGROUPS`)                                                                     |        40.0 |             420 | 1.08x |
 
 Changes 2 and 3 are 87% of the time saved (231 and 56 of the 315 ms); both are the
 host and the memory system getting out of the kernels' way, not faster arithmetic.
@@ -72,22 +72,22 @@ read back. Bit-identical, because the expressions are the same.
 a stencil's neighbours along `j` and `k` were fetched by workgroups a plane apart,
 out of the 8 MB L2. A scan of shapes (256^3, whole step):
 
-| workgroup | ms per step |
-|:---|---:|
-| KA's own (256 along `i`) | 60.2 |
-| (64, 4, 1) | 55.1 |
-| (64, 2, 2) | 54.0 |
-| (32, 4, 2) | 51.1 |
-| (32, 2, 4) | 50.7 |
-| (16, 4, 4) | 52.7 |
+| workgroup                | ms per step |
+|:-------------------------|------------:|
+| KA's own (256 along `i`) |        60.2 |
+| (64, 4, 1)               |        55.1 |
+| (64, 2, 2)               |        54.0 |
+| (32, 4, 2)               |        51.1 |
+| (32, 2, 4)               |        50.7 |
+| (16, 4, 4)               |        52.7 |
 
 With a static workgroup AMDGPU.jl also tells the compiler the launch bound
 (`maxthreads`), and the Riemann kernel went from 64 registers plus 40 spilled to
 accumulation registers to 104 registers and no spill. The Riemann kernel alone, per
 direction (ms per call):
 
-| workgroup | x | y | z |
-|:---|---:|---:|---:|
+| workgroup  |    x |    y |    z |
+|:-----------|-----:|-----:|-----:|
 | (32, 2, 4) | 3.46 | 4.87 | 4.70 |
 | (64, 4, 1) | 3.38 | 5.29 | 6.82 |
 | (16, 8, 2) | 3.70 | 3.99 | 5.58 |
@@ -111,18 +111,18 @@ cell in registers. Both on the CPU too, where `timestep(sim)` became twice as fa
 
 A kernel trace of the final state (`rocprofv3 --kernel-trace`, per step, two stages):
 
-| kernel | ms per step | calls |
-|:---|---:|---:|
-| update: divergence of three directions and the stage | 10.1 | 2 |
-| Riemann, z | 8.1 | 2 |
-| Riemann, y | 8.0 | 2 |
-| Riemann, x | 6.8 | 2 |
-| floors with `cons2prim`, and floors | 3.8 | 3 |
-| copies (the stage's `U0`, results to the host) | 1.1 | 5 |
-| time step | 0.8 | 1 |
-| reductions | 0.5 | 8 |
-| ghost cells | 0.7 | 12 |
-| **all kernels** | **39.8** | |
+| kernel                                               | ms per step | calls |
+|:-----------------------------------------------------|------------:|------:|
+| update: divergence of three directions and the stage |        10.1 |     2 |
+| Riemann, z                                           |         8.1 |     2 |
+| Riemann, y                                           |         8.0 |     2 |
+| Riemann, x                                           |         6.8 |     2 |
+| floors with `cons2prim`, and floors                  |         3.8 |     3 |
+| copies (the stage's `U0`, results to the host)       |         1.1 |     5 |
+| time step                                            |         0.8 |     1 |
+| reductions                                           |         0.5 |     8 |
+| ghost cells                                          |         0.7 |    12 |
+| **all kernels**                                      |    **39.8** |       |
 
 against 40.0 ms of wall time: the host costs nothing now. The update moves 30
 numbers per cell in 5 ms, about 0.8 TB/s; the Riemann kernels are bound by latency at
@@ -134,12 +134,12 @@ instead of a buffer; fusing the Riemann solve into the update (each face solved 
 
 ## Other grids and reconstructions
 
-| | ms per step | Mcell-updates/s |
-|:---|---:|---:|
-| 128^3 PLM | 5.4 | 390 |
-| 256^3 PLM | 40.0 | 420 |
-| 256^3 PPM | 46.5 | 361 |
-| 256^3 PCM | 32.5 | 516 |
+|           | ms per step | Mcell-updates/s |
+|:----------|------------:|----------------:|
+| 128^3 PLM |         5.4 |             390 |
+| 256^3 PLM |        40.0 |             420 |
+| 256^3 PPM |        46.5 |             361 |
+| 256^3 PCM |        32.5 |             516 |
 
 384^3 and 512^3 ran out of *host* memory: a one-GCD job gets an eighth of a node, and
 the CPU simulation that `on_backend` copies from holds its whole workspace.
@@ -154,11 +154,11 @@ Leer limiter, LLF, SSP-RK2, Courant number 0.3, periodic boundaries.
 julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 256,256,256 512,256,256
 ```
 
-| Grid | ms/step | Mzcps (two runs) |
-|---|---:|---:|
-| 128^3 | 5.1 | 412.2, 411.1 |
-| 256^3 | 37.1 | 452.7, 452.6 |
-| 512x256x256 | 72.7 | 461.4, 461.6 |
+| Grid        | ms/step | Mzcps (two runs) |
+|-------------|--------:|-----------------:|
+| 128^3       |     5.1 |     412.2, 411.1 |
+| 256^3       |    37.1 |     452.7, 452.6 |
+| 512x256x256 |    72.7 |     461.4, 461.6 |
 
 A 64x32x32 wave is the CPU's to the bit after five steps. 512x256x256 (AthenaK's GPU
 grid, here one block, theirs 128^3 blocks) beats AthenaK's 405 by 14% per GCD (an MI250X
