@@ -40,24 +40,36 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 
 > Athena++'s MHD blast wave (`inputs/mhd/athinput.blast`: PLM, HLLD, CFL 0.3, periodic boundaries) at $128^3$ as one block, 40 steps with no output, on one core of an AMD Threadripper PRO 7975WX (Zen 4). Speed in million cell updates per second.
 
-| Code | Build | Speed |
-|:---|:---|---:|
-| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
-| Honghu | Julia 1.13 | 2.64 |
+| Code     | Build                                                                | Speed |
+|:---------|:---------------------------------------------------------------------|------:|
+| Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` |  2.91 |
+| Honghu   | Julia 1.13                                                           |  2.64 |
 
 **Compared with the GPU code AthenaK**
 
-AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is a performance-portable version of Athena++, built on Kokkos and optimised for GPUs. The paper also reports its speed on CPUs, for the 3D linear-wave test. Honghu ran the same test with [AthenaK's setup](docs/performance.md#speed-against-athenak).
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is a performance-portable version of Athena++, built on Kokkos and optimised for GPUs. The paper reports its speed on CPUs and GPUs, for the 3D linear-wave test. Honghu ran the same test with [AthenaK's setup](docs/performance.md#speed-against-athenak), on CPUs and on one GCD of an AMD MI250X, where the whole hydrodynamic step runs on the device and gives the CPU's answer to the bit.
 
-> 3D linear wave at $128^3$ as one block, on 8 cores: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. The AthenaK row is the number its paper reports, on its authors' machine. Speed in million cell updates per second.
+> 3D linear wave: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. On CPUs, $128^3$ as one block; on GPUs, $512\times256\times256$. Honghu's grid is one uniform block, with ghost cells only at the domain boundary; AthenaK divides the GPU grid into $128^3$ MeshBlocks, each with its own layer of ghost cells, which it fills from the neighbouring blocks at every stage. The AthenaK rows are the numbers its paper reports, on its authors' machines; AthenaK's GPU number is taken to be for one GCD of an MI250 (its paper does not say), as Honghu's is for one GCD of an MI250X. Honghu's MHD does not run on a GPU yet. Speed in million cell updates per second.
 
-| Code | CPU, 8 cores | Hydro | MHD |
-|:---|:---|---:|---:|
-| AthenaK (published) | Apple M1 Pro | 34 | 11 |
-| Honghu | Apple M2 Max | 34.8 | 17.0 |
-| Honghu | Apple M5 Max | 52.7 | 23.0 |
+| Code                | Device                     | Hydro |  MHD |
+|:--------------------|:---------------------------|------:|-----:|
+| AthenaK (published) | Apple M1 Pro (8 CPU cores) |    34 |   11 |
+| Honghu              | Apple M2 Max (8 CPU cores) |  34.8 | 17.0 |
+| Honghu              | Apple M5 Max (8 CPU cores) |  52.7 | 23.0 |
+| AthenaK (published) | AMD MI250 GPU (one GCD)    |   405 |  190 |
+| Honghu              | AMD MI250X GPU (one GCD)   |   461 |    — |
 
-[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores, the cost of each kernel and the scaling with threads.
+[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores and on other GPU grids, the cost of each kernel and the scaling with threads. To run on a GPU, build the simulation on the CPU and move it to the device:
+
+```julia
+using Honghu, AMDGPU, KernelAbstractions
+sim, tend = Honghu.Problems.linear_wave(nx = 512, ny = 256, nz = 256, reconstruction = PLM(VanLeer()),
+                                        riemann = LLF(), integrator = SSPRK2(), cfl = 0.3)
+gpu = Honghu.on_backend(sim, Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...))
+while gpu.t < tend
+    step!(gpu)
+end
+```
 
 ## Verification
 

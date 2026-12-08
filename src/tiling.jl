@@ -277,6 +277,12 @@ faces `lo:hi+1` along `D` (as [`face_ranges`](@ref)), and the divergence over
 function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL, qR, fl, dU,
                      prim, recon, eos, solver, ::Val{D}, g, gam, act1, act2, invdx, nvar,
                      nscalars, ow::Val, update, chi=nothing) where {D}
+    if _fuses_faces(backend) && has_tiled_method(recon) && chi === nothing
+        # a device: the Riemann kernel reconstructs as it reads (`FaceStates`)
+        _fused_sweep_box!(backend, box, fl, dU, prim, recon, eos, solver, Val(D), gam, act1,
+                          act2, invdx, nvar, nscalars, ow, update)
+        return nothing
+    end
     cr = ntuple(d -> d == D ? ((first(box[d]) - 1):(last(box[d]) + 1)) : box[d], Val(3))
     if has_tiled_method(recon)
         launch!(backend, cr, _reconstruct_cell!, qL, qR, prim, recon, Val(D), _val(nvar))
@@ -290,5 +296,92 @@ function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL
             act2)
     nscalars > 0 && launch!(backend, fr, _scalar_flux_cell!, fl, qL, qR, prim, Val(D), nscalars)
     launch!(backend, box, _divergence_cell!, dU, fl, Val(D), invdx, _val(nvar), ow, update)
+    return nothing
+end
+
+# Whether the sweep on `backend` reconstructs inside its Riemann kernel
+# ([`FaceStates`](@ref)) rather than in a pass of its own: off the CPU's own backends.
+_fuses_faces(::Union{CPUThreads,CPUSerial}) = false
+_fuses_faces(::AbstractBackend) = true
+
+# The sweep of `_sweep_box!` in two launches: the Riemann solves, reading the
+# interface states as `FaceStates`, and the divergence. The fluxes are those of the
+# three-launch sweep, to the bit; `qL` and `qR` are neither written nor read.
+function _fused_sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, fl, dU,
+                           prim, recon, eos, solver, ::Val{D}, gam, act1, act2, invdx, nvar,
+                           nscalars, ow::Val, update) where {D}
+    qL = FaceStates{:L}(prim, recon, Val(D))
+    qR = FaceStates{:R}(prim, recon, Val(D))
+    fr = ntuple(d -> d == D ? (first(box[d]):(last(box[d]) + 1)) : box[d], Val(3))
+    launch!(backend, fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam, act1,
+            act2)
+    nscalars > 0 && launch!(backend, fr, _scalar_flux_cell!, fl, qL, qR, prim, Val(D), nscalars)
+    launch!(backend, box, _divergence_cell!, dU, fl, Val(D), invdx, _val(nvar), ow, update)
+    return nothing
+end
+
+# The right-hand side of a device step (`hydro_rhs!`): the fluxes of every active
+# direction first, each into its own array, then one update that takes the divergence
+# along all three and the Runge-Kutta stage, as Quokka's `PredictStep` takes the fluxes
+# of every direction at once. The fluxes and the arithmetic of every cell, in its
+# order, are those of three sweeps; what goes is `dU`, which three sweeps write and
+# read back once per direction, fifty numbers per cell per stage for thirty.
+# `fluxes` is three whole-grid arrays (the workspace's `flux`, `qL` and `qR`, which
+# the sweep on a device does not otherwise use).
+function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
+                           g::CartesianGrid{T}, nvar::Int, nscalars::Int, update,
+                           backend::AbstractBackend) where {T}
+    gam = T(adiabatic_index(eos))
+    g.active[1] && _fused_fluxes!(backend, fluxes[1], prim, recon, eos, solver, Val(1), g,
+                                  gam, nscalars)
+    g.active[2] && _fused_fluxes!(backend, fluxes[2], prim, recon, eos, solver, Val(2), g,
+                                  gam, nscalars)
+    g.active[3] && _fused_fluxes!(backend, fluxes[3], prim, recon, eos, solver, Val(3), g,
+                                  gam, nscalars)
+    invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
+    launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
+            fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
+            _val(nvar), update)
+    return nothing
+end
+
+function _fused_fluxes!(backend, fl, prim, recon, eos, solver, ::Val{D}, g, gam,
+                        nscalars) where {D}
+    qL = FaceStates{:L}(prim, recon, Val(D))
+    qR = FaceStates{:R}(prim, recon, Val(D))
+    fr = face_ranges(g, Val(D))
+    launch!(_sweep_backend(backend, Val(D)), fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam,
+            g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))])
+    nscalars > 0 && launch!(backend, fr, _scalar_flux_cell!, fl, qL, qR, prim, Val(D), nscalars)
+    return nothing
+end
+
+# The divergence along every active direction and the stage, for one cell: the first
+# active direction gives `d = -(invdx (F+ - F-))` and each later one `d - invdx (F+ - F-)`,
+# as `_divergence_cell!` overwrites and then subtracts, and the result is stored to `dU`
+# or, with an `update = (a, U0, b, U, c)`, taken into `U = a U0 + b U + c d`.
+@inline function _divergence3_cell!(i, j, k, dU, f1, f2, f3, invdx, a1::Val, a2::Val,
+                                    a3::Val, nv::Val, update)
+    d = _div_along(a1, nothing, f1, (1, 0, 0), invdx[1], nv, i, j, k)
+    d = _div_along(a2, d, f2, (0, 1, 0), invdx[2], nv, i, j, k)
+    d = _div_along(a3, d, f3, (0, 0, 1), invdx[3], nv, i, j, k)
+    _stage_store!(dU, d, update, nv, i, j, k)
+    return nothing
+end
+
+@inline _div_along(::Val{false}, d, f, e, invdx, nv, i, j, k) = d
+@inline function _div_along(::Val{true}, d, f, e, invdx, nv, i, j, k)
+    fp = _load_rows(f, nv, i + e[1], j + e[2], k + e[3])
+    fm = _load_rows(f, nv, i, j, k)
+    return d === nothing ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
+           map((x, p, m) -> x - invdx * (p - m), d, fp, fm)
+end
+
+@inline _stage_store!(dU, d, ::Nothing, nv, i, j, k) = _store_rows!(dU, d, i, j, k)
+@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k)
+    a, U0, b, U, c = update
+    u0 = _load_rows(U0, nv, i, j, k)
+    u1 = _load_rows(U, nv, i, j, k)
+    _store_rows!(U, map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
     return nothing
 end

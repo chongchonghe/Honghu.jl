@@ -1,0 +1,62 @@
+#!/usr/bin/env julia
+#
+# The 3D Sedov blast on an AMD GPU: whole steps on the device against the CPU, then
+# the device's throughput. Not part of the test suite:
+#
+#   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM]
+#
+# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+#
+# First a 64^3 blast runs five steps on the CPU (`CPUThreads`) and five on the GPU
+# (`on_backend(sim, KABackend(ROCBackend()))`), each taking its own time step, and the
+# states are compared variable by variable, the largest difference over the largest
+# `|value|` of that variable. The cell kernels are the same functions on both, so a
+# difference can only be the device's compilation of the arithmetic (fused
+# multiply-adds); the script exits non-zero if it exceeds 1e-12. Then an `n^3` blast
+# (default 256) is stepped `steps` times (default 20) on the GPU after two warm-up
+# steps, and the throughput printed in Mcell-updates per second: interior cells times
+# steps over the wall time, each step a full SSP-RK2 step with its time step.
+
+using Honghu, AMDGPU, KernelAbstractions, Printf
+
+AMDGPU.functional() || error("AMDGPU is not functional on this machine")
+n = length(ARGS) >= 1 ? parse(Int, ARGS[1]) : 256
+nsteps = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 20
+recon = length(ARGS) >= 3 ? getfield(Honghu, Symbol(ARGS[3]))() : PLM()
+gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
+P = Honghu.Problems
+
+println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads())
+
+# --- agreement ---------------------------------------------------------------
+cpu, _ = P.sedov_blast(; n=64, reconstruction=recon)
+dev = Honghu.on_backend(cpu, gpu)
+for _ in 1:5
+    step!(cpu)
+    step!(dev)
+end
+a, b = Array(dev.U), cpu.U
+worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
+                for v in axes(b, 1))
+@printf("64^3, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
+        a == b, worst, dev.t, cpu.t)
+
+# --- throughput --------------------------------------------------------------
+sim, _ = P.sedov_blast(; n, reconstruction=recon, tile=nothing)
+dev = Honghu.on_backend(sim, gpu)
+sim = nothing
+GC.gc()
+step!(dev)
+step!(dev)
+AMDGPU.synchronize()
+t = @elapsed begin
+    for _ in 1:nsteps
+        step!(dev)
+    end
+    AMDGPU.synchronize()
+end
+@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d\n", n,
+        nameof(typeof(recon)), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nrepaired(dev))
+println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
+exit(worst <= 1e-12 ? 0 : 1)

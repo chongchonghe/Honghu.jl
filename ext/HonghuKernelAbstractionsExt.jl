@@ -1,12 +1,22 @@
 # The device path of `launch!`: a cell kernel run as a KernelAbstractions
 # kernel, one work-item per cell. Loaded with KernelAbstractions; with the arrays
-# on a GPU (a `CuArray` and `CUDABackend()`, say) the same cell kernels the CPU
-# runs run there.
+# on a GPU (a `ROCArray` and `ROCBackend()`, or a `CuArray` and `CUDABackend()`)
+# the same cell kernels the CPU runs run there.
 
 module HonghuKernelAbstractionsExt
 
 using Honghu: Honghu, KABackend
 using KernelAbstractions: KernelAbstractions, @kernel, @index
+
+const KA = KernelAbstractions
+# KernelAbstractions' own Adapt, which converts a kernel's arguments to their device
+# form; reached through it so that Honghu does not depend on Adapt itself.
+const Adapt = KA.Adapt
+
+# A `FaceStates` holds the primitive array it reconstructs from, which goes to the
+# device as the kernel's other arrays do.
+Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
+    Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D))
 
 # The work-item `I` of an `ndrange` the size of the box is the cell
 # `I .+ offset`, with `offset = first.(box) .- 1`.
@@ -15,14 +25,55 @@ using KernelAbstractions: KernelAbstractions, @kernel, @index
     f(I[1] + offset[1], I[2] + offset[2], I[3] + offset[3], args...)
 end
 
-function Honghu.launch!(b::KABackend{<:KernelAbstractions.Backend},
+function Honghu.launch!(b::KABackend{<:KA.Backend},
                         box::NTuple{3,UnitRange{Int}}, f::F, args::Vararg{Any,N}) where {F,N}
     any(isempty, box) && return nothing
     offset = (first(box[1]) - 1, first(box[2]) - 1, first(box[3]) - 1)
-    kernel! = _cell_kernel!(b.backend)
+    kernel! = _kernel(_cell_kernel!, b)
     kernel!(f, offset, args; ndrange=(length(box[1]), length(box[2]), length(box[3])))
-    KernelAbstractions.synchronize(b.backend)
+    _wait(b.backend)
     return nothing
+end
+
+# A GPU runs the kernels of one stream in the order they were launched, so a launch
+# returns at once and the next waits its turn on the device; the host waits only to
+# read a result (a reduction, a copy to the host), and those wait by themselves.
+# Waiting after every launch, as this did at first, made a 256^3 step on an MI250X
+# twice as long as its kernels: the wait polls, and returns late. KernelAbstractions'
+# own CPU backend is waited for, so that its launches finish as `CPUThreads`' do.
+_wait(backend::KA.CPU) = KA.synchronize(backend)
+_wait(::KA.Backend) = nothing
+
+# The kernel on the backend, with the workgroup the backend asks for.
+_kernel(k, b::KABackend{<:Any,Nothing}) = k(b.backend)
+_kernel(k, b::KABackend{<:Any,NTuple{3,Int}}) = k(b.backend, b.workgroupsize)
+
+# A reduction in two passes: every work-item writes its cell's value into a buffer
+# the shape of the box, and the device's own `reduce` combines the buffer.
+@kernel function _reduce_kernel!(out, f, offset, args)
+    I = @index(Global, NTuple)
+    @inbounds out[I[1], I[2], I[3]] = f(I[1] + offset[1], I[2] + offset[2],
+                                        I[3] + offset[3], args...)
+end
+
+function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend},
+                              box::NTuple{3,UnitRange{Int}}, f::F,
+                              args::Vararg{Any,N}) where {O,V,F,N}
+    any(isempty, box) && return init
+    nd = (length(box[1]), length(box[2]), length(box[3]))
+    offset = (first(box[1]) - 1, first(box[2]) - 1, first(box[3]) - 1)
+    out = KA.allocate(b.backend, V, nd)
+    _kernel(_reduce_kernel!, b)(out, f, offset, args; ndrange=nd)
+    r = reduce(op, out; init)
+    KA.unsafe_free!(out)
+    return r
+end
+
+function Honghu.to_backend(b::KABackend{<:KA.Backend}, A::AbstractArray)
+    B = KA.allocate(b.backend, eltype(A), size(A))
+    copyto!(B, A)
+    KA.synchronize(b.backend)
+    return B
 end
 
 end

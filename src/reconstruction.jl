@@ -81,6 +81,11 @@ end
 # (`src/tiling.jl`) both launch it, so the arithmetic is written once. `qL` and
 # `qR` may be tile-local arrays indexed with global indices
 # ([`TileArray`](@ref)) or device arrays, hence their own types.
+#
+# A device does not run these: it reconstructs inside its Riemann kernel, as it reads
+# (`FaceStates`), with `_edges`, which holds the arithmetic of one row of each of them
+# and must be kept the same as theirs, to the operation. The loops here are what a CPU
+# vectorises; written as `ntuple`s of `_edges` they ran four times slower.
 @inline function _reconstruct_cell!(i, j, k, qL, qR, q, ::PCM, ::Val{D}, nvar) where {D}
     d1, d2, d3 = _shift(Val(D))
     @inbounds for n in 1:_count(nvar)
@@ -90,6 +95,11 @@ end
     end
     return nothing
 end
+
+# Row `n` of cell `(i, j, k)` extrapolated to its low and high face along `D`: the
+# arithmetic of `_reconstruct_cell!`, for `FaceStates`.
+@inline _edges(::PCM, q, ::Val{D}, n, i, j, k) where {D} =
+    (v = @inbounds(q[n, i, j, k]); (v, v))
 
 function reconstruct!(qL::A, qR::A, q::A, m::PLM, ::Val{D}, g::CartesianGrid,
                       nvar::Int) where {T,A<:AbstractArray{T,4},D}
@@ -109,6 +119,17 @@ end
         qL[n, i+d1, j+d2, k+d3] = qc + s
     end
     return nothing
+end
+
+@inline function _edges(m::PLM, q, ::Val{D}, n, i, j, k) where {D}
+    d1, d2, d3 = _shift(Val(D))
+    @inbounds begin
+        qc = q[n, i, j, k]
+        qm = q[n, i-d1, j-d2, k-d3]
+        qp = q[n, i+d1, j+d2, k+d3]
+    end
+    s = limit(m.limiter, qc - qm, qp - qc) / 2
+    return (qc - s, qc + s)
 end
 
 function reconstruct!(qL::A, qR::A, q::A, m::PPM, ::Val{D}, g::CartesianGrid,
@@ -131,6 +152,42 @@ end
     end
     return nothing
 end
+
+@inline function _edges(::PPM, q, ::Val{D}, n, i, j, k) where {D}
+    d1, d2, d3 = _shift(Val(D))
+    @inbounds return ppm_edges(q[n, i-2d1, j-2d2, k-2d3], q[n, i-d1, j-d2, k-d3], q[n, i, j, k],
+                               q[n, i+d1, j+d2, k+d3], q[n, i+2d1, j+2d2, k+2d3])
+end
+
+"""
+    FaceStates{S}(q, reconstruction, Val(D))
+
+The interface states of a sweep along `D` as a Riemann kernel reads them, computed
+when read instead of loaded: `FaceStates{:L}` at face `(i, j, k)` is the high edge of
+cell `(i, j, k) - e_D`, what `qL[n, i, j, k]` holds after [`reconstruct!`](@ref), and
+`FaceStates{:R}` the low edge of cell `(i, j, k)`, what `qR` holds. The arithmetic
+is that of `_reconstruct_cell!`, row by row, so the fluxes are the same to the bit.
+
+It is how a device runs the sweep (`_sweep_box!`): the reconstruction pass writes
+`qL` and `qR` to memory and the Riemann pass reads them back, twenty numbers per
+cell, and on a GPU, where the sweep waits on memory, not arithmetic, recomputing
+each edge twice is cheaper. A CPU keeps the pass, whose scratch stays in cache.
+Like [`TileArray`](@ref), only scalar `getindex` is defined.
+"""
+struct FaceStates{S,Q,R<:AbstractReconstruction,D}
+    q::Q
+    recon::R
+end
+FaceStates{S}(q::Q, recon::R, ::Val{D}) where {S,Q,R,D} = FaceStates{S,Q,R,D}(q, recon)
+
+Base.@propagate_inbounds function Base.getindex(F::FaceStates{:L,Q,R,D}, n::Int, i::Int,
+                                                j::Int, k::Int) where {Q,R,D}
+    d1, d2, d3 = _shift(Val(D))
+    return last(_edges(F.recon, F.q, Val(D), n, i - d1, j - d2, k - d3))
+end
+Base.@propagate_inbounds Base.getindex(F::FaceStates{:R,Q,R,D}, n::Int, i::Int, j::Int,
+                                       k::Int) where {Q,R,D} =
+    first(_edges(F.recon, F.q, Val(D), n, i, j, k))
 
 """
     ppm_edges(qmm, qm, qc, qp, qpp) -> (a_minus, a_plus)

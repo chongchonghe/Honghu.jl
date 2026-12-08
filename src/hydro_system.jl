@@ -52,46 +52,94 @@ diagnostic field silently mutated the state being diagnosed: results depended on
 how often you looked, and the repairs went uncounted. Keep them apart.
 """
 function enforce_floors!(U::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
-                         floors::Floors{T}, nscalars::Integer=0; bfield=nothing) where {T}
+                         floors::Floors{T}, nscalars::Integer=0; bfield=nothing,
+                         backend::AbstractBackend=CPUThreads()) where {T}
     n1, n2, n3 = g.dims
-    nbad = Threads.Atomic{Int}(0)
     eint_min = internal_energy(eos, floors.rho, floors.pressure)
-    threaded_jk(1:n2, 1:n3) do j, k
-        local bad = 0
-        @inbounds for i in 1:n1
-            rho = U[IRHO, i, j, k]
-            if !(rho > floors.rho)
-                # near-vacuum or NaN: reset to a quiescent floor state, keeping
-                # the mass fraction of each scalar
-                rho_old = rho
-                rho = floors.rho
-                U[IRHO, i, j, k] = rho
-                U[IMX, i, j, k] = zero(T)
-                U[IMY, i, j, k] = zero(T)
-                U[IMZ, i, j, k] = zero(T)
-                U[IEGAS, i, j, k] = eint_min + magnetic_energy(bfield, i, j, k)
-                for s in 1:nscalars
-                    idx = scalar_index(s)
-                    Xs = (rho_old > 0 && isfinite(rho_old)) ? U[idx, i, j, k] / rho_old : zero(T)
-                    U[idx, i, j, k] = Xs * rho
-                end
-                bad += 1
-            end
-            inv_rho = one(T) / rho
-            vx = U[IMX, i, j, k] * inv_rho
-            vy = U[IMY, i, j, k] * inv_rho
-            vz = U[IMZ, i, j, k] * inv_rho
-            ekin = rho * (vx * vx + vy * vy + vz * vz) / 2
-            emag = magnetic_energy(bfield, i, j, k)
-            emin = internal_energy(eos, rho, floors.pressure)
-            if !(U[IEGAS, i, j, k] - ekin - emag > emin)
-                U[IEGAS, i, j, k] = _floored_energy(bfield, ekin, emin, emag)
-                bad += 1
-            end
-        end
-        bad > 0 && Threads.atomic_add!(nbad, bad)
+    return launch_reduce(+, 0, backend, (1:n1, 1:n2, 1:n3), _floor_cell!, U, eos, floors,
+                         eint_min, Int(nscalars), bfield)
+end
+
+# One cell of `enforce_floors!`, returning the number of repairs it made (0, 1 or 2).
+# Every entry is read before any is stored, and each is stored once.
+@inline function _floor_cell!(i, j, k, U::AbstractArray{T,4}, eos, floors::Floors{T},
+                              eint_min, nscalars::Int, bfield) where {T}
+    rho, mx, my, mz, E, reset, fixed = _floored_state(U, i, j, k, eos, floors, eint_min, bfield)
+    _store_floored!(U, i, j, k, rho, mx, my, mz, E, reset, fixed, nscalars)
+    return Int(reset) + Int(fixed)
+end
+
+# The floored state of a cell, from `U` alone: `(rho, mx, my, mz, E)`, and whether the
+# density was reset and whether the energy was.
+@inline function _floored_state(U::AbstractArray{T,4}, i, j, k, eos, floors::Floors{T},
+                                eint_min, bfield) where {T}
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        mx, my, mz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
+        E = U[IEGAS, i, j, k]
     end
-    return nbad[]
+    emag = magnetic_energy(bfield, i, j, k)
+    reset = !(rho > floors.rho)
+    if reset
+        # near-vacuum or NaN: reset to a quiescent floor state
+        rho = floors.rho
+        mx = my = mz = zero(T)
+        E = eint_min + emag
+    end
+    inv_rho = one(T) / rho
+    vx = mx * inv_rho
+    vy = my * inv_rho
+    vz = mz * inv_rho
+    ekin = rho * (vx * vx + vy * vy + vz * vz) / 2
+    emin = internal_energy(eos, rho, floors.pressure)
+    fixed = !(E - ekin - emag > emin)
+    fixed && (E = _floored_energy(bfield, ekin, emin, emag))
+    return rho, mx, my, mz, E, reset, fixed
+end
+
+# What a floor changed, stored: after a density reset the state and the scalars, each
+# keeping its mass fraction, and after an energy floor the energy.
+@inline function _store_floored!(U::AbstractArray{T,4}, i, j, k, rho, mx, my, mz, E,
+                                 reset::Bool, fixed::Bool, nscalars::Int) where {T}
+    @inbounds begin
+        if reset
+            rho_old = U[IRHO, i, j, k]
+            for s in 1:nscalars
+                idx = scalar_index(s)
+                Xs = (rho_old > 0 && isfinite(rho_old)) ? U[idx, i, j, k] / rho_old : zero(T)
+                U[idx, i, j, k] = Xs * rho
+            end
+            U[IRHO, i, j, k] = rho
+            U[IMX, i, j, k] = mx
+            U[IMY, i, j, k] = my
+            U[IMZ, i, j, k] = mz
+        end
+        (reset | fixed) && (U[IEGAS, i, j, k] = E)
+    end
+    return nothing
+end
+
+# `enforce_floors!` and then `cons2prim!` in one pass, for a state without mass
+# scalars: what a device's right-hand side runs, saving a read of `U`. The primitives
+# come from the floored state, so they are those of the two passes, to the bit.
+function _floor_cons2prim!(prim::AbstractArray{T,4}, U::AbstractArray{T,4}, eos::AbstractEOS,
+                           g::CartesianGrid{T}, floors::Floors{T}, bfield,
+                           backend::AbstractBackend) where {T}
+    # the kernel stores the five hydro rows of `prim` and floors only those of `U`
+    size(U, 1) == NHYDRO || throw(ArgumentError(
+        "_floor_cons2prim! takes a state without mass scalars ($(size(U, 1)) rows, not $NHYDRO)"))
+    n1, n2, n3 = g.dims
+    eint_min = internal_energy(eos, floors.rho, floors.pressure)
+    return launch_reduce(+, 0, backend, (1:n1, 1:n2, 1:n3), _floor_prim_cell!, prim, U, eos,
+                         floors, eint_min, bfield)
+end
+
+@inline function _floor_prim_cell!(i, j, k, prim, U::AbstractArray{T,4}, eos,
+                                   floors::Floors{T}, eint_min, bfield) where {T}
+    rho, mx, my, mz, E, reset, fixed = _floored_state(U, i, j, k, eos, floors, eint_min, bfield)
+    _store_floored!(U, i, j, k, rho, mx, my, mz, E, reset, fixed, 0)
+    _store_prim!(prim, i, j, k, rho, mx, my, mz, E, eos, bfield)
+    return Int(reset) + Int(fixed)
 end
 
 # The total energy of a cell whose internal energy is reset to `emin`. Without a field
@@ -195,28 +243,44 @@ whatever the arithmetic gives, including negative pressures.
 """
 function cons2prim!(prim::A, U::A, eos::AbstractEOS,
                     g::CartesianGrid{T}, nscalars::Integer=0;
-                    bfield=nothing) where {T,A<:AbstractArray{T,4}}
+                    bfield=nothing, backend::AbstractBackend=CPUThreads()) where {T,A<:AbstractArray{T,4}}
     n1, n2, n3 = g.dims
-    threaded_jk(1:n2, 1:n3) do j, k
-        @inbounds for i in 1:n1
-            rho = U[IRHO, i, j, k]
-            inv_rho = one(T) / rho
-            vx = U[IMX, i, j, k] * inv_rho
-            vy = U[IMY, i, j, k] * inv_rho
-            vz = U[IMZ, i, j, k] * inv_rho
-            eint = U[IEGAS, i, j, k] - rho * (vx * vx + vy * vy + vz * vz) / 2 -
-                   magnetic_energy(bfield, i, j, k)
-            prim[IRHO, i, j, k] = rho
-            prim[IVX, i, j, k] = vx
-            prim[IVY, i, j, k] = vy
-            prim[IVZ, i, j, k] = vz
-            prim[IPRE, i, j, k] = pressure(eos, rho, eint)
-            for s in 1:nscalars
-                prim[scalar_index(s), i, j, k] = U[scalar_index(s), i, j, k]
-            end
+    launch!(backend, (1:n1, 1:n2, 1:n3), _cons2prim_cell!, prim, U, eos, Int(nscalars), bfield)
+    return prim
+end
+
+@inline function _cons2prim_cell!(i, j, k, prim, U, eos, nscalars::Int, bfield)
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        mx, my, mz, E = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k], U[IEGAS, i, j, k]
+        _store_prim!(prim, i, j, k, rho, mx, my, mz, E, eos, bfield)
+        for s in 1:nscalars
+            prim[scalar_index(s), i, j, k] = U[scalar_index(s), i, j, k]
         end
     end
-    return prim
+    return nothing
+end
+
+# The primitive state of one cell from its conserved one, and stored.
+@inline function _store_prim!(prim, i, j, k, rho, mx, my, mz, E, eos, bfield)
+    vx, vy, vz, p = _velocity_pressure(rho, mx, my, mz, E, eos, bfield, i, j, k)
+    @inbounds begin
+        prim[IRHO, i, j, k] = rho
+        prim[IVX, i, j, k] = vx
+        prim[IVY, i, j, k] = vy
+        prim[IVZ, i, j, k] = vz
+        prim[IPRE, i, j, k] = p
+    end
+    return nothing
+end
+
+@inline function _velocity_pressure(rho, mx, my, mz, E, eos, bfield, i, j, k)
+    inv_rho = one(rho) / rho
+    vx = mx * inv_rho
+    vy = my * inv_rho
+    vz = mz * inv_rho
+    eint = E - rho * (vx * vx + vy * vy + vz * vz) / 2 - magnetic_energy(bfield, i, j, k)
+    return vx, vy, vz, pressure(eos, rho, eint)
 end
 
 """
@@ -431,15 +495,20 @@ end
 # [`launch!`](@ref) shared with the sweep driver, where `flux` may be tile-local.
 # `Val(true)` overwrites `dU`, `Val(false)` subtracts from it; with an `update`
 # tuple the result goes into the Runge-Kutta stage instead.
-@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
+#
+# Each loads every row it reads before it stores any, as the reconstruction kernels
+# do and for the same reason (`_reconstruct_cell!`).
+@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nv::Val, ::Val{OW},
                                    update::Tuple) where {D,OW}
     e1, e2, e3 = _shift(Val(D))
     a, U0, b, U, c = update
-    @inbounds for n in 1:_count(nvar)
-        d = OW ? -(invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])) :
-            dU[n, i, j, k] - invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])
-        U[n, i, j, k] = a * U0[n, i, j, k] + b * U[n, i, j, k] + c * d
-    end
+    fp = _load_rows(flux, nv, i + e1, j + e2, k + e3)
+    fm = _load_rows(flux, nv, i, j, k)
+    u0 = _load_rows(U0, nv, i, j, k)
+    u1 = _load_rows(U, nv, i, j, k)
+    d = OW ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
+        map((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
+    _store_rows!(U, map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
     return nothing
 end
 
@@ -511,16 +580,14 @@ end
                      dU[n, i, j, k] - invdx * (flux[n, i+e[1], j+e[2], k+e[3]] - flux[n, i, j, k])
 end
 
-@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
+@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nv::Val, ::Val{OW},
                                    ::Nothing) where {D,OW}
     e1, e2, e3 = _shift(Val(D))
-    @inbounds for n in 1:_count(nvar)
-        if OW
-            dU[n, i, j, k] = -(invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k]))
-        else
-            dU[n, i, j, k] -= invdx * (flux[n, i+e1, j+e2, k+e3] - flux[n, i, j, k])
-        end
-    end
+    fp = _load_rows(flux, nv, i + e1, j + e2, k + e3)
+    fm = _load_rows(flux, nv, i, j, k)
+    d = OW ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
+        map((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
+    _store_rows!(dU, d, i, j, k)
     return nothing
 end
 
@@ -537,23 +604,44 @@ fast magnetosonic speed for propagation along each direction `d`, Quokka's
 `FastMagnetoSonicSpeed` of the cell-centred field.
 """
 function hydro_timestep(prim::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
-                        cfl::Real; bfield=nothing) where {T}
+                        cfl::Real; bfield=nothing, backend::AbstractBackend=CPUThreads()) where {T}
     inv_dx = ntuple(d -> g.active[d] ? one(T) / g.dx[d] : zero(T), 3)
-    ir = g.lo[1]:g.hi[1]
-    smax = reduce_max_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3], T) do j, k
-        local m = zero(T)
-        @inbounds for i in ir
-            rho = prim[IRHO, i, j, k]
-            c1, c2, c3 = _signal_speeds(bfield, eos, rho, prim[IPRE, i, j, k], i, j, k)
-            s = (abs(prim[IVX, i, j, k]) + c1) * inv_dx[1] +
-                (abs(prim[IVY, i, j, k]) + c2) * inv_dx[2] +
-                (abs(prim[IVZ, i, j, k]) + c3) * inv_dx[3]
-            m = max(m, s)
-        end
-        m
-    end
+    smax = launch_reduce(max, zero(T), backend, interior_box(g), _signal_rate_cell, prim, eos,
+                         inv_dx, bfield)
     smax > 0 || return T(Inf)
     return T(cfl) / smax
+end
+
+# The time step of `hydro_timestep` from the conserved state `U` itself, each cell
+# converted in registers as `cons2prim!` would convert it: the same number, without
+# the pass that writes the primitives of the whole array and the one that reads them.
+function _hydro_timestep_cons(U::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
+                              cfl::Real; bfield=nothing,
+                              backend::AbstractBackend=CPUThreads()) where {T}
+    inv_dx = ntuple(d -> g.active[d] ? one(T) / g.dx[d] : zero(T), 3)
+    smax = launch_reduce(max, zero(T), backend, interior_box(g), _cons_signal_rate_cell, U,
+                         eos, inv_dx, bfield)
+    smax > 0 || return T(Inf)
+    return T(cfl) / smax
+end
+
+@inline function _cons_signal_rate_cell(i, j, k, U, eos, inv_dx, bfield)
+    @inbounds rho, mx, my, mz, E = U[IRHO, i, j, k], U[IMX, i, j, k], U[IMY, i, j, k],
+                                   U[IMZ, i, j, k], U[IEGAS, i, j, k]
+    vx, vy, vz, p = _velocity_pressure(rho, mx, my, mz, E, eos, bfield, i, j, k)
+    c1, c2, c3 = _signal_speeds(bfield, eos, rho, p, i, j, k)
+    return (abs(vx) + c1) * inv_dx[1] + (abs(vy) + c2) * inv_dx[2] + (abs(vz) + c3) * inv_dx[3]
+end
+
+# The sum over directions of a cell's fastest signal speed over the cell width.
+@inline function _signal_rate_cell(i, j, k, prim, eos, inv_dx, bfield)
+    @inbounds begin
+        rho = prim[IRHO, i, j, k]
+        c1, c2, c3 = _signal_speeds(bfield, eos, rho, prim[IPRE, i, j, k], i, j, k)
+        return (abs(prim[IVX, i, j, k]) + c1) * inv_dx[1] +
+               (abs(prim[IVY, i, j, k]) + c2) * inv_dx[2] +
+               (abs(prim[IVZ, i, j, k]) + c3) * inv_dx[3]
+    end
 end
 
 # The signal speed along each direction of the time step: the sound speed, or with
