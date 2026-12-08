@@ -4,8 +4,8 @@ The record of bringing Honghu's hydrodynamics to one GCD of an AMD MI250X (Seton
 Pawsey), from the sweep alone on the device to a whole step at 420 Mcell-updates/s.
 The goal was AthenaK's 405 Mcell-updates/s for hydrodynamics on an "AMD MI250"
 (Stone et al. 2024, arXiv:2409.16053, Table 1: a linear wave on a 512x256x256 grid in
-128^3 MeshBlocks, on one GCD; the paper does not state the scheme and precision of that
-row). `docs/performance.md` has the result; this note has the path, so that the next device (or the next
+128^3 MeshBlocks, taken to be one GCD, which the paper does not state, nor the scheme and
+precision of that row). `docs/performance.md` has the result; this note has the path, so that the next device (or the next
 regression) starts from what is known.
 
 ## The problem and the machine
