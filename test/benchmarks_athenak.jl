@@ -115,10 +115,10 @@ function driver()
     isempty(done) && return
     joined(phys) = join((@sprintf("%.1f", res[(phys, nt)]) for nt in done), " / ")
     ncore = join(done, " / ") * (done == [1] ? " CPU core" : " CPU cores")
-    println("| Code | Device | Grid | Hydro (Mzcps) | MHD (Mzcps) |")
-    println("|:---|:---|:---|---:|---:|")
-    println("| AthenaK (published) | Apple M1 Pro (8 CPU cores) | \$128^3\$ | 34 | 11 |")
-    println("| Honghu | $model ($ncore) | \$128^3\$ | $(joined("hydro")) | $(joined("mhd")) |")
+    println("| Code | Device | Hydro (Mzcps) | MHD (Mzcps) |")
+    println("|:---|:---|---:|---:|")
+    println("| AthenaK (published) | Apple M1 Pro (8 CPU cores) | 34 | 11 |")
+    println("| Honghu | $model ($ncore) | $(joined("hydro")) | $(joined("mhd")) |")
     # the README's table: 8 cores, beside AthenaK's published 8-core row (rows of other
     # machines and the GPU rows, test/amdgpu/linear_wave_gpu.jl, are added by hand)
     haskey(res, ("hydro", 8)) || return
