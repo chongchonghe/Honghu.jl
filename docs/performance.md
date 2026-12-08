@@ -122,28 +122,20 @@ On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), th
 
 `Honghu.on_backend` copies a simulation built on the CPU to a GPU, where every pass of the hydrodynamic step runs as a cell kernel: ghost cells, floors, conversion, the Riemann solves, the stage update and the time step, with nothing copied to the host but the time step and the floor count. The kernels are the CPU's, and the state after a step is the CPU's to the bit. The device covers the hydrodynamics alone (PCM, PLM or PPM; HLLC or LLF; periodic, outflow or reflecting boundaries) and refuses a simulation with anything else.
 
-The 3D Sedov blast of `Honghu.Problems.sedov_blast` with HLLC and SSP-RK2, on one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 7.0.1, AMDGPU.jl 2.13, Julia 1.13), 20 steps after two warm-up steps, each with its time step, measured 2026-12-07:
-
-| Grid    | Reconstruction | per step | Mcell-updates/s |
-|:--------|:---------------|---------:|----------------:|
-| $128^3$ | PLM            |   5.4 ms |             390 |
-| $256^3$ | PCM            |  32.5 ms |             516 |
-| $256^3$ | PLM            |  40.0 ms |             420 |
-| $256^3$ | PPM            |  46.5 ms |             361 |
-
-On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2), the same device runs at 461 million cell updates per second on AthenaK's GPU grid, $512\times256\times256$, against AthenaK's 405 million on an MI250 ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). Its scheme is cheaper than the Sedov blast's above: LLF instead of HLLC, and the van Leer limiter instead of the monotonized-central limiter of Honghu's default `PLM()`. A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states as it reads them (`FaceStates`) instead of a reconstruction pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does, instead of one pass per direction; and the workgroups are boxes along all three directions, a longer one along the sweep direction for each Riemann kernel (`MI250X_WORKGROUPS`), instead of rows along `i`. Most of the speed came from two changes that are not about arithmetic at all: kernels that load every value they need before they store any, and launches that do not wait for the device. Together they took a step from 355 ms to 68 ms. [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought and where the time goes now.
+On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2, a Courant number of 0.3), one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 7.0.1, AMDGPU.jl 2.13, Julia 1.13.4) runs at 461 million cell updates per second on AthenaK's GPU grid, $512\times256\times256$, against AthenaK's 405 million on an MI250 ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states as it reads them (`FaceStates`) instead of a reconstruction pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does; and the workgroups are boxes along all three directions (`MI250X_WORKGROUPS`). [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought and where the time goes.
 
 ```julia
 using Honghu, AMDGPU, KernelAbstractions
-sim, _ = Honghu.Problems.sedov_blast(n = 256, reconstruction = PLM())
+sim, _ = Honghu.Problems.linear_wave(nx = 512, ny = 256, nz = 256, reconstruction = PLM(VanLeer()),
+                                     riemann = LLF(), integrator = SSPRK2(), cfl = 0.3)
 gpu = Honghu.on_backend(sim, Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...))
 step!(gpu)                                            # warm-up: compiles the kernels
 AMDGPU.synchronize()
 t = @elapsed (for _ in 1:20; step!(gpu); end; AMDGPU.synchronize())
-println(256^3 * 20 / t / 1e6, " Mcell-updates/s")
+println(512 * 256 * 256 * 20 / t / 1e6, " Mcell-updates/s")
 ```
 
-`test/amdgpu/sedov_gpu.jl` checks the device against the CPU and measures it; `test/amdgpu/README.md` says how to set up ROCm for AMDGPU.jl.
+`test/amdgpu/linear_wave_gpu.jl` checks the device against the CPU and measures it; `test/amdgpu/README.md` says how to set up ROCm for AMDGPU.jl.
 
 ## Memory
 
