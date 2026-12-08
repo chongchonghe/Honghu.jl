@@ -32,36 +32,34 @@ The [overview of the methods](docs/overview.md) says how a step combines the mod
 
 ## Speed
 
-### On a CPU
+On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
 
-Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at 91% of Athena++'s speed. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
+**Compared with the CPU code Athena++**
 
-| Code | Build | Mcell-updates/s |
+Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, written for CPUs. On one core, Honghu runs Athena++'s own MHD blast wave at 91% of Athena++'s speed.
+
+> Athena++'s MHD blast wave (`inputs/mhd/athinput.blast`: PLM, HLLD, CFL 0.3, periodic boundaries) at $128^3$ as one block, 40 steps with no output, on one core of an AMD Threadripper PRO 7975WX (Zen 4). Speed in million cell updates per second.
+
+| Code | Build | Speed |
 |:---|:---|---:|
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
 | Honghu | Julia 1.13 | 2.64 |
 
-This is one problem on one core, with schemes that are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD; on four cores, hydrodynamics reaches 23 million. AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)), the Kokkos version of Athena++ for CPUs and GPUs, gives its speed on the 3D linear-wave test. Honghu runs that test ($128^3$ as one block) with PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, and SSP-RK2 (Heun's method, AthenaK's `rk2`), at a Courant number of 0.3, the same setup as the AthenaK paper's or almost ([settings](docs/performance.md#speed-against-athenak)). In million cell updates per second, beside AthenaK's published CPU numbers (all the cores of each CPU):
+**Compared with the GPU code AthenaK**
+
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)) is a performance-portable version of Athena++, built on Kokkos and optimised for GPUs. The paper reports its speed on CPUs and GPUs, for the 3D linear-wave test. Honghu ran the same test with [AthenaK's setup](docs/performance.md#speed-against-athenak), on CPUs and on one GCD of an AMD MI250X, where the whole hydrodynamic step runs on the device and gives the CPU's answer to the bit.
+
+> 3D linear wave: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. On CPUs, $128^3$ as one block; on GPUs, $512\times256\times256$ (AthenaK in $128^3$ blocks, Honghu as one block). The AthenaK rows are the numbers its paper reports, on its authors' machines; the paper does not say whether its "MI250" is one GCD or the whole card of two. Honghu's MHD does not run on a GPU yet. Speed in million cell updates per second.
 
 | Code | Device | Hydro | MHD |
 |:---|:---|---:|---:|
-| AthenaK | Apple M1 Pro, 8 cores | 34 | 11 |
-| AthenaK | Intel Xeon Gold 6326, 32 cores | 63 | 33 |
-| Honghu | Apple M5 Max, 1 core | 13 | 5 |
-| Honghu | Apple M5 Max, 4 cores | 34 | 14 |
+| AthenaK (published) | Apple M1 Pro (8 cores) | 34 | 11 |
+| Honghu | Apple M2 Max (8 cores) | 34.8 | 17.0 |
+| Honghu | Apple M5 Max (8 cores) | 52.7 | 23.0 |
+| AthenaK (published) | AMD MI250 | 405 | 190 |
+| Honghu | AMD MI250X (one GCD) | 461 | — |
 
-[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, the comparison with AthenaK's published numbers, the cost of each kernel and the scaling with threads.
-
-### On a GPU
-
-On a GPU, the whole hydrodynamic step runs on the device, with the same kernels as on the CPU and the same answer to the bit. On AthenaK's GPU problem, the same linear wave and scheme on a $512\times256\times256$ grid, Honghu runs at 461 million cell updates per second on one GCD of an AMD MI250X (Setonix), in million cell updates per second:
-
-| Code | Device | Hydro | MHD |
-|:---|:---|---:|---:|
-| AthenaK | AMD MI250 | 405 | 190 |
-| Honghu | AMD MI250X, one GCD | 461 | — |
-
-AthenaK's grid is tiled with $128^3$ blocks, Honghu's is one block; the paper does not say whether its "MI250" is one GCD or the whole card of two. Honghu's MHD does not run on a GPU yet. [Performance](docs/performance.md#on-a-gpu) has the other grids and the Sedov blast:
+[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores and on other GPU grids, the cost of each kernel and the scaling with threads. To run on a GPU, build the simulation on the CPU and move it to the device:
 
 ```julia
 using Honghu, AMDGPU, KernelAbstractions
@@ -145,6 +143,7 @@ Each page is also published as Markdown, and `honghu-docs.md` holds all of them 
 - [He (2026)](https://scixplorer.org/abs/2026arXiv261200378H/abstract), arXiv:2612.00378: the adaptive Boris correction (`AdaptiveBoris`)
 - [Kriel et al. (2026)](https://scixplorer.org/abs/2026arXiv260910816K/abstract), arXiv:2609.10816: Quokka's MHD module, its constrained transport and the Q26 EMF
 - [Stone et al. (2020)](https://scixplorer.org/abs/2020ApJS..249....4S/abstract), *ApJS* 249, 4: Athena++, in the speed comparison
+- [Stone et al. (2024)](https://scixplorer.org/abs/2024arXiv240916053S/abstract), arXiv:2409.16053: AthenaK, in the speed comparison
 - [Colella & Woodward (1984)](https://scixplorer.org/abs/1984JCoPh..54..174C/abstract), *JCP* 54, 174: PPM
 - [Toro (2009)](https://doi.org/10.1007/b79761), *Riemann Solvers and Numerical Methods for Fluid Dynamics*: HLLC, exact Riemann solver
 - [Miyoshi & Kusano (2005)](https://scixplorer.org/abs/2005JCoPh.208..315M/abstract), *JCP* 208, 315: HLLD
