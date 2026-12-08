@@ -43,7 +43,6 @@ The setups differ in these points:
 
 - MHD: Honghu's constrained transport is Quokka's, the Q26 EMF with LD04 averaging; AthenaK's is Gardiner & Stone's upwind CT. AthenaK's MHD LLF is the same Rusanov flux as Honghu's `LLFMHD`.
 - The step: every row runs at a Courant number of 0.3. Honghu's time step uses a sum over directions, $\Delta t = C/\sum_d(s_d/\Delta x_d)$, and AthenaK's uses a minimum, so Honghu's step is the smaller. The benchmark times steps, and the cost of a cell update does not depend on the step size.
-- RK2: AthenaK's `rk2` is Heun's method, SSP-RK2, as Honghu's `SSPRK2()`.
 
 To measure Honghu's CPU rows on your machine, and its GPU rows on an AMD GPU ([On a GPU](#on-a-gpu) has the setup):
 
