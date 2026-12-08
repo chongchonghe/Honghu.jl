@@ -60,6 +60,30 @@ function _reflecting_blast()
     return sim
 end
 
+@testset "ghost cells as cell kernels equal the slab copies" begin
+    # A face with more ghost cells than interior cells wraps more than once: the slab
+    # copies then read ghost cells filled by an earlier copy, which a kernel filling the
+    # whole face at once must not (`_ghost_source`).
+    backends = (Honghu.CPUSerial(), Honghu.KABackend(KernelAbstractions.CPU()))
+    for bc in (Periodic(), Outflow(), Reflecting()), recon in (PLM(), PPM()),
+        n in ((2, 2, 2), (3, 2, 1), (8, 5, 4))
+        # a reflecting wall narrower than its ghost layer mirrors into the other wall's
+        # ghosts, which are not filled yet: no answer to compare
+        bc isa Reflecting && n != (8, 5, 4) && continue
+        sim = Simulation(; n, boundaries=Boundaries(bc), reconstruction=recon)
+        g = sim.grid
+        A = rand(Honghu.NHYDRO, g.dims...)
+        Honghu.fill_ghosts!(A, sim.boundaries, g; momentum_blocks=1)
+        for be in backends
+            B = rand(Honghu.NHYDRO, g.dims...)
+            B[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .=
+                A[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]
+            Honghu.fill_ghosts!(B, sim.boundaries, g; momentum_blocks=1, backend=be)
+            @test B == A
+        end
+    end
+end
+
 @testset "on_backend runs the whole step on the device path" begin
     P = Honghu.Problems
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
@@ -71,6 +95,8 @@ end
         "reflecting" => _reflecting_blast,
         "kh 2D" => () -> P.kelvin_helmholtz(; n=32)[1],
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
+        # periodic, with fewer cells along y and z (2) than PPM's ghost cells (3)
+        "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
     ]
     for (name, mk) in makers, be in backends
         a = mk()

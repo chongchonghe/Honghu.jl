@@ -172,13 +172,23 @@ function _fill_face!(backend::AbstractBackend, A, bc::Union{Periodic,Outflow,Ref
     ng, lo, hi = g.ng[dir], g.lo[dir], g.hi[dir]
     ghosts = side == 1 ? ((lo - ng):(lo - 1)) : ((hi + 1):(hi + ng))
     box = ntuple(d -> d == dir ? ghosts : (1:g.dims[d]), Val(3))
-    nflip = bc isa Reflecting ? Int(momentum_blocks) : 0
+    nflip = Int(momentum_blocks)
     if dir == 1
-        launch!(backend, box, _ghost_cell!, A, bc, Val(1), side, lo, hi, nflip)
+        _launch_ghosts!(backend, box, A, bc, Val(1), side, lo, hi, nflip)
     elseif dir == 2
-        launch!(backend, box, _ghost_cell!, A, bc, Val(2), side, lo, hi, nflip)
+        _launch_ghosts!(backend, box, A, bc, Val(2), side, lo, hi, nflip)
     else
-        launch!(backend, box, _ghost_cell!, A, bc, Val(3), side, lo, hi, nflip)
+        _launch_ghosts!(backend, box, A, bc, Val(3), side, lo, hi, nflip)
+    end
+    return nothing
+end
+
+# The side is lifted to a type here, so the kernel tests no run-time flag.
+@inline function _launch_ghosts!(backend, box, A, bc, d::Val, side, lo, hi, nflip)
+    if side == 1
+        launch!(backend, box, _ghost_cell!, A, bc, d, Val(1), lo, hi, nflip)
+    else
+        launch!(backend, box, _ghost_cell!, A, bc, d, Val(2), lo, hi, nflip)
     end
     return nothing
 end
@@ -186,24 +196,34 @@ _fill_face!(::CPUThreads, A, bc::Union{Periodic,Outflow,Reflecting}, g::Cartesia
             dir::Int, side::Int, t, momentum_blocks) =
     _fill_face!(A, bc, g, dir, side, t, momentum_blocks)
 
-# The index along the face's direction of the cell a ghost cell copies, as the slab
-# copies of `fill_face!` and `_reflect!` choose it.
-@inline _ghost_source(::Periodic, idx, side, lo, hi) =
-    side == 1 ? idx + (hi - lo + 1) : idx - (hi - lo + 1)
-@inline _ghost_source(::Outflow, idx, side, lo, hi) = side == 1 ? lo : hi
-@inline _ghost_source(::Reflecting, idx, side, lo, hi) =
-    side == 1 ? 2lo - 1 - idx : 2hi + 1 - idx
+# The index along the face's direction of the cell a ghost cell copies, an interior
+# cell always, so that every ghost cell of a face can be filled at once. The slab
+# copies of `fill_face!` and `_reflect!` copy the same numbers. A periodic face with
+# more ghost cells than interior cells wraps more than once: the slab copies read a
+# ghost cell filled by an earlier copy, holding the periodic image that `mod` reads
+# directly, where `idx ± n` would read a ghost cell of the same launch.
+@inline _ghost_source(::Periodic, idx, ::Val, lo, hi) = lo + mod(idx - lo, hi - lo + 1)
+@inline _ghost_source(::Outflow, idx, ::Val{1}, lo, hi) = lo
+@inline _ghost_source(::Outflow, idx, ::Val{2}, lo, hi) = hi
+@inline _ghost_source(::Reflecting, idx, ::Val{1}, lo, hi) = 2lo - 1 - idx
+@inline _ghost_source(::Reflecting, idx, ::Val{2}, lo, hi) = 2hi + 1 - idx
 
-# One ghost cell of a face along `D`: every row copied from its source cell, and on
-# a reflecting wall the normal component of each of the first `nflip` blocks of
-# `NRAD` rows negated, as `_reflect!` does.
-@inline function _ghost_cell!(i, j, k, A, bc, ::Val{D}, side, lo, hi, nflip) where {D}
+# Whether row `n` of a ghost cell is negated: on a reflecting wall the normal component
+# of each of the first `nflip` blocks of `NRAD` rows, as `_reflect!` does; elsewhere none,
+# decided by the condition's type.
+@inline function _flips(::Reflecting, n, ::Val{D}, nflip) where {D}
+    m = n - D - 1
+    return m >= 0 && m % NRAD == 0 && m ÷ NRAD < nflip
+end
+@inline _flips(bc, n, ::Val, nflip) = false
+
+# One ghost cell of a face along `D`: every row copied from its source cell.
+@inline function _ghost_cell!(i, j, k, A, bc, d::Val{D}, side::Val, lo, hi, nflip) where {D}
     s = _ghost_source(bc, D == 1 ? i : D == 2 ? j : k, side, lo, hi)
     si, sj, sk = D == 1 ? (s, j, k) : D == 2 ? (i, s, k) : (i, j, s)
     @inbounds for n in 1:size(A, 1)
         v = A[n, si, sj, sk]
-        m = n - D - 1
-        A[n, i, j, k] = (m >= 0 && m % NRAD == 0 && m ÷ NRAD < nflip) ? -v : v
+        A[n, i, j, k] = _flips(bc, n, d, nflip) ? -v : v
     end
     return nothing
 end

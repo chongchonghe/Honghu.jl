@@ -51,6 +51,19 @@ end
     @test bytes_per_cell(() -> Honghu.combine!(sim.U, 0.5, hw.U0, 0.5, sim.U, 0.1,
                                                hw.dU, g, Honghu.NHYDRO), sim) < LIMIT
     @test bytes_per_cell(() -> Honghu.hydro_timestep(hw.prim, sim.eos, g, 0.4), sim) < LIMIT
+    # The kernels a device runs, here on the CPU: the time step from `U`, the floors fused
+    # with the conversion, and the ghost cells as cell kernels (`_ghost_cell!`, which
+    # `CPUSerial` launches where `CPUThreads` copies slabs). Each is a `launch_reduce` or
+    # a `launch!`, whose chunked partial results must not grow with the grid.
+    @test bytes_per_cell(() -> Honghu._hydro_timestep_cons(sim.U, sim.eos, g, 0.4), sim) < LIMIT
+    @test bytes_per_cell(() -> Honghu._floor_cons2prim!(hw.prim, sim.U, sim.eos, g, sim.floors,
+                                                        nothing, Honghu.CPUThreads()), sim) < LIMIT
+    for be in (Honghu.CPUThreads(), Honghu.CPUSerial())
+        @test bytes_per_cell(() -> Honghu.enforce_floors!(sim.U, sim.eos, g, sim.floors;
+                                                          backend=be), sim) < LIMIT
+        @test bytes_per_cell(() -> Honghu.fill_ghosts!(sim.U, sim.boundaries, g;
+                                                       momentum_blocks=1, backend=be), sim) < LIMIT
+    end
     # The tiled sweep, which the simulation uses by default from 8 threads. (A boxed capture in its
     # spawn loop costs bytes per task, not per cell, so this cannot see the race
     # that would follow; `test_parallel.jl`'s bit-identity tests can, with threads.)

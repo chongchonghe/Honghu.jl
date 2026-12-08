@@ -125,6 +125,9 @@ end
 function _floor_cons2prim!(prim::AbstractArray{T,4}, U::AbstractArray{T,4}, eos::AbstractEOS,
                            g::CartesianGrid{T}, floors::Floors{T}, bfield,
                            backend::AbstractBackend) where {T}
+    # the kernel stores the five hydro rows of `prim` and floors only those of `U`
+    size(U, 1) == NHYDRO || throw(ArgumentError(
+        "_floor_cons2prim! takes a state without mass scalars ($(size(U, 1)) rows, not $NHYDRO)"))
     n1, n2, n3 = g.dims
     eint_min = internal_energy(eos, floors.rho, floors.pressure)
     return launch_reduce(+, 0, backend, (1:n1, 1:n2, 1:n3), _floor_prim_cell!, prim, U, eos,
@@ -495,11 +498,10 @@ end
 #
 # Each loads every row it reads before it stores any, as the reconstruction kernels
 # do and for the same reason (`_reconstruct_cell!`).
-@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
+@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nv::Val, ::Val{OW},
                                    update::Tuple) where {D,OW}
     e1, e2, e3 = _shift(Val(D))
     a, U0, b, U, c = update
-    nv = _val(nvar)
     fp = _load_rows(flux, nv, i + e1, j + e2, k + e3)
     fm = _load_rows(flux, nv, i, j, k)
     u0 = _load_rows(U0, nv, i, j, k)
@@ -578,10 +580,9 @@ end
                      dU[n, i, j, k] - invdx * (flux[n, i+e[1], j+e[2], k+e[3]] - flux[n, i, j, k])
 end
 
-@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nvar, ::Val{OW},
+@inline function _divergence_cell!(i, j, k, dU, flux, ::Val{D}, invdx, nv::Val, ::Val{OW},
                                    ::Nothing) where {D,OW}
     e1, e2, e3 = _shift(Val(D))
-    nv = _val(nvar)
     fp = _load_rows(flux, nv, i + e1, j + e2, k + e3)
     fm = _load_rows(flux, nv, i, j, k)
     d = OW ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
