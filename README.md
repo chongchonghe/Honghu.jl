@@ -32,16 +32,24 @@ The [overview of the methods](docs/overview.md) says how a step combines the mod
 
 ## Speed
 
-Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, tuned for Intel CPUs and compilers. On one core of an AMD Threadripper PRO 7975WX (Zen 4), Honghu runs Athena++'s own MHD blast at 91% of Athena++'s speed. The problem is `inputs/mhd/athinput.blast` (PLM, HLLD, CFL 0.3, periodic) at $128^3$ as one block, 40 steps, no output:
+On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
 
-| Code | Build | Mcell-updates/s |
+**Compared with the CPU code Athena++**
+
+Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, written for CPUs. On one core, Honghu runs Athena++'s own MHD blast wave at 91% of Athena++'s speed.
+
+> Athena++'s MHD blast wave (`inputs/mhd/athinput.blast`: PLM, HLLD, CFL 0.3, periodic boundaries) at $128^3$ as one block, 40 steps with no output, on one core of an AMD Threadripper PRO 7975WX (Zen 4). Speed in million cell updates per second.
+
+| Code | Build | Speed |
 |:---|:---|---:|
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` | 2.91 |
 | Honghu | Julia 1.13 | 2.64 |
 
-This is one problem on one core, and the two schemes are close but not the same. On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. On four cores, hydrodynamics reaches 23 million.
+**Compared with AthenaK, a code for GPUs and CPUs**
 
-The AthenaK paper gives speeds for the 3D linear-wave test, as one $128^3$ block. Honghu ran the same test with PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. This is the paper's setup, or almost ([settings](docs/performance.md#speed-against-athenak)). The table gives million cell updates per second on 8 cores. The AthenaK row is the number its paper reports.
+AthenaK ([Stone et al. 2024](https://scixplorer.org/abs/2024arXiv240916053S/abstract)), the Kokkos version of Athena++, reports its speed on the 3D linear-wave test. Honghu ran the same test with the paper's setup, or almost ([settings](docs/performance.md#speed-against-athenak)).
+
+> 3D linear wave at $128^3$ as one block, on 8 cores: PLM of the primitive variables with the van Leer limiter, the LLF (Rusanov) Riemann solver, SSP-RK2 (Heun's method, AthenaK's `rk2`) and a Courant number of 0.3. Speed in million cell updates per second. The AthenaK row is the number its paper reports, on its authors' machine.
 
 | Code | CPU, 8 cores | Hydro | MHD |
 |:---|:---|---:|---:|
@@ -49,7 +57,7 @@ The AthenaK paper gives speeds for the 3D linear-wave test, as one $128^3$ block
 | Honghu | Apple M2 Max | 34.8 | 17.0 |
 | Honghu | Apple M5 Max | 52.7 | 23.0 |
 
-[Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores, the cost of each kernel and the scaling with threads.
+The CPUs differ, so these rows compare the codes only roughly. [Performance](docs/performance.md) has the builds and flags, the differences between the schemes, Honghu on 1, 4 and 8 cores, the cost of each kernel and the scaling with threads.
 
 ## Verification
 
@@ -123,6 +131,7 @@ Each page is also published as Markdown, and `honghu-docs.md` holds all of them 
 - [He (2026)](https://scixplorer.org/abs/2026arXiv261200378H/abstract), arXiv:2612.00378: the adaptive Boris correction (`AdaptiveBoris`)
 - [Kriel et al. (2026)](https://scixplorer.org/abs/2026arXiv260910816K/abstract), arXiv:2609.10816: Quokka's MHD module, its constrained transport and the Q26 EMF
 - [Stone et al. (2020)](https://scixplorer.org/abs/2020ApJS..249....4S/abstract), *ApJS* 249, 4: Athena++, in the speed comparison
+- [Stone et al. (2024)](https://scixplorer.org/abs/2024arXiv240916053S/abstract), arXiv:2409.16053: AthenaK, in the speed comparison
 - [Colella & Woodward (1984)](https://scixplorer.org/abs/1984JCoPh..54..174C/abstract), *JCP* 54, 174: PPM
 - [Toro (2009)](https://doi.org/10.1007/b79761), *Riemann Solvers and Numerical Methods for Fluid Dynamics*: HLLC, exact Riemann solver
 - [Miyoshi & Kusano (2005)](https://scixplorer.org/abs/2005JCoPh.208..315M/abstract), *JCP* 208, 315: HLLD
