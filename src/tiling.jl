@@ -28,8 +28,7 @@ sweep along `D` ignores `b_D` and takes the whole interior along `D`, so with
 `(32, 1, 1)` the `x` sweep runs one row of cells at a time and the `y` and `z`
 sweeps one 32-cell-wide strip of a plane. The scratch of a box, interface states
 and fluxes, is `3 nvar (n_D + 3) b_d1 b_d2` numbers: 0.5 MB at 128^3 and 1 MB at
-256^3, about a core's L2. Chosen by measurement on a 32-core node; see
-`docs/parallel-findings.md`.
+256^3, about a core's L2. Chosen by measurement on a 32-core node.
 """
 const DEFAULT_TILE = (32, 1, 1)
 
@@ -49,7 +48,7 @@ const TILE_MIN_THREADS = 8
 
 # Apple Silicon: `:auto` never tiles. On an M5 Max (18 cores) the tiled sweep was
 # slower than the untiled one at every thread count from 1 to 18, by 8-23% at
-# 128^3 and by 8% at 256^3 on 18 threads (docs/parallel-findings.md, section 11).
+# 128^3 and by 8% at 256^3 on 18 threads.
 const _NO_AUTO_TILE = Sys.isapple() && Sys.ARCH === :aarch64
 
 # The tile the `tile` keyword of `Simulation` resolves to.

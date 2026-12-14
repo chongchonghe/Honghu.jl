@@ -1,6 +1,6 @@
 # Performance
 
-The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, and its memory. [Shared-memory parallelism: what the measurements say](parallel-findings.md) records how these numbers were reached.
+The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, and its memory.
 
 ## Speed against Athena++
 
@@ -114,9 +114,6 @@ On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), th
 | 16 | 0.115 s | 0.88 s |
 | 32, pinned | 0.082 s | 0.67 s |
 | 64, pinned | 0.078 s | 0.64 s |
-
-
-[Shared-memory parallelism](parallel-findings.md) records the full measurements.
 
 ## On a GPU
 

@@ -18,8 +18,6 @@ test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
 julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2
-julia --project=. -t 8 docs/photoionization-experiments/measure.jl  # docs/photoionization-findings.md, parts 1-3; run from commit cbf6fae
-julia --project=. -t auto docs/photoionization-experiments/sphericity.jl  # docs/source-kernel-findings.md (dtype.jl: D-type)
 julia --project=. -t auto docs/make_figures.jl      # every figure and number of docs/tests-*.md, ~20 min (names select some)
 julia --project=. examples/mhd_shock_tubes.jl       # Brio-Wu and Ryu-Jones 2a against Quokka
 julia --project=. -t auto examples/orszag_tang.jl [n]  # Orszag-Tang to t = 0.5
@@ -50,7 +48,7 @@ A new example `include`s `examples/common.jl` (flags `--no-plot`, `--outdir=DIR`
 - **A test problem** follows "A test problem" in `docs/documentation.md`: exact initial and boundary conditions and run parameters, so another code can set it up from the page alone; every figure and number comes from `docs/make_figures.jl`.
 - **A results table shows the scheme that fails beside the one that works**, as rows of the same table made by the same `docs/make_figures.jl` target, not in a side sentence.
 - **Boris labels:** exactly "no Boris", "Boris correction" (`GlobalBoris`) and "adaptive Boris correction" (`AdaptiveBoris`); never "no correction", since the Boris correction is an approximation, not a correction of an error.
-- `notes/` holds development records that are not on the site (`notes/performance-findings.md`, `notes/dependencies.md`); a record meant for the site goes in `docs/` and under "Notes" in `SECTIONS`.
+- `notes/` holds development records that are not on the site (`notes/performance-findings.md`, `notes/dependencies.md`); a record meant for the site goes in `docs/` and under "Notes" in `SECTIONS`, and Notes, now a single navbar link, then needs its sidebar back in `docs/_quarto.yml`.
 
 ## Branches and worktrees
 
@@ -162,7 +160,7 @@ The inner loops must stay allocation-free, and the threaded ones race-free. Thre
 
 1. **Closures inside the cell loop box their captured variables.** A closure (an `ntuple(Val(3)) do a … end`) that captures a variable assigned in several places makes Julia box it, and every assignment then heap-allocates (406 MB per source step at 32³ in `source_terms.jl`). Write such kernels out component by component instead.
 2. **Threaded reductions must not use `threadid()`.** `Threads.@threads` defaults to dynamic scheduling, so `threadid()` is not stable across a chunk. `reduce_max_jk` writes partial results to distinct slots keyed by the loop index instead.
-3. **A spawn loop must not assign a name the function also assigns elsewhere.** The locals are then shared across iterations, boxed, and the tasks race (`docs/parallel-findings.md` has the case). Pass the chunk number and let the task fetch what it owns (`_sweep_chunk!`). Kernels launched through `launch!` take their arguments explicitly, never by capture, which rules this out by construction. The allocation test cannot see this; the bit-identity tests of `test/test_parallel.jl` with several threads do.
+3. **A spawn loop must not assign a name the function also assigns elsewhere.** The locals are then shared across iterations, boxed, and the tasks race. Pass the chunk number and let the task fetch what it owns (`_sweep_chunk!`). Kernels launched through `launch!` take their arguments explicitly, never by capture, which rules this out by construction. The allocation test cannot see this; the bit-identity tests of `test/test_parallel.jl` with several threads do.
 
 `test/test_performance.jl` guards the first two: every hot kernel allocates under 8 bytes per interior cell, and allocation per step does not grow with the grid. Extend it whenever you add a kernel. The one accepted exception is `chemistry_step!` with the default `RosenbrockChem` (about 350 bytes per cell inside OrdinaryDiffEq, bounded at 2 kB); with `BackwardEulerChem` it is held to the 8 bytes.
 
@@ -174,7 +172,7 @@ a = @allocated some_kernel!(args...)   # after one warm-up call
 
 and profile with `Profile.Allocs.@profile sample_rate=0.02` if it is non-zero. `test/benchmarks.jl` gives the per-kernel timing breakdown.
 
-**Whole-grid passes are bandwidth-bound past about 8 threads** (`docs/parallel-findings.md`), so the hydro sweep is tiled, and a new whole-grid pass costs more than its arithmetic suggests. **Kernels are written for one cell and launched:** an `@inline` function `f(i, j, k, args...)` (`_reconstruct_cell!`, `_hydro_flux_cell!`, `_divergence_cell!`) run through `launch!`, so the whole-grid, tiled and GPU paths run the same code. Such a kernel writes only its own cell, takes every array as an argument, and tests no loop-invariant flag at run time: lift it to a type (`Val(overwrite)`), as `Val(D)` is. `test/test_portable.jl` requires `KABackend(KernelAbstractions.CPU())` to give `==` with `CPUThreads`.
+**Whole-grid passes are bandwidth-bound past about 8 threads**, so the hydro sweep is tiled, and a new whole-grid pass costs more than its arithmetic suggests. **Kernels are written for one cell and launched:** an `@inline` function `f(i, j, k, args...)` (`_reconstruct_cell!`, `_hydro_flux_cell!`, `_divergence_cell!`) run through `launch!`, so the whole-grid, tiled and GPU paths run the same code. Such a kernel writes only its own cell, takes every array as an argument, and tests no loop-invariant flag at run time: lift it to a type (`Val(overwrite)`), as `Val(D)` is. `test/test_portable.jl` requires `KABackend(KernelAbstractions.CPU())` to give `==` with `CPUThreads`.
 
 Directional kernels take `Val(D)` so `D` is a compile-time constant. Call them from an explicit `grid.active[1] && sweep!(…, Val(1))` chain, never `for D in 1:3` with a runtime `Val(D)`.
 

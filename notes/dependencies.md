@@ -79,7 +79,7 @@ in the worst, against 7.7 and 12 for an in-tree `ZBrent` of about 60 lines, so
 upstream (SciML/NonlinearSolve.jl#1340, released in 1.12.8). Measured again on
 the sweep, the library's `Brent` matched `ZBrent` in every count, answer and
 timing, so `ZBrent` was deleted and BracketingNonlinearSolve is back in `[deps]`
-with compat 1.12.8 (`docs/coupling-new-method.md` §5.6). `test/test_rootfind.jl`
+with compat 1.12.8. `test/test_rootfind.jl`
 pins the two properties that made the difference, one evaluation per point and
 the minimum step, on the library's `Brent`, so a release that lost either fails
 the suite. Two things about bracketing
@@ -129,7 +129,7 @@ than principle, and each is worth revisiting if the calculus changes:
   ~1 μs a cell. `ImplicitEuler` was in the tree for a while as the measurement of
   that claim rather than an assertion of it — at four groups it was 10 kB and 8×
   the wall time for the same answer to the same tolerance — and it is now gone
-  with `DirectCoupling`; the numbers are in `docs/coupling-findings.md` §7.
+  with `DirectCoupling`.
 
 What has not changed: keep hot kernels allocation-free, and don't let a
 dependency into an inner loop without measuring what it costs there. The package

@@ -338,7 +338,7 @@ Honghu.Problems.ionized_radius(sim, x0 = x0) / (1e3 * CGS.parsec)   # the radius
 
 ### Spread a point source over the grid
 
-A point source has to be spread over a few cells, and the kernel that spreads it sets the shape of the H II region. A source in a few cells makes a front up to 20% ahead along the grid axes, and the default of [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev), Quokka's Gaussian of width $1.5\,\Delta x$ cut at 2.5 widths, a front with lobes of about 4%. A smooth kernel of width $3\,\Delta x$ gives a front round to 0.3%, at the cost of a radius a few per cent too large while the front is still within a few widths of the source ([source kernel findings](source-kernel-findings.md)). The built-in problems take the kernel as `kernel(x, y, z, dx)`, the relative weight of the cell centred at $(x, y, z)$, and normalise it so that the cells receive the source's photon rate:
+A point source has to be spread over a few cells, and the kernel that spreads it sets the shape of the H II region. A source in a few cells makes a front up to 20% ahead along the grid axes, and the default of [`stromgren_iliev`](reference/problems.qmd#stromgren_iliev), Quokka's Gaussian of width $1.5\,\Delta x$ cut at 2.5 widths, a front with lobes of about 4%. A smooth kernel of width $3\,\Delta x$ gives a front round to 0.3%, at the cost of a radius a few per cent too large while the front is still within a few widths of the source. The built-in problems take the kernel as `kernel(x, y, z, dx)`, the relative weight of the cell centred at $(x, y, z)$, and normalise it so that the cells receive the source's photon rate:
 
 ```julia
 P = Honghu.Problems

@@ -77,7 +77,7 @@ The hand-written pages are plain Markdown files in `docs/` that also read well o
 
 The build checks that every page in `SECTIONS` and every reference page also appears in `docs/_quarto.yml`. If you miss step 3, the build fails instead of leaving the page off the site.
 
-To link from one page to another, use a relative link to its `.md` file, such as `[the findings](rsla-findings.md)`. Quarto turns it into a link to the HTML page, and the Markdown copy keeps it, where it points at the other copy. Images go in `docs/figures/` and are linked as `figures/name.png`. A link to a file that is not on the site, such as a script in `examples/`, must be a full GitHub URL.
+To link from one page to another, use a relative link to its `.md` file, such as `[radiation transport](radiation.md)`. Quarto turns it into a link to the HTML page, and the Markdown copy keeps it, where it points at the other copy. Images go in `docs/figures/` and are linked as `figures/name.png`. A link to a file that is not on the site, such as a script in `examples/`, must be a full GitHub URL.
 
 ### Which page a text goes in
 
@@ -88,7 +88,7 @@ Prefer a new section of an existing page to a new page: a reader finds a section
 - Physics holds the equations and numerical methods, one page per physics module, plus `overview.md` for what spans them. A module's page starts with the governing equations, then gives the numerical method at the level of techniques (operator splitting, the method of lines, the time integrators and why they were chosen), and ends with the module's limitations. No usage and no implementation detail.
 - Test problems holds the built-in test problems: [the list of all of them](verification.md), and one page per area (`tests-<area>.md`) with each problem's setup, reference solution and results, then what the unit tests check. It describes setups and results without giving instructions, and it is written so that another code can set up each problem from the page alone.
 - Reference holds facts to look up while working: the API generated from the docstrings and [performance](performance.md). It is descriptive reference material.
-- Notes holds what is not physics: the design notes and measurements (`*-findings.md`, `coupling-new-method*.md`), which keep their numbers as they were taken, and this page.
+- Notes holds this page, on how the documentation is built.
 
 ### A physics module
 

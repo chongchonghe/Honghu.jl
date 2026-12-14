@@ -16,9 +16,9 @@
 # Jacobian of the right-hand side; see the derivation in the middle of its Newton
 # loop. It shares `coupling_rhs` (its opening guess is one explicit step of it)
 # and nothing else. It is kept because Quokka runs it, and structural fidelity to
-# Quokka is a design goal of this code -- but it is no longer the default, and
-# `docs/coupling-findings.md` says why: over 240 cells spanning three opacity
-# laws it fails 75 where the bracketed solver fails none.
+# Quokka is a design goal of this code -- but it is no longer the default: over
+# 240 cells spanning three opacity laws it fails 75 where the bracketed solver
+# fails none.
 #
 # The two agreeing is worth more than either alone. They share the equations and
 # nothing else -- not the unknown, not the residual, not the opening iterate, not
@@ -265,9 +265,9 @@ The solve is two separate statements, and this is the whole of it:
     `IntervalNonlinearProblem` interface, as `root_finder`. The default is
     BracketingNonlinearSolve's `Brent`: Brent's method as Brent (1973) wrote it,
     with the minimum step and one evaluation per iteration, both since 1.12.8
-    (SciML/NonlinearSolve.jl#1340). Over the 240-cell sweep of
-    `docs/coupling-new-method.md` it needs 7.7 evaluations of the equation on
-    average and 12 at worst, with no failures. The package's other methods plug
+    (SciML/NonlinearSolve.jl#1340). Over a sweep of 240 test cells it needs
+    7.7 evaluations of the equation on average and 12 at worst, with no
+    failures. The package's other methods plug
     in unchanged -- `ModAB()` is close behind, `Bisection()` is the reference,
     slow and impossible to get wrong on a valid bracket. Before 1.12.8 its
     `Brent` had neither property and took 20.1 evaluations on average and 70 at
@@ -374,8 +374,8 @@ end
 # energy from it in closed form, and leaves one equation. Same bracket march,
 # same root-finder, same tolerance -- but a different convergence test, because
 # that equation's residual amplifies round-off by the collisional coupling
-# strength and the state across the final bracket does not. The derivation, the
-# bracket and the measurements are in `docs/coupling-new-method-dust.md`.
+# strength and the state across the final bracket does not. `docs/radiation.md`
+# states the method.
 function solve_coupling(m::BracketedCoupling,
                         s::CouplingState{NG,M,T,O,D}) where {NG,M,T,O,D<:BateKetoDust}
     Etot = abs(s.Egas + dot(gas_scale(s), s.Erad + s.src))

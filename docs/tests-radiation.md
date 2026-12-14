@@ -1,6 +1,6 @@
 # Radiation test problems
 
-The test problems of the radiation module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Radiation transport](radiation.md). All the test problems are listed in [Test problems](verification.md).
+The test problems of the radiation module, each with its setup, its reference solution and, for most, its results, then the properties the unit tests check. The equations and the method are in [Radiation transport](radiation.md). All the test problems are listed in [Test problems](verification.md).
 
 Unless a row says otherwise, a problem uses the defaults of [`RadiationPhysics`](reference/radiation.qmd#RadiationPhysics) and [`Simulation`](reference/simulation.qmd#Simulation): the M1 closure, the HLL radiation flux with PPM reconstruction, the IMEX PD-ARS integrator for the radiation, and a radiation Courant number $C_\mathrm{rad} = 0.3$, so that $\Delta t_\mathrm{rad} = C_\mathrm{rad}/(\hat c\sum_d 1/\Delta x_d)$. An opacity given as one number $\kappa$ is the Planck, energy and flux mean alike. Problems marked "the gas is static" run with `hydro = false`: the gas energy exchanges energy with the radiation, but the gas does not move. Problems 1 to 3, 5 and 7 are in code units with $c = a_r = 1$; the rest give their units.
 
@@ -87,7 +87,7 @@ $$\frac{\mathrm{d}E_\mathrm{gas}}{\mathrm{d}t} = -K\sqrt{T}\,(T - T_d), \qquad \
 
 $$c\rho\kappa\left(a_rT_d^4 - \sum_g E_g\right) = K\sqrt{T}\,(T - T_d),$$
 
-with $T = E_\mathrm{gas}/(\rho c_v)$, $f_g$ the Planck fraction of group $g$, and $K$ the collision coefficient times $n^2$ with $n = \rho = 1$. The reference solves the last equation for $T_d$ inside the right-hand side (it is monotone in $T_d$, so it has one root) and integrates the first two. Quokka's test replaces the emission $a_rT_d^4$ by $a_rT_d$ to make its reference a linear ODE; this problem keeps $a_rT_d^4$ and integrates the nonlinear ODE instead. With a constant opacity the total radiation energy does not depend on the grouping, which is what the four-group form checks. The measured errors are in [Dust-gas thermal coupling](coupling-new-method-dust.md).
+with $T = E_\mathrm{gas}/(\rho c_v)$, $f_g$ the Planck fraction of group $g$, and $K$ the collision coefficient times $n^2$ with $n = \rho = 1$. The reference solves the last equation for $T_d$ inside the right-hand side (it is monotone in $T_d$, so it has one root) and integrates the first two. Quokka's test replaces the emission $a_rT_d^4$ by $a_rT_d$ to make its reference a linear ODE; this problem keeps $a_rT_d^4$ and integrates the nonlinear ODE instead. With a constant opacity the total radiation energy does not depend on the grouping, which is what the four-group form checks.
 
 ## 5. Marshak wave
 
@@ -125,7 +125,7 @@ The Marshak wave of Vaytet et al. (2011), in the form of Quokka's `RadMarshakVay
 | Reference | none; the metrics are the position of the $T_\mathrm{gas} = 650$ K contour and the radiation temperature of the cell at the wall |
 | Run | [`marshak_vaytet`](reference/problems.qmd#marshak_vaytet)`(n = 64, ngroups = 4)` |
 
-The mean free path is $10^{-5}$ cm in the lowest group and 11 cm in the highest. The thermal front stays well inside the slab, but the highest group, whose mean free path is comparable to the slab, streams across it and warms the far end, which is why the far boundary is outflow and not a cold wall. The front position ($T_\mathrm{gas}$ half way between 300 and 1000 K, interpolated between cells) is what moves as the number of groups grows. The near-wall radiation temperature must sit just below $T_L$, or the wall is not driving the wave. Measurements with this problem are in [Coupling findings](coupling-findings.md) and [Standard and adaptive reduced speed of light approximations](rsla-findings.md).
+The mean free path is $10^{-5}$ cm in the lowest group and 11 cm in the highest. The thermal front stays well inside the slab, but the highest group, whose mean free path is comparable to the slab, streams across it and warms the far end, which is why the far boundary is outflow and not a cold wall. The front position ($T_\mathrm{gas}$ half way between 300 and 1000 K, interpolated between cells) is what moves as the number of groups grows. The near-wall radiation temperature must sit just below $T_L$, or the wall is not driving the wave.
 
 ## 7. Shadow
 
@@ -191,7 +191,7 @@ The supercritical shock of Lowrie & Edwards (2008) at Mach 5, in the form of Quo
 | Reference | the same problem at $\hat c = c$ on the same grid, `chat_over_c = 1` |
 | Run | [`radhydro_shock_super`](reference/problems.qmd#radhydro_shock_super)`(n = 128)` |
 
-The reduced speed of light leaves steady states unchanged but makes every radiative time scale longer by $c/\hat c$ ([The reduced speed of light](radiation.md#the-reduced-speed-of-light)). The strong exchange in the precursor amplifies the resulting error of the standard RSLA, a modelling error that does not decrease with resolution. The problem is the one that measures a `chat_limiter` such as [`StabilityBound`](reference/rsla.qmd#StabilityBound): its error and that of the standard RSLA against the $\hat c = c$ run are in [Standard and adaptive reduced speed of light approximations](rsla-findings.md).
+The reduced speed of light leaves steady states unchanged but makes every radiative time scale longer by $c/\hat c$ ([The reduced speed of light](radiation.md#the-reduced-speed-of-light)). The strong exchange in the precursor amplifies the resulting error of the standard RSLA, a modelling error that does not decrease with resolution. The problem is the one that measures a `chat_limiter` such as [`StabilityBound`](reference/rsla.qmd#StabilityBound): its relative $L_1$ error in $T_\mathrm{gas}$ against the $\hat c = c$ run is 0.17%, against 3.39% for the standard RSLA at the same cost (He, Krumholz & Wibking 2026, Sec. 5; `examples/irsla_paper.jl shock_super` makes both numbers).
 
 ## 10. Advected pulse in the dynamic diffusion limit
 

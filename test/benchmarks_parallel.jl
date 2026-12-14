@@ -8,9 +8,9 @@
 #   done
 #
 # Prints one line, `threads n ms/step Mcell/s KiB/step`: the minimum over
-# `NSAMPLES` steps of a fixed `dt` after warm-up, which is the number
-# `docs/parallel-findings.md` quotes. `--passes` adds the time of each whole-grid
-# pass of the hydro right-hand side, the breakdown that says where a step goes.
+# `NSAMPLES` steps of a fixed `dt` after warm-up. `--passes` adds the time of
+# each whole-grid pass of the hydro right-hand side, the breakdown that says
+# where a step goes.
 # `--tile` overrides the `tile` keyword of the simulation.
 
 using Honghu

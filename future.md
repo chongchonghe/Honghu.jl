@@ -186,7 +186,7 @@ Considered and consciously postponed, with the reason:
 | Strang splitting of hydro against radiation | Currently Lie, and documented as such. Source terms are already Strang-split. |
 | Renaming `source` to `radiation_source` | Clearer now that there are two source kinds, but it breaks callers to fix a documentation problem. |
 
-**Multigroup radiation** was on that list and has since been built (`src/planck.jl`, `src/coupling*.jl`, and `docs/radiation.md`). The estimate held exactly: transport generalised for free, and every difficulty was in the coupling — which is why there are now three interchangeable solvers for it, and a pluggable linear solve inside `QuokkaCoupling`. What the entry got wrong is that the conditioning argument for the replaced base variables survived intact; it was `DirectCoupling`, in the natural variables and since deleted, whose achievable tolerance degraded with the optical depth, which is the measurement of what the replacement buys (`docs/coupling-findings.md`).
+**Multigroup radiation** was on that list and has since been built (`src/planck.jl`, `src/coupling*.jl`, and `docs/radiation.md`). The estimate held exactly: transport generalised for free, and every difficulty was in the coupling — which is why there are now three interchangeable solvers for it, and a pluggable linear solve inside `QuokkaCoupling`. What the entry got wrong is that the conditioning argument for the replaced base variables survived intact; it was `DirectCoupling`, in the natural variables and since deleted, whose achievable tolerance degraded with the optical depth.
 
 ## MHD
 

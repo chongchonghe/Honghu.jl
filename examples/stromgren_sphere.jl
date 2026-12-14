@@ -19,8 +19,7 @@
 # temperature in Test 2) and stromgren_test<k>_radius.png (the radius against both references).
 #
 # Test 1 has an analytic reference; Test 2 has none, and the reference columns of its file are
-# the Test 1 ones, for scale. See docs/photoionization-findings.md for what the numbers mean
-# and what a run of this size costs.
+# the Test 1 ones, for scale. docs/tests-photochemistry.md has the setups and the results.
 
 using Honghu
 using Printf

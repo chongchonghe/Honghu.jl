@@ -2,7 +2,7 @@
 
 The test problems of the photochemistry module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Photochemistry](photochemistry.md). All the test problems are listed in [Test problems](verification.md).
 
-The first three tests are from Iliev et al. (2006, 2009): an ionizing source switched on in uniform neutral hydrogen, static in Tests 1 and 2. The figures and the numbers in their tables are made by `julia --project=. -t auto docs/make_figures.jl stromgren`, which takes about 12 minutes on 8 threads, and those of the D-type front by `docs/make_figures.jl dtype_front` (about 3 minutes). How the shape of the front depends on the kernel that spreads the source over the cells is measured in the [source kernel findings](source-kernel-findings.md).
+The first three tests are from Iliev et al. (2006, 2009): an ionizing source switched on in uniform neutral hydrogen, static in Tests 1 and 2. The figures and the numbers in their tables are made by `julia --project=. -t auto docs/make_figures.jl stromgren`, which takes about 12 minutes on 8 threads, and those of the D-type front by `docs/make_figures.jl dtype_front` (about 3 minutes).
 
 All four problems are in CGS units and share these choices. The radiation is one photon band with no thermal opacity, $\beta$-order 0 (no $v/c$ terms) and a constant $\hat c$, with the defaults of [`RadiationPhysics`](reference/radiation.qmd#RadiationPhysics): the M1 closure, the HLL flux with PPM reconstruction, the IMEX PD-ARS integrator and a radiation Courant number of 0.3. Where the hydrodynamics is on, it uses the defaults of [`Simulation`](reference/simulation.qmd#Simulation): HLLC, PPM, SSP-RK2 and a Courant number of 0.4. The gas is hydrogen, an ideal gas with $\gamma = 5/3$, and the initial radiation energy is zero. The box is the octant $[0, L]^3$ with the source in the corner at the origin, and receives $\dot N/8$; `centered = true` puts the source at the centre of $[-L, L]^3$ and emits the whole $\dot N$, for measuring the shape of the region (outflow on every face in the Iliev tests, reflecting in the D-type front).
 
@@ -48,7 +48,7 @@ At finite $\hat c$ the full equation is the front equation of Shapiro et al. (20
 | 200 | 5.011 | 4.934 | +1.6% | 5.017 | −0.1% |
 | 500 | 5.489 | 5.352 | +2.6% | 5.363 | +2.3% |
 
-The front follows the finite-$\hat c$ solution to within 2.6% at all times. Early on it lags the $\hat c = c$ curve, because many of the photons are still in flight at $\hat c$, and it catches up as the front slows. The excess of about 2.5% at late times does not depend on $\hat c$ ([findings, section 3](photoionization-findings.md#the-reduced-speed-of-light-on-test-1)). The run had no failed chemistry solves.
+The front follows the finite-$\hat c$ solution to within 2.6% at all times. Early on it lags the $\hat c = c$ curve, because many of the photons are still in flight at $\hat c$, and it catches up as the front slows. The excess of about 2.5% at late times does not depend on $\hat c$. The run had no failed chemistry solves.
 
 ## 2. Iliev Test 2: H II region with heating and cooling
 
@@ -128,7 +128,7 @@ At $n_{\rm H} = 139.9$ cm$^{-3}$ the gas heats and cools within a few hundred ye
 | cavity $T/T_{\rm eq} - 1$ | $-0.19\%$ | $-0.19\%$ | $-0.15\%$ | $-0.12\%$ | $-0.14\%$ |
 | neutral $T/T_{\rm eq} - 1$ | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% |
 
-Both checks pass at every output time, the radius by a margin of 1.8 cells at the end and the temperatures by a factor of 25. The radius runs slightly ahead of Spitzer, by 4% at the end. Backward Euler did not converge in 71 of $3.9\times10^8$ chemistry solves. At $64^3$ the run passes both checks too, with $+2.39$ cells at the end ([source kernel findings, section 4](source-kernel-findings.md#the-d-type-phase-in-quokkas-test)); `julia --project=. -t auto docs/make_figures.jl dtype_front64` draws this figure at $64^3$, into `artifacts/dtype_front/`, not the site.
+Both checks pass at every output time, the radius by a margin of 1.8 cells at the end and the temperatures by a factor of 25. The radius runs slightly ahead of Spitzer, by 4% at the end. Backward Euler did not converge in 71 of $3.9\times10^8$ chemistry solves. At $64^3$ the run passes both checks too, with $+2.39$ cells at the end; `julia --project=. -t auto docs/make_figures.jl dtype_front64` draws this figure at $64^3$, into `artifacts/dtype_front/`, not the site.
 
 ## 5. What the unit tests check
 

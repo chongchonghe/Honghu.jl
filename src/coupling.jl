@@ -472,7 +472,7 @@ so it brackets like [`energy_balance`](@ref) does in `E_gas`.
 `H` is *not* a good convergence test: its collision term multiplies the
 round-off in `T - Td` by `dt K sqrt(T)`, which reaches 1e8 of the cell's energy
 in a strongly coupled cell. [`BracketedCoupling`](@ref) tests the state across
-its final bracket instead; `docs/coupling-new-method-dust.md` §4.
+its final bracket instead.
 """
 @inline function dust_energy_balance(s::CouplingState{NG,M,T,O,D}, Td) where {NG,M,T,O,D<:BateKetoDust}
     emis, absorp = coupling_coefficients(s, Td)

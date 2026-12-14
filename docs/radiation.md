@@ -74,7 +74,7 @@ What is left is one scalar equation, the conservation of the cell's energy:
 
 $$G(E_\mathrm{gas}) = E_\mathrm{gas} + \sum_g \frac{c}{\hat c}E_g\big(T(E_\mathrm{gas})\big) - E_\mathrm{tot} = 0.$$
 
-$G$ always changes sign on a known interval. The default solver, [`BracketedCoupling`](reference/coupling.qmd#BracketedCoupling), marches a bracket outward from the old gas energy by factors of two, so that with a steeply temperature-dependent opacity it finds the root next to the old state and not another one, and then finds the root with Brent's method (Brent 1973). It needs no Jacobian and no linear solve. Over 240 test cells with three opacity laws and optical depths per cell from $10^{-4}$ to $10^{12}$ it fails on none, where an unreduced $(1 + N_g)$ Newton iteration fails on 75: linearised about a state where the group equations are not satisfied, Newton's direction itself is wrong ([The production matter-radiation coupling](coupling-new-method.md)).
+$G$ always changes sign on a known interval. The default solver, [`BracketedCoupling`](reference/coupling.qmd#BracketedCoupling), marches a bracket outward from the old gas energy by factors of two, so that with a steeply temperature-dependent opacity it finds the root next to the old state and not another one, and then finds the root with Brent's method (Brent 1973). It needs no Jacobian and no linear solve. Over 240 test cells with three opacity laws and optical depths per cell from $10^{-4}$ to $10^{12}$ it fails on none, where an unreduced $(1 + N_g)$ Newton iteration fails on 75: linearised about a state where the group equations are not satisfied, Newton's direction itself is wrong.
 
 Two other solvers exist for comparison. [`QuokkaCoupling`](reference/coupling.qmd#QuokkaCoupling) is Quokka's $(1 + N_g)$ Newton-Raphson iteration in $(E_\mathrm{gas}, R_g)$, with $R_g$ the energy transferred to group $g$. [`AdaptiveCoupling`](reference/coupling.qmd#AdaptiveCoupling) integrates the local system with an error-controlled stiff ODE solver; it is a reference for the one-step solvers and too slow for production.
 
@@ -86,7 +86,7 @@ With a dust model, the radiation couples to dust at its own temperature $T_d$ an
 
 $$\Lambda_{gd} = K n^2\sqrt{T}\,(T - T_d).$$
 
-The dust holds no energy, so $T_d$ is set by the balance between $\Lambda_{gd}$ and what the dust radiates net, and the opacity is the dust's (Bate & Keto 2015). The unknown of the scalar equation is then $T_d$: given $T_d$, the group equations give the $E_g$, and energy conservation gives the gas energy, so what is left is the gas equation. Total energy is conserved at every iterate, and no switch between a coupled and a decoupled regime is needed: $K = 0$ is an ordinary case ([Dust-gas thermal coupling](coupling-new-method-dust.md)).
+The dust holds no energy, so $T_d$ is set by the balance between $\Lambda_{gd}$ and what the dust radiates net, and the opacity is the dust's (Bate & Keto 2015). The unknown of the scalar equation is then $T_d$: given $T_d$, the group equations give the $E_g$, and energy conservation gives the gas energy, so what is left is the gas equation. Total energy is conserved at every iterate, and no switch between a coupled and a decoupled regime is needed: $K = 0$ is an ordinary case.
 
 ## 5. The reduced speed of light
 
@@ -94,7 +94,7 @@ Let $\phi = \hat c/c$. In the equations of section 1, $\phi$ multiplies the time
 
 ### 5.1 The standard RSLA
 
-The reduced speed of light approximation (RSLA; Gnedin & Abel 2001) uses one $\phi = \phi_0$ everywhere. It is accurate when $\hat c$ is still faster than every other signal in the problem, the fluid's $|v| + c_s$ by a factor of about 20, and when a dynamic diffusion time is not what the problem measures. Its error is a modelling error: it does not decrease with resolution ([Standard and adaptive reduced speed of light approximations](rsla-findings.md)).
+The reduced speed of light approximation (RSLA; Gnedin & Abel 2001) uses one $\phi = \phi_0$ everywhere. It is accurate when $\hat c$ is still faster than every other signal in the problem, the fluid's $|v| + c_s$ by a factor of about 20, and when a dynamic diffusion time is not what the problem measures. Its error is a modelling error: it does not decrease with resolution.
 
 ### 5.2 The adaptive RSLA
 
@@ -110,7 +110,7 @@ Three properties follow from the analysis:
 - The time step stays that of the standard RSLA. It is set by $\phi_0$, never by the local $\phi$.
 - $\phi$ is held fixed over a substep, per group. What a local $\phi$ conserves is $E_\mathrm{gas} + \sum_g E_g/\phi_g$. Because $\phi$ multiplies the time derivative and not the flux divergence, steady states are exact for any $\phi(\mathbf{x})$.
 
-On the Mach 5 supercritical radiative shock, ARSA has a relative $L_1$ error of 0.17% against 3.39% for the RSLA at the same cost ([findings, A1](rsla-findings.md)).
+On the Mach 5 supercritical radiative shock, ARSA has a relative $L_1$ error of 0.17% against 3.39% for the RSLA at the same cost (He, Krumholz & Wibking 2026, Sec. 5).
 
 ## 6. Limitations
 

@@ -160,7 +160,7 @@ julia --project=. -t 8 test/benchmarks_parallel.jl   # run once per thread count
 
 ## Reproduce published results
 
-Every figure and number on the verification and physics pages is made by `docs/make_figures.jl`, which runs only the figures named on its command line and prints the numbers it plots. All of them take about 20 minutes on 18 threads, most of it the Stromgren spheres and the gravitational collapse:
+The figures and tables of the test-problem pages are made by `docs/make_figures.jl`, which runs only the figures named on its command line and prints the numbers it plots. All of them take about 20 minutes on 18 threads, most of it the Stromgren spheres and the gravitational collapse:
 
 ```bash
 julia --project=. -t auto docs/make_figures.jl                    # all figures
@@ -174,10 +174,4 @@ The adaptive reduced speed of light paper (He, Krumholz & Wibking 2026) has ever
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=arsa                 # all sections
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=arsa checkerboard    # one section
 julia --project=. -t 4 examples/linear_waves_rhd.jl --outdir=arsa            # the linear waves
-```
-
-The design notes say which script makes each of their numbers; [The matter-radiation coupling](coupling-findings.md) has its tables made by:
-
-```bash
-julia --project=. -t 4 docs/coupling-experiments/coupling_study.jl
 ```

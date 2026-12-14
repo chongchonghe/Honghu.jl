@@ -12,8 +12,8 @@
 # This file holds the model only. How one backward-Euler step of it is solved --
 # reduced to one scalar equation in the dust temperature -- is
 # `dust_energy_balance` in `coupling.jl` and the `BateKetoDust` method of
-# `solve_coupling(::BracketedCoupling, …)`; `docs/coupling-new-method-dust.md`
-# derives it.
+# `solve_coupling(::BracketedCoupling, …)`; `docs/radiation.md` states the
+# method.
 
 """
     AbstractDustModel

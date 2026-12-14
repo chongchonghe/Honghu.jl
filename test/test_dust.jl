@@ -1,6 +1,6 @@
 # Dust-gas thermal coupling (`BateKetoDust`), solved by `BracketedCoupling` as
-# one equation in the dust temperature. `docs/coupling-new-method-dust.md`
-# derives it; these are the properties it has to keep.
+# one equation in the dust temperature. `docs/radiation.md` states the method;
+# these are the properties it has to keep.
 
 using Honghu: CouplingState, SVec, solve_coupling, gas_scale, dust_energy_balance
 

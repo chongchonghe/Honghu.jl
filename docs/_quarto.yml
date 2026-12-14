@@ -27,13 +27,6 @@ project:
     - tests-particles.md
     - tests-photochemistry.md
     - performance.md
-    - coupling-new-method.md
-    - coupling-new-method-dust.md
-    - coupling-findings.md
-    - rsla-findings.md
-    - photoionization-findings.md
-    - source-kernel-findings.md
-    - parallel-findings.md
     - documentation.md
 
 website:
@@ -52,7 +45,8 @@ website:
       - sidebar:physics
       - sidebar:tests
       - sidebar:reference
-      - sidebar:notes
+      - href: documentation.md
+        text: Notes
     right:
       - icon: github
         href: https://github.com/chongchonghe/Honghu.jl
@@ -112,21 +106,6 @@ website:
             - reference/problems.qmd
             - reference/utilities.qmd
         - performance.md
-    - id: notes
-      title: Notes
-      contents:
-        - section: Design notes and measurements
-          contents:
-            - coupling-new-method.md
-            - coupling-new-method-dust.md
-            - coupling-findings.md
-            - rsla-findings.md
-            - photoionization-findings.md
-            - source-kernel-findings.md
-            - parallel-findings.md
-        - section: The documentation
-          contents:
-            - documentation.md
 
 format:
   html:

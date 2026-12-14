@@ -61,8 +61,8 @@ const INTROS = Dict(
     "gravity" => "The equations and the method are explained in [Self-gravity](../gravity.md), and tested in [Self-gravity test problems](../tests-gravity.md).",
     "particles" => "The equations and the method are explained in [Particles](../particles.md), and tested in [Particle test problems](../tests-particles.md).",
     "radiation" => "The equations and the method are explained in [Radiation transport](../radiation.md), and tested in [Radiation test problems](../tests-radiation.md); [How to set up a simulation](../howto-setup.md#add-radiation) shows how to use these.",
-    "rsla" => "The measurements behind the reduced speed of light are in [Standard and adaptive reduced speed of light approximations](../rsla-findings.md).",
-    "coupling" => "The method is explained in [Radiation transport](../radiation.md#matter-radiation-coupling) and derived in [The production matter-radiation coupling](../coupling-new-method.md).",
+    "rsla" => "The method is explained in [Radiation transport](../radiation.md#the-adaptive-rsla).",
+    "coupling" => "The method is explained in [Radiation transport](../radiation.md#matter-radiation-coupling).",
     "chemistry" => "The equations and the method are explained in [Photochemistry](../photochemistry.md), and tested in [Photochemistry test problems](../tests-photochemistry.md).",
     "output" => "[How to run and analyse a simulation](../howto-run.md) shows how to use these.",
     "problems" => "[Test problems](../verification.md) lists every problem with what it tests and its reference solution, and links to the page of each area, with the setups and the results.",
@@ -79,10 +79,7 @@ const SECTIONS = [
     "Test problems" => ["verification.md", "tests-hydrodynamics.md", "tests-radiation.md", "tests-mhd.md",
                         "tests-gravity.md", "tests-particles.md", "tests-photochemistry.md"],
     "Reference" => ["performance.md"],
-    "Notes" => ["coupling-new-method.md", "coupling-new-method-dust.md",
-                "coupling-findings.md", "rsla-findings.md", "photoionization-findings.md",
-                "source-kernel-findings.md",
-                "parallel-findings.md", "documentation.md"],
+    "Notes" => ["documentation.md"],
 ]
 const NOTES = reduce(vcat, last.(SECTIONS))
 

@@ -336,8 +336,7 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     always `nothing`. The answer
     is the same to the bit whatever `tile` is: it changes speed only. On a
     machine with different caches another tile may be faster, and
-    `test/benchmarks_parallel.jl --tile=a,b,c` measures one;
-    `docs/parallel-findings.md` says how the defaults were chosen.
+    `test/benchmarks_parallel.jl --tile=a,b,c` measures one.
   - `flush_subnormals = true` : [`step!`](@ref) runs with subnormal numbers
     flushed to zero, on the calling thread and on every task it spawns, and
     restores the caller's mode on return. A blast or a shock spreads values

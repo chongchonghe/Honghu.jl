@@ -1,6 +1,6 @@
 # Photochemistry
 
-The photochemistry module evolves the ionization state and temperature of hydrogen gas lit by ionizing photons. It follows the ATON scheme of Aubert & Teyssier (2008) in the on-the-spot approximation, as Quokka's photoionization module does, and its benchmark is the Stromgren-sphere comparison of Iliev et al. (2006). This page gives the equations and the numerical method. The functions and types are documented on the reference page [Photoionization chemistry](reference/chemistry.qmd), and the cost and accuracy are measured in [the findings note](photoionization-findings.md). Its test problems and what the unit tests check are on [Photochemistry test problems](tests-photochemistry.md).
+The photochemistry module evolves the ionization state and temperature of hydrogen gas lit by ionizing photons. It follows the ATON scheme of Aubert & Teyssier (2008) in the on-the-spot approximation, as Quokka's photoionization module does, and its benchmark is the Stromgren-sphere comparison of Iliev et al. (2006). This page gives the equations and the numerical method. The functions and types are documented on the reference page [Photoionization chemistry](reference/chemistry.qmd). Its test problems and what the unit tests check are on [Photochemistry test problems](tests-photochemistry.md).
 
 ## 1. Governing equations
 
@@ -72,7 +72,7 @@ $$\Lambda = \chi_{\rm H}\,\beta\,n_e n_{\rm H^0} + (\Lambda_{\rm rec} + \Lambda_
 
 These are Quokka's processes for hydrogen, without its metal-line and neutral-ISM terms, plus the Ly$\alpha$ cooling.
 
-Test 2 uses $\varepsilon_{\rm heat} = \varepsilon - \chi_{\rm H}$ (16.05 eV, as in Quokka), which is too large for a broad spectrum. Because $\sigma$ falls steeply with frequency, the low-energy photons do most of the ionizing, and the optically thin value is $\langle\varepsilon\rangle\,\sigma_E/\sigma_N - \chi_{\rm H} \approx 6.3$ eV for a $10^5$ K blackbody. One band cannot get both the ionization and the heating right. The effect on Test 2 is small: the ionized gas is about 10% hotter ([findings, section 4](photoionization-findings.md#the-overheating-of-test-2)).
+Test 2 uses $\varepsilon_{\rm heat} = \varepsilon - \chi_{\rm H}$ (16.05 eV, as in Quokka), which is too large for a broad spectrum. Because $\sigma$ falls steeply with frequency, the low-energy photons do most of the ionizing, and the optically thin value is $\langle\varepsilon\rangle\,\sigma_E/\sigma_N - \chi_{\rm H} \approx 6.3$ eV for a $10^5$ K blackbody. One band cannot get both the ionization and the heating right. The effect on Test 2 is small: the ionized gas is about 10% hotter.
 
 For Iliev's Test 1 the energy equation is replaced by a fixed temperature, $T = 10^4$ K.
 
@@ -90,7 +90,7 @@ Light crosses an H II region in about $10^4$ years while the region evolves over
 
 Quokka writes the same scheme in $N_Q = N_\gamma/\phi$, with unscaled sources and $\hat c$ in both rates.
 
-The RSLA is accurate when $\hat c$ exceeds the speed of the ionization front (section 1.8). Early on the front is faster than any affordable $\hat c$ and is held back by it ([findings, section 3](photoionization-findings.md#the-reduced-speed-of-light-on-test-1)).
+The RSLA is accurate when $\hat c$ exceeds the speed of the ionization front (section 1.8). Early on the front is faster than any affordable $\hat c$ and is held back by it.
 
 ### 1.7 Conservation laws
 
@@ -126,7 +126,7 @@ $$U^{n+1} = \Big[\mathcal C_{\Delta t_r}\,\mathcal T_{\Delta t_r}\Big]^{n_{\rm s
 
 where the radiation subcycles because its Courant step, $\Delta t_r \propto \Delta x/\hat c$, is much shorter than the hydrodynamic one. Within a substep the photons are transported first and the chemistry then acts over the whole substep, as in ATON and Quokka. The transport operators are those of Honghu's hydrodynamics and radiation transport. This Lie splitting is first order in time.
 
-The emission enters $\mathcal C$ as photons added at the start of the substep. In an opaque cell the gas then ionizes early and recombines for the rest of the substep, which biases the ionization equilibrium low by about $\alpha_B n_{\rm H} x^2\Delta t_r/2$, with $x = n_{\rm H^+}/n_{\rm H}$. In a uniform test with $x = 0.5$ exact, this gave 0.4939 at $\Delta t_r = 0.05\,t_{\rm rec}$ and 0.4450 at $0.5\,t_{\rm rec}$ ([findings, section 5](photoionization-findings.md#two-choices-in-the-scheme-that-the-results-depend-on)). Strang-split or in-ODE emission would remove the bias; neither is implemented. Since $\Delta t_r \propto 1/\hat c$, a smaller $\hat c$ makes the bias larger and the local problem stiffer.
+The emission enters $\mathcal C$ as photons added at the start of the substep. In an opaque cell the gas then ionizes early and recombines for the rest of the substep, which biases the ionization equilibrium low by about $\alpha_B n_{\rm H} x^2\Delta t_r/2$, with $x = n_{\rm H^+}/n_{\rm H}$. In a uniform test with $x = 0.5$ exact, this gave 0.4939 at $\Delta t_r = 0.05\,t_{\rm rec}$ and 0.4450 at $0.5\,t_{\rm rec}$. Strang-split or in-ODE emission would remove the bias; neither is implemented. Since $\Delta t_r \propto 1/\hat c$, a smaller $\hat c$ makes the bias larger and the local problem stiffer.
 
 ### 2.2 Advection of the species
 
@@ -146,7 +146,7 @@ with $S$ the source terms of sections 1.1 to 1.4 and the photon loss. The photon
 
 The default integrator is `Rosenbrock23` from OrdinaryDiffEq, the method of MATLAB's `ode23s` (Shampine & Reichelt 1997): a linearly implicit, second-order Rosenbrock-W method with an embedded third-order error estimate. Each internal step solves linear systems with $I - \gamma h J$, $J = \partial S/\partial u$, instead of iterating Newton's method, and the step size is adapted to keep the error estimate below $a_i + r\,|u_i|$ for each unknown. Each cell takes the internal steps it needs to keep the error within tolerance.
 
-The relative tolerance is $r = 10^{-2}$. The absolute tolerances are $10^{-8}$ of a physical scale of each unknown: the total particle density for the species and for $N$ (one photon per particle in the budget of section 1.6), the cell's internal energy for $e$, and 1 for $f$. A tolerance then means the same in every cell and unit system. The Jacobian is exact and analytic, including the temperature dependence of every rate. Negative densities enter the rates as zero, so a trial state slightly below zero cannot create atoms. On the Iliev tests this takes about 15 internal steps and 5 to 6.5 µs per cell per substep, with no failures ([findings, section 1](photoionization-findings.md#cost-of-the-chemistry-step)).
+The relative tolerance is $r = 10^{-2}$. The absolute tolerances are $10^{-8}$ of a physical scale of each unknown: the total particle density for the species and for $N$ (one photon per particle in the budget of section 1.6), the cell's internal energy for $e$, and 1 for $f$. A tolerance then means the same in every cell and unit system. The Jacobian is exact and analytic, including the temperature dependence of every rate. Negative densities enter the rates as zero, so a trial state slightly below zero cannot create atoms. On the Iliev tests this takes about 15 internal steps and 5 to 6.5 µs per cell per substep, with no failures.
 
 ### 2.4 The alternative: one backward-Euler step
 
@@ -158,7 +158,7 @@ Newton can fail on this equation:
 - in very stiff photoionization, $\Gamma\,\Delta t_r \sim 10^2$ to $10^3$;
 - across a discontinuous rate, such as the 100 K switch of the recombination cooling.
 
-It failed in 10% of a 2592-cell stress grid and nowhere in the Iliev tests. On Test 2 it matches the Rosenbrock radius to 0.1%, and the front temperature to within 29% ([findings, section 2](photoionization-findings.md#the-two-integrators-on-test-2)). Failed cells are always reported.
+It failed in 10% of a 2592-cell stress grid and nowhere in the Iliev tests. On Test 2 it matches the Rosenbrock radius to 0.1%, and the front temperature to within 29%. Failed cells are always reported.
 
 ## 3. Design
 
@@ -182,7 +182,7 @@ and a `jaffgen.toml` that names the network and sets its radiation bands. JAFF w
 - A constant reduced speed of light, a monatomic gas ($\gamma = 5/3$) and CGS units.
 - First-order splitting (section 2.1), and a species renormalisation that does not conserve each species (section 2.2).
 - One band cannot get the heating right for a broad spectrum (section 1.4).
-- The front is not quite round. Its shape follows the kernel that spreads a point source over the cells: the default Gaussian of width $1.5\,\Delta x$ leaves lobes of a few per cent, and a Gaussian of width $3\,\Delta x$ gives a front round to 0.3% ([source kernel findings](source-kernel-findings.md)). Part of the offset of the front from the finite-$\hat c$ solution is unexplained ([findings, section 3](photoionization-findings.md#the-reduced-speed-of-light-on-test-1)).
+- The front is not quite round. Its shape follows the kernel that spreads a point source over the cells: the default Gaussian of width $1.5\,\Delta x$ leaves lobes of a few per cent, and a Gaussian of width $3\,\Delta x$ gives a front round to 0.3%. Part of the offset of the front from the finite-$\hat c$ solution is unexplained.
 
 ## References
 
