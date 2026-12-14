@@ -8,6 +8,7 @@ LocalPreferences.toml
 *.h3d
 .DS_Store
 .claude/
+.rscode/
 
 /examples/*.png
 /examples/*.txt
