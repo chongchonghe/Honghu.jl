@@ -76,7 +76,7 @@ BracketingNonlinearSolve = "1.12.8"
 # Aqua's compat check asks for the entry.
 Dates = "1"
 # The import check of `test/test_quality.jl`, test-only.
-ExplicitImports = "1"
+ExplicitImports = "1.15"
 # The test oracle of the Poisson solvers (`test/test_gravity.jl`) and nothing else.
 FFTW = "1"
 # 0.9 and 0.10 both have the `@kernel`, `@index(Global, NTuple)` and `synchronize`

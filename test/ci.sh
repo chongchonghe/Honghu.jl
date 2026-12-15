@@ -152,7 +152,7 @@ copy_tree() {
         tar --null -T - -cf -) | tar -xf - -C "$2"
 }
 
-# One task (`suite` or `docs`) on one version: a fresh copy, an isolated depot (the
+# One task (`suite`, `bounds` for the suite with --check-bounds, or `docs`) on one version: a fresh copy, an isolated depot (the
 # version's bundled stdlib caches only, never ~/.julia), then the CI steps.
 run_task() {
     local task=$1 v=$2 work="$base/work-$1-$2" depot="$base/depot-$2"
@@ -170,11 +170,15 @@ run_task() {
     # ... and `git status` from the copy must not write its stat data into the real
     # index, or hold index.lock while you commit
     export GIT_DIR GIT_OPTIONAL_LOCKS=0
-    if [[ $task == suite ]]; then suite_steps julia +"$v"; else docs_steps julia +"$v"; fi
+    if [[ $task == docs ]]; then docs_steps julia +"$v"; else suite_steps julia +"$v"; fi
 }
 
 jobs=()
-((tests)) && for v in "${versions[@]}"; do jobs+=("suite $v"); done
+# A bounds-checked run is a task of its own, with its own copy, log and status file, so
+# that it never reports the result of an ordinary run of the same version, or the reverse.
+suitetask=suite
+((${#suiteflags[@]})) && suitetask=bounds
+((tests)) && for v in "${versions[@]}"; do jobs+=("$suitetask $v"); done
 ((docs)) && jobs+=("docs $dv")
 
 for n in "${!jobs[@]}"; do
