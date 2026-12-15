@@ -303,6 +303,30 @@ end
     @test hi_hi != lo_lo               # ... and the speed genuinely matters
 end
 
+@testset "scale_by_phi! scales each group of each cell by its own phi" begin
+    # Every component of group `gr` in an interior cell is multiplied by that cell's
+    # `chat[gr]/c`, and nothing else is written. Checked on a 3D grid with two
+    # groups, where all four components of a group carry an update: the loop once
+    # ran over components 0:3 of each group instead of 1:4, so the z-flux of a group
+    # took the factor of the next group (or of the next cell), and `@inbounds` hid
+    # the write at index 0. `phi * 1.0 == phi` exactly, so the test is `==`.
+    sim, _ = P.marshak_vaytet(n=8, ngroups=2)
+    phys = sim.radiation
+    ng = 2
+    g = CartesianGrid(n=(3, 3, 3), xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0), nghost=2)
+    dR = allocate(g, NRAD * ng)
+    fill!(dR, 1.0)
+    chat = allocate(g, ng)
+    for k in axes(chat, 4), j in axes(chat, 3), i in axes(chat, 2), gr in 1:ng
+        chat[gr, i, j, k] = phys.c / (1 + gr + 2i + 7j + 19k)     # a different phi everywhere
+    end
+    Honghu.scale_by_phi!(dR, chat, phys, g)
+    interior(i, j, k) = i in g.lo[1]:g.hi[1] && j in g.lo[2]:g.hi[2] && k in g.lo[3]:g.hi[3]
+    expected = [interior(i, j, k) ? chat[(n - 1) ÷ NRAD + 1, i, j, k] / phys.c : 1.0
+                for n in axes(dR, 1), i in axes(dR, 2), j in axes(dR, 3), k in axes(dR, 4)]
+    @test dR == expected
+end
+
 @testset "a per-group chat breaks the RSLA's energy identity" begin
     # No transport, one cell, two groups, relaxing from Tgas = 1.3 against a
     # Trad = 0.5 spectrum. With a *uniform* phi the coupling obeys
