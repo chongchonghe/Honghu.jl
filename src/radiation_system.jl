@@ -492,7 +492,7 @@ function scale_by_phi!(dR::AbstractArray{T,4}, chat::AbstractArray{T,4},
             # chat = c, so a cell at phi = 1 runs the unmodified scheme bit for bit.
             phi = chat[gr, i, j, k] / c
             b = gbase(gr)
-            for n in 0:3
+            for n in IERAD:IFRZ
                 dR[b+n, i, j, k] *= phi
             end
         end
