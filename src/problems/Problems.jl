@@ -46,7 +46,7 @@ variant, splatted into the factory.
 module Problems
 
 using ..Honghu
-using ..Honghu: SVec, AbstractClosure
+using ..Honghu: AbstractClosure
 # for `rad_dust_reference`, the one problem whose reference is an ODE solve
 using OrdinaryDiffEq: ODEProblem, Rodas5P, AutoFiniteDiff
 

@@ -48,8 +48,8 @@ run!(sim; tmax, outdir = "kh", dtout = 0.2)
 """
 module Honghu
 
-using Printf
-using Dates          # provenance timestamps only; a stdlib, not a package
+using Printf: @printf, @sprintf
+using Dates: Dates   # provenance timestamps only (`compare.jl`); a stdlib, not a package
 # Two names, not the package: `DenseSolve` factorises the coupling's Newton
 # matrix with them (see `newton.jl`). Imported selectively because LinearAlgebra
 # exports `dot` and `norm`, which `staticvec.jl` defines for `SVec` as its own --
