@@ -71,10 +71,11 @@ The setups and the results: [Self-gravity test problems](tests-gravity.md).
 
 ## Particles
 
-| Problem | What it tests | Reference solution | Metrics | Results elsewhere |
-|:---|:---|:---|:---:|:---|
-| [`binary_orbit`](reference/problems.qmd#binary_orbit) | two particles on a circular orbit, through the mesh | [`binary_state`](reference/problems.qmd#binary_state), the Kepler orbit | |  |
-| [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere) | a massless particle oscillating through a uniform body | [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2) | |  |
+| Problem                                                                 | What it tests                                                                                                                                           | Reference solution                                                                                                                                                                                                             | Metrics | Results elsewhere |
+|:------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------:|:------------------|
+| [`binary_orbit`](reference/problems.qmd#binary_orbit)                   | two particles on a circular orbit, through the mesh                                                                                                     | [`binary_state`](reference/problems.qmd#binary_state), the Kepler orbit                                                                                                                                                        |         |                   |
+| [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere) | a massless particle oscillating through a uniform body                                                                                                  | [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2)                                                                                                                                                              |         |                   |
+| [`sn_remnant`](reference/problems.qmd#sn_remnant)                       | He et al. (2026) Sec. 4.4: one supernova in uniform gas with cooling, from $n_{\rm H} = 0.1$ to 100 cm$^{-3}$, with Quokka's scheme and with heat alone | [`sn_terminal_momentum`](reference/problems.qmd#sn_terminal_momentum), the empirical $2.8\times10^5\,M_\odot\,{\rm km\,s^{-1}}\,n_{\rm H}^{-0.17}$; measured with [`radial_momentum`](reference/particles.qmd#radial_momentum) |         |                   |
 
 The setups and the results: [Particle test problems](tests-particles.md).
 

@@ -1,0 +1,471 @@
+# Supernova feedback from star particles: Quokka's prescription (He et al. 2026,
+# arXiv:2509.18261, Sec. 3.2; Quokka's `particle_deposition.hpp`, namespace
+# `SNFeedbackUtils`).
+#
+# A massive star particle explodes at the end of the step in which its `death_time`
+# falls. Its ejecta, energy and (for the composite scheme) momentum go into a buffer
+# over a sphere of radius 3 cells, the buffers of all the stars that explode in one
+# step are summed, and a limiter adds the sum to the state cell by cell. Every
+# explosion reads the state from before any of them, so the result does not depend on
+# the order of the particles. The deposit is serial: a few hundred cells per
+# explosion, on the rare steps that have one.
+
+"""
+    SN_PROGENITOR, SN_REMNANT
+
+Values of the particle component `stage` ([`PARTICLE_COMPONENTS`](@ref)): a star that
+will explode as a supernova, and what is left after it has. They are Quokka's
+`StellarEvolutionStage::SNProgenitor` and `SNRemnant` (1 and 2), so that particle
+tables can be exchanged with Quokka. [`MassiveStar`](@ref) particles start as
+`SN_PROGENITOR`.
+"""
+const SN_PROGENITOR = Int32(1)
+
+"""
+    SN_REMNANT
+
+The `stage` of a star particle after its supernova (Quokka's `SNRemnant`, 2); see
+[`SN_PROGENITOR`](@ref).
+"""
+const SN_REMNANT = Int32(2)
+
+# The deposition kernel: the fraction of each cell of the 7^3 block around the star's
+# cell that lies inside a sphere of radius 3 cells about the centre of that cell,
+# divided by the sphere's volume (so the weights sum to 1). Indexed by the absolute
+# offsets (|a|, |b|, |c|). Quokka's `stencil_weights_gpu`, digit for digit.
+const SN_STENCIL = 3
+const SN_STENCIL_VOLUME = 4 / 3 * pi * SN_STENCIL^3   # in cells
+const _SN_WEIGHTS = (
+    # |a| = 0
+    0.00884198143074, 0.00884198143074, 0.00884198143074, 0.00416240696843,
+    0.00884198143074, 0.00884198143074, 0.00884198143074, 0.00262865918549,
+    0.00884198143074, 0.00884198143074, 0.00596795726055, 0.00005052308190,
+    0.00416240696843, 0.00262865918549, 0.00005052308190, 0.00000000000000,
+    # |a| = 1
+    0.00884198143074, 0.00884198143074, 0.00884198143074, 0.00262865918549,
+    0.00884198143074, 0.00884198143074, 0.00861063982859, 0.00119306623841,
+    0.00884198143074, 0.00861063982859, 0.00400459528385, 0.00000136166514,
+    0.00262865918549, 0.00119306623841, 0.00000136166514, 0.00000000000000,
+    # |a| = 2
+    0.00884198143074, 0.00884198143074, 0.00596795726055, 0.00005052308190,
+    0.00884198143074, 0.00861063982859, 0.00400459528385, 0.00000136166514,
+    0.00596795726055, 0.00400459528385, 0.00045652034325, 0.00000000000000,
+    0.00005052308190, 0.00000136166514, 0.00000000000000, 0.00000000000000,
+    # |a| = 3
+    0.00416240696843, 0.00262865918549, 0.00005052308190, 0.00000000000000,
+    0.00262865918549, 0.00119306623841, 0.00000136166514, 0.00000000000000,
+    0.00005052308190, 0.00000136166514, 0.00000000000000, 0.00000000000000,
+    0.00000000000000, 0.00000000000000, 0.00000000000000, 0.00000000000000)
+@inline _sn_weight(a::Int, b::Int, c::Int) = @inbounds _SN_WEIGHTS[16abs(a)+4abs(b)+abs(c)+1]
+
+# Quokka's `cloudy_H_mass_fraction`, the H mass fraction of its SN prescription.
+const _SN_X_H = 1 / (1 + 0.1 * 3.971)
+# The terminal momentum the shell-formation mass is calibrated to (Kim & Ostriker 2015).
+const _SN_P_CANONICAL = 2.8e5 * CGS.M_sun * 1e5
+
+"""
+    AbstractSNScheme
+
+How a supernova is put on the grid: [`SNThermalOnly`](@ref) or
+[`SNThermalOrThermalMomentum`](@ref), Quokka's `particles.SN_scheme`. A
+[`MassiveStar`](@ref) carries one.
+"""
+abstract type AbstractSNScheme end
+
+"""
+    SNThermalOnly(; E_sn = 1e51, M_ej = 10 M_sun, M_remnant_min = 1.4 M_sun)
+
+The supernova scheme that deposits the ejecta mass `M_ej` (g), with the star's
+velocity, and the energy `E_sn` (erg) plus the ejecta's kinetic energy, all as heat,
+over a sphere of radius 3 cells. Quokka's `SN_thermal_only`. Right where the
+Sedov-Taylor phase is resolved (the shell-formation radius is several kernel radii);
+where it is not, the heat is radiated before it does work, and the remnant's momentum
+is too small (overcooling). It is kept as the comparison for
+[`SNThermalOrThermalMomentum`](@ref). The star keeps `max(M_remnant_min, m - M_ej)`.
+"""
+struct SNThermalOnly <: AbstractSNScheme
+    E_sn::Float64
+    M_ej::Float64
+    M_remnant_min::Float64
+end
+SNThermalOnly(; E_sn=1e51, M_ej=10CGS.M_sun, M_remnant_min=1.4CGS.M_sun) =
+    _check_sn(SNThermalOnly(E_sn, M_ej, M_remnant_min))
+
+"""
+    SNThermalOrThermalMomentum(; E_sn = 1e51, M_ej = 10 M_sun, M_remnant_min = 1.4 M_sun,
+                               p_term = 2.8e5 M_sun km/s, p_exponent = -0.17,
+                               X_H = 1/(1 + 0.1 × 3.971), smooth_velocity = true)
+
+Quokka's default supernova scheme, `SN_thermal_or_thermal_momentum`, a variant of the
+TIGRESS prescription (Kim & Ostriker 2017). From the gas mass in the kernel (a sphere
+of radius 3 cells), `M_snr`, and the shell-formation mass
+`M_sf = 1679 M_sun n_H^-0.26 (p_term / 2.8e5 M_sun km/s)^2`, it deposits, besides the
+ejecta and the energy, a radial momentum `f p_term n_H^p_exponent`, with `f = 1` where
+`M_snr ≥ M_sf` (the terminal momentum of an unresolved remnant), `f = 0.529 sqrt(M_snr/M_sf)`
+down to `M_snr/M_sf = 0.027`, and `f = 0` (heat only) below. `n_H` is the kernel's
+mean density times `X_H / m_u`. With `smooth_velocity`, the gas in the kernel is first
+given its centre-of-mass velocity, which makes the deposit Galilean invariant. A
+limiter then keeps the specific internal energy of every cell from falling. The
+star keeps `max(M_remnant_min, m - M_ej)`.
+"""
+struct SNThermalOrThermalMomentum <: AbstractSNScheme
+    E_sn::Float64
+    M_ej::Float64
+    M_remnant_min::Float64
+    p_term::Float64
+    p_exponent::Float64
+    X_H::Float64
+    smooth_velocity::Bool
+end
+function SNThermalOrThermalMomentum(; E_sn=1e51, M_ej=10CGS.M_sun, M_remnant_min=1.4CGS.M_sun,
+                                    p_term=2.8e5 * CGS.M_sun * 1e5, p_exponent=-0.17,
+                                    X_H=_SN_X_H, smooth_velocity::Bool=true)
+    p_term > 0 || throw(ArgumentError("p_term must be positive, got $p_term"))
+    0 < X_H <= 1 || throw(ArgumentError("X_H must be in (0, 1], got $X_H"))
+    return _check_sn(SNThermalOrThermalMomentum(E_sn, M_ej, M_remnant_min, p_term, p_exponent, X_H,
+                                                smooth_velocity))
+end
+
+function _check_sn(s::AbstractSNScheme)
+    s.E_sn >= 0 || throw(ArgumentError("E_sn must be non-negative, got $(s.E_sn)"))
+    s.M_ej > 0 || throw(ArgumentError("M_ej must be positive, got $(s.M_ej)"))
+    s.M_remnant_min >= 0 || throw(ArgumentError("M_remnant_min must be non-negative, got $(s.M_remnant_min)"))
+    return s
+end
+
+"""
+    Ballistic()
+
+The physics of particles that move at constant velocity: drifted, not kicked.
+Internal: a [`MassiveStar`](@ref) that does not gravitate has it.
+"""
+struct Ballistic <: AbstractParticlePhysics end
+required_components(::Ballistic) = (:vx, :vy, :vz)
+moves_particles(::Ballistic) = true
+function drift_particles!(ps, ::Ballistic, sim, dt)
+    launch!(CPUThreads(), 1:length(ps), _drift_particle!, ps.x, ps.y, ps.z, ps.vx, ps.vy,
+            ps.vz, dt, Val(sim.grid.active))
+    return nothing
+end
+
+"""
+    SNFeedback(scheme)
+
+The physics of a star that explodes as a supernova: at the end of the step in which
+its `death_time` falls, a particle at stage [`SN_PROGENITOR`](@ref) deposits its
+supernova by `scheme` ([`AbstractSNScheme`](@ref)), loses its ejecta and becomes an
+[`SN_REMNANT`](@ref). Internal: users pick [`MassiveStar`](@ref).
+"""
+struct SNFeedback{S<:AbstractSNScheme} <: AbstractParticlePhysics
+    scheme::S
+end
+required_components(::SNFeedback) = (:mass, :vx, :vy, :vz, :death_time, :stage)
+
+"""
+    MassiveStar(; name = :star, scheme = SNThermalOrThermalMomentum(), gravitating = false)
+
+A massive star that ends its life as a supernova: Quokka's SN progenitor particle (a
+`Test` particle at stage `SNProgenitor`, or the high-mass member of a
+`StochasticStellarPop`). Components `mass`, `vx`, `vy`, `vz`, `birth_time`,
+`death_time` and `stage`; new particles start at stage [`SN_PROGENITOR`](@ref). At
+the end of the step in which `death_time` falls, the star explodes by `scheme`
+([`SNThermalOnly`](@ref) or [`SNThermalOrThermalMomentum`](@ref)). With
+`gravitating = true` it also gravitates as a [`Gravitating`](@ref) particle does
+(and needs a [`SelfGravity`](@ref)); otherwise it moves at constant velocity. Needs a
+3D simulation with gas, in CGS units.
+"""
+struct MassiveStar{S<:AbstractSNScheme,G} <: AbstractParticleType
+    name::Symbol
+    scheme::S
+end
+MassiveStar(; name::Symbol=:star, scheme::AbstractSNScheme=SNThermalOrThermalMomentum(),
+            gravitating::Bool=false) = MassiveStar{typeof(scheme),gravitating}(name, scheme)
+particle_components(::Type{<:MassiveStar}) = (:mass, :vx, :vy, :vz, :birth_time, :death_time, :stage)
+particle_physics(t::MassiveStar{S,true}) where {S} = (CICGravity(), SNFeedback(t.scheme))
+particle_physics(t::MassiveStar{S,false}) where {S} = (Ballistic(), SNFeedback(t.scheme))
+particle_defaults(::Type{<:MassiveStar}) = (stage=SN_PROGENITOR,)
+function Base.show(io::IO, t::MassiveStar{S,G}) where {S,G}
+    print(io, "MassiveStar(:", t.name, ", ", nameof(S), G ? ", gravitating)" : ")")
+end
+
+# What a module needs of the simulation, checked when it is built.
+_check_particle_physics(::AbstractParticlePhysics, hydro, grid, boris) = nothing
+function _check_particle_physics(::SNFeedback, hydro, grid, boris)
+    hydro || throw(ArgumentError("supernova feedback deposits into the gas: it needs hydro = true"))
+    all(grid.active) || throw(ArgumentError("supernova feedback is three-dimensional: it needs " *
+                                            "n[d] > 1 in every direction, got n = $(grid.n)"))
+    boris === nothing || throw(ArgumentError("supernova feedback does not support the Boris " *
+                                             "correction: its momentum deposit kicks rho u, not (rho + rho_A) u"))
+    return nothing
+end
+
+# --- the hook in the step -------------------------------------------------------------
+
+particle_feedback!(ps, ::AbstractParticlePhysics, sim, t, dt) = nothing
+
+"""
+    particle_feedback!(sim, t, dt) -> sim
+
+Let every particle that gives feedback to the gas do so for the step from `t` to
+`t + dt`: a [`MassiveStar`](@ref) whose `death_time` is before `t + dt` explodes.
+[`step!`](@ref) calls it after the closing gravity kick, as Quokka deposits its
+supernovae at the end of a step.
+"""
+function particle_feedback!(sim, t, dt)
+    _foreach(values(sim.particles)) do ps
+        _foreach(m -> particle_feedback!(ps, m, sim, t, dt), _physics(ps))
+    end
+    return sim
+end
+
+function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where {T}
+    tend = t + dt
+    nexp = count(p -> ps.stage[p] == SN_PROGENITOR && tend > ps.death_time[p], 1:length(ps))
+    nexp == 0 && return nothing
+    g = sim.grid
+    buf = zeros(T, NHYDRO, g.n...)
+    s = m.scheme
+    lost = 0.0
+    for p in 1:length(ps)
+        (ps.stage[p] == SN_PROGENITOR && tend > ps.death_time[p]) || continue
+        ps.stage[p] = SN_REMNANT
+        ps.mass[p] = max(T(s.M_remnant_min), ps.mass[p] - T(s.M_ej))
+        lost += _sn_deposit!(buf, s, sim, (ps.x[p], ps.y[p], ps.z[p]), (ps.vx[p], ps.vy[p], ps.vz[p]))
+    end
+    _sn_apply!(sim, buf, s)
+    sim.diag.supernovae += nexp
+    sim.diag.sn_mass_lost += lost
+    return nothing
+end
+
+# --- the deposit into the buffer --------------------------------------------------
+
+# The interior cell (0-based) that holds `x`; a star on the high face is in the last cell.
+@inline _sn_cell(x, xlo, dx, n) = clamp(floor(Int, (x - xlo) / dx), 0, n - 1)
+
+# Where cell `m` (0-based, possibly outside the box) is read and written along a
+# direction: across a periodic face it wraps; otherwise a read takes the nearest
+# interior cell and a deposit is dropped (`-1`).
+@inline _sn_read(m, n, periodic) = periodic ? mod(m, n) : clamp(m, 0, n - 1)
+@inline _sn_write(m, n, periodic) = periodic ? mod(m, n) : (0 <= m < n ? m : -1)
+
+function _sn_frame(sim, xp)
+    g = sim.grid
+    c = ntuple(d -> _sn_cell(xp[d], g.xlo[d], g.dx[d], g.n[d]), 3)
+    b = sim.boundaries
+    per = (b.x[1] isa Periodic, b.y[1] isa Periodic, b.z[1] isa Periodic)
+    return c, per
+end
+
+# Thermal only: mass, the ejecta's momentum and E_sn plus their kinetic energy, by the
+# kernel's weights. Returns the mass deposited outside the box.
+function _sn_deposit!(buf::Array{T,4}, s::SNThermalOnly, sim, xp, vp) where {T}
+    g = sim.grid
+    c, per = _sn_frame(sim, xp)
+    invvol = 1 / cellvolume(g)
+    ek = s.M_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
+    lost = 0.0
+    for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
+        f = _sn_weight(ic, jc, kc) * invvol
+        i = _sn_write(c[1] + ic, g.n[1], per[1])
+        j = _sn_write(c[2] + jc, g.n[2], per[2])
+        k = _sn_write(c[3] + kc, g.n[3], per[3])
+        if i < 0 || j < 0 || k < 0
+            lost += s.M_ej * f / invvol
+            continue
+        end
+        @inbounds begin
+            buf[1, i+1, j+1, k+1] += T(s.M_ej * f)
+            buf[2, i+1, j+1, k+1] += T(s.M_ej * vp[1] * f)
+            buf[3, i+1, j+1, k+1] += T(s.M_ej * vp[2] * f)
+            buf[4, i+1, j+1, k+1] += T(s.M_ej * vp[3] * f)
+            buf[5, i+1, j+1, k+1] += T((s.E_sn + ek) * f)
+        end
+    end
+    return lost
+end
+
+"""
+    sn_momentum_fraction(scheme, M_snr, n_H) -> (f, R_M)
+
+The fraction `f` of the terminal momentum that [`SNThermalOrThermalMomentum`](@ref)
+deposits for a remnant of mass `M_snr` (g, the gas in the kernel plus the ejecta) in
+gas of `n_H` H nuclei per cm^3, and the ratio `R_M = M_snr / M_sf` to the
+shell-formation mass that selects it: `f = 1` for `R_M ≥ 1`, `0.529 sqrt(R_M)` for
+`0.027 < R_M < 1`, and 0 below.
+"""
+function sn_momentum_fraction(s::SNThermalOrThermalMomentum, M_snr, n_H)
+    pr = s.p_term / _SN_P_CANONICAL
+    M_sf = 1679 * CGS.M_sun * n_H^(-0.26) * pr^2
+    RM = M_snr / M_sf
+    f = RM >= 1 ? 1.0 : RM > 0.027 ? 0.529 * sqrt(RM) : 0.0
+    return f, RM
+end
+
+# The composite scheme (Quokka's `depositThermalKineticMomentumSNR`).
+function _sn_deposit!(buf::Array{T,4}, s::SNThermalOrThermalMomentum, sim, xp, vp) where {T}
+    g = sim.grid
+    U = sim.U
+    lo = g.lo
+    c, per = _sn_frame(sim, xp)
+    vol = cellvolume(g)
+    invvol = 1 / vol
+    # The kernel-weighted mean density and momentum density of the gas.
+    rho_avg = 0.0
+    P = (0.0, 0.0, 0.0)
+    for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
+        w = _sn_weight(ic, jc, kc)
+        i = lo[1] + _sn_read(c[1] + ic, g.n[1], per[1])
+        j = lo[2] + _sn_read(c[2] + jc, g.n[2], per[2])
+        k = lo[3] + _sn_read(c[3] + kc, g.n[3], per[3])
+        @inbounds begin
+            rho_avg += w * U[1, i, j, k]
+            P = (P[1] + w * U[2, i, j, k], P[2] + w * U[3, i, j, k], P[3] + w * U[4, i, j, k])
+        end
+    end
+    n_H = rho_avg * s.X_H / CGS.m_u
+    M_gas = rho_avg * SN_STENCIL_VOLUME * vol
+    M_snr = M_gas + s.M_ej
+    f, _ = sn_momentum_fraction(s, M_snr, n_H)
+    p_snr = s.p_term * n_H^s.p_exponent
+    vcom = ntuple(d -> (P[d] * SN_STENCIL_VOLUME * vol + s.M_ej * vp[d]) / M_snr, 3)
+    ek = s.M_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
+    lost = 0.0
+    for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
+        fw = _sn_weight(ic, jc, kc) * invvol
+        # from the star to the centre of the cell, unwrapped across a periodic face
+        dx = g.xlo[1] + (c[1] + ic + 0.5) * g.dx[1] - xp[1]
+        dy = g.xlo[2] + (c[2] + jc + 0.5) * g.dx[2] - xp[2]
+        dz = g.xlo[3] + (c[3] + kc + 0.5) * g.dx[3] - xp[3]
+        r = sqrt(dx^2 + dy^2 + dz^2)
+        invr = r > 0 ? 1 / r : 0.0
+        pm = f * p_snr * fw * invr
+        prad = (pm * dx, pm * dy, pm * dz)
+        drho = s.M_ej * fw
+        ir = lo[1] + _sn_read(c[1] + ic, g.n[1], per[1])
+        jr = lo[2] + _sn_read(c[2] + jc, g.n[2], per[2])
+        kr = lo[3] + _sn_read(c[3] + kc, g.n[3], per[3])
+        rho = Float64(U[1, ir, jr, kr])
+        p = (Float64(U[2, ir, jr, kr]), Float64(U[3, ir, jr, kr]), Float64(U[4, ir, jr, kr]))
+        if s.smooth_velocity
+            cross = vcom[1] * prad[1] + vcom[2] * prad[2] + vcom[3] * prad[3]
+            rnew = rho + drho
+            dp = (rnew * vcom[1] - p[1] + prad[1], rnew * vcom[2] - p[2] + prad[2],
+                  rnew * vcom[3] - p[3] + prad[3])
+        else
+            cross = (p[1] * prad[1] + p[2] * prad[2] + p[3] * prad[3]) / rho
+            dp = (prad[1] + s.M_ej * vp[1] * fw, prad[2] + s.M_ej * vp[2] * fw,
+                  prad[3] + s.M_ej * vp[3] * fw)
+        end
+        de = (s.E_sn + ek) * fw + cross
+        i = _sn_write(c[1] + ic, g.n[1], per[1])
+        j = _sn_write(c[2] + jc, g.n[2], per[2])
+        k = _sn_write(c[3] + kc, g.n[3], per[3])
+        if i < 0 || j < 0 || k < 0
+            lost += drho * vol
+            continue
+        end
+        @inbounds begin
+            buf[1, i+1, j+1, k+1] += T(drho)
+            buf[2, i+1, j+1, k+1] += T(dp[1])
+            buf[3, i+1, j+1, k+1] += T(dp[2])
+            buf[4, i+1, j+1, k+1] += T(dp[3])
+            buf[5, i+1, j+1, k+1] += T(de)
+        end
+    end
+    return lost
+end
+
+# --- the buffer onto the state: the limiters ------------------------------------------
+
+function _sn_apply!(sim, buf::Array{T,4}, s::AbstractSNScheme) where {T}
+    g = sim.grid
+    launch!(CPUThreads(), interior_box(g), _sn_apply_cell!, sim.U, buf, sim.B, g.lo, sim.nscalars,
+            Val(s isa SNThermalOnly))
+    return nothing
+end
+
+# The ejecta take the mass fractions of the gas they join, so every mass scalar grows
+# with the density (Quokka adds nothing to its scalars unless a yield is set).
+@inline function _sn_scalars!(U, i, j, k, ns, ratio)
+    for n in 1:ns
+        @inbounds U[NHYDRO+n, i, j, k] *= ratio
+    end
+end
+
+@inline function _sn_apply_cell!(i, j, k, U::AbstractArray{T,4}, buf, bfield, lo, ns,
+                                 ::Val{thermal}) where {T,thermal}
+    ib, jb, kb = i - lo[1] + 1, j - lo[2] + 1, k - lo[3] + 1
+    @inbounds drho = buf[1, ib, jb, kb]
+    drho == 0 && return nothing
+    @inbounds begin
+        rho = U[1, i, j, k]
+        p1, p2, p3 = U[2, i, j, k], U[3, i, j, k], U[4, i, j, k]
+        E = U[5, i, j, k]
+        d1, d2, d3 = buf[2, ib, jb, kb], buf[3, ib, jb, kb], buf[4, ib, jb, kb]
+        dE = buf[5, ib, jb, kb]
+    end
+    rnew = rho + drho
+    if thermal
+        # Quokka's `addThermalOnlyBufferToState`: mass, energy and the ejecta's momentum added as they are
+        n1, n2, n3, Enew = p1 + d1, p2 + d2, p3 + d3, E + dE
+    else
+        # Quokka's `addCompositeBufferToState`: the specific internal energy must not fall
+        emag = magnetic_energy(bfield, i, j, k)
+        eint_tmp = (E - (p1^2 + p2^2 + p3^2) / (2rho) - emag) / rho * rnew
+        n1, n2, n3, Enew = p1 + d1, p2 + d2, p3 + d3, E + dE
+        implied = eint_tmp + (n1^2 + n2^2 + n3^2) / (2rnew) + emag
+        tol = 5 * eps(T)
+        if implied <= Enew * (1 + tol)
+            Enew = max(implied, Enew)
+        else
+            ekmax = Enew - eint_tmp - emag
+            if ekmax < (p1^2 + p2^2 + p3^2) / (2rnew) * (1 + tol)
+                # not even the old momentum fits: keep the temperature and the old velocity
+                n1, n2, n3 = rnew * (p1 / rho), rnew * (p2 / rho), rnew * (p3 / rho)
+                Enew = eint_tmp + (n1^2 + n2^2 + n3^2) / (2rnew) + emag
+            else
+                # the largest lambda in [0, 1] with |p + lambda dp|^2 / 2 rnew = ekmax
+                a = d1^2 + d2^2 + d3^2
+                lam = zero(T)
+                if a > floatmin(T)
+                    b = 2 * (p1 * d1 + p2 * d2 + p3 * d3)
+                    c = p1^2 + p2^2 + p3^2 - 2rnew * ekmax
+                    lam = (-b + sqrt(max(b^2 - 4a * c, zero(T)))) / (2a)
+                end
+                n1, n2, n3 = p1 + lam * d1, p2 + lam * d2, p3 + lam * d3
+            end
+        end
+    end
+    @inbounds begin
+        U[1, i, j, k] = rnew
+        U[2, i, j, k] = n1
+        U[3, i, j, k] = n2
+        U[4, i, j, k] = n3
+        U[5, i, j, k] = Enew
+    end
+    _sn_scalars!(U, i, j, k, ns, rnew / rho)
+    return nothing
+end
+
+"""
+    radial_momentum(sim, center) -> Float64
+
+The total radial momentum of the gas about `center`, `∫ ρ v · r̂ dV`, with `r̂` the unit
+vector from `center` to each cell centre (zero in the cell at the centre). It measures
+a supernova remnant's momentum, as in He et al. (2026), Sec. 4.4; on a periodic box
+`r̂` points to the cell, not to its nearest periodic image.
+"""
+function radial_momentum(sim, center)
+    g = sim.grid
+    U = sim.U
+    pr = 0.0
+    @inbounds for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        x = cellcenter(g, i, j, k)
+        dx, dy, dz = x[1] - center[1], x[2] - center[2], x[3] - center[3]
+        r = sqrt(dx^2 + dy^2 + dz^2)
+        r > 0 || continue
+        pr += (U[2, i, j, k] * dx + U[3, i, j, k] * dy + U[4, i, j, k] * dz) / r
+    end
+    return pr * cellvolume(g)
+end

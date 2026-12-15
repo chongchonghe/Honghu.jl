@@ -138,6 +138,7 @@ include("integrators.jl")
 include("particles.jl")           # particle types, components and physics modules; the drift
 include("gravity.jl")             # self-gravity: the potential of the gas and its kick
 include("particle_mesh.jl")       # ... and of the particles: CIC deposit and kick
+include("supernova.jl")           # supernova feedback from massive star particles
 include("simulation.jl")
 include("output.jl")
 include("plotting.jl")
@@ -159,6 +160,8 @@ export ConstantOpacity, PowerLawOpacity, UserOpacity, FrequencyOpacity
 export LevermoreClosure, EddingtonClosure
 export SelfGravity, gravitational_potential
 export AbstractParticleType, Gravitating, ParticleSet, PARTICLE_COMPONENTS, particle_components
+export MassiveStar, SNThermalOnly, SNThermalOrThermalMomentum, AbstractSNScheme, SN_PROGENITOR, SN_REMNANT
+export radial_momentum, sn_momentum_fraction, particle_defaults
 export add_particles!, remove_particles!, particle_totals
 
 # multigroup radiation

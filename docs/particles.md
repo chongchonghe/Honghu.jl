@@ -1,6 +1,6 @@
 # Particles
 
-The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles), and the type defines its own components and physics; later phases (sinks, star formation, feedback) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd). Its test problems and what the unit tests check are on [Particle test problems](tests-particles.md).
+The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles) or `MassiveStar()` (a star that ends as a supernova, §4), and the type defines its own components and physics; later phases (sinks, star formation) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd). Its test problems and what the unit tests check are on [Particle test problems](tests-particles.md).
 
 ## 1. Governing equations
 
@@ -81,6 +81,7 @@ with any new component (here `:acc_rate`, `:Lx`, `:Ly`, `:Lz`) added to the voca
 | Honghu type | Quokka | |
 |:---|:---|:---|
 | `Gravitating` | `CIC` | this version |
+| `MassiveStar` | `Test` at stage `SNProgenitor`; the high-mass stars of `StochasticStellarPop` | this version: supernova feedback (§4) |
 | `Radiating` | `Rad` | planned: luminosity per group, birth and death times, no mass |
 | `GravitatingRadiating` | `CICRad` | planned: `Gravitating` and `Radiating` together |
 | `Sink` | `Sink` | planned: accretion |
@@ -89,14 +90,70 @@ with any new component (here `:acc_rate`, `:Lx`, `:Ly`, `:Lz`) added to the voca
 
 Quokka's `Test` type, every feature at once, has no counterpart. The planned names are proposals until their phase.
 
-## 4. Limitations
+## 4. Supernova feedback
 
-- CPU only: the kick and the drift go through the particle `launch!`, but the deposit runs serially, in particle order, which is what makes it the same to the bit on any number of threads; it is $O(N_p)$, negligible beside a solve at the particle counts of this phase.
-- No sinks, star formation or feedback yet, and no particle identities: a particle is known by its position in the list, which removal keeps in order.
+A [`MassiveStar`](reference/particles.qmd#MassiveStar) is a star that ends its life as a supernova. It stores `mass`, a velocity, `birth_time`, `death_time` and `stage`, which starts at [`SN_PROGENITOR`](reference/particles.qmd#SN_PROGENITOR). It moves at constant velocity, or gravitates with `gravitating = true`. At the end of the step in which its `death_time` falls, it explodes: it deposits its supernova into the gas, its mass falls to $\max(M_{\rm rem,min}, m - M_{\rm ej})$ with $M_{\rm rem,min} = 1.4\,M_\odot$, and its stage becomes [`SN_REMNANT`](reference/particles.qmd#SN_REMNANT). The prescription is Quokka's (He et al. 2026, §3.2), transliterated from Quokka's `particle_deposition.hpp`. Its two schemes are kept: [`SNThermalOrThermalMomentum`](reference/particles.qmd#SNThermalOrThermalMomentum), Quokka's default (`SN_thermal_or_thermal_momentum`), and [`SNThermalOnly`](reference/particles.qmd#SNThermalOnly) (`SN_thermal_only`), the comparison that shows why the momentum is needed.
+
+### 4.1 The kernel
+
+A supernova is deposited over the sphere of radius $r_K = 3\Delta x$ about the centre of the star's cell. The weight $\omega_{ijk}$ of each cell of the $7^3$ block is the fraction of the cell inside that sphere, normalised so that $\sum\omega_{ijk} = 1$; the normalisation is the sphere's volume in cells, $V_K = 36\pi$, to $5\times10^{-6}$. The weights are Quokka's table, digit for digit. A deposit $X$ puts $\omega_{ijk}X/\Delta V$ into each cell. Across a periodic face the kernel wraps; across another face the part outside the box is lost, and `sim.diag.sn_mass_lost` counts its ejecta.
+
+### 4.2 The thermal-only scheme
+
+`SNThermalOnly` deposits the ejecta mass $M_{\rm ej} = 10\,M_\odot$ with the star's velocity $\mathbf v_s$, and the energy $E_{\rm sn} + \tfrac12 M_{\rm ej}v_s^2$, $E_{\rm sn} = 10^{51}$ erg, as heat:
+
+$$\Delta\rho = \frac{\omega M_{\rm ej}}{\Delta V}, \qquad \Delta\mathbf p = \frac{\omega M_{\rm ej}\mathbf v_s}{\Delta V}, \qquad \Delta E = \frac{\omega\,(E_{\rm sn} + \tfrac12 M_{\rm ej}v_s^2)}{\Delta V}.$$
+
+This is right where the kernel is small against the radius at which the remnant forms its cold shell, $r_{\rm sf} = 22.6\,{\rm pc}\,n_{\rm H}^{-0.42}$ (Kim & Ostriker 2015): the Sedov-Taylor phase is then resolved, and the remnant builds its momentum on the grid. Where it is not, the heated gas is dense enough to radiate its energy before it does work, and the remnant ends with too little momentum ([test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium)).
+
+### 4.3 The composite scheme
+
+`SNThermalOrThermalMomentum` deposits, besides the ejecta and the energy, a radial momentum chosen by how well the kernel resolves the remnant. The gas mass in the kernel and the ambient density of H nuclei are
+
+$$M_{\rm snr} = V_K\Delta V\sum\omega_{ijk}\rho_{ijk} + M_{\rm ej}, \qquad n_{\rm H} = \frac{X_{\rm H}}{m_u}\sum\omega_{ijk}\rho_{ijk},$$
+
+with Quokka's $X_{\rm H} = 1/(1 + 0.1\times3.971)$. Their ratio to the shell-formation mass $M_{\rm sf} = 1679\,M_\odot\,n_{\rm H}^{-0.26}$ (Kim & Ostriker 2015), $\mathcal R_M = M_{\rm snr}/M_{\rm sf}$, sets the momentum
+
+$$|\mathbf p_{\rm radial}| = f\,P_{\rm snr}, \qquad P_{\rm snr} = 2.8\times10^5\,M_\odot\,{\rm km\,s^{-1}}\;n_{\rm H}^{-0.17}, \qquad f = \begin{cases} 1, & \mathcal R_M \ge 1 \ (\texttt{MC}) \\ 0.529\sqrt{\mathcal R_M}, & 0.027 < \mathcal R_M < 1 \ (\texttt{ST}) \\ 0, & \mathcal R_M \le 0.027 \ (\texttt{EJ}). \end{cases}$$
+
+In the momentum-conserving regime (`MC`) the shell would form inside the kernel, so the remnant is given its terminal momentum, with the kinetic energy $P_{\rm snr}^2/2M_{\rm snr} \le P_{\rm snr}^2/2M_{\rm sf} = 0.46\,E_{\rm sn}\,n_{\rm H}^{-0.08}$. In the Sedov-Taylor regime (`ST`), $f^2 = 0.28\,\mathcal R_M$, so the kinetic energy deposited, $(fP_{\rm snr})^2/2M_{\rm snr} = 0.28\,P_{\rm snr}^2/2M_{\rm sf}$, does not depend on the kernel's mass; Quokka takes the factor 0.28 from the kinetic fraction of a Sedov-Taylor blast (Kim & Ostriker 2017). In the ejecta regime (`EJ`) the Sedov-Taylor phase is resolved, and the supernova is heat only, as in the thermal-only scheme. At $\mathcal R_M = 1$, $f$ jumps from 0.529 to 1, which shows in the results as a step in the final momentum ([test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium)). [`sn_momentum_fraction`](reference/particles.qmd#sn_momentum_fraction) returns $f$ and $\mathcal R_M$. If `p_term` sets another $P_{\rm snr}$, $M_{\rm sf}$ scales with its square, so the kinetic energy $P_{\rm snr}^2/2M_{\rm sf}$ is unchanged.
+
+The momentum of each cell points from the star to the cell's centre, $\mathbf p_{\rm radial} = \omega f P_{\rm snr}\hat{\mathbf r}/\Delta V$, and is zero in a cell whose centre is the star's position. With `smooth_velocity = true` (the default), the gas in the kernel first takes the remnant's centre-of-mass velocity
+
+$$\mathbf v_{\rm COM} = \frac{V_K\Delta V\sum\omega_{ijk}\mathbf p_{ijk} + M_{\rm ej}\mathbf v_s}{M_{\rm snr}},$$
+
+and each cell receives
+
+$$\Delta\rho = \frac{\omega M_{\rm ej}}{\Delta V}, \qquad \Delta\mathbf p = (\rho + \Delta\rho)\,\mathbf v_{\rm COM} - \mathbf p + \mathbf p_{\rm radial}, \qquad \Delta E = \frac{\omega\,(E_{\rm sn} + \tfrac12 M_{\rm ej}v_s^2)}{\Delta V} + \mathbf v_{\rm COM}\cdot\mathbf p_{\rm radial}.$$
+
+The cross term is the work of the radial momentum against the bulk motion; it sums to zero over the kernel, so the energy added is $E_{\rm sn}$ plus the ejecta's kinetic energy, and the deposit does not depend on the frame (Galilean invariance). With `smooth_velocity = false`, $\Delta\mathbf p = \mathbf p_{\rm radial} + \omega M_{\rm ej}\mathbf v_s/\Delta V$ and the cross term is $\mathbf p\cdot\mathbf p_{\rm radial}/\rho$, as Quokka allows.
+
+### 4.4 Several supernovae and the limiter
+
+Every supernova of a step reads the state from before any of them, and their deposits are summed into one buffer before anything is added to the gas. The result therefore does not depend on the order of the stars, to round-off, unlike the original TIGRESS prescription, which homogenises the kernel before each deposit (He et al. 2026). The buffer is then added cell by cell. The thermal-only buffer is added as it is. The composite buffer goes through Quokka's limiter, which keeps the specific internal energy $e = E_{\rm int}/\rho$ of every cell from falling: with $E_{\rm int}' = e\,(\rho + \Delta\rho)$,
+
+- if $E_{\rm int}' + |\mathbf p + \Delta\mathbf p|^2/2(\rho + \Delta\rho) \le E + \Delta E$, the momentum is added in full, and what the total energy holds beyond that is heat;
+- otherwise the momentum change is scaled by the largest $\lambda \in [0, 1]$ for which the kinetic energy fits, $|\mathbf p + \lambda\Delta\mathbf p|^2/2(\rho + \Delta\rho) = E + \Delta E - E_{\rm int}'$;
+- if not even $\lambda = 0$ fits, the cell keeps its velocity and its specific internal energy.
+
+The magnetic energy is kept out of $E_{\rm int}$ in all three. Mass scalars are multiplied by $(\rho + \Delta\rho)/\rho$: the ejecta take the mass fractions of the gas they join. Quokka adds nothing to its scalars unless a yield is set.
+
+### 4.5 Where it sits in the step
+
+The supernovae are deposited after the closing gravity kick, at the end of the step, before the state is projected onto the admissible set; a star whose `death_time` is before $t + \Delta t$ explodes then. The deposit does not limit the time step, which [`timestep`](reference/simulation.qmd#timestep) takes from the hot gas at the next step. [`radial_momentum`](reference/particles.qmd#radial_momentum) measures the remnant's momentum, $p_r = \int\rho\,\mathbf v\cdot\hat{\mathbf r}\,dV$ about the star.
+
+## 5. Limitations
+
+- CPU only: the kick and the drift go through the particle `launch!`, but the deposit runs serially, in particle order, which is what makes it the same to the bit on any number of threads; it is $O(N_p)$, negligible beside a solve at the particle counts of this phase. The supernova deposit is serial too, a few hundred cells per explosion, into a buffer of the grid's size that is allocated only on a step with a supernova.
+- Supernova feedback is three-dimensional, needs the gas, is in CGS units, and does not run with the Boris correction, whose momentum sources kick $(\rho + \rho_A)\mathbf u$. There is no star formation: stars are placed with [`add_particles!`](reference/particles.qmd#add_particles-bang), with their death times. The ejecta mass and energy are the same for every star, and no metals are tracked.
+- No sinks yet, and no particle identities: a particle is known by its position in the list, which removal keeps in order.
 - One level: the force is softened at the scale of the grid, and orbits closer than about 8 cells are a few per cent off.
 
 ## References
 
 - Hockney, R. W. & Eastwood, J. W. 1988, Computer Simulation Using Particles (Bristol: Hilger).
+- He, C.-C., Wibking, B. D., Vijayan, A., Krumholz, M. R., & Li, P. S. 2026, arXiv:2509.18261.
+- Kim, C.-G. & Ostriker, E. C. 2015, ApJ, 802, 99.
+- Kim, C.-G. & Ostriker, E. C. 2017, ApJ, 846, 133.
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430.
-- Quokka, `src/particles/` (`particle_deposition.hpp`, `PhysicsParticles.hpp`) and `src/simulation.hpp` (`kickParticlesAllLevels`, `calculateGpotAllLevels`); AMReX, `Src/Particle/AMReX_ParticleInterpolators.H`.
+- Quokka, `src/particles/` (`particle_deposition.hpp`, namespace `SNFeedbackUtils`, and `PhysicsParticles.hpp`) and `src/simulation.hpp` (`kickParticlesAllLevels`, `calculateGpotAllLevels`); AMReX, `Src/Particle/AMReX_ParticleInterpolators.H`.
