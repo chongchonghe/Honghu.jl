@@ -30,10 +30,10 @@ The pressure stays that of a gamma-law gas, $p = (\gamma - 1) E_{\rm int}$, so t
 
 ### 2.1 Operator splitting
 
-The cooling is applied for half a step before the hydrodynamic advance and half a step after it, as Quokka applies it. It sits next to the advance, inside the user's operator-split sources and the gravity kicks, so a step is a palindrome:
+The cooling is applied for half a step before the hydrodynamic advance and half a step after it, as Quokka applies it (`addStrangSplitSourcesWithBuiltin`, whose built-in sources run before the user's on the way out and after them on the way back). It sits inside the gravity kicks and outside the user's operator-split sources, so a step is a palindrome:
 
 $$
-\text{gravity}\ \tfrac{\Delta t}{2} \;\to\; \text{user}\ \tfrac{\Delta t}{2} \;\to\; \text{cooling}\ \tfrac{\Delta t}{2} \;\to\; \text{advance}\ \Delta t \;\to\; \text{cooling}\ \tfrac{\Delta t}{2} \;\to\; \text{user}\ \tfrac{\Delta t}{2} \;\to\; \text{gravity}\ \tfrac{\Delta t}{2} .
+\text{gravity}\ \tfrac{\Delta t}{2} \;\to\; \text{cooling}\ \tfrac{\Delta t}{2} \;\to\; \text{user}\ \tfrac{\Delta t}{2} \;\to\; \text{advance}\ \Delta t \;\to\; \text{user}\ \tfrac{\Delta t}{2} \;\to\; \text{cooling}\ \tfrac{\Delta t}{2} \;\to\; \text{gravity}\ \tfrac{\Delta t}{2} .
 $$
 
 The cooling does not limit the time step. A cell whose cooling time is much shorter than $\Delta t$ is integrated with many substeps instead (§2.3).
@@ -59,6 +59,7 @@ An explicit integrator suffices because the error control follows the cooling ti
 - The table is for one composition and one radiation field: gas of Solar metallicity in the Haardt & Madau (2012) background, in the ionization state Grackle assumes. The species of the [photochemistry](photochemistry.md) do not enter it, and the cooled energy is not added to the radiation field.
 - Outside the table the rates are those of its edge: there is no extrapolation.
 - The cooling does not limit the time step, so where the cooling time is short against the step, the splitting error of §2.1, not the integrator, sets the accuracy.
+- [TabulatedEOS](reference/cooling.qmd#TabulatedEOS) does not run with radiation: the matter-radiation coupling takes $T = E_{\rm int}/\rho c_v$ with a constant $c_v$, which the table's temperature is not.
 - Double precision only, and on the CPU: a device run ([`on_backend`](reference/simulation.qmd#on_backend)) refuses cooling.
 
 ## References

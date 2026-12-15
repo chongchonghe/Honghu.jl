@@ -257,7 +257,8 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     in place. See [`SourceOrder`](@ref).
   - `cooling = nothing` : a [`ResampledCooling`](@ref) to cool and heat the gas from
     a resampled Grackle table, for half a step before the advance and half after it,
-    next to the advance and inside `strang_sources`. Needs `hydro = true`.
+    around the user's `strang_sources` (before them on the way out, after them on the way
+    back), as Quokka orders them. Needs `hydro = true`.
   - `gravity = nothing` : a [`SelfGravity`](@ref) to add the gas's own gravity:
     the potential of `lap phi = 4 pi G rho`, solved on this grid with boundaries
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
@@ -454,6 +455,11 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     nscalars >= 0 || throw(ArgumentError("nscalars must be non-negative, got $nscalars"))
     chemistry === nothing || _check_chemistry(chemistry, radiation, eos, nscalars, T)
     cooling === nothing || _check_cooling(cooling, hydro, T)
+    # The coupling solvers take T = E_int / (rho c_v) with a constant c_v, which the table's
+    # temperature is not.
+    eos isa TabulatedEOS && radiation !== nothing &&
+        throw(ArgumentError("TabulatedEOS does not run with radiation: the matter-radiation " *
+                            "coupling assumes a constant heat capacity; use an IdealGas"))
     mhd && check_mhd_boundaries(boundaries)
     gravity === nothing || gravity isa SelfGravity ||
         throw(ArgumentError("`gravity` must be a SelfGravity, got $(typeof(gravity))"))
@@ -1219,9 +1225,9 @@ Advance the simulation by one step. Returns the step size taken.
 
 A step is a palindrome: the gravity half-kick (self-gravity and the uniform
 `external_gravity` together), the user's `strang_sources` for
-half a step, the `cooling` for half a step, the advance (hydrodynamics, then the
+the `cooling` for half a step, the user's `strang_sources` for half a step, the advance (hydrodynamics, then the
 radiation substeps with the chemistry after each, then the particle drift), the
-cooling and the user's sources again, and the second gravity half-kick. Hydrodynamics and radiation are therefore
+user's sources and the cooling again, and the second gravity half-kick. Hydrodynamics and radiation are therefore
 Lie-split, which is first order in time, and the rest Strang-split, which is
 second order; the limitations on the site's "Overview of the methods" page say
 what that costs. The step ends by projecting the state back onto the admissible set, so
@@ -1298,8 +1304,8 @@ end
 Simulation(n = (64, 64, 1), strang_sources = gravity!)
 ```
 
-With `cooling` the same two calls also cool the gas ([`cooling_step!`](@ref)), next to
-the advance: before the user's sources on the way out and after them on the way back,
+With `cooling` the same two calls also cool the gas ([`cooling_step!`](@ref)): before
+the user's sources on the way out and after them on the way back,
 as Quokka's `addStrangSplitSourcesWithBuiltin` orders its built-in sources. Self-gravity ([`SelfGravity`](@ref))
 and a uniform `external_gravity` are not user sources: their kicks come before the
 forward call and after the reverse one.
@@ -1314,8 +1320,8 @@ kept.
                                        order::SourceOrder) where {T}
     f = sim.strang_sources
     cool = sim.cooling !== nothing
-    # Quokka's order (`callInOrder`): the cooling next to the advance, inside the user's
-    # sources, so the pair is a palindrome around it.
+    # Quokka's order (`callInOrder(dust, cooling, ..., user)`): the built-in cooling before
+    # the user's sources on the way out and after them on the way back, a palindrome.
     cool && order === SourceForward && cooling_step!(sim, dt)
     if f !== nothing
         rhoA = _kick_inertia(sim)

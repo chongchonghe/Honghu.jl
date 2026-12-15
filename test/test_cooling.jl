@@ -69,6 +69,16 @@ end
         end
         @test table_eint(t, 1e-24, 1e-3) == 1e-24 * t.eint_min
         @test_throws ArgumentError read_cooling_table(joinpath(@__DIR__, "runtests.jl"))
+        # an axis of one node cannot be interpolated
+        bad = tempname()
+        open(bad, "w") do io
+            println(io, "2\n1,2\n2\nrho,eint\ncooling_rate,temperature\ng/cm^3,erg/g\nerg/cm^3/s/(g/cm^3)^2,K")
+            println(io, "1e-30,1e8\n1e-20,1e16\nfast_log,fast_log")
+            for _ in 1:4
+                println(io, "1.0")
+            end
+        end
+        @test_throws ArgumentError read_cooling_table(bad)
     end
 
     @testset "TabulatedEOS" begin
@@ -139,8 +149,9 @@ end
     end
 
     @testset "Strang order and refusals" begin
-        # the cooling sits next to the advance, inside the user's sources: the forward
-        # hook sees gas that has cooled, and the reverse hook gas that has not yet
+        # Quokka's order: the cooling before the user's sources on the way out and after
+        # them on the way back, so the forward hook sees gas that has cooled, and the
+        # reverse hook gas that has not yet
         seen = Float64[]
         hook(sim, t, dt, order) = push!(seen, sim.U[IEGAS, 4, 1, 1])
         sim, _ = P.resampled_cooling(; table=COOL_TABLE, n=(4, 1, 1), strang_sources=hook)
@@ -153,6 +164,16 @@ end
         gas_temperature(sim); timestep(sim); show(IOBuffer(), sim); show(IOBuffer(), sim.diag)
         @test sim.U == U0
         @test_throws ArgumentError Simulation(n=4, cooling=1)
+        @test_throws ArgumentError Simulation(n=4, eos=TabulatedEOS(COOL_TABLE),
+                                              radiation=RadiationPhysics(c=1.0, a_rad=1.0,
+                                                                         opacity=ConstantOpacity(1.0)))
+        # a gas with no internal energy left is still raised to the temperature floor
+        cz = ResampledCooling(COOL_TABLE; temperature_floor=1e4)
+        sz = Simulation(; n=(4, 1, 1), xhi=(1e23, 1e23, 1e23), eos=TabulatedEOS(COOL_TABLE), cooling=cz)
+        set_initial_conditions!((x, y, z) -> (rho=1e-26, T=1e6), sz)
+        sz.U[IEGAS, sz.grid.lo[1], 1, 1] = 0.0
+        cooling_step!(sz, 1e10)
+        @test gas_temperature(sz)[1, 1, 1] ≈ 1e4 rtol = 1e-8
         @test_throws ArgumentError Simulation(n=4, hydro=false, radiation=RadiationPhysics(c=1.0, a_rad=1.0,
                                                                                    opacity=ConstantOpacity(1.0)),
                                               cooling=ResampledCooling(COOL_TABLE))

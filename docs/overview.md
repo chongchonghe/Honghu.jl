@@ -18,13 +18,13 @@ Honghu solves hydrodynamics or ideal MHD, coupled to radiation transport, self-g
 
 The modules are combined by operator splitting. A step of length $\Delta t$ is
 
-$$K_{\Delta t/2}\;S_{\Delta t/2}\;C_{\Delta t/2}\;\big[H_{\Delta t}\;R_{\Delta t}\;D_{\Delta t}\big]\;C_{\Delta t/2}\;S_{\Delta t/2}\;K_{\Delta t/2},$$
+$$K_{\Delta t/2}\;C_{\Delta t/2}\;S_{\Delta t/2}\;\big[H_{\Delta t}\;R_{\Delta t}\;D_{\Delta t}\big]\;S_{\Delta t/2}\;C_{\Delta t/2}\;K_{\Delta t/2},$$
 
 applied from left to right:
 
 - $K$ is the gravity kick, $-\rho\nabla\phi$ on the gas and the particles, for half a step;
-- $S$ is the user's source terms, for half a step, in forward order before the advance and in reverse order after it;
 - $C$ is the radiative cooling, for half a step, when `cooling` is set;
+- $S$ is the user's source terms, for half a step, in forward order before the advance and in reverse order after it;
 - $H$ is the hydrodynamic (or MHD) step, with its own Runge-Kutta stages;
 - $R$ is the radiation, in $N_\mathrm{sub} = \lceil \Delta t/\Delta t_\mathrm{rad}\rceil$ substeps of IMEX PD-ARS, with the chemistry after each substep;
 - $D$ is the drift of the particles.
