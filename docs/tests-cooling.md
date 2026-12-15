@@ -6,7 +6,7 @@ The figure and the numbers in the table are made by `julia --project=. -t 4 docs
 
 ## 1. Isochoric cooling from $10^7$ K
 
-Hot, uniform gas at rest cools at constant density through the whole range of the table, from $10^7$ K to the equilibrium of photoheating and cooling near $10^4$ K. This is Quokka's `ResampledCoolingTest`, compared against the history Grackle itself computes and against Quokka's own run.
+Hot, uniform gas at rest cools at constant density from $10^7$ K to the equilibrium of photoheating and cooling near $10^4$ K. This is Quokka's `ResampledCoolingTest`, compared against the history Grackle itself computes and against Quokka's own run. It tests one density and the temperatures below $10^7$ K; the table also holds other densities and temperatures up to about $10^9$ K, which this test does not reach.
 
 | Setup               |                                                                                                                                                                                                                                                       |
 |:--------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -40,7 +40,7 @@ The unit tests check:
 - the test of section 1 against Grackle within 0.02, with and without a field, cooling the temperature by more than a factor of 10, with no floor repairs and no integration failures; the density, the momentum and the magnetic energy unchanged;
 - the same test with MHD against Quokka's run within $5\times10^{-4}$;
 - one cooling call over $10^{16}$ s and 64 calls over the same time agree to $2\times10^{-3}$, and the temperature floor holds after a step of $10^{17}$ s;
-- the cooling runs between the user's operator-split sources and the advance, on both sides of it;
+- the cooling runs before the user's operator-split sources on the way out and after them on the way back, as in Quokka;
 - a read does not change the state, and a run without gas or with something other than a `ResampledCooling` is refused;
 - the cooling step does not allocate per cell.
 

@@ -424,7 +424,7 @@ end
 run!(sim; tmax = 0.2)
 ```
 
-`strang_sources = f(sim, t, dt, order)` is any other source: a non-uniform external field, driving, or a cooling law of your own ([built-in cooling](#add-radiative-cooling) runs inside it). It is applied for $\Delta t/2$ before the step and $\Delta t/2$ after it, the trapezoid rule, so it is second order in time. It changes `sim.U` (and `sim.R`) in place, interior cells only. A field of strength 1 that points to the plane $y = 0.5$:
+`strang_sources = f(sim, t, dt, order)` is any other source: a non-uniform external field, driving, or a cooling law of your own ([built-in cooling](#add-radiative-cooling) runs around it, before it on the way out and after it on the way back). It is applied for $\Delta t/2$ before the step and $\Delta t/2$ after it, the trapezoid rule, so it is second order in time. It changes `sim.U` (and `sim.R`) in place, interior cells only. A field of strength 1 that points to the plane $y = 0.5$:
 
 ```julia
 using Honghu

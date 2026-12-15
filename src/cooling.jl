@@ -115,6 +115,7 @@ function read_cooling_table(path::AbstractString=DEFAULT_COOLING_TABLE)
     parse(Int, lines[1]) == 2 ||
         throw(ArgumentError("$path: a cooling table has two inputs, (rho, eint)"))
     nx = Tuple(parse.(Int, field(2)))
+    all(>=(2), nx) || throw(ArgumentError("$path: each axis needs at least two nodes, got $nx"))
     nout = parse(Int, lines[3])
     outs = field(5)
     xlo = parse.(Float64, field(8))
@@ -289,8 +290,8 @@ and the result is raised to the energy of `temperature_floor` (K; Quokka's defau
 if it falls below. The total energy changes by the change of the internal energy.
 
 The step is Strang-split as Quokka splits it (`addStrangSplitSourcesWithBuiltin`): half a
-step of cooling before the advance and half after, the cooling next to the advance, inside
-the user's `strang_sources`. It does not limit the time step; the integrator substeps
+step of cooling before the advance and half after, before the user's `strang_sources` on
+the way out and after them on the way back. It does not limit the time step; the integrator substeps
 instead, up to [`COOLING_MAX_STEPS`](@ref) per cell, and counts the cells that run out in
 `sim.diag.cool_failures`.
 
@@ -322,9 +323,14 @@ const COOLING_ABSTOL_FRACTION = 0.01
         mx, my, mz, E = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k], U[IEGAS, i, j, k]
     end
     eint = E - (mx * mx + my * my + mz * mz) / (2rho) - magnetic_energy(bfield, i, j, k)
-    (rho > 0 && eint > 0) || return (0, 0)
-    nH = rho * t.X_H / CGS.m_p
+    rho > 0 || return (0, 0)
     Efloor = Tfloor > 0 ? table_eint(t, rho, Tfloor) : zero(T)
+    if eint <= 0
+        # nothing to integrate, but the temperature floor still holds
+        @inbounds U[IEGAS, i, j, k] = E + (Efloor - eint)
+        return (0, 0)
+    end
+    nH = rho * t.X_H / CGS.m_p
     abstol = COOLING_ABSTOL_FRACTION * max(Efloor, floatmin(T))
     y, n, ok = _cool_integrate(t, rho, heat_per_H * nH, eint, dt, COOLING_RELTOL, abstol)
     Enew = Tfloor > 0 ? max(y, Efloor) : y
@@ -370,7 +376,8 @@ the pressure, sound speed and internal energy are those of [`IdealGas`](@ref) wi
 temperature a simulation reports, and the temperature floor of [`ResampledCooling`](@ref),
 are the table's. [`eint_from_temperature`](@ref) inverts the table ([`table_eint`](@ref)),
 and [`heat_capacity`](@ref) is `rho / (dT/de)`, the derivative a centred difference of
-half a table cell, as Quokka's `ComputeEintTempDerivative`. CGS units.
+half a table cell, as Quokka's `ComputeEintTempDerivative`. CGS units. A simulation with
+radiation refuses it: the matter-radiation coupling assumes a constant heat capacity.
 """
 struct TabulatedEOS{T<:AbstractFloat} <: AbstractEOS
     table::CoolingTable{T}
