@@ -15,6 +15,7 @@
 #   test/ci.sh -v 1.10            # one version
 #   test/ci.sh -j                 # all versions at the same time (a log file each)
 #   test/ci.sh -v 1.13 mhd boris  # some test files (see `TESTFILES` in runtests.jl)
+#   test/ci.sh --check-bounds     # the suite with bounds checks and deprecations as errors
 #   test/ci.sh --docs             # the documentation build as well
 #   test/ci.sh --docs-only        # the documentation build only
 #
@@ -30,6 +31,8 @@ Options:
   -v, --version V   a Julia version of the matrix (repeatable); default: all of them
   -t, --threads N   threads of the suite (default 4, as on GitHub's runners)
   -j, --parallel    run the versions at the same time, each into a log file
+  --check-bounds    run the suite with --check-bounds=yes --depwarn=error (without
+                    test_performance.jl), as the bounds-checked job of test.yml does
   --docs            also build the documentation site, as docs.yml does
   --docs-only       build only the documentation site
   --fresh-depot     empty the depot of each version first (a first install: slow)
@@ -44,6 +47,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 versions=()
 threads=4
 parallel=0
+suiteflags=()
 docs=0
 tests=1
 fresh=0
@@ -55,6 +59,7 @@ while (($#)); do
         -v|--version) need_value "$@"; versions+=("$2"); shift 2 ;;
         -t|--threads) need_value "$@"; threads=$2; shift 2 ;;
         -j|--parallel) parallel=1; shift ;;
+        --check-bounds) suiteflags=(--check-bounds=yes --depwarn=error); shift ;;
         --docs) docs=1; shift ;;
         --docs-only) docs=1; tests=0; shift ;;
         --fresh-depot) fresh=1; shift ;;
@@ -95,8 +100,11 @@ suite_steps() {
     "$@" --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
     endgroup
     # Not `Pkg.test`: it forces bounds checking on, which disables every `@inbounds`
-    # and so changes what test_performance.jl measures.
-    "$@" --project=. -t "$threads" test/runtests.jl ${testfiles[@]+"${testfiles[@]}"}
+    # and so changes what test_performance.jl measures. --check-bounds asks for exactly
+    # that, to find an index out of range that `@inbounds` hides; runtests.jl then
+    # leaves test_performance.jl out.
+    "$@" --project=. -t "$threads" ${suiteflags[@]+"${suiteflags[@]}"} test/runtests.jl \
+        ${testfiles[@]+"${testfiles[@]}"}
 }
 
 # The documentation build, in the current directory, with the Julia command "$@".

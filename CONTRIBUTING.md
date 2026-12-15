@@ -19,7 +19,7 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run the test suite and, if you changed docstrings or documentation, the documentation build (see below).
-4. Open a pull request that refers to the issue. CI runs the test suite on Julia 1.10 and 1.13 and builds the documentation site; both must pass. `test/ci.sh` runs the same checks locally (see below).
+4. Open a pull request that refers to the issue; the template lists what to check. CI runs the test suite on Julia 1.10 and 1.13, runs it once more on 1.13 with bounds checking on, lints the workflows and shell scripts, and builds the documentation site; all must pass. `test/ci.sh` runs the same suites locally, and "Other checks" below gives the commands for the rest.
 
 What a change is expected to include:
 
@@ -48,6 +48,27 @@ test/ci.sh --docs             # and the documentation build
 ```
 
 The suite is run directly rather than through `Pkg.test`, because `Pkg.test` turns bounds checking on, and that changes what the allocation tests measure.
+
+## Other checks
+
+The suite includes `test/test_quality.jl`, which runs [Aqua.jl](https://github.com/JuliaTesting/Aqua.jl) (method ambiguities, type piracy, unbound type parameters, stale dependencies, `[compat]` entries) and [ExplicitImports.jl](https://github.com/JuliaTesting/ExplicitImports.jl) (no `using Pkg` that brings in a whole package, no unused import). A new dependency needs a `[compat]` entry, and a new import names what it uses: `using Printf: @printf`, not `using Printf`.
+
+CI also runs the suite with `--check-bounds=yes --depwarn=error`: every `@inbounds` is off, so an index out of range throws instead of reading or writing the next entry of the array, and a call to a deprecated function is an error. `test_performance.jl` is left out of that run, since its limits assume `@inbounds` is on. Run it locally with
+
+```bash
+test/ci.sh -v 1.13 --check-bounds          # about 1.5 times as long as the suite
+test/ci.sh -v 1.13 --check-bounds mhd      # ... or some test files
+```
+
+The workflow `.github/workflows/lint.yml` checks the workflows and the shell scripts. The same checks run locally with [uv](https://docs.astral.sh/uv/) installed:
+
+```bash
+uvx zizmor@1.33.1 --offline .                             # security faults of the workflows
+uvx --from actionlint-py actionlint                       # workflow syntax and expressions
+git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py shellcheck
+```
+
+Every action in a workflow is pinned to a commit SHA, with its release in a comment (`actions/checkout@<sha> # v7.0.1`). Dependabot proposes new releases of the actions and of the Julia dependencies once a week.
 
 ## Building the documentation
 

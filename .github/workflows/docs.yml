@@ -4,6 +4,9 @@
 #
 # One-time setup: Settings -> Pages -> Build and deployment -> Source:
 # "GitHub Actions".
+#
+# The actions are pinned to commit SHAs, the release in a comment; Dependabot
+# (.github/dependabot.yml) proposes new ones.
 name: Docs
 
 on:
@@ -23,9 +26,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1.13'
       # One cache per runner CPU model: precompiled packages are valid only on the CPU that
@@ -34,18 +40,18 @@ jobs:
         id: cpu
         run: |
           echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
       # Pinned to the version the site is built and checked with locally;
       # Quarto's link handling and llms-txt have changed between releases.
-      - uses: quarto-dev/quarto-actions/setup@v2
+      - uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b # v2.2.0
         with:
           version: 1.9.38
       # the steps of test/ci.sh --docs, which reads the Julia version above
       - name: Install the dependencies and build the site
         run: test/ci.sh --in-place --docs-only
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs/_site
 
@@ -61,4 +67,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

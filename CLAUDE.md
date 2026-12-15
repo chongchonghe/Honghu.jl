@@ -15,6 +15,7 @@ julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figur
 julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
 test/ci.sh -j                                       # the local check before pushing: the suite on Julia 1.10 and 1.13 at once, as CI runs it
 test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs build, or some test files
+test/ci.sh -v 1.13 --check-bounds                   # the suite with every @inbounds off and deprecations as errors, as CI's third job
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
 julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2
@@ -68,15 +69,15 @@ The feature lands on `main` as one squash commit of its pull request once GitHub
 
 **Use a package when it earns its place**, in the right tier, and measure what it costs before letting it into an inner loop. The tiers, strongest preference first:
 
-| Tier | What goes there | Cost to a user who doesn't use it |
-|:---|:---|:---|
-| `[weakdeps]` + `ext/` | a feature a user can plausibly not want at all: plotting, IO formats, analysis (`Plots`, `KernelAbstractions`) | nothing |
-| `[extras]` / test target, and `test/ka` | anything used only by the test suite (`Test`, `BenchmarkTools`, `FFTW`, `KernelAbstractions`) | nothing |
-| `[deps]` | anything the package itself calls, on any path a user might take | load and precompile time, paid by everyone, every run |
+| Tier                                    | What goes there                                                                                                          | Cost to a user who doesn't use it                     |
+|:----------------------------------------|:-------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------|
+| `[weakdeps]` + `ext/`                   | a feature a user can plausibly not want at all: plotting, IO formats, analysis (`Plots`, `KernelAbstractions`)           | nothing                                               |
+| `[extras]` / test target, and `test/ka` | anything used only by the test suite (`Test`, `Aqua`, `BenchmarkTools`, `ExplicitImports`, `FFTW`, `KernelAbstractions`) | nothing                                               |
+| `[deps]`                                | anything the package itself calls, on any path a user might take                                                         | load and precompile time, paid by everyone, every run |
 
 - A dependency *required for a code path* goes in `[deps]`, whatever it costs: behind an extension boundary it is untested in most checkouts. `src/plotting.jl` is the pattern for a weak one: stubs and docstrings in `src/`, methods in `ext/`, a fallback that names the package to load.
 - The `[deps]` list is `Printf`, `Dates`, `LinearAlgebra`, `OrdinaryDiffEq`, `LinearSolve`, `SciMLBase` and `BracketingNonlinearSolve`.
-- **Import selectively** (`using OrdinaryDiffEq: ODEProblem, ...`, never the whole package: it exports `step!`, as this package does). The list in `src/Honghu.jl` is the one to keep in step.
+- **Import selectively** (`using OrdinaryDiffEq: ODEProblem, ...`, never the whole package: it exports `step!`, as this package does). The list in `src/Honghu.jl` is the one to keep in step. `test/test_quality.jl` holds the rule with ExplicitImports, and Aqua's checks of ambiguities, piracy and `[compat]` entries with it.
 - Hot kernels stay allocation-free; a library enters an inner loop only after it is measured there (bytes and evaluations per call). `test/test_rootfind.jl` pins what made `Brent` acceptable.
 
 `notes/dependencies.md` has the reasoning and the measurements.

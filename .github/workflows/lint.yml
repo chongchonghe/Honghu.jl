@@ -1,0 +1,51 @@
+# Check the workflows and the shell scripts on every pull request and on every push
+# to main. Seconds of work, run every time rather than only when .github/ changes, so
+# that it can be a required check (a check that skips itself never reports).
+#
+#   zizmor      security faults of the workflows: unpinned actions, template
+#               injection, credentials left on disk, over-broad permissions
+#   actionlint  workflow syntax and expressions, and ShellCheck on each `run:` block
+#   shellcheck  the shell scripts of the repository (test/ci.sh, networks/regenerate.sh)
+#
+# CONTRIBUTING.md has the commands that run the same checks locally.
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Findings as annotations on the pull request, not uploaded to code scanning,
+      # which would need `security-events: write`. The token makes the online audits
+      # possible (a pinned SHA that is not in the action's repository, for one).
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          advanced-security: false
+          annotations: true
+      # `go install` checks the module against Go's checksum database. actionlint calls
+      # the ShellCheck the runner image provides.
+      - name: actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" -color
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck

@@ -6,6 +6,13 @@
 # test/runtests.jl`, rather than through `Pkg.test`: Pkg.test forces bounds checking
 # on, which disables every `@inbounds` and so changes what test_performance.jl
 # measures. GitHub's ubuntu runners have four cores.
+#
+# One more job runs the suite on 1.13 with `test/ci.sh --check-bounds`: every `@inbounds`
+# off and deprecations as errors, so an index out of range that `@inbounds` would hide
+# throws. runtests.jl leaves test_performance.jl out of that run.
+#
+# The actions are pinned to commit SHAs, the release in a comment; Dependabot
+# (.github/dependabot.yml) proposes new ones.
 name: Tests
 
 on:
@@ -23,7 +30,8 @@ concurrency:
 
 jobs:
   test:
-    name: Julia ${{ matrix.julia }}
+    # "Julia 1.10" and "Julia 1.13" are the names the ruleset of main requires.
+    name: Julia ${{ matrix.julia }}${{ matrix.label }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -32,9 +40,17 @@ jobs:
         # 1.10 is the lowest version Project.toml allows (the long-term-support
         # release), 1.13 the one development uses. test/ci.sh reads this line.
         julia: ['1.10', '1.13']
+        label: ['']
+        flags: ['']
+        include:
+          - julia: '1.13'
+            label: ', bounds checked'
+            flags: '--check-bounds'
     steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: ${{ matrix.julia }}
       # The runner's CPU, for a failure that depends on the hardware: GitHub's runners are not
@@ -47,8 +63,12 @@ jobs:
           lscpu | grep 'Model name'
           if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
           echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
-      - uses: julia-actions/cache@v3
+      # The bounds-checked run compiles every package again with bounds checks, into a
+      # cache of its own.
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}${{ matrix.flags }}
       - name: Install the dependencies and run the test suite
-        run: test/ci.sh --in-place
+        env:
+          FLAGS: ${{ matrix.flags }}
+        run: test/ci.sh --in-place $FLAGS
