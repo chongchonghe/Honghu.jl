@@ -15,7 +15,8 @@ julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figur
 julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
 test/ci.sh -j                                       # the local check before pushing: the suite on Julia 1.10 and 1.13 at once, as CI runs it
 test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs build, or some test files
-test/ci.sh -v 1.13 --check-bounds                   # the suite with every @inbounds off and deprecations as errors, as CI's third job
+test/pre-pr.sh [--docs-only]                        # before a pull request: lint, the suite on 1.10 and 1.13, the bounds-checked suite, the docs build
+test/ci.sh -v 1.13 --bounds-only                    # the suite with every @inbounds off and deprecations as errors (local only, not on CI)
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
 julia --project=. -t 8 examples/stromgren_sphere.jl [1|2] [n] [octant]  # Iliev et al. (2006) Test 1 or 2
@@ -59,7 +60,7 @@ Never edit `main` directly. Implement every feature on its own branch, in its ow
 git worktree add .claude/worktrees/<name> -b feat/<name>
 ```
 
-The feature lands on `main` as one squash commit of its pull request once GitHub CI passes. Before pushing code, run the local check, `test/ci.sh -j`: the suite on every Julia version of the CI matrix (1.10, the long-term-support release kept for HPC systems, and 1.13) at the same time, each in a fresh copy with its environment resolved afresh, as CI does. It cannot replace CI, which runs on x86 Linux with AVX-512, where Honghu takes code paths (`StaticRows`, auto-tiling) that Apple Silicon does not. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check.
+The feature lands on `main` as one squash commit of its pull request once GitHub CI passes. Before pushing code, run the local check, `test/pre-pr.sh`, and tick its item in the pull request: the lint, the suite on every Julia version of the CI matrix (1.10, the long-term-support release kept for HPC systems, and 1.13) at the same time, each in a fresh copy with its environment resolved afresh, as CI does, the suite with bounds checking on (which CI does not run), and the docs build. It cannot replace CI, which runs on x86 Linux with AVX-512, where Honghu takes code paths (`StaticRows`, auto-tiling) that Apple Silicon does not. A change to documentation alone (markdown files, the README, docstrings, comments) lands without running the suite: the suite neither builds nor reads the docs, and the full docs build is the check (`test/pre-pr.sh --docs-only`).
 
 ## Releases
 

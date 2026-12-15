@@ -18,8 +18,8 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
-3. Run the test suite and, if you changed docstrings or documentation, the documentation build (see below).
-4. Open a pull request that refers to the issue; the template lists what to check. CI runs the test suite on Julia 1.10 and 1.13, runs it once more on 1.13 with bounds checking on, lints the workflows and shell scripts, and builds the documentation site; all must pass. `test/ci.sh` runs the same suites locally, and "Other checks" below gives the commands for the rest.
+3. Run `test/pre-pr.sh` and make it pass (see "Before a pull request" below).
+4. Open a pull request that refers to the issue; the template lists what to check. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site; all must pass.
 
 What a change is expected to include:
 
@@ -29,6 +29,15 @@ What a change is expected to include:
 - **Matching style.** Follow the code around the change, and keep comments to the reasons that are not obvious from the code. `CLAUDE.md` describes the layout of the source, the invariants the code relies on and the performance rules.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
+
+## Before a pull request
+
+```bash
+test/pre-pr.sh               # everything below that runs on your computer
+test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the docs build
+```
+
+`test/pre-pr.sh` runs every check that runs reliably on your own computer, at the same time where they can be: the lint of the workflows and shell scripts, the suite on every Julia version of CI, the suite with bounds checking on (which only this script runs; see "Other checks"), and then the documentation build. It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). The pull request template asks whether it passed on the commit you push. CI then repeats the suite on x86 Linux, where Honghu takes code paths (AVX-512) that other CPUs do not, and builds the site it deploys.
 
 ## Running the tests
 
@@ -53,14 +62,14 @@ The suite is run directly rather than through `Pkg.test`, because `Pkg.test` tur
 
 The suite includes `test/test_quality.jl`, which runs [Aqua.jl](https://github.com/JuliaTesting/Aqua.jl) (method ambiguities, type piracy, unbound type parameters, stale dependencies, `[compat]` entries) and [ExplicitImports.jl](https://github.com/JuliaTesting/ExplicitImports.jl) (no `using Pkg` that brings in a whole package, no unused import). A new dependency needs a `[compat]` entry, and a new import names what it uses: `using Printf: @printf`, not `using Printf`.
 
-CI also runs the suite with `--check-bounds=yes --depwarn=error`: every `@inbounds` is off, so an index out of range throws instead of reading or writing the next entry of the array, and a call to a deprecated function is an error. `test_performance.jl` is left out of that run, since its limits assume `@inbounds` is on. Run it locally with
+`test/pre-pr.sh` also runs the suite with `--check-bounds=yes --depwarn=error`: every `@inbounds` is off, so an index out of range throws instead of reading or writing the next entry of the array, and a call to a deprecated function is an error. `test_performance.jl` is left out of that run, since its limits assume `@inbounds` is on. It takes about 1.5 times as long as the suite, so CI does not run it, and it is yours to run before a pull request. Alone:
 
 ```bash
-test/ci.sh -v 1.13 --check-bounds          # about 1.5 times as long as the suite
-test/ci.sh -v 1.13 --check-bounds mhd      # ... or some test files
+test/ci.sh -v 1.13 --bounds-only           # the newest version, as test/pre-pr.sh runs it
+test/ci.sh -v 1.13 --bounds-only mhd       # ... or some test files
 ```
 
-The workflow `.github/workflows/lint.yml` checks the workflows and the shell scripts. The same checks run locally with [uv](https://docs.astral.sh/uv/) installed:
+The workflow `.github/workflows/lint.yml` checks the workflows and the shell scripts, and `test/pre-pr.sh` runs the same checks first. Alone, with [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
 uvx zizmor@1.33.1 --offline .                             # security faults of the workflows

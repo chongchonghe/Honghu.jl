@@ -47,7 +47,7 @@ function selected_testfiles(args)
     return filter(in(files), TESTFILES)
 end
 
-# With `--check-bounds=yes` (`test/ci.sh --check-bounds`) every `@inbounds` is off, so an
+# With `--check-bounds=yes` (`test/ci.sh --bounds`) every `@inbounds` is off, so an
 # index out of range throws instead of reading or writing the next array entry. The
 # allocation limits of `test_performance.jl` assume `@inbounds` is on, so that file is
 # left out of such a run.

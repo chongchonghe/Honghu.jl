@@ -2,7 +2,9 @@
 # Run what GitHub CI runs, here or on GitHub: the test suite on every Julia version of
 # the matrix in .github/workflows/test.yml, and the documentation build of
 # .github/workflows/docs.yml. Both workflows call this script with --in-place, so the
-# commands below are the only copy of what CI does.
+# commands below are the only copy of what CI does. It also runs one check CI leaves to
+# this machine, the suite with bounds checking on (--bounds); test/pre-pr.sh runs all of
+# them before a pull request.
 #
 # Locally, each version runs as CI runs it: in a copy of the working tree (tracked and
 # untracked files, not the ignored ones, so no Manifest.toml), with the environment
@@ -15,7 +17,8 @@
 #   test/ci.sh -v 1.10            # one version
 #   test/ci.sh -j                 # all versions at the same time (a log file each)
 #   test/ci.sh -v 1.13 mhd boris  # some test files (see `TESTFILES` in runtests.jl)
-#   test/ci.sh --check-bounds     # the suite with bounds checks and deprecations as errors
+#   test/ci.sh --bounds           # and the suite with bounds checks, deprecations as errors
+#   test/ci.sh --bounds-only      # ... that run only
 #   test/ci.sh --docs             # the documentation build as well
 #   test/ci.sh --docs-only        # the documentation build only
 #
@@ -31,8 +34,9 @@ Options:
   -v, --version V   a Julia version of the matrix (repeatable); default: all of them
   -t, --threads N   threads of the suite (default 4, as on GitHub's runners)
   -j, --parallel    run the versions at the same time, each into a log file
-  --check-bounds    run the suite with --check-bounds=yes --depwarn=error (without
-                    test_performance.jl), as the bounds-checked job of test.yml does
+  --bounds          also run the suite with --check-bounds=yes --depwarn=error, on the
+                    newest of the versions, without test_performance.jl
+  --bounds-only     run only that
   --docs            also build the documentation site, as docs.yml does
   --docs-only       build only the documentation site
   --fresh-depot     empty the depot of each version first (a first install: slow)
@@ -48,6 +52,7 @@ versions=()
 threads=4
 parallel=0
 suiteflags=()
+bounds=0
 docs=0
 tests=1
 fresh=0
@@ -59,7 +64,8 @@ while (($#)); do
         -v|--version) need_value "$@"; versions+=("$2"); shift 2 ;;
         -t|--threads) need_value "$@"; threads=$2; shift 2 ;;
         -j|--parallel) parallel=1; shift ;;
-        --check-bounds) suiteflags=(--check-bounds=yes --depwarn=error); shift ;;
+        --bounds) bounds=1; shift ;;
+        --bounds-only) bounds=1; tests=0; shift ;;
         --docs) docs=1; shift ;;
         --docs-only) docs=1; tests=0; shift ;;
         --fresh-depot) fresh=1; shift ;;
@@ -93,16 +99,21 @@ endgroup() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi; }
 # when its cache misses) and stops with "no registries have been installed"; with the
 # registry present the call does nothing.
 suite_steps() {
+    # The suite's flags go to the installs too: package images are compiled for the
+    # flags of the process that asks, so a bounds-checked run that installed without
+    # them would compile the whole tree a second time, serially, as it loads.
     group "Install package dependencies"
-    "$@" --project=. -e 'using Pkg; Pkg.Registry.add(); Pkg.resolve(); Pkg.instantiate()'
+    "$@" ${suiteflags[@]+"${suiteflags[@]}"} --project=. \
+        -e 'using Pkg; Pkg.Registry.add(); Pkg.resolve(); Pkg.instantiate()'
     endgroup
     group "Install KernelAbstractions and FFTW for the suite"
-    "$@" --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+    "$@" ${suiteflags[@]+"${suiteflags[@]}"} --project=test/ka \
+        -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
     endgroup
     # Not `Pkg.test`: it forces bounds checking on, which disables every `@inbounds`
-    # and so changes what test_performance.jl measures. --check-bounds asks for exactly
-    # that, to find an index out of range that `@inbounds` hides; runtests.jl then
-    # leaves test_performance.jl out.
+    # and so changes what test_performance.jl measures. --bounds asks for exactly that,
+    # to find an index out of range that `@inbounds` hides; runtests.jl then leaves
+    # test_performance.jl out.
     "$@" --project=. -t "$threads" ${suiteflags[@]+"${suiteflags[@]}"} test/runtests.jl \
         ${testfiles[@]+"${testfiles[@]}"}
 }
@@ -115,6 +126,9 @@ docs_steps() {
     "$@" --project=. docs/make.jl
 }
 
+# What --bounds adds to the suite's command line.
+BOUNDS_FLAGS=(--check-bounds=yes --depwarn=error)
+
 if ((inplace)); then
     if ((${#versions[@]} || parallel || fresh)); then
         echo "--in-place runs the julia on PATH in its own depot: -v, -j and --fresh-depot do not apply" >&2
@@ -122,6 +136,7 @@ if ((inplace)); then
     fi
     cd "$root"
     ((tests)) && suite_steps julia
+    ((bounds)) && { suiteflags=("${BOUNDS_FLAGS[@]}"); suite_steps julia; suiteflags=(); }
     ((docs)) && docs_steps julia
     exit 0
 fi
@@ -152,10 +167,13 @@ copy_tree() {
         tar --null -T - -cf -) | tar -xf - -C "$2"
 }
 
-# One task (`suite`, `bounds` for the suite with --check-bounds, or `docs`) on one version: a fresh copy, an isolated depot (the
-# version's bundled stdlib caches only, never ~/.julia), then the CI steps.
+# One task (`suite`, `bounds` or `docs`) on one version: a fresh copy, an isolated depot
+# (the version's bundled stdlib caches only, never ~/.julia), then the CI steps. The
+# bounds-checked suite has a depot of its own, since it runs beside the ordinary suite of
+# the same version, and two installs into one depot at once could collide.
 run_task() {
     local task=$1 v=$2 work="$base/work-$1-$2" depot="$base/depot-$2"
+    [[ $task == bounds ]] && depot="$base/depot-$2-bounds" && suiteflags=("${BOUNDS_FLAGS[@]}")
     ensure_channel "$v"
     ((fresh)) && rm -rf "$depot"
     mkdir -p "$depot"
@@ -174,11 +192,10 @@ run_task() {
 }
 
 jobs=()
-# A bounds-checked run is a task of its own, with its own copy, log and status file, so
-# that it never reports the result of an ordinary run of the same version, or the reverse.
-suitetask=suite
-((${#suiteflags[@]})) && suitetask=bounds
-((tests)) && for v in "${versions[@]}"; do jobs+=("$suitetask $v"); done
+((tests)) && for v in "${versions[@]}"; do jobs+=("suite $v"); done
+# A task of its own, with its own copy, depot, log and status file, so that it never
+# reports the result of an ordinary run of the same version, or the reverse.
+((bounds)) && jobs+=("bounds ${versions[${#versions[@]}-1]}")
 ((docs)) && jobs+=("docs $dv")
 
 for n in "${!jobs[@]}"; do
