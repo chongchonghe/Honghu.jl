@@ -46,6 +46,7 @@ const PAGES = [
     "chemistry" => ("Photoionization chemistry",
                     ["chemistry.jl", "chemistry_solvers.jl", "chemistry_step.jl",
                      "networks/"]),
+    "cooling" => ("Radiative cooling", ["cooling.jl"]),
     "output" => ("Output, plotting and comparison",
                  ["output.jl", "plotting.jl", "metrics.jl", "compare.jl"]),
     "problems" => ("Test problems", ["problems/"]),
@@ -64,6 +65,7 @@ const INTROS = Dict(
     "rsla" => "The method is explained in [Radiation transport](../radiation.md#the-adaptive-rsla).",
     "coupling" => "The method is explained in [Radiation transport](../radiation.md#matter-radiation-coupling).",
     "chemistry" => "The equations and the method are explained in [Photochemistry](../photochemistry.md), and tested in [Photochemistry test problems](../tests-photochemistry.md).",
+    "cooling" => "The equations and the method are explained in [Radiative cooling](../cooling.md), and tested in [Cooling test problems](../tests-cooling.md).",
     "output" => "[How to run and analyse a simulation](../howto-run.md) shows how to use these.",
     "problems" => "[Test problems](../verification.md) lists every problem with what it tests and its reference solution, and links to the page of each area, with the setups and the results.",
 )
@@ -75,9 +77,10 @@ const SECTIONS = [
     "Getting started" => ["getting-started.md"],
     "How-to guides" => ["howto-setup.md", "howto-run.md"],
     "Physics" => ["overview.md", "hydrodynamics.md", "radiation.md", "mhd.md", "boris.md", "gravity.md",
-                  "particles.md", "photochemistry.md"],
+                  "particles.md", "photochemistry.md", "cooling.md"],
     "Test problems" => ["verification.md", "tests-hydrodynamics.md", "tests-radiation.md", "tests-mhd.md",
-                        "tests-gravity.md", "tests-particles.md", "tests-photochemistry.md"],
+                        "tests-gravity.md", "tests-particles.md", "tests-photochemistry.md",
+                        "tests-cooling.md"],
     "Reference" => ["performance.md"],
     "Notes" => ["documentation.md"],
 ]

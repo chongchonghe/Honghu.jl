@@ -36,6 +36,10 @@ them with [`reset_diagnostics!`](@ref).
 | `chem_steps` | chemistry solver steps summed over those cells (Newton iterations for [`BackwardEulerChem`](@ref)) |
 | `chem_max` | worst-case chemistry steps in any one cell |
 | `chem_failures` | cells whose chemistry solve did not converge |
+| `cool_cells` | cells passed through the cooling integrator ([`cooling_step!`](@ref)), once per half step |
+| `cool_steps` | cooling substeps summed over those cells |
+| `cool_max` | worst-case cooling substeps in any one cell |
+| `cool_failures` | cells whose cooling integration ran out of substeps ([`COOLING_MAX_STEPS`](@ref)) |
 | `gravity_solves` | Poisson solves for the gravitational potential ([`SelfGravity`](@ref)) |
 | `gravity_cycles` | multigrid V-cycles summed over those solves |
 | `particles_lost` | particles removed at an [`Outflow`](@ref) boundary |
@@ -45,7 +49,7 @@ them with [`reset_diagnostics!`](@ref).
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
 the run should not be trusted, and neither should `chem_failures > 0`, which
-says the same of the chemistry solve.
+says the same of the chemistry solve, and `cool_failures > 0` of the cooling.
 """
 mutable struct Diagnostics
     steps::Int
@@ -63,6 +67,10 @@ mutable struct Diagnostics
     chem_steps::Int
     chem_max::Int
     chem_failures::Int
+    cool_cells::Int
+    cool_steps::Int
+    cool_max::Int
+    cool_failures::Int
     gravity_solves::Int
     gravity_cycles::Int
     particles_lost::Int
@@ -70,8 +78,8 @@ mutable struct Diagnostics
     particle_momentum_lost::NTuple{3,Float64}
 end
 
-Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0,
-                            (0.0, 0.0, 0.0))
+Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            0.0, (0.0, 0.0, 0.0))
 
 """
     reset_diagnostics!(sim) -> Diagnostics
@@ -85,6 +93,7 @@ function reset_diagnostics!(sim)
     d.floors_presolve = d.repairs_postsolve = 0
     d.newton_cells = d.newton_iterations = d.newton_max = d.newton_failures = 0
     d.chem_cells = d.chem_steps = d.chem_max = d.chem_failures = 0
+    d.cool_cells = d.cool_steps = d.cool_max = d.cool_failures = 0
     d.gravity_solves = d.gravity_cycles = 0
     d.particles_lost = 0
     d.particle_mass_lost = 0.0
@@ -121,6 +130,10 @@ function Base.show(io::IO, d::Diagnostics)
     if d.chem_cells > 0
         @printf(io, ", chemistry = %.2f mean / %d max", d.chem_steps / d.chem_cells, d.chem_max)
         d.chem_failures > 0 && print(io, ", ", d.chem_failures, " FAILURES")
+    end
+    if d.cool_cells > 0
+        @printf(io, ", cooling = %.2f mean / %d max", d.cool_steps / d.cool_cells, d.cool_max)
+        d.cool_failures > 0 && print(io, ", ", d.cool_failures, " FAILURES")
     end
     d.gravity_solves > 0 &&
         @printf(io, ", gravity = %d solves / %.1f cycles", d.gravity_solves,
@@ -236,12 +249,15 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     no floor raises (the gas floors act only with `hydro = true`).
   - `source = nothing` : callable `source(x, y, z, t)` returning a *radiation*
     energy source density (energy per volume per time), applied inside the
-    implicit coupling. For anything else -- driving, cooling, a non-uniform
+    implicit coupling. For anything else -- driving, a non-uniform
     external field -- use `strang_sources`; the gas's own gravity is `gravity`, a
-    uniform field `external_gravity`.
+    uniform field `external_gravity`, and radiative cooling `cooling`.
   - `strang_sources = nothing` : callable `f(sim, t, dt, order)` applied at
     `dt/2` before the advance and `dt/2` after it, mutating `sim.U` and `sim.R`
     in place. See [`SourceOrder`](@ref).
+  - `cooling = nothing` : a [`ResampledCooling`](@ref) to cool and heat the gas from
+    a resampled Grackle table, for half a step before the advance and half after it,
+    next to the advance and inside `strang_sources`. Needs `hydro = true`.
   - `gravity = nothing` : a [`SelfGravity`](@ref) to add the gas's own gravity:
     the potential of `lap phi = 4 pi G rho`, solved on this grid with boundaries
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
@@ -358,7 +374,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CO,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,
                           A<:AbstractArray{T,4},HW<:HydroWorkspace{T,A}}
     const grid::CartesianGrid{T}
     const eos::E
@@ -371,6 +387,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const radiation_boundaries::BR
     const source::SRC
     const strang_sources::SS
+    const cooling::CO
     const chemistry::CH
     const floors::Floors{T}
     const cfl::T
@@ -403,6 +420,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     hydro::Bool=true,
                     source=nothing,
                     strang_sources=nothing,
+                    cooling=nothing,
                     floors::Floors=Floors(),
                     reconstruction::AbstractReconstruction=PPM(),
                     radiation_reconstruction::AbstractReconstruction=reconstruction,
@@ -435,6 +453,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
         throw(ArgumentError("nothing to evolve: enable hydro, radiation, particles, or a combination"))
     nscalars >= 0 || throw(ArgumentError("nscalars must be non-negative, got $nscalars"))
     chemistry === nothing || _check_chemistry(chemistry, radiation, eos, nscalars, T)
+    cooling === nothing || _check_cooling(cooling, hydro, T)
     mhd && check_mhd_boundaries(boundaries)
     gravity === nothing || gravity isa SelfGravity ||
         throw(ArgumentError("`gravity` must be a SelfGravity, got $(typeof(gravity))"))
@@ -496,7 +515,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                           particles=any(_deposits, values(psets)))
     Simulation(grid, eos, radiation, reconstruction, radiation_reconstruction,
                riemann, integrator, boundaries,
-               radiation_boundaries, source, strang_sources, chemistry, fl, T(cfl),
+               radiation_boundaries, source, strang_sources, cooling, chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
                HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
 end
@@ -527,6 +546,16 @@ end
 function _check_boris(boris::AbstractBorisCorrection, mhd)
     mhd || throw(ArgumentError("the Boris correction needs mhd = true"))
     boris.c > 0 || throw(ArgumentError("the Boris correction needs c_B0 > 0, got $(boris.c)"))
+    return nothing
+end
+
+# What cooling needs of the rest of the simulation: gas to cool, in double precision (the
+# table and its fast-log coordinates are Float64, as in Quokka).
+function _check_cooling(cooling, hydro, ::Type{T}) where {T}
+    cooling isa ResampledCooling ||
+        throw(ArgumentError("`cooling` must be a ResampledCooling, got $(typeof(cooling))"))
+    hydro || throw(ArgumentError("cooling acts on the gas: it needs hydro = true"))
+    T === Float64 || throw(ArgumentError("cooling needs T = Float64, got $T"))
     return nothing
 end
 
@@ -627,6 +656,9 @@ function Base.show(io::IO, sim::Simulation{T}) where {T}
     else
         println(io, "  radiation      : disabled")
     end
+    sim.cooling === nothing ||
+        println(io, "  cooling        : ", sim.cooling.table, ", T_floor = ",
+                sim.cooling.temperature_floor, " K")
     sim.chemistry === nothing ||
         println(io, "  chemistry      : ", nameof(typeof(sim.chemistry.network)), ", ",
                 nameof(typeof(sim.chemistry.solver)))
@@ -1187,9 +1219,9 @@ Advance the simulation by one step. Returns the step size taken.
 
 A step is a palindrome: the gravity half-kick (self-gravity and the uniform
 `external_gravity` together), the user's `strang_sources` for
-half a step, the advance (hydrodynamics, then the radiation substeps with the
-chemistry after each, then the particle drift), the user's sources again, and
-the second gravity half-kick. Hydrodynamics and radiation are therefore
+half a step, the `cooling` for half a step, the advance (hydrodynamics, then the
+radiation substeps with the chemistry after each, then the particle drift), the
+cooling and the user's sources again, and the second gravity half-kick. Hydrodynamics and radiation are therefore
 Lie-split, which is first order in time, and the rest Strang-split, which is
 second order; the limitations on the site's "Overview of the methods" page say
 what that costs. The step ends by projecting the state back onto the admissible set, so
@@ -1266,8 +1298,9 @@ end
 Simulation(n = (64, 64, 1), strang_sources = gravity!)
 ```
 
-Nothing is implemented on top of this hook: no cooling, no driving. It exists so
-that adding one does not mean editing `step!`. Self-gravity ([`SelfGravity`](@ref))
+With `cooling` the same two calls also cool the gas ([`cooling_step!`](@ref)), next to
+the advance: before the user's sources on the way out and after them on the way back,
+as Quokka's `addStrangSplitSourcesWithBuiltin` orders its built-in sources. Self-gravity ([`SelfGravity`](@ref))
 and a uniform `external_gravity` are not user sources: their kicks come before the
 forward call and after the reverse one.
 
@@ -1280,16 +1313,21 @@ kept.
 @inline function apply_strang_sources!(sim::Simulation{T}, t::T, dt::T,
                                        order::SourceOrder) where {T}
     f = sim.strang_sources
+    cool = sim.cooling !== nothing
+    # Quokka's order (`callInOrder`): the cooling next to the advance, inside the user's
+    # sources, so the pair is a palindrome around it.
+    cool && order === SourceForward && cooling_step!(sim, dt)
     if f !== nothing
         rhoA = _kick_inertia(sim)
         rhoA === nothing || threaded_copyto!(sim.hw.U0, sim.U)   # free outside the advance
         f(sim, t, dt, order)
         rhoA === nothing ||
             launch!(CPUThreads(), interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
-        # A user source can push a cell out of the admissible set, and the
-        # radiation coupling reads `U` before any right-hand side would floor it.
-        enforce_state!(sim)
     end
+    cool && order === SourceReverse && cooling_step!(sim, dt)
+    # A user source can push a cell out of the admissible set, and the
+    # radiation coupling reads `U` before any right-hand side would floor it.
+    (f !== nothing || cool) && enforce_state!(sim)
     return sim
 end
 
@@ -1409,7 +1447,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, sim.B, nhw, sim.rw, sim.cw, sim.mw, sim.boris, sim.gw,
                       sim.external_gravity, sim.particles, deepcopy(sim.diag),
@@ -1429,6 +1467,7 @@ function _check_device(sim::Simulation)
     sim.nscalars > 0 && no("mass scalars")
     sim.chemistry === nothing || no("chemistry")
     sim.strang_sources === nothing || no("user sources (strang_sources)")
+    sim.cooling === nothing || no("cooling")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
@@ -1541,6 +1580,13 @@ function _print_summary(sim::Simulation, elapsed)
         d.chem_failures > 0 &&
             @printf("WARNING: the chemistry solve failed to converge in %d cell updates\n",
                     d.chem_failures)
+    end
+    if d.cool_cells > 0
+        @printf("      cooling: %.2f substeps per cell, %d worst case\n",
+                d.cool_steps / d.cool_cells, d.cool_max)
+        d.cool_failures > 0 &&
+            @printf("WARNING: the cooling integration ran out of substeps in %d cell updates\n",
+                    d.cool_failures)
     end
     return nothing
 end

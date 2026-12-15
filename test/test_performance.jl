@@ -278,6 +278,13 @@ end
     @test bytes_per_cell(() -> Honghu.chemistry_step!(sim, 1e10, 0.0), sim) < 2048.0
 end
 
+@testset "cooling step does not allocate per cell" begin
+    # the table lookups, the root find of the floor energy and the adaptive integrator
+    # all run in registers; a hot gas cools over many substeps per cell
+    s, _ = P.resampled_cooling(n=(16, 16, 16), mhd=false)
+    @test bytes_per_cell(() -> Honghu.cooling_step!(s, 1e15), s) < 8.0
+end
+
 @testset "multigrid Poisson solve does not allocate per cell" begin
     # Serially a whole solve allocates nothing that scales with anything: every level,
     # the bottom solver's vectors and the reduction buffers are built with the solver.

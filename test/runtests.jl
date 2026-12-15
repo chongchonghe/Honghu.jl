@@ -23,7 +23,7 @@ const TESTFILES = [
     "test_hydro.jl", "test_scalars.jl", "test_radiation.jl", "test_rootfind.jl",
     "test_radiation_multigroup.jl", "test_dust.jl", "test_rsla.jl",
     "test_coupling_adaptive.jl",        # after test_radiation_multigroup.jl, whose helper it borrows
-    "test_chemistry.jl", "test_stromgren.jl",
+    "test_chemistry.jl", "test_stromgren.jl", "test_cooling.jl",
     "test_mhd.jl",                      # after test_chemistry.jl, whose helpers it borrows
     "test_boris.jl", "test_gravity.jl", "test_hydrostatic.jl", "test_particles.jl",
     "test_io.jl", "test_plotting.jl", "test_extensions.jl", "test_compare.jl",

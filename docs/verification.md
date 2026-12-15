@@ -86,3 +86,11 @@ The setups and the results: [Particle test problems](tests-particles.md).
 | [`dtype_front`](reference/problems.qmd#dtype_front)         | Quokka's `DTypeFront_JAFF`: a D-type front in dense, cold gas with heating and cooling                                                                   | [`dtype_front_reference`](reference/problems.qmd#dtype_front_reference), [`dtype_equilibrium_temperatures`](reference/problems.qmd#dtype_equilibrium_temperatures)                                                                        |         |                   |
 
 The setups and the results: [Photochemistry test problems](tests-photochemistry.md).
+
+## Cooling
+
+| Problem                                                         | What it tests                                                                           | Reference solution                                                                          | Metrics | Results elsewhere |
+|:----------------------------------------------------------------|:----------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------|:-------:|:------------------|
+| [`resampled_cooling`](reference/problems.qmd#resampled_cooling) | Quokka's `ResampledCoolingTest`: isochoric cooling from $10^7$ K through the whole table | [`cooling_reference`](reference/problems.qmd#cooling_reference), Grackle's history; Quokka's run |         |                   |
+
+The setups and the results: [Cooling test problems](tests-cooling.md).

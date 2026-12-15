@@ -1075,6 +1075,52 @@ function figure_hydrostatic_bonnor_ebert()
          "hydrostatic_bonnor_ebert.png")
 end
 
+# --- Cooling: Quokka's isochoric cooling test against Grackle and Quokka ----------------
+const QUOKKA_DATA = joinpath(@__DIR__, "..", "test", "data", "quokka")
+
+# The reference linearly interpolated onto the run's times, held at its ends: Quokka's
+# relative L1 norm (`testResampledCoolingTest.cpp`).
+function _cooling_l1(ts, Ts, tr, Tr)
+    Ti = map(ts) do t
+        t <= tr[1] && return Tr[1]
+        t >= tr[end] && return Tr[end]
+        i = searchsortedlast(tr, t)
+        w = (t - tr[i]) / (tr[i+1] - tr[i])
+        (1 - w) * Tr[i] + w * Tr[i+1]
+    end
+    return sum(abs.(Ts .- Ti)) / sum(abs.(Ti))
+end
+
+function figure_cooling()
+    tr, Tr = P.cooling_reference()
+    rows = filter(l -> !startswith(l, '#'), readlines(joinpath(QUOKKA_DATA, "resampled_cooling.txt")))
+    tq = [parse(Float64, split(l)[1]) for l in rows]
+    Tq = [parse(Float64, split(l)[2]) for l in rows]
+    @printf("  Quokka (3D, MHD), %d steps: L1 vs Grackle %.4f, T_final %.6f K\n",
+            length(tq) - 1, _cooling_l1(tq, Tq, tr, Tr), Tq[end])
+    yr = Honghu.CGS.year
+    pl = plot(; xscale=:log10, yscale=:log10, xlabel="t (yr)", ylabel="T (K)", legend=:bottomleft,
+              title="isochoric cooling from 1e7 K, rho = 1e-26 g/cm^3")
+    plot!(pl, tr[2:end] ./ yr, Tr[2:end]; c=:black, lw=3, label="Grackle")
+    plot!(pl, tq[2:end] ./ yr, Tq[2:end]; c=:gray, lw=1.5, ls=:dash, label="Quokka (MHD)")
+    for (m, mhd) in enumerate((false, true))
+        sim, tmax = P.resampled_cooling(; mhd)
+        ts, Ts = [0.0], [1.0e7]
+        while sim.t < tmax
+            step!(sim, min(timestep(sim), tmax - sim.t))
+            push!(ts, sim.t)
+            push!(Ts, gas_temperature(sim)[4, 1, 1])
+        end
+        @printf("  Honghu (%s), %d steps: L1 vs Grackle %.4f, vs Quokka %.2e, T_final %.6f K, %.2f substeps per cell (max %d)\n",
+                mhd ? "MHD" : "hydro", length(ts) - 1, _cooling_l1(ts, Ts, tr, Tr),
+                _cooling_l1(ts, Ts, tq, Tq), Ts[end], sim.diag.cool_steps / sim.diag.cool_cells,
+                sim.diag.cool_max)
+        scatter!(pl, ts[2:3:end] ./ yr, Ts[2:3:end]; ms=2.5, msw=0, c=m,
+                 label=mhd ? "Honghu (MHD)" : "Honghu (hydro)")
+    end
+    save(plot(pl; size=(640, 440)), "cooling_isochoric.png")
+end
+
 # --- Particles: the mesh force, the binary orbit, oscillation through a uniform body ---
 
 # The acceleration of a massless particle at `sepc` cells from a unit mass, along
@@ -1253,4 +1299,5 @@ pwant(name) = want("particles") || "particles_$name" in ARGS
 pwant("binary") && figure_particles_binary()
 pwant("oscillation") && figure_particles_oscillation()
 pwant("warm") && table_particles_warm_start()
+want("cooling") && figure_cooling()
 println("done")

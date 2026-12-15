@@ -58,6 +58,7 @@ include("mhd.jl")
 include("linear_wave.jl")
 include("boris.jl")
 include("gravity.jl")
+include("cooling.jl")
 include("hydrostatic.jl")
 include("particles.jl")
 include("dtype_front.jl")     # uses the source kernels of stromgren.jl

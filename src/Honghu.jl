@@ -21,7 +21,8 @@ Self-gravity is solved by geometric multigrid, with isolated boundaries by
 James's method, and kicks the gas for half a step either side of the advance.
 Gravitating particles are deposited onto the grid and interpolated back by
 cloud-in-cell weights, and move by kick-drift-kick. A chemical network generated
-by JAFF evolves the species and the ionizing photons in every cell.
+by JAFF evolves the species and the ionizing photons in every cell, and the gas
+cools and heats from a resampled Grackle table.
 
 The algorithms follow Quokka (Wibking & Krumholz 2022; He, Wibking & Krumholz
 2024a, b).
@@ -132,6 +133,7 @@ include("networks/hydrogen_iliev1.jl")  # ... and the networks JAFF generates (n
 include("networks/hydrogen_iliev2.jl")
 include("networks/hydrogen_dtype.jl")
 include("chemistry_step.jl")       # ... and the grid driver that runs a network in a simulation
+include("cooling.jl")              # radiative cooling from a resampled Grackle table
 include("integrators.jl")
 include("particles.jl")           # particle types, components and physics modules; the drift
 include("gravity.jl")             # self-gravity: the potential of the gas and its kick
@@ -167,6 +169,8 @@ export AbstractNetwork, AbstractChemSolver, RosenbrockChem, BackwardEulerChem
 export NetworkOptions, HydrogenIliev1, HydrogenIliev2, HydrogenDType
 export nspecies, nbands, species_names, species_masses, network_reactions, band_edges
 export Photochemistry
+export CoolingTable, read_cooling_table, ResampledCooling, TabulatedEOS
+export cooling_rate, table_temperature, table_eint
 export AbstractChatLimiter, ConstantChat, StabilityBound, OpticalDepthFit, per_group, flux_form
 export AbstractJacobianSolve, DenseSolve, ArrowheadSolve
 

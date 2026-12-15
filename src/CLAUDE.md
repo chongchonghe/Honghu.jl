@@ -52,7 +52,7 @@ Any change here must keep two tests passing: `matter_coupling` at `kappa = 1e9` 
 
 ## Source terms
 
-Two hooks, not interchangeable. `source` is a *radiation* energy source, consumed inside `radiation_source_step!` so a stiff emission term is implicit with the coupling. `strang_sources`, `f(sim, t, dt, order)`, is the general operator-split hook, applied at `dt/2` either side of the advance as Quokka's `addStrangSplitSources`. Nothing is built on it (it exists so cooling, driving or a field need no edit to `step!`); self-gravity is not either (next section).
+Two hooks, not interchangeable. `source` is a *radiation* energy source, consumed inside `radiation_source_step!` so a stiff emission term is implicit with the coupling. `strang_sources`, `f(sim, t, dt, order)`, is the general operator-split hook, applied at `dt/2` either side of the advance as Quokka's `addStrangSplitSources`. Nothing built in uses it (it exists so driving or a field need no edit to `step!`): cooling runs beside it, inside it, as Quokka orders them (Radiative cooling below), and self-gravity outside it (Self-gravity).
 
 Two properties the tests pin:
 
@@ -74,6 +74,17 @@ Two properties the tests pin:
 - **Set `Erad` in the initial conditions:** the default `a_r T^4` is about `1e12` ionizing photons per cm^3 at `1e4` K. Pass `Erad = 0.0`, as `stromgren_iliev` does.
 - **`deltaE0` of Test 2 is tied to the photon energy by hand** (`photon_energy - 13.6 eV`, 16.05 eV, Quokka's choice; JAFF never sees `photon_energy`), and it overheats (`docs/photochemistry.md` §1.4). The Test 2 temperature profile is checked for its shape, not against data.
 
+## Radiative cooling
+
+`Simulation(cooling = ResampledCooling(read_cooling_table()), eos = TabulatedEOS(table))`, Quokka's `ResampledCooling` (`src/cooling/` in Quokka). `docs/cooling.md` is the Physics page and `docs/tests-cooling.md` its test.
+
+- **Transliterated, not re-derived:** the fast logarithm (`fast_lg`, piecewise linear, not `log2`), the `DataTable` index rule (`idx = n-2` at the top edge), the `floatmin*1e10` epsilon before a log, and every constant of `rk_adaptive_integrate` (`rtol 1e-4`, `abstol` 1% of the floor energy, `eta_max 20`, the retry limits, 2000 steps). With them the MHD test matches Quokka's final temperature to ten digits; change one and the match against `test/data/quokka/resampled_cooling.txt` (bound `5e-4`) shows it.
+- **Its place in the step is Quokka's:** cooling sits between the user's `strang_sources` and the advance, on both sides (`apply_strang_sources!`), and `enforce_state!` runs after it.
+- **The pressure stays gamma-law;** only the temperature (reports, `T` in initial conditions, the floor) is the table's. `heat_capacity` of `TabulatedEOS` is a centred difference over half a table cell, since `T(e)` has kinks at the nodes.
+- **The internal energy excludes the field's** (`magnetic_energy`), as everywhere.
+- **The table is text**, converted once from Quokka's HDF5 (`data/cooling/convert_quokka_table.py`), so Honghu needs no HDF5 dependency. Only `cooling_rate` and `temperature` are kept.
+- **Refused:** no gas (`hydro = false`), a precision other than `Float64`, a device run.
+
 ## Self-gravity
 
 `Simulation(gravity = SelfGravity(G = ...))`. `docs/gravity.md` is the Physics page and `docs/tests-gravity.md` its tests.
@@ -81,7 +92,7 @@ Two properties the tests pin:
 - **A uniform field rides on the same kick:** `external_gravity = (gx, gy, gz)` is added to `-grad phi`, or kicked alone (`_uniform_kick_cell!`) without self-gravity; `_has_kick(sim)` decides whether `step!` calls `apply_gravity!`.
 - **A stratified gas needs PLM or SSP-RK3:** with PPM, HLLC and SSP-RK2 (the default) an isothermal atmosphere grows a spurious flow that does not converge, cause unknown (`docs/tests-gravity.md`, Isothermal atmosphere). `isothermal_atmosphere` and `bonnor_ebert` default to PLM.
 - **One solve per step, detected, not tracked:** `update_potential!` solves again only if the interior density differs bit for bit from `GravityWorkspace.rho_solved`. Do not add a "dirty" flag.
-- **The palindrome:** gravity, user forward, advance, user reverse, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
+- **The palindrome:** gravity, user forward, cooling, advance, cooling, user reverse, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
 - **Warm start** (`warm_start = :auto`) is on without particles (the user's choice) and off with gravitating particles (`docs/particles.md` §2.2); `warm_start = false` gives bit-for-bit restarts. The potential is not in the checkpoint, on purpose.
 - **Tolerances are AMReX's rule with one change:** on a periodic box `abstol` is scaled by the right-hand side actually solved, `4 pi G (rho - mean rho)` (`gravity.jl`). A test that wants a tight solve sets `abstol = 0` as well as `reltol`.
 - **The potential's ghost layer is real** (wrapped, AMReX's `maxorder` polynomial, or the enlarged second solve) and the kick reads it at boundary cells.
