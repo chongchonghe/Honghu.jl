@@ -6,6 +6,14 @@
 # test/runtests.jl`, rather than through `Pkg.test`: Pkg.test forces bounds checking
 # on, which disables every `@inbounds` and so changes what test_performance.jl
 # measures. GitHub's ubuntu runners have four cores.
+#
+# The suite with bounds checking on (`test/ci.sh --bounds`) is not run here, to keep CI
+# short: it takes 1.5 times as long as the suite, and indexing is the same on every CPU
+# but in the code paths only AVX-512 takes (`StaticRows`, auto-tiling). It runs on the
+# contributor's machine, in test/pre-pr.sh, before the pull request is opened.
+#
+# The actions are pinned to commit SHAs, the release in a comment; Dependabot
+# (.github/dependabot.yml) proposes new ones.
 name: Tests
 
 on:
@@ -33,8 +41,10 @@ jobs:
         # release), 1.13 the one development uses. test/ci.sh reads this line.
         julia: ['1.10', '1.13']
     steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: ${{ matrix.julia }}
       # The runner's CPU, for a failure that depends on the hardware: GitHub's runners are not
@@ -47,7 +57,7 @@ jobs:
           lscpu | grep 'Model name'
           if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
           echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
       - name: Install the dependencies and run the test suite

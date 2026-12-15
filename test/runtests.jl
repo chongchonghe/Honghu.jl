@@ -28,6 +28,7 @@ const TESTFILES = [
     "test_boris.jl", "test_gravity.jl", "test_hydrostatic.jl", "test_particles.jl",
     "test_io.jl", "test_plotting.jl", "test_extensions.jl", "test_compare.jl",
     "test_parallel.jl", "test_portable.jl", "test_performance.jl", "test_metadata.jl",
+    "test_quality.jl",
 ]
 
 # Files named on the command line (`test_mhd.jl`, `test_mhd` or `mhd`) run alone, in the
@@ -46,8 +47,22 @@ function selected_testfiles(args)
     return filter(in(files), TESTFILES)
 end
 
+# With `--check-bounds=yes` (`test/ci.sh --bounds`) every `@inbounds` is off, so an
+# index out of range throws instead of reading or writing the next array entry. The
+# allocation limits of `test_performance.jl` assume `@inbounds` is on, so that file is
+# left out of such a run.
+const CHECK_BOUNDS = Base.JLOptions().check_bounds == 1
+function runnable_testfiles(args)
+    files = selected_testfiles(args)
+    if CHECK_BOUNDS && "test_performance.jl" in files
+        println("bounds checking is on: test_performance.jl is left out")
+        files = filter(!=("test_performance.jl"), files)
+    end
+    return files
+end
+
 @testset "Honghu" begin
-    for file in selected_testfiles(ARGS)
+    for file in runnable_testfiles(ARGS)
         include(file)
     end
 end

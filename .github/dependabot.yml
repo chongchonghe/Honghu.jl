@@ -1,0 +1,39 @@
+# Dependabot opens a pull request when a pinned action or a Julia dependency has a
+# new release, and CI tests it like any other.
+#
+# github-actions: the workflows pin every action to a commit SHA with the release in
+#   a comment; Dependabot moves both together.
+# julia: a release outside the [compat] bounds of Project.toml or test/ka/Project.toml
+#   (OrdinaryDiffEq 8, say) gets a pull request that widens the bound, so a new major
+#   release is tested here, not first met by a user who cannot install both.
+#
+# The cooldown waits a week after a release before proposing it, so that a release
+# found to be broken or compromised in its first days is usually withdrawn before
+# it reaches a pull request here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: julia
+    directories:
+      - /
+      - /test/ka
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      julia:
+        patterns: ['*']
+    commit-message:
+      prefix: chore
