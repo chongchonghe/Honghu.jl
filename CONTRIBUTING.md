@@ -64,7 +64,7 @@ The workflow `.github/workflows/lint.yml` checks the workflows and the shell scr
 
 ```bash
 uvx zizmor@1.33.1 --offline .                             # security faults of the workflows
-uvx --from actionlint-py actionlint                       # workflow syntax and expressions
+uvx --with shellcheck-py --from actionlint-py actionlint   # workflow syntax and expressions, ShellCheck on run: blocks
 git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py shellcheck
 ```
 

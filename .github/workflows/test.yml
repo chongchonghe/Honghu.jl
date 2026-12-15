@@ -71,4 +71,4 @@ jobs:
       - name: Install the dependencies and run the test suite
         env:
           FLAGS: ${{ matrix.flags }}
-        run: test/ci.sh --in-place $FLAGS
+        run: test/ci.sh --in-place ${FLAGS:+"$FLAGS"}
