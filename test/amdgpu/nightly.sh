@@ -93,8 +93,11 @@ main() {
 
     # --- the tests ---------------------------------------------------------------
     local J=(julia --startup-file=no --project=test/amdgpu)
+    # What `AMDGPU.set_rocm_version!(local_rocm=true)` writes, but before instantiating:
+    # without it Pkg downloads a ROCm of ROCm_Runtime's own, gigabytes, into the depot.
+    printf '[ROCm_Runtime]\n__clear__ = ["version", "arch"]\nlocal = "true"\n' \
+        > test/amdgpu/LocalPreferences.toml
     step instantiate "${J[@]}" -e 'using Pkg; Pkg.instantiate(); Pkg.status()' || exit 1
-    step rocm "${J[@]}" -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)' || exit 1
     step device "${J[@]}" -e 'using AMDGPU; AMDGPU.versioninfo(); AMDGPU.functional() || exit(1)' || exit 1
     step linear_wave "${J[@]}" -t "$THREADS" test/amdgpu/linear_wave_gpu.jl "${LW_ARGS[@]}" \
         --json="$WORK/linear_wave.json"
