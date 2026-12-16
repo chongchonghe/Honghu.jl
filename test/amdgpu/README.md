@@ -62,7 +62,8 @@ one hour:
 1. fetches `origin/main` into a clone of its own, `CLONE` (cloned if missing; reset hard
    and cleaned each night, so never a working checkout);
 2. if `main` has not moved since the last tested commit, only comments "No code change
-   since ..." and stops, without the GPU;
+   since ..." and stops, without the GPU; a commit whose first run failed is run once
+   more, the next night, in case the cause was the machine;
 3. otherwise sets up ROCm and Julia, instantiates `test/amdgpu` afresh against that ROCm
    and runs `linear_wave_gpu.jl` (the GPU-against-CPU check at 64x32x32, then 128^3 and
    512x256x256) and `sedov_gpu.jl` (the check at 64^3, then 256^3), each with `--json`;
@@ -76,14 +77,19 @@ one hour:
 
 What depends on the machine and the user stays out of the repository, in a config file
 that `NIGHTLY_CONFIG` names, a bash file the script sources. It may set `OUTDIR` (default
-`$MYSCRATCH/honghu-nightly`), `CLONE` (default `$MYSOFTWARE/honghu-nightly/Honghu.jl`)
-and `GH` (the `gh` command, logged in to post comments), and define
+`$MYSCRATCH/honghu-nightly`), `CLONE` (default `$MYSOFTWARE/honghu-nightly/Honghu.jl`),
+`GH` (the `gh` command) and `GH_TOKEN_FILE`, and define
 `nightly_environment`, which makes ROCm and Julia available and exports `ROCM_PATH` and
-`ROCM_VERSION`. On Setonix, with ROCm 6.4.1 as Quokka's `setonix-gpu.profile` loads it:
+`ROCM_VERSION`. `GH_TOKEN_FILE` is a file holding the token the comments are posted
+with: a fine-grained token limited to this repository's issues and pull requests, in a
+file only you can read (`chmod 600`). The script reads it for the `gh` call alone, so it
+is not in the environment of the tests; without it, `gh` uses its own login. On Setonix,
+with ROCm 6.4.1 as Quokka's `setonix-gpu.profile` loads it:
 
 ```bash
 OUTDIR=/scratch/<project>/<user>/honghu-nightly
 GH=/path/to/gh
+GH_TOKEN_FILE=$HOME/.config/honghu-nightly/gh-token
 
 nightly_environment() {
     source /opt/cray/pe/cpe/25.03/restore_lmod_system_defaults.sh
@@ -106,8 +112,9 @@ scrontab my-nightly.scrontab     # replaces the whole scrontab; `scrontab -e` to
 scrontab -l                      # check; `scrontab -r` removes it
 ```
 
-It runs at 02:00 every day, Setonix's local time, and runs `nightly.sh` from the
-nightly clone, so each night's job runs the version of the script on `main`.
+It runs at 02:00 every day, Setonix's local time. Slurm starts the `nightly.sh` the
+nightly clone held; once it has fetched `main`, that script hands over to the version of
+the commit under test, so a change to the script applies the same night.
 
 ### Results
 
@@ -116,6 +123,7 @@ nightly clone, so each night's job runs the version of the script on `main`.
 | `results.jsonl` | One JSON object per run: `date`, `commit`, `commits_since_last`, `status` (`passed`, `failed`, `slower` or `unchanged`), `reason`, `node`, `rocm`, `julia`, `duration_s`, `log`, and `tests`, one object per result: `test`, `kind` (`agreement` or `throughput`), `grid`, `scheme`, `mzcps`, `bit_identical`, `max_rel_diff` |
 | `<date>-<sha>.log` | The full log of a run that tested a commit |
 | `slurm-<jobid>.out` | Slurm's output of every job, the no-change runs included |
+| `unposted-<date>-<jobid>.md` | A comment that `gh` failed to post, to post by hand |
 
 Scratch is purged of files untouched for 21 days; `results.jsonl` is written every night,
 but copy it elsewhere to keep it through a long pause.

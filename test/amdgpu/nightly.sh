@@ -6,7 +6,8 @@
 # entry made from test/amdgpu/nightly.scrontab; README of `test/amdgpu`.
 #
 # What depends on the machine and the user lives outside the repository, in the file
-# NIGHTLY_CONFIG names: a bash file that may set OUTDIR, CLONE and GH and define
+# NIGHTLY_CONFIG names: a bash file that may set OUTDIR, CLONE, GH and GH_TOKEN_FILE
+# (a file holding the token `gh` posts with, read only for that call) and define
 # `nightly_environment`, which loads ROCm and Julia and exports ROCM_PATH and
 # ROCM_VERSION. Without it the defaults below apply and julia and ROCm must already be
 # on the path. Slurm's account, partition and output file go on the command line.
@@ -42,6 +43,7 @@ GH=${GH:-gh}
 # Absolute, since main changes into the clone before it writes the results.
 CLONE=$(realpath -m "$CLONE")
 OUTDIR=$(realpath -m "$OUTDIR")
+[ -d "$SOURCE" ] && SOURCE=$(realpath "$SOURCE")
 BUDGET=$((50 * 60))     # seconds for the whole run, well inside the Slurm limit
 WARN_DROP=0.10          # warn when a throughput falls by more than this from the last run
 THREADS=8               # the cores of one GCD
@@ -51,7 +53,7 @@ SEDOV_ARGS=(256 20 PLM)                 # sedov_gpu.jl: n, steps, reconstruction
 # The run is in a function, so bash has parsed all of it before `git reset` rewrites
 # this file in the clone the schedule runs it from.
 main() {
-    START=$(date +%s)
+    START=${NIGHTLY_START:-$(date +%s)}
     DATE=$(date +%F)
     WORK=$OUTDIR/work-${SLURM_JOB_ID:-$$}
     LOG=""; SHA=""; CHILD=""; TIMED_OUT=0; DONE=0; REASON=""
@@ -70,12 +72,22 @@ main() {
         REASON="git reset failed"
         exit 1
     fi
+    # Slurm started the runner the clone held before this fetch: hand over, once, to the
+    # one of the commit under test, on the same clock, so a change to it applies tonight.
+    if [ -z "${NIGHTLY_REEXEC:-}" ] && [ -f "$CLONE/test/amdgpu/nightly.sh" ]; then
+        export NIGHTLY_REEXEC=1 NIGHTLY_START=$START SOURCE BRANCH CLONE OUTDIR
+        trap - EXIT
+        exec bash "$CLONE/test/amdgpu/nightly.sh" "$@"
+    fi
     SHA=$(git rev-parse HEAD)
     SHORT=$(git rev-parse --short=7 HEAD)
 
     # --- unchanged since the last tested commit: no GPU run ----------------------
-    eval "$(py last)"       # LAST_SHA, LAST_DATE, LAST_STATUS
-    if [ "$SHA" = "$LAST_SHA" ] && [ "${FORCE:-0}" != 1 ]; then
+    # A commit whose only run failed is run once more, in case the cause was the machine.
+    eval "$(py last)"       # LAST_SHA, LAST_DATE, LAST_STATUS, LAST_RETRY
+    RETRY=0
+    [ "$SHA" = "$LAST_SHA" ] && [ "$LAST_RETRY" = 1 ] && RETRY=1
+    if [ "$SHA" = "$LAST_SHA" ] && [ "${FORCE:-0}" != 1 ] && [ "$RETRY" != 1 ]; then
         py unchanged > "$WORK/comment.md"
         post "$WORK/comment.md"
         DONE=1
@@ -151,7 +163,7 @@ finish() {
     DONE=1
     [ "$TIMED_OUT" = 1 ] && REASON+="Timed out ($BUDGET s budget or Slurm limit). "
     echo "== finished at $(date), $(( $(date +%s) - START )) s"
-    export SHA DATE LOG WORK REASON START
+    export SHA DATE LOG WORK REASON START RETRY
     NODE=$(hostname)
     export NODE
     if ! py report > "$WORK/comment.md"; then
@@ -177,8 +189,19 @@ post() {
     if [ "${NO_COMMENT:-0}" = 1 ]; then
         cp "$1" "$OUTDIR/comment-$DATE-${SLURM_JOB_ID:-$$}.md"
         echo "== comment written to $OUTDIR/comment-$DATE-${SLURM_JOB_ID:-$$}.md"
+    elif ! post_with_token "$1"; then
+        # Keep it: finish deletes the work folder, and a later night only says "no change".
+        cp "$1" "$OUTDIR/unposted-$DATE-${SLURM_JOB_ID:-$$}.md"
+        echo "== posting the comment failed; kept as $OUTDIR/unposted-$DATE-${SLURM_JOB_ID:-$$}.md"
+    fi
+}
+
+# The token goes to gh alone, not into the environment of the tests.
+post_with_token() {
+    if [ -n "${GH_TOKEN_FILE:-}" ]; then
+        GH_TOKEN=$(< "$GH_TOKEN_FILE") "$GH" issue comment "$ISSUE" -R "$REPO" --body-file "$1"
     else
-        "$GH" issue comment "$ISSUE" -R "$REPO" --body-file "$1" || echo "== posting the comment failed"
+        "$GH" issue comment "$ISSUE" -R "$REPO" --body-file "$1"
     fi
 }
 
@@ -228,6 +251,9 @@ if mode == "last":
     r = t[-1] if t else {}
     for k in ("commit", "date", "status"):
         print(f"LAST_{k.upper() if k != 'commit' else 'SHA'}='{r.get(k, '')}'")
+    # Retry a failed commit once: when no other run of it is recorded as tested.
+    runs_of_last = [x for x in t if x.get("commit") == r.get("commit")]
+    print(f"LAST_RETRY={int(r.get('status') == 'failed' and len(runs_of_last) == 1)}")
 
 elif mode == "unchanged":
     r = tested()[-1]
@@ -303,6 +329,8 @@ elif mode == "report":
         if len(commits) > 20:
             o.append(f"- … and {len(commits) - 20} more")
         o.append("")
+    elif t and env.get("RETRY") == "1":
+        o.append(f"No new commit since {link(t[-1]['commit'])}: run again once after its failure.\n")
     elif t:
         o.append(f"No new commit since {link(t[-1]['commit'])} (forced run).\n")
     if tests:
