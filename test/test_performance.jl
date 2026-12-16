@@ -165,6 +165,27 @@ end
     @test bytes_per_cell(() -> Honghu.fill_ghosts!(out.B, out.boundaries, out.grid), out) < LIMIT
     @test bytes_per_cell(() -> Honghu.mhd_ghost_energy!(out.U, out.B, out.boundaries, out.grid),
                          out) < LIMIT
+    # ... and the kernels a device runs in their place (`CPUSerial` takes the kernel path)
+    @test bytes_per_cell(() -> Honghu.fill_ghosts!(out.B, out.boundaries, out.grid;
+                                                   backend=Honghu.CPUSerial()), out) < LIMIT
+    @test bytes_per_cell(() -> Honghu.mhd_ghost_energy!(out.U, out.B, out.boundaries, out.grid;
+                                                        backend=Honghu.CPUSerial()), out) < LIMIT
+    per = Simulation(n=(24, 24, 24), mhd=true, boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0, bx=0.5), per)
+    @test bytes_per_cell(() -> Honghu.fill_ghosts!(per.B, per.boundaries, per.grid;
+                                                   backend=Honghu.CPUSerial()), per) < LIMIT
+    # the divergence of the field into a buffer (`divergence_b` allocates its result), and
+    # the specific internal energy of a sweep with `reconstruct_eint`
+    dvb = zeros(per.grid.n...)
+    divb() = Honghu.launch!(Honghu.CPUThreads(), Honghu.interior_box(per.grid),
+                            Honghu._divergence_b_cell!, dvb, per.B, per.grid.dx, per.grid.ng)
+    @test bytes_per_cell(divb, per) < LIMIT
+    pr = copy(per.hw.prim)
+    @test bytes_per_cell(() -> Honghu.pressure_to_eint!(pr, per.eos, per.grid), per) < LIMIT
+    # the floors and the conversion in one pass, as a device runs them with MHD
+    @test bytes_per_cell(() -> Honghu._floor_cons2prim!(per.hw.prim, per.U, per.eos, per.grid,
+                                                        per.floors, per.B, Honghu.CPUThreads()),
+                         per) < LIMIT
 end
 
 @testset "radiation kernels do not allocate per cell" begin

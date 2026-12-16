@@ -122,10 +122,105 @@ end
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
-        "MHD" => () -> P.brio_wu(; n=32)[1],
+        "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
+    end
+end
+
+# Ideal MHD on the device path: the sweeps with their face arrays, the EMFs, the induction
+# update, the ghost faces of the field (periodic, and outflow with the normal faces
+# integrated outward), the ghost energies, the time step and `divergence_b`. Run once with
+# the backend swapped on host arrays, and once moved with `on_backend`, with workgroup boxes.
+function _mhd_outflow_blast(; kw...)
+    sim = Simulation(; n=(10, 9, 8), mhd=true, boundaries=Boundaries(Outflow()), kw...)
+    set_initial_conditions!(sim; vector_potential=(x, y, z) -> (0.1sinpi(2y), 0.05cospi(2z), 0.1sinpi(2x))) do x, y, z
+        r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2
+        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, by=0.2)
+    end
+    return sim
+end
+
+@testset "MHD on the KernelAbstractions backend equals CPUThreads" begin
+    P = Honghu.Problems
+    makers = [
+        "brio-wu 1D" => () -> P.brio_wu(; n=64)[1],
+        "brio-wu 1D PCM HLLMHD" => () -> P.brio_wu(; n=64, reconstruction=PCM(), riemann=HLLMHD())[1],
+        "orszag-tang 2D" => () -> P.orszag_tang(; n=32)[1],
+        "orszag-tang 2D PLM LLFMHD" => () -> P.orszag_tang(; n=32, reconstruction=PLM(), riemann=LLFMHD())[1],
+        "linear wave PLM LLFMHD" => () -> P.linear_wave(; n=8, mhd=true, reconstruction=PLM(VanLeer()),
+                                                        riemann=LLFMHD(), amplitude=0.1)[1],
+        "linear wave PPM HLLD" => () -> P.linear_wave(; n=8, mhd=true, amplitude=0.1)[1],
+        "linear wave PCM HLLMHD, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, mhd=true,
+                                                               reconstruction=PCM(), riemann=HLLMHD(),
+                                                               amplitude=0.1)[1],
+        "linear wave PLM HLLD, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, mhd=true,
+                                                             reconstruction=PLM(), amplitude=0.1)[1],
+        "outflow blast 3D" => _mhd_outflow_blast,
+        "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+    ]
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    for (name, mk) in makers
+        # the backend swapped on the host arrays: the three-pass sweeps of the CPU
+        # path become fused ones off it, so this checks `FaceStates` in the MHD sweep
+        a, b = mk(), mk()
+        b.hw.backend = backends[1]
+        for _ in 1:3
+            dt = Honghu.timestep(a)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        ok = a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
+        ok || @info "MHD: KernelAbstractions and CPUThreads differ" name maximum(abs, a.U .- b.U)
+        @test ok
+        @test Honghu.divergence_b(b) == Honghu.divergence_b(a)
+        for be in backends
+            a = mk()
+            b = Honghu.on_backend(mk(), be)
+            for _ in 1:3
+                dt = Honghu.timestep(a)
+                @test Honghu.timestep(b) == dt
+                step!(a, dt)
+                step!(b, dt)
+            end
+            c = Honghu.on_backend(b, Honghu.CPUThreads())
+            ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
+            @test ok
+            @test nrepaired(b) == nrepaired(a)
+            @test Honghu.divergence_b(b) == Honghu.divergence_b(a)
+            @test maximum(abs, Honghu.divergence_b(b)) < 1e-12
+            # and back: the host copy continues the run as the CPU one does
+            step!(a)
+            step!(c)
+            @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+        end
+    end
+end
+
+@testset "ghost faces as cell kernels equal the slab copies" begin
+    # More ghost faces than cells (a periodic box two cells wide, PPM's four ghosts)
+    # wraps more than once; outflow integrates the normal faces outward.
+    for bc in (Periodic(), Outflow()), recon in (PCM(), PPM()), n in ((2, 2, 2), (3, 2, 1), (6, 5, 4))
+        sim = Simulation(; n, mhd=true, boundaries=Boundaries(bc), reconstruction=recon)
+        g = sim.grid
+        A = sim.B
+        foreach(d -> A[d] .= rand(size(A[d])...), 1:3)
+        Honghu.fill_ghosts!(A, sim.boundaries, g)
+        for be in (Honghu.CPUSerial(), Honghu.KABackend(KernelAbstractions.CPU()))
+            B = Honghu.MagneticField(map(copy, A.b), A.o)
+            # scramble every ghost face, keeping the interior ones
+            for d in 1:3
+                ghost = trues(size(B[d]))
+                ghost[:, ntuple(e -> g.lo[e]:(g.hi[e] + A.o[d][e]), 3)...] .= false
+                B[d][ghost] .= rand(count(ghost))
+            end
+            Honghu.fill_ghosts!(B, sim.boundaries, g; backend=be)
+            @test all(d -> B[d] == A[d], 1:3)
+        end
     end
 end

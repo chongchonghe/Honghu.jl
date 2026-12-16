@@ -171,7 +171,8 @@ function _fill_face!(backend::AbstractBackend, A, bc::Union{Periodic,Outflow,Ref
                      g::CartesianGrid, dir::Int, side::Int, t, momentum_blocks)
     ng, lo, hi = g.ng[dir], g.lo[dir], g.hi[dir]
     ghosts = side == 1 ? ((lo - ng):(lo - 1)) : ((hi + 1):(hi + ng))
-    box = ntuple(d -> d == dir ? ghosts : (1:g.dims[d]), Val(3))
+    # across the face, the whole array: a face-centred field has one more face than cells
+    box = ntuple(d -> d == dir ? ghosts : (1:size(A, d + 1)), Val(3))
     nflip = Int(momentum_blocks)
     if dir == 1
         _launch_ghosts!(backend, box, A, bc, Val(1), side, lo, hi, nflip)

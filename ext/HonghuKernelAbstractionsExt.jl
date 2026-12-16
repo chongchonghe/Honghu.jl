@@ -18,6 +18,10 @@ const Adapt = KA.Adapt
 Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
     Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D))
 
+# The face-centred field of MHD goes to the device as its three arrays.
+Adapt.adapt_structure(to, B::Honghu.MagneticField) =
+    Honghu.MagneticField(map(A -> Adapt.adapt(to, A), B.b), B.o)
+
 # The work-item `I` of an `ndrange` the size of the box is the cell
 # `I .+ offset`, with `offset = first.(box) .- 1`.
 @kernel function _cell_kernel!(f, offset, args)
