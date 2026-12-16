@@ -59,10 +59,10 @@ main() {
     # --- the code to test --------------------------------------------------------
     if [ ! -d "$CLONE/.git" ]; then
         mkdir -p "$(dirname "$CLONE")"
-        git clone -q "$SOURCE" "$CLONE" || { REASON="git clone failed"; exit 1; }
+        step clone git clone -q "$SOURCE" "$CLONE" || exit 1
     fi
     cd "$CLONE" || exit 1
-    git fetch -q "$SOURCE" "$BRANCH" || { REASON="git fetch failed"; exit 1; }
+    step fetch git fetch -q "$SOURCE" "$BRANCH" || exit 1
     if ! git reset -q --hard FETCH_HEAD || ! git clean -qfdx; then
         REASON="git reset failed"
         exit 1
@@ -93,7 +93,7 @@ main() {
         nightly_environment || { REASON="nightly_environment of $NIGHTLY_CONFIG failed. "; exit 1; }
     fi
     type module > /dev/null 2>&1 && module list 2>&1
-    JULIA_VERSION=$(julia --startup-file=no -e 'print(VERSION)')
+    JULIA_VERSION=$(timeout 300 julia --startup-file=no -e 'print(VERSION)')
     export ROCM_VERSION JULIA_VERSION
 
     # --- the tests ---------------------------------------------------------------
@@ -209,6 +209,10 @@ def runs():
 def tested():
     return [r for r in runs() if r.get("status") in EMOJI]
 
+def diff(x, spec):
+    """A max diff / scale, null in the JSON when it is not finite."""
+    return "non-finite" if x is None else format(x, spec)
+
 def link(sha):
     return f"[`{sha[:7]}`]({url}/commit/{sha})"
 
@@ -259,7 +263,7 @@ elif mode == "report":
         reason = "An agreement check did not run."
     for x in agree:
         if not x.get("bit_identical"):
-            reason += f" {x['test']} {x['grid']}: the GPU differs from the CPU (max diff / scale {x.get('max_rel_diff'):.2e})."
+            reason += f" {x['test']} {x['grid']}: the GPU differs from the CPU (max diff / scale {diff(x.get('max_rel_diff'), '.2e')})."
     drop = float(env["WARN_DROP"])
     slower = []
     for x in tests:
@@ -307,7 +311,7 @@ elif mode == "report":
             if x.get("change") is not None and x["change"] < -drop:
                 ch += " ⚠️"
             if x.get("kind") == "agreement":
-                m = "✅ bit-identical" if x.get("bit_identical") else f"❌ {x.get('max_rel_diff'):.1e}"
+                m = "✅ bit-identical" if x.get("bit_identical") else f"❌ {diff(x.get('max_rel_diff'), '.1e')}"
             else:
                 m = "—"
             o.append(f"| {x['test']} ({x.get('scheme', '')}) | {x['grid']} | {mz} | {ch} | {m} |")

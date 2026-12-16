@@ -15,4 +15,4 @@
 #SCRON --time=01:00:00
 #SCRON --signal=B:USR1@180
 #SCRON --output=<outdir>/slurm-%j.out
-0 2 * * * D=<clone>; [ -d $D/.git ] || git clone -q https://github.com/chongchonghe/Honghu.jl.git $D; NIGHTLY_CONFIG=<config> bash $D/test/amdgpu/nightly.sh
+0 2 * * * D=<clone>; [ -d $D/.git ] || git clone -q https://github.com/chongchonghe/Honghu.jl.git $D; CLONE=$D NIGHTLY_CONFIG=<config> bash $D/test/amdgpu/nightly.sh
