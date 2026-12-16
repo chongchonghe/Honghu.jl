@@ -187,3 +187,113 @@ julia --project=test/amdgpu -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_roc
 `/opt/rocm-7.0.1`, the system default, whatever the module. A GPU job may not ask for
 CPUs (`-c`): each GCD comes with eight cores. Scripts a job runs must sit on a shared
 file system, not `/tmp`.
+
+## MHD
+
+Ideal MHD with constrained transport came to the device on 2026-12-16, with AthenaK's
+MHD row as the target: 190 Mcell-updates/s on one MI250 GCD (Table 1). The MHD kernels
+were already written for one cell and launched through `launch!`, so the port was
+plumbing more than kernels:
+
+- `MagneticField` and `MHDWorkspace` take the array type as a parameter, and
+  `on_backend` moves them with the gas; the extension adapts a `MagneticField` to its
+  device arrays, as it does `FaceStates`.
+- The MHD sweep, the EMF, the induction update and `mhd_prepare!` launch on
+  `sim.hw.backend` instead of `CPUThreads()`; on a device the MHD Riemann kernel reads
+  the interface states of the gas and of the cell-centred field as `FaceStates`, as the
+  hydrodynamic one does, so `bL` and `bR` are not even allocated there.
+- Passes that were host loops became cell kernels: the ghost faces of the field on any
+  backend but `CPUThreads`, which keeps its slab copies (`_periodic_face!`, which finds
+  the face the slab copies leave in one step, and `_outflow_faces!`, one work-item per
+  column integrating the normal faces outward with the last face in a register), and on
+  every backend `mhd_ghost_energy!`, `pressure_to_eint!` and `divergence_b`.
+- The ghost-cell kernel of `fill_ghosts!` spans the array's own size across the face,
+  not the grid's, for the face arrays, which have one more face along their direction.
+
+Every state gives the CPU's bits: on the MI250X, five steps of the 64x32x32 wave with
+PLM and LLFMHD, the same with PPM and HLLD, and a 32x24x16 blast with outflow
+boundaries (`test/amdgpu/linear_wave_gpu.jl --mhd`), with `|div b|` at round-off on the
+device (1e-12 for the wave, whose field comes from a vector potential, 2e-14 for the
+blast).
+
+The problem is AthenaK's MHD linear wave (`Problems.linear_wave(mhd = true)`, the fast
+wave), PLM of the primitives with the van Leer limiter, LLFMHD, SSP-RK2, Courant number
+0.3. ROCm 6.4.1 (`module load rocm/6.4.1` after `PrgEnv-cray`, `ROCM_PATH` set to it),
+Julia 1.13.4, AMDGPU.jl 2.13.1, KernelAbstractions 0.10.9.
+
+### What each step bought (256^3)
+
+Each pair was measured in one job, on one GCD, 20-30 steps after two warm-up steps; the
+absolute numbers move by 2-3% from job to job (GCD and node), so only a pair's ratio is
+compared:
+
+| change, against what it replaced                                                                                   | ms per step, before / after | gain                |
+|:-------------------------------------------------------------------------------------------------------------------|----------------------------:|:--------------------|
+| one update for all three directions and the stage (`_fused_mhd_rhs!`, `_divergence3_cell!`), against three sweeps each with its divergence | 83.3 / 77.9 | 1.07x |
+| the cell-centred field stored by the floors-and-conversion kernel, against a pass of its own (`mhd_prepare!`)       |                 74.8 / 75.7 | 0.99x, reverted     |
+
+Both start from the port itself, in which the MHD Riemann kernel already reconstructs as
+it reads (`FaceStates`). The first pair was timed in one process with the switch
+redefined; the second as two processes, one on a copy of the tree with the fusion off,
+alternated twice (224.4 and 224.6 Mcell/s without it, 221.6 and 221.9 with): the floors
+kernel, a reduction, ran slower with three more stores than the pass it saved costs, so
+the pass stayed.
+
+### Workgroups
+
+`MI250X_WORKGROUPS`, measured for hydrodynamics, were kept. A scan of eleven boxes for
+the MHD Riemann kernel of each direction and the EMF kernel of each edge direction
+(256^3, ms per call, best of five) found nothing worth a box of its own:
+
+| kernel       | `MI250X_WORKGROUPS` box | best box             | ms, kept / best |
+|:-------------|:------------------------|:---------------------|----------------:|
+| Riemann, x   | (64, 4, 1)              | (128, 2, 1)          |     4.37 / 4.26 |
+| Riemann, y   | (16, 8, 2)              | (32, 8, 1)           |     5.32 / 5.19 |
+| Riemann, z   | (16, 2, 8)              | (64, 1, 4)           |     7.02 / 6.68 |
+| EMF, w = x   | (32, 2, 4)              | (64, 1, 4)           |     1.91 / 1.75 |
+| EMF, w = y   | (32, 2, 4)              | (64, 1, 4)           |     1.91 / 1.79 |
+| EMF, w = z   | (32, 2, 4)              | (32, 8, 1)           |     1.70 / 1.54 |
+
+The best boxes would save about 1 ms of a 75 ms step (1.3%), within the job-to-job
+spread, and the Riemann differences are within the run-to-run spread of one kernel
+(the z kernel took 6.4 ms with the kept box in another run). Gains had levelled off.
+
+### Where the time goes
+
+Per stage at 256^3 (two stages a step), `AMDGPU.@elapsed`, best of five:
+
+| pass                                         |    ms |
+|:---------------------------------------------|------:|
+| ghost faces of the field                     |  0.33 |
+| ghost cells of the gas                       |  0.55 |
+| floors with `cons2prim`                      |  2.92 |
+| cell-centred field (`mhd_prepare!`)          |  1.86 |
+| Riemann, x / y / z                           | 4.34 / 5.15 / 6.40 |
+| update: divergence of three directions and the stage | 5.04 |
+| EMF (three edge directions)                  |  5.35 |
+| induction update (three face directions)     |  2.27 |
+| **right-hand side with its stage**           | **34.4** |
+
+and per step the time step (1.5 ms) and `enforce_state!` (1.8 ms). Against the
+hydrodynamic Sedov step above ("Where the 40 ms go now", 11.5 ms of Riemann kernels per
+stage), the MHD Riemann kernels cost 1.4 times as much (15.9 ms: the transverse field
+reconstructed too, the faces solved two rows into the ghosts across each direction, and
+the face velocity and the bounding speeds stored), and constrained transport (EMF and
+induction, 7.6 ms) adds half as much again. Not tried: storing the EMF corner states in the Riemann kernel
+(it reads and writes the face arrays of two directions), fusing the induction update
+into the EMF kernel (each face reads four edges, so every EMF would be computed twice).
+
+### Result
+
+`test/amdgpu/linear_wave_gpu.jl --mhd 50 128,128,128 256,256,256 512,256,256`, twice:
+
+| Grid        | ms/step | Mzcps (two runs) |
+|-------------|--------:|-----------------:|
+| 128^3       |    10.5 |     200.2, 199.8 |
+| 256^3       |    76.4 |     219.7, 219.6 |
+| 512x256x256 |   152.0 |     220.4, 221.1 |
+
+At 512x256x256, one GCD of an MI250X runs AthenaK's MHD wave at 220 Mzcps against
+AthenaK's 190 on an MI250 GCD, 16% faster; hydrodynamics on the same problem is 461 against 405.
+The CPU simulation `on_backend` copies from held 512x256x256 MHD in the host memory of
+a one-GCD job, with its 62 rows per cell against hydrodynamics' 35.
