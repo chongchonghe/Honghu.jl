@@ -5,7 +5,8 @@
 # <clone> is the dedicated clone nightly.sh resets to origin/main each night (the
 # command clones it if missing), so each night runs the version of the script on main;
 # <config> is the NIGHTLY_CONFIG file of nightly.sh. A GPU job on Setonix may not pass
-# -c: the GCD comes with its eight cores.
+# -c: the GCD comes with its eight cores. The command ends in `exec`, so nightly.sh
+# becomes the batch shell and receives the warning signal (B:USR1) itself.
 #SCRON --job-name=honghu-nightly
 #SCRON --account=<account>
 #SCRON --partition=<partition>
@@ -15,4 +16,4 @@
 #SCRON --time=01:00:00
 #SCRON --signal=B:USR1@180
 #SCRON --output=<outdir>/slurm-%j.out
-0 2 * * * D=<clone>; [ -d $D/.git ] || git clone -q https://github.com/chongchonghe/Honghu.jl.git $D; CLONE=$D NIGHTLY_CONFIG=<config> bash $D/test/amdgpu/nightly.sh
+0 2 * * * D=<clone>; [ -d $D/.git ] || git clone -q https://github.com/chongchonghe/Honghu.jl.git $D; export CLONE=$D NIGHTLY_CONFIG=<config>; exec bash $D/test/amdgpu/nightly.sh

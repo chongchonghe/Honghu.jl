@@ -39,6 +39,9 @@ BRANCH=${BRANCH:-main}
 CLONE=${CLONE:-${MYSOFTWARE:-$HOME}/honghu-nightly/Honghu.jl}
 OUTDIR=${OUTDIR:-${MYSCRATCH:-$HOME}/honghu-nightly}
 GH=${GH:-gh}
+# Absolute, since main changes into the clone before it writes the results.
+CLONE=$(realpath -m "$CLONE")
+OUTDIR=$(realpath -m "$OUTDIR")
 BUDGET=$((50 * 60))     # seconds for the whole run, well inside the Slurm limit
 WARN_DROP=0.10          # warn when a throughput falls by more than this from the last run
 THREADS=8               # the cores of one GCD
