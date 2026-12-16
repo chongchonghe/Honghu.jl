@@ -77,11 +77,17 @@ main() {
       fi; } > "$WORK/commits.txt"
 
     # --- environment ---------------------------------------------------------------
+    # As Quokka's setonix-gpu.profile. rocm/6.4.1 needs a compiler loaded first, in a
+    # separate `module load`; it sets CRAY_ROCM_DIR, and AMDGPU.jl looks at ROCM_PATH
+    # (without it, at the system's /opt/rocm, a different version).
     source /opt/cray/pe/cpe/25.03/restore_lmod_system_defaults.sh
-    module load cpe/25.03 pawseyenv/2025.08 craype-accel-amd-gfx90a rocm/6.4.1
+    module load cpe/25.03 pawseyenv/2025.08 PrgEnv-cray craype-x86-trento craype-accel-amd-gfx90a
+    module load rocm/6.4.1
     export PATH=$JULIA_BIN:$PATH
     module list 2>&1
-    ROCM_VERSION=$(cat "$ROCM_PATH/.info/version" 2>/dev/null || echo "${ROCM_PATH##*-}")
+    [ -n "$CRAY_ROCM_DIR" ] || { REASON="module rocm/6.4.1 did not load. "; exit 1; }
+    export ROCM_PATH=$CRAY_ROCM_DIR
+    ROCM_VERSION=$CRAY_ROCM_VERSION
     JULIA_VERSION=$(julia --startup-file=no -e 'print(VERSION)')
     export ROCM_VERSION JULIA_VERSION
 
@@ -89,6 +95,7 @@ main() {
     local J=(julia --startup-file=no --project=test/amdgpu)
     step instantiate "${J[@]}" -e 'using Pkg; Pkg.instantiate(); Pkg.status()' || exit 1
     step rocm "${J[@]}" -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)' || exit 1
+    step device "${J[@]}" -e 'using AMDGPU; AMDGPU.versioninfo(); AMDGPU.functional() || exit(1)' || exit 1
     step linear_wave "${J[@]}" -t "$THREADS" test/amdgpu/linear_wave_gpu.jl "${LW_ARGS[@]}" \
         --json="$WORK/linear_wave.json"
     STEP_LW=$?
