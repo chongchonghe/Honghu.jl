@@ -21,7 +21,7 @@
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
 # `--json=PATH` (anywhere among the arguments) also writes each result to PATH as a JSON
-# array of records, rewritten after each one, for test/amdgpu/nightly.sh.
+# array of records, rewritten after each one, for a script that collects the results.
 jsonarg = findfirst(startswith("--json="), ARGS)
 jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
 args = [a for a in ARGS if !startswith(a, "--json=")]
