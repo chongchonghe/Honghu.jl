@@ -383,7 +383,7 @@ run!(sim; tmax = 1e6 * CGS.year)
 maximum(gas_temperature(sim))                          # K
 ```
 
-`ResampledCooling(table; temperature_floor, heating_rate)` sets the floor, 2.7 K by default, and a uniform extra heating per H nucleus in erg s$^{-1}$, such as photoelectric heating for a table without it. Another of Quokka's resampled tables is converted to Honghu's text format with `data/cooling/convert_quokka_table.py` (it needs `h5py`), and read with `read_cooling_table(path)`. The cooling does not shorten the step; `sim.diag` counts its substeps and the cells that ran out of them ([`Diagnostics`](reference/simulation.qmd#Diagnostics)).
+`ResampledCooling(table; temperature_floor, heating_rate)` sets the floor, which must be positive (2.7 K by default), and a uniform extra heating per H nucleus in erg s$^{-1}$, such as photoelectric heating for a table without it. Another of Quokka's resampled tables is converted to Honghu's text format with `data/cooling/convert_quokka_table.py` (it needs `h5py`), and read with `read_cooling_table(path)`. The cooling does not shorten the step; `sim.diag` counts its substeps and the cells that ran out of them ([`Diagnostics`](reference/simulation.qmd#Diagnostics)).
 
 ## Add a source term
 

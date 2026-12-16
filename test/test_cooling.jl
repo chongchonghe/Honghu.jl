@@ -178,5 +178,8 @@ end
                                                                                    opacity=ConstantOpacity(1.0)),
                                               cooling=ResampledCooling(COOL_TABLE))
         @test_throws ArgumentError ResampledCooling(COOL_TABLE; temperature_floor=-1)
+        # without a floor the integrator could carry the energy below zero, where the
+        # table's rate is constant and the error estimate vanishes
+        @test_throws ArgumentError ResampledCooling(COOL_TABLE; temperature_floor=0)
     end
 end

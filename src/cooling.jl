@@ -287,7 +287,9 @@ at fixed density and velocity, `Lambda` the table's net rate ([`cooling_rate`](@
 `const_heating_rate_per_H`. It is integrated by Quokka's adaptive explicit Heun-Euler pair
 to a relative tolerance of `1e-4` and an absolute one of `1e-2` times the floor energy,
 and the result is raised to the energy of `temperature_floor` (K; Quokka's default 2.7)
-if it falls below. The total energy changes by the change of the internal energy.
+if it falls below. The floor must be positive: below the table's lowest energy the rate
+is constant, the integrator's error estimate vanishes, and only the floor keeps the energy
+positive. The total energy changes by the change of the internal energy.
 
 The step is Strang-split as Quokka splits it (`addStrangSplitSourcesWithBuiltin`): half a
 step of cooling before the advance and half after, before the user's `strang_sources` on
@@ -306,7 +308,10 @@ end
 
 function ResampledCooling(table::CoolingTable=read_cooling_table(); temperature_floor::Real=2.7,
                           heating_rate::Real=0.0)
-    temperature_floor >= 0 || throw(ArgumentError("temperature_floor must be non-negative"))
+    # A floor is required: below the table's lowest energy the rate is clamped to a
+    # constant, the Heun-Euler error estimate vanishes, every substep is accepted, and
+    # without a floor the energy could be carried below zero.
+    temperature_floor > 0 || throw(ArgumentError("temperature_floor must be positive"))
     return ResampledCooling(table, Float64(temperature_floor), Float64(heating_rate))
 end
 
@@ -324,16 +329,16 @@ const COOLING_ABSTOL_FRACTION = 0.01
     end
     eint = E - (mx * mx + my * my + mz * mz) / (2rho) - magnetic_energy(bfield, i, j, k)
     rho > 0 || return (0, 0)
-    Efloor = Tfloor > 0 ? table_eint(t, rho, Tfloor) : zero(T)
+    Efloor = table_eint(t, rho, Tfloor)       # positive: at least the table's lowest energy
     if eint <= 0
         # nothing to integrate, but the temperature floor still holds
         @inbounds U[IEGAS, i, j, k] = E + (Efloor - eint)
         return (0, 0)
     end
     nH = rho * t.X_H / CGS.m_p
-    abstol = COOLING_ABSTOL_FRACTION * max(Efloor, floatmin(T))
+    abstol = COOLING_ABSTOL_FRACTION * Efloor
     y, n, ok = _cool_integrate(t, rho, heat_per_H * nH, eint, dt, COOLING_RELTOL, abstol)
-    Enew = Tfloor > 0 ? max(y, Efloor) : y
+    Enew = max(y, Efloor)
     @inbounds U[IEGAS, i, j, k] = E + (Enew - eint)
     return (n, Int(!ok))
 end
