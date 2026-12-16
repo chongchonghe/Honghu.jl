@@ -5,7 +5,7 @@
 # variables with the van Leer limiter, LLF, SSP-RK2, Courant number 0.3. Not part of the
 # test suite:
 #
-#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [steps] [nx,ny,nz ...]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [steps] [nx,ny,nz ...] [--json=PATH]
 #
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
@@ -18,12 +18,30 @@
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
+# `--json=PATH` (anywhere among the arguments) also writes each result to PATH as a JSON
+# array of records, rewritten after each one, for test/amdgpu/nightly.sh.
+jsonarg = findfirst(startswith("--json="), ARGS)
+jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
+args = [a for a in ARGS if !startswith(a, "--json=")]
+records = String[]
+jsonval(x::Nothing) = "null"
+jsonval(x::Bool) = string(x)
+jsonval(x::Integer) = string(x)
+jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
+jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
+function record!(; kw...)
+    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
+    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
+    return nothing
+end
+
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-nsteps = length(ARGS) >= 1 ? parse(Int, ARGS[1]) : 20
-grids = length(ARGS) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in ARGS[2:end]] :
+nsteps = length(args) >= 1 ? parse(Int, args[1]) : 20
+grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:end]] :
         [(128, 128, 128), (512, 256, 256)]
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
+const SCHEME = "PLM(VanLeer) LLF SSPRK2"
 wave(nx, ny, nz; kw...) = first(P.linear_wave(; nx, ny, nz, reconstruction=PLM(VanLeer()),
                                               riemann=LLF(), integrator=SSPRK2(), cfl=0.3, kw...))
 
@@ -41,6 +59,8 @@ worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v,
                 for v in axes(b, 1))
 @printf("64x32x32, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
         a == b, worst, dev.t, cpu.t)
+record!(; test="linear_wave", kind="agreement", grid="64x32x32", scheme=SCHEME, steps=5,
+        mzcps=nothing, bit_identical=a == b, max_rel_diff=worst)
 
 # --- throughput --------------------------------------------------------------
 for (nx, ny, nz) in grids
@@ -59,6 +79,9 @@ for (nx, ny, nz) in grids
     end
     @printf("%dx%dx%d, %d steps: %.4f s per step, %.1f Mzcps, floors %d\n", nx, ny, nz, nsteps,
             t / nsteps, nx * ny * nz * nsteps / t / 1e6, nrepaired(dev))
+    record!(; test="linear_wave", kind="throughput", grid="$(nx)x$(ny)x$(nz)", scheme=SCHEME,
+            steps=nsteps, mzcps=nx * ny * nz * nsteps / t / 1e6, s_per_step=t / nsteps,
+            floors=nrepaired(dev))
     dev = nothing
     GC.gc()
 end
