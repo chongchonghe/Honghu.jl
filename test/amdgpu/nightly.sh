@@ -30,6 +30,7 @@ ISSUE=20                                           # "Nightly GPU CI (Setonix MI
 OVERRIDES=(SOURCE BRANCH CLONE OUTDIR)
 for v in "${OVERRIDES[@]}"; do eval "ENV_$v=\${$v-}"; done
 if [ -n "${NIGHTLY_CONFIG:-}" ]; then
+    # shellcheck source=/dev/null
     source "$NIGHTLY_CONFIG" || { echo "cannot read $NIGHTLY_CONFIG"; exit 1; }
 fi
 for v in "${OVERRIDES[@]}"; do eval "[ -n \"\$ENV_$v\" ] && $v=\$ENV_$v"; done
@@ -41,7 +42,7 @@ GH=${GH:-gh}
 BUDGET=$((50 * 60))     # seconds for the whole run, well inside the Slurm limit
 WARN_DROP=0.10          # warn when a throughput falls by more than this from the last run
 THREADS=8               # the cores of one GCD
-LW_ARGS=(20 128,128,128 512,256,256)    # linear_wave_gpu.jl: steps, grids
+LW_ARGS=(20 "128,128,128" "512,256,256")    # linear_wave_gpu.jl: steps, grids
 SEDOV_ARGS=(256 20 PLM)                 # sedov_gpu.jl: n, steps, reconstruction
 
 # The run is in a function, so bash has parsed all of it before `git reset` rewrites
@@ -62,7 +63,10 @@ main() {
     fi
     cd "$CLONE" || exit 1
     git fetch -q "$SOURCE" "$BRANCH" || { REASON="git fetch failed"; exit 1; }
-    git reset -q --hard FETCH_HEAD && git clean -qfdx || { REASON="git reset failed"; exit 1; }
+    if ! git reset -q --hard FETCH_HEAD || ! git clean -qfdx; then
+        REASON="git reset failed"
+        exit 1
+    fi
     SHA=$(git rev-parse HEAD)
     SHORT=$(git rev-parse --short=7 HEAD)
 
@@ -131,6 +135,7 @@ step() {
     return "$rc"
 }
 
+# shellcheck disable=SC2329  # on_signal and on_exit run as traps
 on_signal() {
     TIMED_OUT=1
     echo "== signal received at $(date): stopping"
@@ -144,16 +149,18 @@ finish() {
     [ "$TIMED_OUT" = 1 ] && REASON+="Timed out ($BUDGET s budget or Slurm limit). "
     echo "== finished at $(date), $(( $(date +%s) - START )) s"
     export SHA DATE LOG WORK REASON START
-    export NODE=$(hostname)
+    NODE=$(hostname)
+    export NODE
     if ! py report > "$WORK/comment.md"; then
         echo "== report failed"
-        printf '### ❌ %s · nightly GPU CI failed\n\n%s The report could not be written; see `%s`.\n' \
+        printf "### ❌ %s · nightly GPU CI failed\n\n%s The report could not be written; see \`%s\`.\n" \
             "$DATE" "$REASON" "${LOG:-$OUTDIR/slurm-${SLURM_JOB_ID:-}.out}" > "$WORK/comment.md"
     fi
     post "$WORK/comment.md"
     rm -rf "$WORK"
 }
 
+# shellcheck disable=SC2329
 on_exit() {
     local rc=$?
     if [ "$DONE" != 1 ]; then
@@ -318,4 +325,5 @@ elif mode == "report":
     print("\n".join(o))
 EOF
 
-main "$@"; exit $?
+# The last line, and main always ends in `exit`: bash reads nothing more of this file.
+main "$@"
