@@ -2,8 +2,9 @@
 #
 # Nightly GPU CI of Honghu on an AMD GPU (Setonix's MI250X, one GCD): test the latest
 # origin/main on the GPU against the CPU and measure its throughput, append the run to
-# results.jsonl and post a comment on the tracking issue. Schedule it with a scrontab
-# entry made from test/amdgpu/nightly.scrontab; README of `test/amdgpu`.
+# results.jsonl and post a comment on the tracking issue. Run it as a Slurm job, by
+# sbatch or a scrontab entry that ends in `exec bash .../nightly.sh` (so this script is
+# the batch shell and gets the B:USR1 warning).
 #
 # What depends on the machine and the user lives outside the repository, in the file
 # NIGHTLY_CONFIG names: a bash file that may set OUTDIR, CLONE, GH and GH_TOKEN_FILE
