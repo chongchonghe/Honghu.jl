@@ -1,34 +1,43 @@
 #!/bin/bash
 #
-# Nightly GPU CI of Honghu on Setonix (one MI250X GCD): test the latest origin/main on
-# the GPU against the CPU and measure its throughput, append the run to results.jsonl and
-# post a comment on the tracking issue. Installed with `scrontab test/amdgpu/nightly.scrontab`;
-# run once by hand with `sbatch test/amdgpu/nightly.sh` (README of `test/amdgpu`).
+# Nightly GPU CI of Honghu on an AMD GPU (Setonix's MI250X, one GCD): test the latest
+# origin/main on the GPU against the CPU and measure its throughput, append the run to
+# results.jsonl and post a comment on the tracking issue. Schedule it with a scrontab
+# entry made from test/amdgpu/nightly.scrontab; README of `test/amdgpu`.
 #
-# Environment overrides: FORCE=1 runs the GPU tests even if origin/main has not moved;
-# NO_COMMENT=1 writes the comment to the output folder instead of posting it; SOURCE
-# (a URL or a local repository) and BRANCH test another branch, CLONE and OUTDIR move the
-# clone and the results (to try a branch before it is merged, without touching them).
+# What depends on the machine and the user lives outside the repository, in the file
+# NIGHTLY_CONFIG names: a bash file that may set OUTDIR, CLONE and GH and define
+# `nightly_environment`, which loads ROCm and Julia and exports ROCM_PATH and
+# ROCM_VERSION. Without it the defaults below apply and julia and ROCm must already be
+# on the path. Slurm's account, partition and output file go on the command line.
+#
+# Environment overrides, above the config: FORCE=1 runs the GPU tests even if
+# origin/main has not moved; NO_COMMENT=1 writes the comment to the output folder
+# instead of posting it; SOURCE (a URL or a local repository) and BRANCH test another
+# branch, CLONE and OUTDIR move the clone and the results (to try a branch before it is
+# merged, without touching them).
 #
 #SBATCH --job-name=honghu-nightly
-#SBATCH --account=pawsey0807-gpu
-#SBATCH --partition=gpu-dev
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:1
 #SBATCH --time=01:00:00
 #SBATCH --signal=B:USR1@180
-#SBATCH --output=/scratch/pawsey0807/chongchong/honghu-gpu/nightly/slurm-%j.out
 
 # --- configuration -----------------------------------------------------------
 REPO=chongchonghe/Honghu.jl
 ISSUE=20                                           # "Nightly GPU CI (Setonix MI250X)"
+OVERRIDES=(SOURCE BRANCH CLONE OUTDIR)
+for v in "${OVERRIDES[@]}"; do eval "ENV_$v=\${$v-}"; done
+if [ -n "${NIGHTLY_CONFIG:-}" ]; then
+    source "$NIGHTLY_CONFIG" || { echo "cannot read $NIGHTLY_CONFIG"; exit 1; }
+fi
+for v in "${OVERRIDES[@]}"; do eval "[ -n \"\$ENV_$v\" ] && $v=\$ENV_$v"; done
 SOURCE=${SOURCE:-https://github.com/$REPO.git}
 BRANCH=${BRANCH:-main}
-CLONE=${CLONE:-/software/projects/pawsey0807/chongchong/honghu-nightly/Honghu.jl}
-OUTDIR=${OUTDIR:-/scratch/pawsey0807/chongchong/honghu-gpu/nightly}
-GH=/home/chongchong/local/bin/gh
-JULIA_BIN=/software/projects/pawsey0807/chongchong/setonix/.juliaup/bin
+CLONE=${CLONE:-${MYSOFTWARE:-$HOME}/honghu-nightly/Honghu.jl}
+OUTDIR=${OUTDIR:-${MYSCRATCH:-$HOME}/honghu-nightly}
+GH=${GH:-gh}
 BUDGET=$((50 * 60))     # seconds for the whole run, well inside the Slurm limit
 WARN_DROP=0.10          # warn when a throughput falls by more than this from the last run
 THREADS=8               # the cores of one GCD
@@ -45,7 +54,6 @@ main() {
     mkdir -p "$OUTDIR" "$WORK"
     trap on_signal USR1 TERM INT
     trap on_exit EXIT
-    export PATH=$JULIA_BIN:$PATH
 
     # --- the code to test --------------------------------------------------------
     if [ ! -d "$CLONE/.git" ]; then
@@ -77,17 +85,10 @@ main() {
       fi; } > "$WORK/commits.txt"
 
     # --- environment ---------------------------------------------------------------
-    # As Quokka's setonix-gpu.profile. rocm/6.4.1 needs a compiler loaded first, in a
-    # separate `module load`; it sets CRAY_ROCM_DIR, and AMDGPU.jl looks at ROCM_PATH
-    # (without it, at the system's /opt/rocm, a different version).
-    source /opt/cray/pe/cpe/25.03/restore_lmod_system_defaults.sh
-    module load cpe/25.03 pawseyenv/2025.08 PrgEnv-cray craype-x86-trento craype-accel-amd-gfx90a
-    module load rocm/6.4.1
-    export PATH=$JULIA_BIN:$PATH
-    module list 2>&1
-    [ -n "$CRAY_ROCM_DIR" ] || { REASON="module rocm/6.4.1 did not load. "; exit 1; }
-    export ROCM_PATH=$CRAY_ROCM_DIR
-    ROCM_VERSION=$CRAY_ROCM_VERSION
+    if declare -F nightly_environment > /dev/null; then
+        nightly_environment || { REASON="nightly_environment of $NIGHTLY_CONFIG failed. "; exit 1; }
+    fi
+    type module > /dev/null 2>&1 && module list 2>&1
     JULIA_VERSION=$(julia --startup-file=no -e 'print(VERSION)')
     export ROCM_VERSION JULIA_VERSION
 

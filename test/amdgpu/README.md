@@ -56,37 +56,62 @@ the scans.
 
 `nightly.sh` tests `main` on one MI250X GCD of Setonix every night and reports on
 [issue #20](https://github.com/chongchonghe/Honghu.jl/issues/20), "Nightly GPU CI
-(Setonix MI250X)"; GitHub Actions has no AMD GPU. Each run, a Slurm job on `gpu-dev`
-(account `pawsey0807-gpu`, one GCD, one hour):
+(Setonix MI250X)"; GitHub Actions has no AMD GPU. Each run, a Slurm job of one GCD and
+one hour:
 
-1. fetches `origin/main` into its own clone, `$MYSOFTWARE/honghu-nightly/Honghu.jl`
-   (cloned if missing; reset hard and cleaned each night, so never a working checkout);
+1. fetches `origin/main` into a clone of its own, `CLONE` (cloned if missing; reset hard
+   and cleaned each night, so never a working checkout);
 2. if `main` has not moved since the last tested commit, only comments "No code change
    since ..." and stops, without the GPU;
-3. otherwise loads ROCm 6.4.1, instantiates `test/amdgpu` afresh against it and runs
-   `linear_wave_gpu.jl` (the GPU-against-CPU check at 64x32x32, then 128^3 and
+3. otherwise sets up ROCm and Julia, instantiates `test/amdgpu` afresh against that ROCm
+   and runs `linear_wave_gpu.jl` (the GPU-against-CPU check at 64x32x32, then 128^3 and
    512x256x256) and `sedov_gpu.jl` (the check at 64^3, then 256^3), each with `--json`;
-4. appends one JSON object to `results.jsonl` and comments on the issue: ✅ passed,
-   ❌ failed (the GPU state is not bit-identical to the CPU's, a script failed, or the job
-   crashed or ran out of time: a trap posts the failure, and the run stops itself after
-   50 minutes, inside the Slurm limit), or ⚠️ slower (passed, but a throughput fell by
-   more than 10% from the last run that had one).
+4. appends one JSON object to `OUTDIR/results.jsonl` and comments on the issue:
+   ✅ passed, ❌ failed (the GPU state is not bit-identical to the CPU's, a script failed,
+   or the job crashed or ran out of time: a trap posts the failure, and the run stops
+   itself after 50 minutes, inside the Slurm limit), or ⚠️ slower (passed, but a
+   throughput fell by more than 10% from the last run that had one).
 
-Install the schedule (02:00 every day, Setonix's local time) once, from a checkout of
-`main` that has this script; `crontab` is not available to users there, Slurm's
-`scrontab` is. It replaces your whole scrontab: if you have one, add the entry with
-`scrontab -e` instead.
+### Setting it up
+
+What depends on the machine and the user stays out of the repository, in a config file
+that `NIGHTLY_CONFIG` names, a bash file the script sources. It may set `OUTDIR` (default
+`$MYSCRATCH/honghu-nightly`), `CLONE` (default `$MYSOFTWARE/honghu-nightly/Honghu.jl`)
+and `GH` (the `gh` command, logged in to post comments), and define
+`nightly_environment`, which makes ROCm and Julia available and exports `ROCM_PATH` and
+`ROCM_VERSION`. On Setonix, with ROCm 6.4.1 as Quokka's `setonix-gpu.profile` loads it:
 
 ```bash
-mkdir -p /scratch/pawsey0807/chongchong/honghu-gpu/nightly     # Slurm writes its output there
-scrontab test/amdgpu/nightly.scrontab
-scrontab -l                     # check; `scrontab -r` removes it
+OUTDIR=/scratch/<project>/<user>/honghu-nightly
+GH=/path/to/gh
+
+nightly_environment() {
+    source /opt/cray/pe/cpe/25.03/restore_lmod_system_defaults.sh
+    module load cpe/25.03 pawseyenv/2025.08 PrgEnv-cray craype-x86-trento craype-accel-amd-gfx90a
+    module load rocm/6.4.1                      # after a compiler, in a load of its own
+    export PATH=/path/to/juliaup/bin:$PATH
+    [ -n "$CRAY_ROCM_DIR" ] || return 1
+    # AMDGPU.jl looks at ROCM_PATH; without it, at the system's /opt/rocm, another version
+    export ROCM_PATH=$CRAY_ROCM_DIR ROCM_VERSION=$CRAY_ROCM_VERSION
+}
 ```
 
-The entry runs `nightly.sh` from the nightly clone, so each night's job runs the version
-of the script on `main`. Everything lands in `/scratch/pawsey0807/chongchong/honghu-gpu/nightly`:
+The schedule is a Slurm `scrontab` entry (`crontab` is not available to users on
+Setonix): copy `nightly.scrontab` out of the repository, fill in its `<account>`
+(`<project>-gpu`), `<partition>` (`gpu-dev`), `<outdir>`, `<clone>` and `<config>`, make
+`<outdir>` (Slurm writes its output there before the script runs), and install the copy:
 
-| File | Contents |
+```bash
+scrontab my-nightly.scrontab     # replaces the whole scrontab; `scrontab -e` to merge
+scrontab -l                      # check; `scrontab -r` removes it
+```
+
+It runs at 02:00 every day, Setonix's local time, and runs `nightly.sh` from the
+nightly clone, so each night's job runs the version of the script on `main`.
+
+### Results
+
+| File in `OUTDIR` | Contents |
 |:--|:--|
 | `results.jsonl` | One JSON object per run: `date`, `commit`, `commits_since_last`, `status` (`passed`, `failed`, `slower` or `unchanged`), `reason`, `node`, `rocm`, `julia`, `duration_s`, `log`, and `tests`, one object per result: `test`, `kind` (`agreement` or `throughput`), `grid`, `scheme`, `mzcps`, `bit_identical`, `max_rel_diff` |
 | `<date>-<sha>.log` | The full log of a run that tested a commit |
@@ -95,17 +120,18 @@ of the script on `main`. Everything lands in `/scratch/pawsey0807/chongchong/hon
 Scratch is purged of files untouched for 21 days; `results.jsonl` is written every night,
 but copy it elsewhere to keep it through a long pause.
 
-To run it once by hand (Setonix's `SBATCH_EXPORT=NONE` drops your environment unless
-`--export` passes it):
+### Running it by hand
+
+Pass Slurm what the scrontab entry would, and the environment with `--export`
+(Setonix's `SBATCH_EXPORT=NONE` drops it otherwise):
 
 ```bash
-sbatch test/amdgpu/nightly.sh                            # as the schedule does
-sbatch --export=ALL,FORCE=1 test/amdgpu/nightly.sh       # test even if main has not moved
-sbatch --export=ALL,NO_COMMENT=1,OUTDIR=$MYSCRATCH/nightly-try,CLONE=$MYSCRATCH/nightly-try/clone,\
-SOURCE=$PWD,BRANCH=my-branch test/amdgpu/nightly.sh      # try a local branch; nothing posted
+sbatch -A <project>-gpu -p gpu-dev -o <outdir>/slurm-%j.out \
+    --export=ALL,NIGHTLY_CONFIG=<config> test/amdgpu/nightly.sh
 ```
 
-`NO_COMMENT=1` writes the comment to the output folder instead of posting it. `SOURCE`
-(a URL or a local repository) and `BRANCH` choose what to test, and `CLONE` and `OUTDIR`
+More variables in `--export` change the run: `FORCE=1` tests even if `main` has not
+moved; `NO_COMMENT=1` writes the comment to `OUTDIR` instead of posting it; `SOURCE` (a
+URL or a local repository) and `BRANCH` test another branch, and `CLONE` and `OUTDIR`
 keep such a trial away from the nightly clone and results. The scripts' `--json=PATH`
 writes their results as a JSON array, for this job or any other.

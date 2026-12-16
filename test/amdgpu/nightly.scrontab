@@ -1,16 +1,18 @@
-# Honghu's nightly GPU CI on Setonix (README of test/amdgpu): install with
-#   scrontab test/amdgpu/nightly.scrontab
+# The schedule of Honghu's nightly GPU CI (README of test/amdgpu): a template. Copy it
+# out of the repository, replace each <...>, and install the copy with
+#   scrontab <copy>
 # (this replaces the whole scrontab; merge by hand with `scrontab -e` if you have one).
-# It runs nightly.sh from the dedicated clone, which the script resets to origin/main, so
-# the job always runs the latest committed version of itself; the first line clones it
-# if it is missing. A GPU job may not pass -c: the GCD comes with its eight cores.
+# <clone> is the dedicated clone nightly.sh resets to origin/main each night (the
+# command clones it if missing), so each night runs the version of the script on main;
+# <config> is the NIGHTLY_CONFIG file of nightly.sh. A GPU job on Setonix may not pass
+# -c: the GCD comes with its eight cores.
 #SCRON --job-name=honghu-nightly
-#SCRON --account=pawsey0807-gpu
-#SCRON --partition=gpu-dev
+#SCRON --account=<account>
+#SCRON --partition=<partition>
 #SCRON --nodes=1
 #SCRON --ntasks=1
 #SCRON --gres=gpu:1
 #SCRON --time=01:00:00
 #SCRON --signal=B:USR1@180
-#SCRON --output=/scratch/pawsey0807/chongchong/honghu-gpu/nightly/slurm-%j.out
-0 2 * * * D=/software/projects/pawsey0807/chongchong/honghu-nightly/Honghu.jl; [ -d $D/.git ] || git clone -q https://github.com/chongchonghe/Honghu.jl.git $D; bash $D/test/amdgpu/nightly.sh
+#SCRON --output=<outdir>/slurm-%j.out
+0 2 * * * D=<clone>; [ -d $D/.git ] || git clone -q https://github.com/chongchonghe/Honghu.jl.git $D; NIGHTLY_CONFIG=<config> bash $D/test/amdgpu/nightly.sh
