@@ -87,19 +87,24 @@ end
 # problems, same reference solutions, drawn instead of asserted. They are off by
 # default because they re-run every problem at production resolution (a couple
 # of minutes) and write files, neither of which belongs in a default test run.
+# They go to the git-ignored `figures/` at the project root, so that a test run
+# does not overwrite the site's figures in docs/figures/ (docs/make_figures.jl
+# run on its own writes those).
 #
 #   julia --project=. test/runtests.jl --figures
 #   HONGHU_FIGURES=1 julia --project=. -e 'using Pkg; Pkg.test()'
 if "--figures" in ARGS || get(ENV, "HONGHU_FIGURES", "0") != "0"
     script = normpath(joinpath(@__DIR__, "..", "docs", "make_figures.jl"))
+    figdir = normpath(joinpath(@__DIR__, "..", "figures"))
     println("\ngenerating verification figures ...")
     try
         # a subprocess, so the figure script's own globals cannot collide with
         # the test session's
-        run(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t $(Threads.nthreads()) $script`)
+        run(`$(Base.julia_cmd()) --project=$(Base.active_project()) -t $(Threads.nthreads()) $script --outdir=$figdir`)
+        println("verification figures written to $figdir")
     catch err
         @warn "could not generate figures (is Plots installed?)" exception = err
     end
 else
-    println("\nrun with --figures to also write the verification figures to docs/figures/")
+    println("\nrun with --figures to also write the verification figures to figures/")
 end
