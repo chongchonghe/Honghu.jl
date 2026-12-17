@@ -72,12 +72,15 @@ test/ci.sh -v 1.13 --bounds-only mhd       # ... or some test files
 The workflow `.github/workflows/lint.yml` checks the workflows and the shell scripts, and `test/pre-pr.sh` runs the same checks first. Alone, with [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-uvx zizmor@1.33.1 --offline .                             # security faults of the workflows
-uvx --with shellcheck-py --from actionlint-py actionlint   # workflow syntax and expressions, ShellCheck on run: blocks
-git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py shellcheck
+# security faults of the workflows
+uvx zizmor@1.33.1 --offline .
+# workflow syntax and expressions, ShellCheck on run: blocks
+uvx --with shellcheck-py==0.12.0.1 --from actionlint-py==1.7.12.25 actionlint
+# the shell scripts
+git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py==0.12.0.1 shellcheck
 ```
 
-Every action in a workflow is pinned to a commit SHA, with its release in a comment (`actions/checkout@<sha> # v7.0.1`). Dependabot proposes new releases of the actions and of the Julia dependencies once a week.
+Every action in a workflow is pinned to a commit SHA, with its release in a comment (`actions/checkout@<sha> # v7.0.1`). ShellCheck and actionlint are pinned to a release, the same in `lint.yml`, `test/pre-pr.sh` and the commands above, so that a new release with new warnings cannot fail the lint on one side only; a new release is taken by changing the version in all three places. Dependabot proposes new releases of the actions and of the Julia dependencies once a week.
 
 ## Building the documentation
 
