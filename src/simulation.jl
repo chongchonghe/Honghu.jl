@@ -45,6 +45,8 @@ them with [`reset_diagnostics!`](@ref).
 | `particles_lost` | particles removed at an [`Outflow`](@ref) boundary |
 | `particle_mass_lost` | their mass |
 | `particle_momentum_lost` | their momentum, three components |
+| `supernovae` | supernovae deposited ([`MassiveStar`](@ref)) |
+| `sn_mass_lost` | ejecta mass that fell outside a non-periodic box |
 
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
@@ -76,10 +78,12 @@ mutable struct Diagnostics
     particles_lost::Int
     particle_mass_lost::Float64
     particle_momentum_lost::NTuple{3,Float64}
+    supernovae::Int
+    sn_mass_lost::Float64
 end
 
 Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                            0.0, (0.0, 0.0, 0.0))
+                            0.0, (0.0, 0.0, 0.0), 0, 0.0)
 
 """
     reset_diagnostics!(sim) -> Diagnostics
@@ -98,6 +102,8 @@ function reset_diagnostics!(sim)
     d.particles_lost = 0
     d.particle_mass_lost = 0.0
     d.particle_momentum_lost = (0.0, 0.0, 0.0)
+    d.supernovae = 0
+    d.sn_mass_lost = 0.0
     return d
 end
 
@@ -140,6 +146,7 @@ function Base.show(io::IO, d::Diagnostics)
                 d.gravity_cycles / d.gravity_solves)
     d.particles_lost > 0 &&
         @printf(io, ", particles lost = %d (mass %.6g)", d.particles_lost, d.particle_mass_lost)
+    d.supernovae > 0 && print(io, ", supernovae = ", d.supernovae)
     print(io, ")")
 end
 
@@ -492,6 +499,9 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
              mhd ? mhd_riemann_ghosts(reconstruction) + 1 : 0,
              !flattening ? 0 : mhd ? mhd_riemann_ghosts(reconstruction) + 3 : 4)
     grid = CartesianGrid(; n, xlo, xhi, nghost=ng, T)
+    for pt in particles
+        _foreach(m -> _check_particle_physics(m, hydro, grid, boris), particle_physics(pt))
+    end
     nvar = NHYDRO + nscalars
     U = allocate(grid, nvar)
     nrad = radiation === nothing ? 0 : nradvars(radiation)
@@ -1227,7 +1237,9 @@ A step is a palindrome: the gravity half-kick (self-gravity and the uniform
 `external_gravity` together), the user's `strang_sources` for
 the `cooling` for half a step, the user's `strang_sources` for half a step, the advance (hydrodynamics, then the
 radiation substeps with the chemistry after each, then the particle drift), the
-user's sources and the cooling again, and the second gravity half-kick. Hydrodynamics and radiation are therefore
+user's sources and the cooling again, and the second gravity half-kick; then the
+particles' feedback (the supernovae of [`MassiveStar`](@ref) particles whose death
+times fall in the step). Hydrodynamics and radiation are therefore
 Lie-split, which is first order in time, and the rest Strang-split, which is
 second order; the limitations on the site's "Overview of the methods" page say
 what that costs. The step ends by projecting the state back onto the admissible set, so
@@ -1265,6 +1277,8 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     has_particles(sim) && drift_particles!(sim, dtT)
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
     _has_kick(sim) && apply_gravity!(sim, half)
+    # Feedback last, on the state at the end of the step, as Quokka deposits its supernovae.
+    has_particles(sim) && particle_feedback!(sim, sim.t, dtT)
     enforce_state!(sim)
     sim.t += dtT
     sim.dt = dtT

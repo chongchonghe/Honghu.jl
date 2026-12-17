@@ -111,6 +111,18 @@ Two properties the tests pin:
 - **The deposit is serial,** for the same bits on any thread count; thread it (per-chunk buffers summed in order) only when particle counts make it matter.
 - **A particle on a face is inside,** and the boundaries run once per step, after the drift.
 
+### Supernova feedback
+
+`MassiveStar(; scheme)` (`supernova.jl`), Quokka's SN progenitor; `docs/particles.md` §4 is the method and `docs/tests-particles.md` §3 the density scan of He et al. (2026), Sec. 4.4.
+
+- **Transliterated from Quokka's `particle_deposition.hpp` (`SNFeedbackUtils`):** the 4x4x4 weight table digit for digit, `stencil_volume = 36 pi`, `n_H = sum(w rho) X_H / m_u` with Quokka's `X_H = 1/(1 + 0.1 * 3.971)` and `m_u`, `M_sf` scaled by `(p_term/p_canonical)^2`, the jump of `f` from 0.529 to 1 at `R_M = 1`, the smoothing, the cross term and `addCompositeBufferToState`. The paper's text describes the ST momentum differently; the code is the reference.
+- **Order independence is the design:** every explosion of a step reads the state from before all of them, and the buffers are summed before the limiter. Do not apply a deposit before computing the next one.
+- **The deposit runs after the closing kick, before `enforce_state!`** (`particle_feedback!` in `_step!`), a no-op without `MassiveStar`; it allocates its buffer only on a step with an explosion (`test_supernova.jl` checks a step without one allocates nothing).
+- **Reads wrap across periodic faces and clamp across others; writes outside a non-periodic box are dropped** and counted in `sn_mass_lost` (Quokka drops them too, uncounted).
+- **Mass scalars scale with `rho_new/rho`** (Honghu's choice; Quokka leaves them unless a yield is set).
+- **Refused:** no gas, not 3D, the Boris correction (its momentum sources kick `(rho + rho_A) u`).
+- **`sn_remnant` explodes its star in the setup**, because the first step, sized by the cold gas, would delay the explosion by much of the run.
+
 ## Magnetohydrodynamics
 
 `Simulation(mhd = true)` evolves ideal MHD with constrained transport, Quokka's scheme (Kriel et al. 2026, arXiv:2609.10816): `HLLD` (default), `LLFMHD` or `HLLMHD` (benchmarking only), the Q26 EMF and LD04 averaging. `docs/mhd.md` is the Physics page, `docs/tests-mhd.md` its tests, and `agent-chats/20261120-mhd-minimal-plan.md` the plan it was built from.

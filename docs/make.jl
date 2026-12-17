@@ -36,7 +36,7 @@ const PAGES = [
                  "riemann/"]),
     "mhd" => ("Magnetohydrodynamics", ["magnetic_field.jl", "mhd_system.jl", "boris.jl"]),
     "gravity" => ("Self-gravity", ["gravity.jl", "poisson.jl", "openbc.jl"]),
-    "particles" => ("Particles", ["particles.jl", "particle_mesh.jl"]),
+    "particles" => ("Particles", ["particles.jl", "particle_mesh.jl", "supernova.jl"]),
     "radiation" => ("Radiation transport",
                     ["radiation_system.jl", "riemann_radiation.jl", "planck.jl", "opacity.jl"]),
     "rsla" => ("Reduced speed of light", ["rsla.jl"]),
