@@ -5,7 +5,7 @@
 # file and of test/benchmarks_athenak.jl: PLM of the primitive variables with the van Leer
 # limiter, LLF (LLFMHD), SSP-RK2, Courant number 0.3. Not part of the test suite:
 #
-#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...] [--json=PATH]
 #
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
@@ -19,14 +19,32 @@
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
+# `--json=PATH` (anywhere among the arguments) also writes each result to PATH as a JSON
+# array of records, rewritten after each one, for a script that collects the results.
+jsonarg = findfirst(startswith("--json="), ARGS)
+jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
+args = [a for a in ARGS if !startswith(a, "--json=")]
+records = String[]
+jsonval(x::Nothing) = "null"
+jsonval(x::Bool) = string(x)
+jsonval(x::Integer) = string(x)
+jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
+jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
+function record!(; kw...)
+    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
+    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
+    return nothing
+end
+
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-const MHD = "--mhd" in ARGS
-args = filter(!=("--mhd"), ARGS)
+const MHD = "--mhd" in args
+args = filter(!=("--mhd"), args)
 nsteps = length(args) >= 1 ? parse(Int, args[1]) : 20
 grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:end]] :
         [(128, 128, 128), (512, 256, 256)]
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
+const SCHEME = MHD ? "PLM(VanLeer) LLFMHD SSPRK2" : "PLM(VanLeer) LLF SSPRK2"
 wave(nx, ny, nz; kw...) = first(P.linear_wave(; nx, ny, nz, mhd=MHD, reconstruction=PLM(VanLeer()),
                                               riemann=MHD ? LLFMHD() : LLF(), integrator=SSPRK2(),
                                               cfl=0.3, kw...))
@@ -37,7 +55,7 @@ println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(), "   ",
 # --- agreement ---------------------------------------------------------------
 # The largest difference of any variable (and with MHD of any field component) over
 # its scale, after five steps on each.
-function agreement(name, mk)
+function agreement(name, mk; scheme=SCHEME)
     cpu = mk()
     dev = Honghu.on_backend(mk(), gpu)
     for _ in 1:5
@@ -58,6 +76,8 @@ function agreement(name, mk)
     end
     @printf("%s, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
             name, same, w, dev.t, cpu.t)
+    record!(; test="linear_wave", kind="agreement", grid=name, scheme, steps=5,
+            mzcps=nothing, bit_identical=same, max_rel_diff=w)
     return w
 end
 
@@ -74,8 +94,10 @@ end
 worst = agreement("64x32x32", () -> wave(64, 32, 32))
 if MHD
     worst = max(worst, agreement("64x32x32 PPM HLLD",
-                                 () -> wave(64, 32, 32; reconstruction=PPM(), riemann=HLLD())))
-    worst = max(worst, agreement("outflow blast 32x24x16", mhd_blast))
+                                 () -> wave(64, 32, 32; reconstruction=PPM(), riemann=HLLD());
+                                 scheme="PPM HLLD SSPRK2"))
+    worst = max(worst, agreement("outflow blast 32x24x16", mhd_blast;
+                                 scheme="PLM(MC) HLLD SSPRK2, outflow"))
 end
 
 # --- throughput --------------------------------------------------------------
@@ -95,6 +117,9 @@ for (nx, ny, nz) in grids
     end
     @printf("%dx%dx%d, %d steps: %.4f s per step, %.1f Mzcps, floors %d\n", nx, ny, nz, nsteps,
             t / nsteps, nx * ny * nz * nsteps / t / 1e6, nrepaired(dev))
+    record!(; test="linear_wave", kind="throughput", grid="$(nx)x$(ny)x$(nz)", scheme=SCHEME,
+            steps=nsteps, mzcps=nx * ny * nz * nsteps / t / 1e6, s_per_step=t / nsteps,
+            floors=nrepaired(dev))
     dev = nothing
     GC.gc()
 end
