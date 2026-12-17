@@ -2,7 +2,7 @@
 
 Scripts that run Honghu on an AMD GPU against the CPU and measure its throughput. A tool
 outside the repository runs every `*_gpu.jl` here unattended, with no arguments but
-`--json`, and reads the records each one writes, so a new GPU test is a new script here
+`--json=PATH`, and reads the records each one writes, so a new GPU test is a new script here
 and nothing else. Each script must therefore:
 
 - **Be named `<name>_gpu.jl`** and run with no positional arguments. Its defaults are
