@@ -19,7 +19,7 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run `test/pre-pr.sh` and make it pass (see "Before a pull request" below).
-4. Open a pull request that refers to the issue; the template lists what to check. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site; all must pass.
+4. Open a pull request that refers to the issue; the template lists what to check. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. The pull request may be merged before CI finishes, as `test/pre-pr.sh` is the check that gates it; a CI run that has already failed is explained first, and a failure found after the merge is fixed in a pull request of its own.
 
 What a change is expected to include:
 
@@ -72,12 +72,15 @@ test/ci.sh -v 1.13 --bounds-only mhd       # ... or some test files
 The workflow `.github/workflows/lint.yml` checks the workflows and the shell scripts, and `test/pre-pr.sh` runs the same checks first. Alone, with [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-uvx zizmor@1.33.1 --offline .                             # security faults of the workflows
-uvx --with shellcheck-py --from actionlint-py actionlint   # workflow syntax and expressions, ShellCheck on run: blocks
-git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py shellcheck
+# security faults of the workflows
+uvx zizmor@1.33.1 --offline .
+# workflow syntax and expressions, ShellCheck on run: blocks
+uvx --with shellcheck-py==0.12.0.1 --from actionlint-py==1.7.12.25 actionlint
+# the shell scripts
+git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py==0.12.0.1 shellcheck
 ```
 
-Every action in a workflow is pinned to a commit SHA, with its release in a comment (`actions/checkout@<sha> # v7.0.1`). Dependabot proposes new releases of the actions and of the Julia dependencies once a week.
+Every action in a workflow is pinned to a commit SHA, with its release in a comment (`actions/checkout@<sha> # v7.0.1`). ShellCheck and actionlint are pinned to a release, the same in `lint.yml`, `test/pre-pr.sh` and the commands above, so that a new release with new warnings cannot fail the lint on one side only; a new release is taken by changing the version in all three places. Dependabot proposes new releases of the actions and of the Julia dependencies once a week.
 
 ## Building the documentation
 
