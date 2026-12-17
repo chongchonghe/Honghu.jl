@@ -4,7 +4,7 @@
 # the device's throughput. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--json=PATH]
 #
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
@@ -20,10 +20,27 @@
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
+# `--json=PATH` (anywhere among the arguments) also writes each result to PATH as a JSON
+# array of records, rewritten after each one, for a script that collects the results.
+jsonarg = findfirst(startswith("--json="), ARGS)
+jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
+args = [a for a in ARGS if !startswith(a, "--json=")]
+records = String[]
+jsonval(x::Nothing) = "null"
+jsonval(x::Bool) = string(x)
+jsonval(x::Integer) = string(x)
+jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
+jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
+function record!(; kw...)
+    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
+    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
+    return nothing
+end
+
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-n = length(ARGS) >= 1 ? parse(Int, ARGS[1]) : 256
-nsteps = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 20
-recon = length(ARGS) >= 3 ? getfield(Honghu, Symbol(ARGS[3]))() : PLM()
+n = length(args) >= 1 ? parse(Int, args[1]) : 256
+nsteps = length(args) >= 2 ? parse(Int, args[2]) : 20
+recon = length(args) >= 3 ? getfield(Honghu, Symbol(args[3]))() : PLM()
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
 
@@ -41,6 +58,9 @@ worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v,
                 for v in axes(b, 1))
 @printf("64^3, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
         a == b, worst, dev.t, cpu.t)
+scheme = join((nameof(typeof(x)) for x in (cpu.reconstruction, cpu.riemann, cpu.integrator)), " ")
+record!(; test="sedov", kind="agreement", grid="64^3", scheme, steps=5, mzcps=nothing,
+        bit_identical=a == b, max_rel_diff=worst)
 
 # --- throughput --------------------------------------------------------------
 sim, _ = P.sedov_blast(; n, reconstruction=recon, tile=nothing)
@@ -58,5 +78,7 @@ t = @elapsed begin
 end
 @printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d\n", n,
         nameof(typeof(recon)), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nrepaired(dev))
+record!(; test="sedov", kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
+        mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, floors=nrepaired(dev))
 println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
 exit(worst <= 1e-12 ? 0 : 1)
