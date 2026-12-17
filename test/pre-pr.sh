@@ -46,8 +46,9 @@ start=$SECONDS
 
 echo "== lint"
 uvx zizmor@1.33.1 --offline --quiet .
-uvx --with shellcheck-py --from actionlint-py actionlint
-git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py shellcheck
+# The versions lint.yml runs, so that a new release cannot fail here and not on CI.
+uvx --with shellcheck-py==0.12.0.1 --from actionlint-py==1.7.12.25 actionlint
+git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py==0.12.0.1 shellcheck
 echo "lint passed"
 echo
 

@@ -1,0 +1,26 @@
+# test/amdgpu
+
+Scripts that run Honghu on an AMD GPU against the CPU and measure its throughput. A tool
+outside the repository runs every `*_gpu.jl` here unattended, with no arguments but
+`--json=PATH`, and reads the records each one writes, so a new GPU test is a new script here
+and nothing else. Each script must therefore:
+
+- **Be named `<name>_gpu.jl`** and run with no positional arguments. Its defaults are
+  the standard case, sized to finish in minutes on one MI250X GCD: all the scripts here
+  share a budget of under an hour.
+- **Take `--json=PATH`** anywhere among its arguments, and write PATH as a JSON array of
+  records, rewritten after each record, so a crash keeps what came before. A record has
+  `test` (the script's `<name>`), `kind`, `grid` and `scheme`, and then:
+  - for `kind = "agreement"` (the same steps on the GPU and on the CPU):
+    `bit_identical` (`a == b` of the states) and `max_rel_diff` (the largest difference
+    over each variable's scale, `null` if not finite);
+  - for `kind = "throughput"`: `mzcps` (million cell updates per second) and `steps`.
+
+  Records of the same `test`, `grid` and `scheme` are compared from run to run, so keep
+  them stable for the same case.
+- **Run an agreement check first**, on a small grid, and exit non-zero when the GPU
+  disagrees with the CPU. The collector itself fails any record that is not
+  bit-identical.
+
+Start from `sedov_gpu.jl`: its `record!` writes the JSON with no package beyond those of
+`test/amdgpu/Project.toml`. `README.md` here says how to run the scripts by hand.
