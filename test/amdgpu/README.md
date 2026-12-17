@@ -22,6 +22,9 @@ blast with outflow boundaries, whose ghost faces are integrated outward:
 julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...]
 ```
 
+`linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
+with no arguments, as `CLAUDE.md` here asks of every script.
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no
