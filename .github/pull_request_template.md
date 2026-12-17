@@ -1,20 +1,18 @@
-**Summary.** <!-- Up to five plain sentences for a reader who only skims: what changes for a user, the headline number if there is one, and what stays the same. -->
+<!-- The title and this body become the squash commit on `main`. Match the length to the change: a typo or a doc tweak gets one or two sentences and its checks; a physics or algorithm change gets bullets of facts. Do not restate the diff, narrate how you worked, list what stays the same, or explain what a Honghu reviewer already knows. Delete the Details section when the summary is enough; never write "None". -->
 
-## What and why
+<!-- Summary, one or two sentences: what changes and why, and which results, defaults or interface change, if any. "Closes #n" if it closes an issue. -->
 
-<!-- What the change does, and the issue it closes, if any. -->
+## Details
 
-## Checklist
+<!-- Only if the summary is not enough. Bullets: what changed and why, the headline numbers (a table for measurements), what the reviewer should look at closely. -->
 
-<!-- Mark each item [x] when it is done, or [N/A] when it does not apply. `CONTRIBUTING.md` explains each item. -->
+## Checks
 
-- [ ] A bug fix or a change of physics has a test that fails without it.
-- [ ] A change of physics or algorithm updates its three places together: the Physics page `docs/<module>.md`, the test problems in `docs/tests-<area>.md`, and the section of `docs/howto-setup.md`.
-- [ ] A change of results, defaults or interface has an entry in `next-release.md`, with how to get the old behaviour back.
-- [ ] A new hot kernel has an allocation check in `test/test_performance.jl`.
-- [ ] I ran `test/pre-pr.sh` on my own computer, on the commit of this pull request, and everything passed (`test/pre-pr.sh --docs-only` for a change to documentation alone). It runs the lint, the suite on Julia 1.10 and 1.13, the suite with bounds checking on (which CI does not run) and the docs build.
-- [ ] I reviewed the change with `/code-review` in Claude Code, or the same in another agent, and fixed every real finding.
+<!-- Keep every item. Mark it [x] when done, [N/A] when it does not apply, or leave it [ ] when it was not done. Explain under an item, as a second-level bullet, only what a reviewer needs: the evidence (the short commit hash, the test's name, a count), why an item is unticked or a check failed and what ran instead, or why [N/A] when that is not obvious. Most items need no explanation. Add an item for any other check that ran (a GPU run, a benchmark). `CONTRIBUTING.md` explains each item. -->
 
-### Notes on the checklist
-
-<!-- Why an item is left unticked, or marked [N/A] when the reason is not obvious; why a check failed and why that is acceptable; and what ran instead. Write "None." if there is nothing to explain. -->
+- [ ] `test/pre-pr.sh` passed on `<commit>` (`--docs-only` for documentation alone)
+- [ ] `/code-review` run, real findings fixed
+- [ ] Bug fix or physics change: a test that fails without it
+- [ ] Physics or algorithm change: `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together
+- [ ] Results, defaults or interface change: entry in `next-release.md`, with how to get the old behaviour back
+- [ ] New hot kernel: allocation check in `test/test_performance.jl`
