@@ -26,8 +26,8 @@ abstract: >-
   solver, an IMEX PD-ARS time integrator and an implicit matter-radiation
   coupling. It includes the adaptive reduced speed of light approximation,
   dust-gas thermal coupling, self-gravity by geometric multigrid, gravitating
-  particles and photoionization chemistry, and serves as a test bed for
-  algorithms developed for the Quokka code.
+  particles and photoionization chemistry. New algorithms for astrophysical
+  radiation magnetohydrodynamics are developed and tested in it.
 keywords:
   - radiation hydrodynamics
   - magnetohydrodynamics

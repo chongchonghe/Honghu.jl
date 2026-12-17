@@ -15,10 +15,10 @@
 # step length has been chosen, so its Jacobian cannot be generated from a
 # Jacobian of the right-hand side; see the derivation in the middle of its Newton
 # loop. It shares `coupling_rhs` (its opening guess is one explicit step of it)
-# and nothing else. It is kept because Quokka runs it, and structural fidelity to
-# Quokka is a design goal of this code -- but it is no longer the default: over
-# 240 cells spanning three opacity laws it fails 75 where the bracketed solver
-# fails none.
+# and nothing else. It is kept as an independent check of the bracketed solver
+# and to reproduce Quokka's runs, not as the default: over 240 cells spanning
+# three opacity laws it fails 75 where the bracketed solver fails none, which is
+# why Honghu does not use Quokka's method by default.
 #
 # The two agreeing is worth more than either alone. They share the equations and
 # nothing else -- not the unknown, not the residual, not the opening iterate, not
