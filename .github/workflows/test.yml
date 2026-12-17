@@ -12,6 +12,16 @@
 # but in the code paths only AVX-512 takes (`StaticRows`, auto-tiling). It runs on the
 # contributor's machine, in test/pre-pr.sh, before the pull request is opened.
 #
+# A change to documentation alone does not run the suite, which neither builds nor reads
+# the docs (CLAUDE.md, "Branches and worktrees"); docs.yml builds the site, which is the
+# check of such a change. The `changes` job lists the files the change touches, and the
+# suite runs if any of them is outside the documentation: markdown files, docs/, notes/,
+# LICENSE, and the parts of .github/ that only GitHub reads. A change to a docstring or
+# a comment in a source file still runs it, since no file list can tell it from code.
+# The matrix jobs then skip their steps, not themselves: a job skipped by a job-level
+# `if` reports under its unexpanded name, so the required checks "Julia 1.10" and
+# "Julia 1.13" would never report.
+#
 # The actions are pinned to commit SHAs, the release in a comment; Dependabot
 # (.github/dependabot.yml) proposes new ones.
 name: Tests
@@ -30,8 +40,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suite: ${{ steps.files.outputs.suite }}
+    steps:
+      # Two commits: on a pull request, the merge commit GitHub tests and its first
+      # parent, the tip of the base branch; their difference is the pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # Whenever the change cannot be listed (a manual run, a new branch, a push whose
+      # previous tip is gone), the suite runs. --no-renames lists both names of a moved
+      # file, so moving a source file into docs/ is not taken for a change to the docs.
+      - name: Does the change touch anything the suite runs or reads?
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=
+          case $EVENT in
+              pull_request) base=HEAD^1 ;;
+              push)
+                  if [[ $BEFORE =~ ^[0-9a-f]{40}$ && $BEFORE != 0000000000000000000000000000000000000000 ]] &&
+                     git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; then
+                      base=$BEFORE
+                  fi ;;
+          esac
+          suite=false
+          if [[ -z $base ]] || ! files=$(git diff --no-renames --name-only "$base" HEAD); then
+              echo "The changed files cannot be listed: the suite runs."
+              suite=true
+          else
+              while IFS= read -r f; do
+                  case $f in
+                      '') ;;
+                      *.md | docs/* | notes/* | LICENSE | .github/ISSUE_TEMPLATE/* | \
+                      .github/dependabot.yml | .github/workflows/docs.yml | .github/workflows/lint.yml)
+                          echo "documentation: $f" ;;
+                      *)
+                          echo "runs the suite: $f"
+                          suite=true ;;
+                  esac
+              done <<< "$files"
+          fi
+          echo "suite=$suite" >> "$GITHUB_OUTPUT"
+          echo "suite: $suite"
+
   test:
     name: Julia ${{ matrix.julia }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -40,11 +102,18 @@ jobs:
         # 1.10 is the lowest version Project.toml allows (the long-term-support
         # release), 1.13 the one development uses. test/ci.sh reads this line.
         julia: ['1.10', '1.13']
+    env:
+      SUITE: ${{ needs.changes.outputs.suite }}
     steps:
+      - name: Documentation alone changed
+        if: env.SUITE != 'true'
+        run: echo "Every changed file is documentation (see the job 'changed files'), so the suite is not run."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SUITE == 'true'
         with:
           persist-credentials: false
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        if: env.SUITE == 'true'
         with:
           version: ${{ matrix.julia }}
       # The runner's CPU, for a failure that depends on the hardware: GitHub's runners are not
@@ -52,13 +121,16 @@ jobs:
       # the cache: precompiled packages are valid only on the CPU that built them, so a cache
       # shared by all models was rebuilt in full (6 to 9 minutes) whenever the runner changed.
       - name: Runner CPU
+        if: env.SUITE == 'true'
         id: cpu
         run: |
           lscpu | grep 'Model name'
           if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
           echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        if: env.SUITE == 'true'
         with:
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
       - name: Install the dependencies and run the test suite
+        if: env.SUITE == 'true'
         run: test/ci.sh --in-place
