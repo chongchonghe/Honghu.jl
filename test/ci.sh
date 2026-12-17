@@ -155,9 +155,10 @@ mkdir -p "$base"
 
 # awk matches the channel itself and reads `juliaup status` to the end: a `grep -q` at the
 # end of the pipe would exit at the first match, and juliaup, killed by SIGPIPE as it wrote
-# the rest, would fail the pipeline under pipefail (ShellCheck SC2337).
+# the rest, would fail the pipeline under pipefail (ShellCheck SC2337). `(c "")` makes the
+# comparison one of strings: two numeric strings compare as numbers, and 1.10 == 1.1.
 ensure_channel() {
-    juliaup status | awk -v c="$1" 'NR > 2 && ($1 == "*" ? $2 : $1) == c {f = 1} END {exit !f}' ||
+    juliaup status | awk -v c="$1" 'NR > 2 && ($1 == "*" ? $2 : $1) == (c "") {f = 1} END {exit !f}' ||
         { echo "installing Julia $1 with juliaup"; juliaup add "$1"; }
 }
 
