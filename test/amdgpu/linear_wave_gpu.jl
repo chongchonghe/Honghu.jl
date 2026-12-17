@@ -45,6 +45,9 @@ grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:e
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
 const SCHEME = MHD ? "PLM(VanLeer) LLFMHD SSPRK2" : "PLM(VanLeer) LLF SSPRK2"
+# The `test` of the JSON records: the name of the script that runs each case
+# (`linear_wave_mhd_gpu.jl` runs this one with `--mhd`).
+const TEST = MHD ? "linear_wave_mhd" : "linear_wave"
 wave(nx, ny, nz; kw...) = first(P.linear_wave(; nx, ny, nz, mhd=MHD, reconstruction=PLM(VanLeer()),
                                               riemann=MHD ? LLFMHD() : LLF(), integrator=SSPRK2(),
                                               cfl=0.3, kw...))
@@ -76,7 +79,7 @@ function agreement(name, mk; scheme=SCHEME)
     end
     @printf("%s, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
             name, same, w, dev.t, cpu.t)
-    record!(; test="linear_wave", kind="agreement", grid=name, scheme, steps=5,
+    record!(; test=TEST, kind="agreement", grid=name, scheme, steps=5,
             mzcps=nothing, bit_identical=same, max_rel_diff=w)
     return w
 end
@@ -117,7 +120,7 @@ for (nx, ny, nz) in grids
     end
     @printf("%dx%dx%d, %d steps: %.4f s per step, %.1f Mzcps, floors %d\n", nx, ny, nz, nsteps,
             t / nsteps, nx * ny * nz * nsteps / t / 1e6, nrepaired(dev))
-    record!(; test="linear_wave", kind="throughput", grid="$(nx)x$(ny)x$(nz)", scheme=SCHEME,
+    record!(; test=TEST, kind="throughput", grid="$(nx)x$(ny)x$(nz)", scheme=SCHEME,
             steps=nsteps, mzcps=nx * ny * nz * nsteps / t / 1e6, s_per_step=t / nsteps,
             floors=nrepaired(dev))
     dev = nothing
