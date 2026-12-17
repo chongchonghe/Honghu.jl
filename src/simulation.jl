@@ -817,7 +817,7 @@ end
 # which depends on its faces (`mhd_ghost_energy!`).
 function _fill_gas_ghosts!(sim::Simulation, U, t)
     fill_ghosts!(U, sim.boundaries, sim.grid, t; momentum_blocks=1, backend=sim.hw.backend)
-    has_mhd(sim) && mhd_ghost_energy!(U, sim.B, sim.boundaries, sim.grid)
+    has_mhd(sim) && mhd_ghost_energy!(U, sim.B, sim.boundaries, sim.grid; backend=sim.hw.backend)
     return U
 end
 
@@ -835,10 +835,13 @@ function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
     return nothing
 end
 
-# Whether `hydro_rhs!` runs the device form, `_fused_hydro_rhs!`: off the CPU, for
-# the hydrodynamics whose sweep has cell kernels throughout.
-_fuses_rhs(sim::Simulation) = _fuses_faces(sim.hw.backend) && !has_mhd(sim) &&
-                              has_tiled_method(sim.reconstruction) && sim.hw.chi === nothing
+# Whether `hydro_rhs!` floors and converts in one kernel (`_floor_cons2prim!`), and
+# whether it runs the device form of the sweeps, `_fused_hydro_rhs!`: off the CPU, for
+# the hydrodynamics whose sweep has cell kernels throughout (the MHD sweep has a
+# device form of its own, `_mhd_sweep!`).
+_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) &&
+                                 has_tiled_method(sim.reconstruction) && sim.hw.chi === nothing
+_fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
 
 """
     hydro_rhs!(dU, U, sim; update = nothing)
@@ -860,9 +863,9 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
                     update=nothing) where {T}
     g = sim.grid
     backend = sim.hw.backend
-    has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g)    # first: U's ghosts read them
+    has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend)    # first: U's ghosts read them
     _fill_gas_ghosts!(sim, U, sim.t)
-    if sim.nscalars == 0 && _fuses_rhs(sim)
+    if sim.nscalars == 0 && _fuses_floors(sim)
         # a device: the two passes in one (`_floor_cons2prim!`)
         sim.diag.floors_hydro += _floor_cons2prim!(sim.hw.prim, U, sim.eos, g, sim.floors,
                                                    sim.B, backend)
@@ -872,7 +875,7 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
         sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing)
         cons2prim!(sim.hw.prim, U, sim.eos, g, sim.nscalars; bfield=sim.B, backend)
     end
-    has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g)
+    has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g; backend)
     sim.hw.chi === nothing ||
         flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g, Val(has_mhd(sim) && sim.mw.eint))
     has_mhd(sim) && mhd_prepare!(sim)
@@ -891,6 +894,9 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
         hw = sim.hw
         _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
                           sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend)
+    elseif dfirst !== nothing && has_mhd(sim) && _fuses_mhd_rhs(sim)
+        # ... and with MHD: the face arrays of every direction too, then one update
+        _fused_mhd_rhs!(dU, sim, (sim.hw.flux, sim.hw.qL, sim.hw.qR), upd)
     else
         g.active[1] && _hydro_sweep!(dU, sim, Val(1), dfirst == 1, dlast == 1 ? upd : nothing)
         g.active[2] && _hydro_sweep!(dU, sim, Val(2), dfirst == 2, dlast == 2 ? upd : nothing)
@@ -954,7 +960,7 @@ function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     _copyto!(hw.backend, hw.U0, sim.U)
     if has_mhd(sim)
         for d in 1:3
-            threaded_copyto!(sim.mw.B0[d], sim.B.b[d])
+            _copyto!(hw.backend, sim.mw.B0[d], sim.B.b[d])
         end
     end
     for (a, b, c) in tableau(sim.integrator)
@@ -966,7 +972,7 @@ function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     # stage beside new ghost faces would read as unphysical to enforce_state!, which
     # sweeps the ghosts too, and be counted as repairs.
     if has_mhd(sim)
-        fill_ghosts!(sim.B, sim.boundaries, g)
+        fill_ghosts!(sim.B, sim.boundaries, g; backend=hw.backend)
         _fill_gas_ghosts!(sim, sim.U, sim.t)
     end
     return sim
@@ -1389,9 +1395,11 @@ sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count and the time step. It covers the hydrodynamics alone
-(PCM, PLM or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries),
-and refuses a simulation with anything else: radiation, MHD, gravity,
+host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
+or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
+MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
+faces, the EMFs, the induction update and `divergence_b` included), and
+refuses a simulation with anything else: radiation, a Boris correction, gravity,
 particles, mass scalars, chemistry, user sources or shock flattening. On the
 CPU, the tile of `tile = :auto` is chosen again.
 """
@@ -1402,6 +1410,9 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     host = backend isa CPUThreads
     nvar = nhydrovars(sim)
     tiles = host && sim.hydro_enabled && !has_mhd(sim) ? _resolve_tile(:auto, g) : nothing
+    # the face-centred field and the MHD scratch move with the gas
+    B = has_mhd(sim) ? _field_to(backend, sim.B) : nothing
+    mw = has_mhd(sim) ? _workspace_to(backend, sim.mw) : nothing
     mv(A) = to_backend(backend, A)
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
@@ -1411,18 +1422,19 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
                       sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
-                      sim.R, sim.B, nhw, sim.rw, sim.cw, sim.mw, sim.boris, sim.gw,
+                      sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, sim.gw,
                       sim.external_gravity, sim.particles, deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs the hydrodynamics alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics and ideal MHD alone; " *
                                    "this simulation has $what"))
     sim.hydro_enabled || no("hydro = false")
     has_radiation(sim) && no("radiation")
-    has_mhd(sim) && no("MHD")
+    # MHD runs on a device; its Boris corrections do not yet
+    has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
     sim.gw === nothing || no("self-gravity")
     sim.external_gravity === nothing || no("an external field")
     has_particles(sim) && no("particles")

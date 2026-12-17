@@ -32,17 +32,23 @@ total energy `sim.U[IEGAS]` includes the magnetic energy `|b_cc|^2 / 2`, with
 `b_cc` the average of a cell's two faces along each direction
 ([`magnetic_energy`](@ref)).
 """
-struct MagneticField{T<:AbstractFloat}
-    b::NTuple{3,Array{T,4}}
+struct MagneticField{T<:AbstractFloat,A<:AbstractArray{T,4}}
+    b::NTuple{3,A}
     # o[d]: the step from a cell's low face along `d` to its high face, zero where
     # `d` is inactive
     o::NTuple{3,NTuple{3,Int}}
 end
+MagneticField(b::NTuple{3,A}, o::NTuple{3,NTuple{3,Int}}) where {T,A<:AbstractArray{T,4}} =
+    MagneticField{T,A}(b, o)
+
+# The field with its three arrays where `backend` runs (`on_backend`).
+_field_to(backend::AbstractBackend, B::MagneticField) =
+    MagneticField(map(A -> to_backend(backend, A), B.b), B.o)
 
 function MagneticField(g::CartesianGrid{T}) where {T}
     o = ntuple(d -> g.active[d] ? ntuple(e -> Int(e == d), 3) : (0, 0, 0), 3)
     b = ntuple(d -> zeros(T, 1, ntuple(e -> g.dims[e] + o[d][e], 3)...), 3)
-    return MagneticField{T}(b, o)
+    return MagneticField(b, o)
 end
 
 Base.getindex(B::MagneticField, d::Integer) = B.b[d]
@@ -139,19 +145,117 @@ Only these two are defined; [`check_mhd_boundaries`](@ref) refuses the others
 when the simulation is built. The ghost cells of the gas state then need
 [`mhd_ghost_energy!`](@ref).
 """
-function fill_ghosts!(B::MagneticField{T}, b::Boundaries, g::CartesianGrid) where {T}
+function fill_ghosts!(B::MagneticField{T}, b::Boundaries, g::CartesianGrid;
+                      backend::AbstractBackend=CPUThreads()) where {T}
     for dir in 1:3
         g.active[dir] || continue
         for side in 1:2
             bc = facebc(b, dir, side)
             # the components across `dir` first: the normal one is integrated from them
             for d in 1:3
-                d == dir || fill_face!(B.b[d], bc, g, dir, side, zero(T))
+                d == dir || _fill_face!(backend, B.b[d], bc, g, dir, side, zero(T), 0)
             end
-            _fill_normal_faces!(B, bc, g, dir, side)
+            _fill_normal_faces!(backend, B, bc, g, dir, side)
         end
     end
     return B
+end
+
+# On the CPU the faces are filled by slab copies and a loop over the boundary plane;
+# any other backend launches the cell kernels below, which store the same numbers.
+_fill_normal_faces!(::CPUThreads, B::MagneticField, bc::Periodic, g::CartesianGrid, dir::Int,
+                    side::Int) = _fill_normal_faces!(B, bc, g, dir, side)
+_fill_normal_faces!(::CPUThreads, B::MagneticField, bc::Outflow, g::CartesianGrid, dir::Int,
+                    side::Int) = _fill_normal_faces!(B, bc, g, dir, side)
+
+function _fill_normal_faces!(backend::AbstractBackend, B::MagneticField, ::Periodic,
+                             g::CartesianGrid, dir::Int, side::Int)
+    ng, lo, hi = g.ng[dir], g.lo[dir], g.hi[dir]
+    A = B.b[dir]
+    ghosts = side == 1 ? ((lo - ng):(lo - 1)) : ((hi + 2):(hi + 1 + ng))
+    box = ntuple(d -> d == dir ? ghosts : (1:size(A, d + 1)), Val(3))
+    if dir == 1
+        _launch_periodic_faces!(backend, box, A, Val(1), side, lo, hi)
+    elseif dir == 2
+        _launch_periodic_faces!(backend, box, A, Val(2), side, lo, hi)
+    else
+        _launch_periodic_faces!(backend, box, A, Val(3), side, lo, hi)
+    end
+    return nothing
+end
+
+@inline function _launch_periodic_faces!(backend, box, A, d::Val, side, lo, hi)
+    if side == 1
+        launch!(backend, box, _periodic_face!, A, d, Val(1), lo, hi)
+    else
+        launch!(backend, box, _periodic_face!, A, d, Val(2), lo, hi)
+    end
+    return nothing
+end
+
+# One ghost face normal to `D` beyond a periodic boundary: the face the slab copies of
+# `_fill_normal_faces!` leave there, found at once. With `n = hi - lo + 1` cells, ghost
+# face `lo - m` is face `hi + 1 - m`, which is itself a ghost face filled `n` faces
+# earlier when `m > n`, so it is face `hi - mod(m - 1, n)`; and ghost face `hi + 1 + m`
+# is face `lo + 1 + mod(m - 1, n)`, which for `m = n` is the evolved face `hi + 1`.
+@inline function _periodic_face!(i, j, k, A, ::Val{D}, ::Val{S}, lo, hi) where {D,S}
+    idx = D == 1 ? i : D == 2 ? j : k
+    n = hi - lo + 1
+    s = S == 1 ? hi - mod(lo - 1 - idx, n) : lo + 1 + mod(idx - hi - 2, n)
+    si, sj, sk = D == 1 ? (s, j, k) : D == 2 ? (i, s, k) : (i, j, s)
+    @inbounds A[1, i, j, k] = A[1, si, sj, sk]
+    return nothing
+end
+
+function _fill_normal_faces!(backend::AbstractBackend, B::MagneticField, ::Outflow,
+                             g::CartesianGrid, dir::Int, side::Int)
+    # one work-item per column of ghost faces, which it integrates outward in order
+    c = side == 1 ? g.lo[dir] : g.hi[dir]
+    box = ntuple(e -> e == dir ? (c:c) : (1:g.dims[e]), Val(3))
+    args = (B, g.active, g.dx, g.ng[dir])
+    if dir == 1
+        side == 1 ? launch!(backend, box, _outflow_faces!, args..., Val(1), Val(1)) :
+                    launch!(backend, box, _outflow_faces!, args..., Val(1), Val(2))
+    elseif dir == 2
+        side == 1 ? launch!(backend, box, _outflow_faces!, args..., Val(2), Val(1)) :
+                    launch!(backend, box, _outflow_faces!, args..., Val(2), Val(2))
+    else
+        side == 1 ? launch!(backend, box, _outflow_faces!, args..., Val(3), Val(1)) :
+                    launch!(backend, box, _outflow_faces!, args..., Val(3), Val(2))
+    end
+    return nothing
+end
+
+# The column of ghost faces normal to `D` beyond an outflow boundary, from the boundary
+# cell `(i, j, k)` outward: the arithmetic of the host `_fill_normal_faces!`, with the
+# face just stored carried in a register rather than loaded back (see `launch!`).
+@inline function _outflow_faces!(i, j, k, B::MagneticField{T}, active, dx, ng, ::Val{D},
+                                 ::Val{S}) where {T,D,S}
+    A = B.b[D]
+    o = B.o[D]
+    sgn = S == 1 ? -1 : 1
+    @inbounds begin
+        prev = S == 1 ? A[1, i, j, k] : A[1, i+o[1], j+o[2], k+o[3]]
+        for m in 1:ng
+            ci = D == 1 ? i + sgn * m : i
+            cj = D == 2 ? j + sgn * m : j
+            ck = D == 3 ? k + sgn * m : k
+            divt = zero(T)
+            for t in 1:3
+                (t == D || !active[t]) && continue
+                ot = B.o[t]
+                Bt = B.b[t]
+                divt += (Bt[1, ci+ot[1], cj+ot[2], ck+ot[3]] - Bt[1, ci, cj, ck]) / dx[t]
+            end
+            prev = prev - sgn * dx[D] * divt
+            if S == 1          # the new face is the cell's low face
+                A[1, ci, cj, ck] = prev
+            else
+                A[1, ci+o[1], cj+o[2], ck+o[3]] = prev
+            end
+        end
+    end
+    return nothing
 end
 
 function _fill_normal_faces!(B::MagneticField, ::Periodic, g::CartesianGrid, dir::Int, side::Int)
@@ -210,18 +314,18 @@ and the ghost faces of `B` are filled. Without an outflow boundary it does nothi
 a periodic ghost cell's faces are images of its source's, and so is its energy.
 """
 function mhd_ghost_energy!(U::AbstractArray{T,4}, B::MagneticField{T}, b::Boundaries,
-                           g::CartesianGrid) where {T}
+                           g::CartesianGrid; backend::AbstractBackend=CPUThreads()) where {T}
     outflow = ntuple(d -> g.active[d] && (facebc(b, d, 1) isa Outflow || facebc(b, d, 2) isa Outflow), 3)
     any(outflow) || return U
-    n1, n2, n3 = g.dims
-    threaded_jk(1:n2, 1:n3) do j, k
-        @inbounds for i in 1:n1
-            si, sj, sk = _ghost_source(g, b, i, j, k)
-            (si, sj, sk) == (i, j, k) && continue
-            U[IEGAS, i, j, k] += magnetic_energy(B, i, j, k) - magnetic_energy(B, si, sj, sk)
-        end
-    end
+    launch!(backend, (1:g.dims[1], 1:g.dims[2], 1:g.dims[3]), _ghost_energy_cell!, U, B, b, g)
     return U
+end
+
+@inline function _ghost_energy_cell!(i, j, k, U, B, b, g)
+    si, sj, sk = _ghost_source(g, b, i, j, k)
+    (si, sj, sk) == (i, j, k) && return nothing
+    @inbounds U[IEGAS, i, j, k] += magnetic_energy(B, i, j, k) - magnetic_energy(B, si, sj, sk)
+    return nothing
 end
 
 # The interior cell whose state the ghost fill copied into cell (i, j, k): along each
@@ -309,15 +413,17 @@ function divergence_b(sim)
     B === nothing && throw(ArgumentError("divergence_b needs a simulation with mhd = true"))
     g = sim.grid
     T = eltype(g)
-    out = Array{T,3}(undef, g.n...)
-    @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-        ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
-        s = zero(T)
-        for d in 1:3
-            o = B.o[d]
-            s += (B.b[d][1, ii+o[1], jj+o[2], kk+o[3]] - B.b[d][1, ii, jj, kk]) / g.dx[d]
-        end
-        out[i, j, k] = s
+    out = similar(B.b[1], T, g.n...)
+    launch!(sim.hw.backend, interior_box(g), _divergence_b_cell!, out, B, g.dx, g.ng)
+    return Array(out)
+end
+
+@inline function _divergence_b_cell!(i, j, k, out, B::MagneticField{T}, dx, ng) where {T}
+    s = zero(T)
+    @inbounds for d in 1:3
+        o = B.o[d]
+        s += (B.b[d][1, i+o[1], j+o[2], k+o[3]] - B.b[d][1, i, j, k]) / dx[d]
     end
-    return out
+    @inbounds out[i-ng[1], j-ng[2], k-ng[3]] = s
+    return nothing
 end
