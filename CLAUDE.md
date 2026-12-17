@@ -11,7 +11,7 @@ Honghu is a 3D radiation-magnetohydrodynamics code in pure Julia. It solves the 
 ```bash
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
-julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figures/
+julia --project=. -t auto test/runtests.jl --figures # ... and draw the figures into figures/ (git-ignored)
 julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
 test/ci.sh -j                                       # the local check before pushing: the suite on Julia 1.10 and 1.13 at once, as CI runs it
 test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs build, or some test files
@@ -36,7 +36,7 @@ julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without preco
 
 ## Scripts and figures
 
-A new example `include`s `examples/common.jl` (flags `--no-plot`, `--outdir=DIR`; positional arguments in `OPTS`), guards its plotting with `PLOTTING`, routes every output path through `outpath`, ends with `plotting_note()`, and builds its figures from `plotstate` / `plotpanels` rather than raw Plots calls. Figures are on by default in examples and off in the test suite; `--figures` (or `HONGHU_FIGURES=1`) turns them on there, running `docs/make_figures.jl` in a subprocess.
+A new example `include`s `examples/common.jl` (flags `--no-plot`, `--outdir=DIR`; positional arguments in `OPTS`), guards its plotting with `PLOTTING`, routes every output path through `outpath`, ends with `plotting_note()`, and builds its figures from `plotstate` / `plotpanels` rather than raw Plots calls. Figures are on by default in examples and off in the test suite; `--figures` (or `HONGHU_FIGURES=1`) turns them on there, running `docs/make_figures.jl --outdir=figures` in a subprocess; the site's figures in `docs/figures/` are redrawn only by running `docs/make_figures.jl` itself.
 
 ## Documentation site
 

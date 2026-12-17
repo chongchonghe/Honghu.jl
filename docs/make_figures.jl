@@ -4,6 +4,7 @@
 #
 #   julia --project=. -t auto docs/make_figures.jl              # all of them
 #   julia --project=. -t auto docs/make_figures.jl stromgren    # only the named ones
+#   julia --project=. -t auto docs/make_figures.jl --outdir=DIR # elsewhere than docs/figures/
 #
 # Every panel compares the code against something independent: an exact Riemann
 # solution, an analytic diffusion solution, a measured convergence slope, or a
@@ -16,7 +17,12 @@ using Plots
 using Printf
 const P = Honghu.Problems
 
-const OUT = joinpath(@__DIR__, "figures")
+# The site's figures by default; `test/runtests.jl --figures` writes to the
+# git-ignored `figures/` instead, so a test run leaves the checkout clean. The flag
+# is taken out of ARGS, which from here on holds only the names of figures to make.
+const OUT = let i = findfirst(a -> startswith(a, "--outdir="), ARGS)
+    i === nothing ? joinpath(@__DIR__, "figures") : abspath(popat!(ARGS, i)[length("--outdir=")+1:end])
+end
 mkpath(OUT)
 default(fontfamily="sans-serif", framestyle=:box, grid=true, gridalpha=0.15,
         legendfontsize=8, titlefontsize=10, guidefontsize=9, dpi=140)
