@@ -41,11 +41,19 @@ jobs:
           version: 1.33.1
           advanced-security: false
           annotations: true
-      # `go install` checks the module against Go's checksum database. actionlint calls
-      # the ShellCheck the runner image provides.
+      # ShellCheck pinned to the release test/pre-pr.sh runs, not the older one of the
+      # runner image: a new release adds warnings, and the lint must fail on both sides
+      # or on neither. Change the version here and in test/pre-pr.sh together.
+      - name: install shellcheck
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shellcheck"
+          "$RUNNER_TEMP/shellcheck/bin/pip" install --quiet shellcheck-py==0.12.0.1
+          "$RUNNER_TEMP/shellcheck/bin/shellcheck" --version
+      # `go install` checks the module against Go's checksum database. actionlint runs
+      # the pinned ShellCheck on each `run:` block.
       - name: actionlint
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          "$(go env GOPATH)/bin/actionlint" -color
+          "$(go env GOPATH)/bin/actionlint" -color -shellcheck="$RUNNER_TEMP/shellcheck/bin/shellcheck"
       - name: shellcheck
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 "$RUNNER_TEMP/shellcheck/bin/shellcheck"
