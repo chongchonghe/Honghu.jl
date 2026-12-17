@@ -1,4 +1,4 @@
-**Summary.** <!-- Three to five plain sentences for a reader who only skims: what changes for a user, the headline number if there is one, and what stays the same. -->
+**Summary.** <!-- Up to five plain sentences for a reader who only skims: what changes for a user, the headline number if there is one, and what stays the same. -->
 
 ## What and why
 
@@ -6,7 +6,7 @@
 
 ## Checklist
 
-<!-- Mark each item [x] when it is done, or [N/A] when it does not apply. Keep each item's words as they are, and explain any decision in "Notes on the checklist" below. `CONTRIBUTING.md` explains each item. -->
+<!-- Mark each item [x] when it is done, or [N/A] when it does not apply. `CONTRIBUTING.md` explains each item. -->
 
 - [ ] A bug fix or a change of physics has a test that fails without it.
 - [ ] A change of physics or algorithm updates its three places together: the Physics page `docs/<module>.md`, the test problems in `docs/tests-<area>.md`, and the section of `docs/howto-setup.md`.
