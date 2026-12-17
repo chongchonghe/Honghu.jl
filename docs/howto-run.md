@@ -145,9 +145,11 @@ From a clone, install the test environment once, then run the suite, about 2900 
 ```bash
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'   # KernelAbstractions and FFTW; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl
-julia --project=. -t auto test/runtests.jl --figures         # also redraw the figures of the site
+julia --project=. -t auto test/runtests.jl --figures         # also draw the verification figures, into figures/
 julia --project=. -t 4 test/runtests.jl mhd boris           # some test files only
 ```
+
+The figures of a test run go to `figures/` at the root of the clone, which git ignores. To redraw the figures of the site in `docs/figures/`, run `julia --project=. -t auto docs/make_figures.jl`, with the names of some figures to redraw only those.
 
 `test/ci.sh` runs what GitHub CI runs, the suite on every Julia version of the CI matrix, each with its environment resolved afresh; `test/ci.sh --help` lists its options. [CONTRIBUTING.md](https://github.com/chongchonghe/Honghu.jl/blob/main/CONTRIBUTING.md) says more.
 
