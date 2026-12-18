@@ -57,7 +57,7 @@ with the Courant number $C = 0.4$ by default.
 
 ### 2.5 Positivity
 
-After every stage the state is projected onto the admissible set. A cell whose density falls below a floor is reset to the floor density at rest with the floor pressure, and a cell whose internal energy falls below the floor keeps its momentum and has only its thermal energy raised. A cell reset to the floor density keeps the mass fraction of each passive scalar, so that its composition survives the reset; Quokka instead rescales $\rho X_s$ by $\rho/\rho_{\rm new}$ and renormalises. Every repair is counted, and the test problems require zero repairs.
+After every stage the state is projected onto the admissible set. A cell whose density falls below a floor is reset to the floor density at rest with the floor pressure, and a cell whose internal energy falls below the floor keeps its momentum and has only its thermal energy raised. A cell reset to the floor density keeps the mass fraction of each passive scalar, so that its composition survives the reset. Every repair is counted, and the test problems require zero repairs.
 
 ### 2.6 Boundaries
 
