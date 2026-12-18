@@ -18,7 +18,10 @@ forward Euler step estimates the error, and a substep is accepted if that error 
 The first substep is a tenth of the cooling time, the next is scaled by the error to the
 power `-1/2` (at most by 20, less after a rejection), and a cell that needs more than
 `max_steps` substeps keeps the energy reached and counts as a failure. The defaults are
-Quokka's.
+Quokka's. Two guards are Honghu's: a cooling substep that ends at or below the energy of
+the temperature floor ends the integration there (the solution is monotone, so it would
+not come back), and an error estimate that is not finite (a rate that diverges in the
+trial step) shrinks the substep by `eta_min_multiple` instead of setting it to zero.
 
 It needs only [`net_heating_rate`](@ref), so it integrates any
 [`AbstractCoolingFunction`](@ref), and it is the default for every law but
@@ -57,8 +60,11 @@ Base.show(io::IO, s::HeunEulerCooling) =
             k2 = h * rhs(y + k1)
             ynew = y + (k1 + k2) / 2              # Heun; its difference from Euler is the error
             epsilon = abs((k2 - k1) / 2) / (reltol * y + abstol)
-            eta = epsilon^(-1 / 2)
+            # Inf^(-1/2) is 0, which would freeze the substep at h = 0 for good
+            eta = isfinite(epsilon) ? epsilon^(-1 / 2) : eta_min_multiple
             if epsilon < 1
+                # cooled to the floor: the solution is monotone and would stay below it
+                ynew < y && ynew <= Efloor && return Efloor, i, true
                 y = ynew
                 time += h
                 h *= k == 0 ? min(eta, eta_max) : min(eta, eta_errfail_prev)
@@ -162,12 +168,13 @@ end
         R = rho2 * r + heat
         d = R > 0 ? 1 : (R < 0 ? -1 : 0)
         (d == 0 || (dir != 0 && d != dir)) && return rho * fast_pow2(x), seg - 1, true
+        # at or below the floor and still cooling: below it the walk would go on to e = 0
+        d < 0 && x <= xfloor && return Efloor, seg - 1, true
         dir = d
         xb, r, slope = _rate_piece(g, M, i1, w1, x, d)
         # the octave [m, m + 1] holding the piece, on which de/dx = 2^m
         m = d > 0 ? floor(x) : ceil(x) - 1
-        floor_ahead = d < 0 && x > xfloor
-        xb = d > 0 ? min(xb, m + 1) : max(xb, m, floor_ahead ? xfloor : oftype(x, -Inf))
+        xb = d > 0 ? min(xb, m + 1) : max(xb, m, xfloor)
         dedx = ldexp(1.0, unsafe_trunc(Int, m))
         p = (rho2 * r + heat) / (rho * dedx)          # dx/dt at x
         q = rho * slope / dedx                        # d(dx/dt)/dx on the piece
@@ -181,7 +188,7 @@ end
         end
         x = xb
         t -= tb
-        floor_ahead && x == xfloor && return Efloor, seg, true
+        d < 0 && x == xfloor && return Efloor, seg, true
     end
     return rho * fast_pow2(x), s.max_segments, false
 end

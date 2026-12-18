@@ -207,6 +207,21 @@ const YR = Honghu.CGS.year
         sz.U[IEGAS, sz.grid.lo[1], 1, 1] = 0.0
         cooling_step!(sz, 1e10)
         @test gas_temperature(sz)[1, 1, 1] ≈ 1e4 rtol = 1e-12
+        # a cell already at the floor whose gas still cools there (here by a negative
+        # uniform heating, as a table that cools at its lowest energy would) stays at the
+        # floor at once; without the stop the exact walk ran down to e = 0 and failed
+        rho = 1e-21
+        Efl = Honghu.eint_from_temperature(COOL_EOS, rho, 2.7)
+        for solver in (ExactCooling(), HeunEulerCooling())
+            E, n, ok = integrate_cooling(solver, COOL_F, COOL_EOS, rho, -1e-20, Efl, 1e12, Efl)
+            @test E == Efl && ok && n <= 1
+        end
+        # a power law with alpha < 0 diverges at T = 0; Heun-Euler still stops at the floor
+        # instead of freezing its substep at zero and exhausting max_steps
+        sim, tmax = P.power_law_cooling(; n=(4, 1, 1), alpha=-0.5)
+        run!(sim; tmax=20tmax, verbose=false)
+        @test sim.diag.cool_failures == 0
+        @test all(gas_temperature(sim) .≈ 2.7)
         @test_throws ArgumentError Cooling(COOL_F; temperature_floor=0)
         @test_throws ArgumentError Cooling(COOL_F; temperature_floor=-1)
         @test occursin("ExactCooling", sprint(show, c))

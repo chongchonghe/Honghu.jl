@@ -91,7 +91,8 @@ end
     PowerLawCooling(; Lambda0, T0 = 1e4, alpha, X_H = 0.7)
 
 Cooling at the rate per volume `n_H^2 Lambda0 (T/T0)^alpha`, with `n_H = X_H rho / m_p`
-and `T` the temperature of the simulation's `eos`. CGS units (`Lambda0` in erg cm^3 s^-1).
+and `T` the temperature of the simulation's `eos`; zero where `T <= 0`. CGS units
+(`Lambda0` in erg cm^3 s^-1).
 
 A model, not a fit to any gas: with [`IdealGas`](@ref) the isochoric cooling has the
 closed form `T(t)^(1 - alpha) = T_0^(1 - alpha) - (1 - alpha) t / t_c` (`alpha != 1`),
@@ -113,7 +114,10 @@ end
 
 @inline function net_heating_rate(f::PowerLawCooling, eos, rho, eint)
     nH = f.X_H * rho / CGS.m_p
-    return -nH * nH * f.Lambda0 * (max(temperature(eos, rho, eint), zero(eint)) / f.T0)^f.alpha
+    T = temperature(eos, rho, eint)
+    # no thermal energy, no cooling: and with alpha < 0 the law itself diverges at T = 0
+    T > 0 || return zero(eint)
+    return -nH * nH * f.Lambda0 * (T / f.T0)^f.alpha
 end
 @inline hydrogen_mass_fraction(f::PowerLawCooling) = f.X_H
 

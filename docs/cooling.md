@@ -74,7 +74,7 @@ $$
 \frac{|E^{\rm Heun} - E^{\rm Euler}|}{\epsilon_{\rm rel}\, E_{\rm int} + \epsilon_{\rm abs}} < 1 ,
 $$
 
-with $\epsilon_{\rm rel} = 10^{-4}$ and $\epsilon_{\rm abs}$ one per cent of the energy at the temperature floor, and the next substep is scaled by the error to the power $-1/2$, at most by 20, and less after a rejection. A cell is allowed 2000 substeps; one that needs more keeps the energy it reached and is counted as a failure in `sim.diag.cool_failures`. It needs only the rate, so it integrates any law, and it is the default for every law but the table.
+with $\epsilon_{\rm rel} = 10^{-4}$ and $\epsilon_{\rm abs}$ one per cent of the energy at the temperature floor, and the next substep is scaled by the error to the power $-1/2$, at most by 20, and less after a rejection. A cell is allowed 2000 substeps; one that needs more keeps the energy it reached and is counted as a failure in `sim.diag.cool_failures`. Two guards are Honghu's: a substep that cools to the floor ends the integration there, and an error estimate that is not finite, from a rate that diverges in the trial step, shrinks the substep instead of setting it to zero. It needs only the rate, so it integrates any law, and it is the default for every law but the table.
 
 ### 2.5 Choice of the solver
 
