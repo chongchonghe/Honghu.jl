@@ -1248,7 +1248,9 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     # Accretion and formation, at the end of the advance, so that the closing kick sees
     # the density after them and a step keeps its one Poisson solve (Quokka puts them
     # after its second kick, `_step_quokka_order!`).
-    has_sinks(sim) && sink_step!(sim, dtT)
+    # floored first: the last stage leaves the state unrepaired, and the sinks read
+    # its pressure and divide by its density
+    has_sinks(sim) && (enforce_state!(sim); sink_step!(sim, dtT))
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
     _has_kick(sim) && apply_gravity!(sim, half)
     enforce_state!(sim)

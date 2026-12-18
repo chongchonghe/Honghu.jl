@@ -408,7 +408,9 @@ function _step_quokka_order!(sim, dt)
     advance_hydro!(sim, T(dt))
     apply_gravity!(sim, T(dt))
     # Quokka's `particleMeshInteraction`, after the kick
-    has_sinks(sim) && sink_step!(sim, T(dt))
+    # floored first: the last stage leaves the state unrepaired, and the sinks read
+    # its pressure and divide by its density
+    has_sinks(sim) && (enforce_state!(sim); sink_step!(sim, T(dt)))
     enforce_state!(sim)
     sim.t += T(dt)
     sim.dt = T(dt)

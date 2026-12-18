@@ -85,11 +85,11 @@ A sink forms in a cell when three conditions hold:
 - the cell lies in no accretion zone;
 - no cell within $r_{\rm acc}$ cells of it, a sphere of radius 3 cells by default, is denser (ties are allowed).
 
-The new sink sits at the cell's centre with the mass above the Jeans density, $(\rho - \rho_J)\Delta V$, and the cell's velocity; the cell keeps $\rho_J$, its momentum and mass scalars are scaled by $\rho_J/\rho$, and its kinetic and internal energy shrink in the same proportion while $E_B$ stays. Because no sink forms in the zone of another, gas that collapses near a sink is accreted by it instead of forming a second sink beside it: the zone does the work that merging does in other codes, at birth. Sinks do not merge once formed. Formation starts at `creation_start_time` (0 by default; `Inf` turns it off, and then sinks are only those placed with `add_particles!`).
+The new sink sits at the cell's centre with the mass above the Jeans density, $(\rho - \rho_J)\Delta V$, and the cell's velocity; the cell keeps $\rho_J$, its momentum and mass scalars are scaled by $\rho_J/\rho$, and its kinetic and internal energy shrink in the same proportion while $E_B$ stays. The flagged cells form sinks one by one in cell order, and each new sink's zone counts at once, so no second sink forms in it in the same step, two cells that tie included. Because no sink forms in the zone of another, gas that collapses near a sink is accreted by it instead of forming a second sink beside it: the zone does the work that merging does in other codes, at birth. Sinks do not merge once formed. Formation starts at `creation_start_time` (0 by default; `Inf` turns it off, and then sinks are only those placed with `add_particles!`).
 
 ### 3.3 Place in the step
 
-Accretion, then formation, run once per step at the end of the advance, after the drift:
+Accretion, then formation, run once per step at the end of the advance, after the drift and after the state is floored, as Quokka floors it before its particle-mesh step:
 
 $$K_{\Delta t/2}\;S^{\rm user}_{\Delta t/2}\;\big(A_{\Delta t}\,D_{\Delta t}\,\Sigma_{\Delta t}\big)\;S^{\rm user}_{\Delta t/2}\;K_{\Delta t/2},$$
 
@@ -99,6 +99,7 @@ with $\Sigma$ the sink step. The closing kick then solves for the density after 
 
 - **The zone is cut at a non-periodic boundary**, where Quokka reads ghost cells. A ghost cell is not gas, so with the cut the mass of gas plus sinks is exact on any boundary. Across a periodic face the zone wraps.
 - **A cell is in a zone when a sink counted it**, where Quokka tests that its limited removal is negative. The two sets are the same except where the removal is zero (a cell at the floor) or underflows in the tail of the Gaussian, which would let Quokka form a sink inside a zone.
+- **A sink formed in a step excludes its zone at once**, where Quokka flags every cell from one state and forms a sink in each: two cells that tie, or with the uniform kernel two maxima within each other's cube, give Quokka two sinks and Honghu one.
 - **The passes over sinks are serial**, in particle order, so the result is the same to the bit on any number of threads, with no atomic additions and none of Quokka's stripping of low-order bits (`roundoffMultiFab`). Only the scan for formation, a pass over every cell, is threaded, and its flags are gathered in cell order.
 - **The place in the step**, §3.3.
 

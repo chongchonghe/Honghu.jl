@@ -117,8 +117,8 @@ The unit tests check:
 - a restart from a checkpoint repeats the run to the bit (with the cold start), and checkpoints with other particle sets, another type under the same name, or no particles, are refused;
 - allocation per particle in every new kernel, and the same bits from threaded and serial particle launches;
 - for sinks, the bounds of §3 (the rate of the moving sink to $10^{-3}$, ten times Quokka's); momentum of gas plus sinks conserved to $10^{-13}$ across accretion; no floor repairs; the type refused in 2D, without gravity, with `hydro = false`, or twice in one simulation;
-- a Jeans-unstable cell inside the zone of a sink forms no sink, and its mass goes to the sink, while the same cell outside every zone forms one; none forms before `creation_start_time`; the buffers are clear between steps;
-- the formation flags are the same from threaded and serial scans; a checkpoint keeps every component of the sinks; accretion allocates nothing, and the formation scan a fixed amount whatever the numbers of sinks and cells.
+- a Jeans-unstable cell inside the zone of a sink forms no sink, and its mass goes to the sink, while the same cell outside every zone forms one; two cells that tie, or two maxima inside each other's cube zone with the uniform kernel, form one sink in a step; none forms before `creation_start_time`; the buffers are clear between steps;
+- the formation flags are the same from threaded and serial scans, and from a state wrapped as `StaticRows`, as x86 launches hand it; a checkpoint keeps every component of the sinks; accretion allocates nothing, and the formation scan a fixed amount whatever the numbers of sinks and cells.
 
 ## References
 

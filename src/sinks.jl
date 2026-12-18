@@ -11,6 +11,11 @@
 # - A cell is in a zone when a sink counted it, where Quokka tests that its limited
 #   removal is negative: the same set, except where a zero removal (a cell at the
 #   floor) or an underflowed weight would let Quokka form a sink inside a zone.
+# - A sink formed in a step counts its zone at once, so no second sink forms in it in
+#   the same step; Quokka flags every cell from one state and forms them all, two
+#   cells that tie included.
+# - The state is floored before the sinks act (`_step!`), so they read an admissible
+#   one; Quokka's `FixupState` does the same before its particle-mesh step.
 # - The passes are serial over sinks, in particle order, so the bits are those of any
 #   thread count, without atomics or Quokka's round-off stripping (`roundoffMultiFab`).
 # - The sinks act after the drift, before the closing half-kick (`_step!`), so the kick
@@ -38,15 +43,17 @@ end
 required_components(::SinkAccretion) = (:mass, :vx, :vy, :vz, :mdot, :Lx, :Ly, :Lz)
 
 """
-    SinkFormation(r_acc, start_time)
+    SinkFormation(r_acc, start_time, uniform)
 
 The formation of sinks: a sink forms in a cell denser than the Jeans density, outside
-every accretion zone, and densest within `r_acc` cells, from the time `start_time`
-on. Quokka's sink creation. Internal: users pick [`Sink`](@ref).
+every accretion zone (those of the sinks formed in the same step included; `uniform`
+says the zones are cubes), and densest within `r_acc` cells, from the time
+`start_time` on. Quokka's sink creation. Internal: users pick [`Sink`](@ref).
 """
 struct SinkFormation <: AbstractParticlePhysics
     r_acc::Int
     start_time::Float64
+    uniform::Bool
 end
 required_components(::SinkFormation) = (:mass, :vx, :vy, :vz)
 
@@ -104,7 +111,7 @@ particle_physics(s::Sink) =
     (CICGravity(),
      SinkAccretion(s.r_acc, s.kernel === :uniform,
                    s.max_alfven_speed === nothing ? -1.0 : s.max_alfven_speed),
-     SinkFormation(s.r_acc, s.creation_start_time))
+     SinkFormation(s.r_acc, s.creation_start_time, s.kernel === :uniform))
 
 _is_sink_module(m) = m isa Union{SinkAccretion,SinkFormation}
 _has_sinks(pt::AbstractParticleType) = any(_is_sink_module, particle_physics(pt))
@@ -171,7 +178,7 @@ end
 
 # The cell-centred quantities of the padded cell (i, j, k): isothermal sound speed
 # sqrt(P/rho), thermal pressure and magnetic energy.
-@inline function _cell_thermo(U::Array{T,4}, B, eos, i, j, k) where {T}
+@inline function _cell_thermo(U::AbstractArray{T,4}, B, eos, i, j, k) where {T}
     @inbounds begin
         rho = U[IRHO, i, j, k]
         px, py, pz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
@@ -205,7 +212,7 @@ end
 
 # Quokka's `compute_Mdot_and_r_K`: the Bondi-Hoyle-Lyttleton rate of sink `p` from the
 # gas of its zone, and the radius of its kernel.
-function _bondi_rate(U::Array{T,4}, B, eos, G::T, geo, ix, iy, iz, xp::T, yp::T, zp::T,
+function _bondi_rate(U::AbstractArray{T,4}, B, eos, G::T, geo, ix, iy, iz, xp::T, yp::T, zp::T,
                      m::T, vxp::T, vyp::T, vzp::T) where {T}
     g = geo.g
     s = geo.s
@@ -450,7 +457,7 @@ end
 # momentum, the gas part of the total energy and the mass scalars shrink by
 # 1 + (limited rate), so the velocity, the specific internal energy and the mass
 # fractions are kept, and the field with its energy. The counts turn positive again.
-function _update_gas!(sw::SinkWorkspace{T}, ps, U::Array{T,4}, B, geo, nscalars::Int) where {T}
+function _update_gas!(sw::SinkWorkspace{T}, ps, U::AbstractArray{T,4}, B, geo, nscalars::Int) where {T}
     g = geo.g
     s = geo.s
     @inbounds for p in 1:length(ps)
@@ -509,7 +516,7 @@ end
 # Quokka's `checkSinkCreation`, one cell: denser than the Jeans density, in no zone,
 # and the densest of the cells within `s` cells (ties allowed). Flags the cell and
 # returns whether it did.
-@inline function _sink_candidate_cell(i, j, k, flag, count, U::Array{T,4}, B, eos,
+@inline function _sink_candidate_cell(i, j, k, flag, count, U::AbstractArray{T,4}, B, eos,
                                       g::CartesianGrid{T}, G::T, dxmax::T, s::Int,
                                       periodic::NTuple{3,Bool}) where {T}
     ii, jj, kk = i - g.ng[1], j - g.ng[2], k - g.ng[3]
@@ -531,9 +538,29 @@ end
     return true
 end
 
+# Count the zone of a sink at the centre of lattice cell (ci, cj, ck) in `sw.count`, as
+# the accretion pass would: the cells within `s dx_max` of it, or its whole cube.
+function _mark_zone!(sw::SinkWorkspace{T}, g::CartesianGrid{T}, ci, cj, ck, s::Int,
+                     uniform::Bool) where {T}
+    dxmax = max(g.dx[1], g.dx[2], g.dx[3])
+    racc2 = T(s * s) * dxmax * dxmax * T(_R_ACC_TOLERANCE)
+    @inbounds for c in -s:s, b in -s:s, a in -s:s
+        ii = _zone_index(ci + a, g.n[1], sw.periodic[1])
+        jj = _zone_index(cj + b, g.n[2], sw.periodic[2])
+        kk = _zone_index(ck + c, g.n[3], sw.periodic[3])
+        (ii == 0 || jj == 0 || kk == 0) && continue
+        r2 = (a * g.dx[1])^2 + (b * g.dx[2])^2 + (c * g.dx[3])^2
+        (uniform || r2 <= racc2) && (sw.count[ii, jj, kk] += Int32(1))
+    end
+    return nothing
+end
+
 # Quokka's sink creation: the cells are flagged on threads from the state after
 # accretion, then each flagged cell, in cell order, gives a sink its mass above the
-# Jeans density (`initializeSinkLikeParticles`). Returns the number formed.
+# Jeans density (`initializeSinkLikeParticles`). Each new sink counts its zone at once,
+# so a flagged cell in it forms none: two cells that tie, or two maxima closer than a
+# zone, form one sink, the first in cell order. Quokka forms both. Returns the number
+# formed.
 function form_sinks!(ps::ParticleSet{T}, f::SinkFormation, sim, dt::T) where {T}
     sim.t >= f.start_time || return 0
     g = sim.grid
@@ -549,6 +576,7 @@ function form_sinks!(ps::ParticleSet{T}, f::SinkFormation, sim, dt::T) where {T}
     @inbounds for kk in 1:g.n[3], jj in 1:g.n[2], ii in 1:g.n[1]
         sw.flag[ii, jj, kk] || continue
         sw.flag[ii, jj, kk] = false
+        sw.count[ii, jj, kk] == 0 || continue         # in the zone of a sink just formed
         i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
         cs, P, emag = _cell_thermo(U, sim.B, sim.eos, i, j, k)
         rho_J = _jeans_density(cs, dxmax, _plasma_beta(P, emag), G)
@@ -569,6 +597,7 @@ function form_sinks!(ps::ParticleSet{T}, f::SinkFormation, sim, dt::T) where {T}
         for n in 1:sim.nscalars
             U[scalar_index(n), i, j, k] *= sc
         end
+        _mark_zone!(sw, g, ii - 1, jj - 1, kk - 1, f.r_acc, f.uniform)
         formed += 1
     end
     return formed
