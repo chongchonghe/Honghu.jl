@@ -19,7 +19,10 @@ A concrete subtype `E` must implement
   - [`heat_capacity`](@ref)`(eos, rho, T)`
 
 Only the first four are needed for pure hydrodynamics; the rest are used by the
-radiation-matter coupling. `test/test_extensions.jl` pins this list: it defines
+radiation-matter coupling, and [`temperature`](@ref) and
+[`eint_from_temperature`](@ref) also by the cooling ([`Cooling`](@ref)). An EOS whose
+heat capacity depends on the temperature also returns `false` from
+[`has_constant_heat_capacity`](@ref), so that a run with radiation refuses it. `test/test_extensions.jl` pins this list: it defines
 an EOS implementing exactly these methods and runs a simulation with it.
 
 !!! warning "The built-in HLLC solver assumes a gamma-law gas"

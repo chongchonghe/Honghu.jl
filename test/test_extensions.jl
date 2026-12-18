@@ -101,6 +101,30 @@ function Honghu.riemann_flux(::ToySolver, sL::HydroState, sR::HydroState, gamma,
     (F_L + F_R) / 2 - (Sp / 2) * (U_R - U_L)
 end
 
+# AbstractCoolingFunction: two methods. A power law in the temperature, written out
+# independently of `PowerLawCooling`.
+struct ToyCooling <: Honghu.AbstractCoolingFunction
+    Lambda0::Float64
+    alpha::Float64
+end
+function Honghu.net_heating_rate(f::ToyCooling, eos, rho, eint)
+    nH = 0.7 * rho / Honghu.CGS.m_p
+    -nH^2 * f.Lambda0 * (Honghu.temperature(eos, rho, eint) / 1e6)^f.alpha
+end
+Honghu.hydrogen_mass_fraction(::ToyCooling) = 0.7
+
+# AbstractCoolingSolver: one method. Forward Euler in `nsub` equal substeps.
+struct ToyCoolingSolver <: Honghu.AbstractCoolingSolver
+    nsub::Int
+end
+function Honghu.integrate_cooling(s::ToyCoolingSolver, f, eos, rho, heat, E0, dt, Efloor)
+    E = E0
+    for _ in 1:s.nsub
+        E = max(E + dt / s.nsub * (Honghu.net_heating_rate(f, eos, rho, E) + heat), Efloor)
+    end
+    (E, s.nsub, true)
+end
+
 # --- harnesses ---------------------------------------------------------------
 
 # A short shock tube. Three steps is enough: the state has been through the
@@ -187,6 +211,23 @@ end
         @test _hydro3() == _hydro3(riemann=HLLC())          # HLLC is the default
         # the solver is a compile-time property of the simulation type
         @test Simulation(n=(8, 1, 1), riemann=LLF()).riemann isa LLF
+    end
+
+    @testset "AbstractCoolingFunction and AbstractCoolingSolver" begin
+        function cooled(law; solver=HeunEulerCooling(; reltol=1e-8, abstol_fraction=1e-8))
+            sim, tmax = Honghu.Problems.power_law_cooling(; n=(4, 1, 1))
+            sim = Simulation(; n=(4, 1, 1), xhi=(1e20, 1e20, 1e20), eos=sim.eos,
+                             cooling=Cooling(law; solver), boundaries=Boundaries(Outflow()))
+            set_initial_conditions!((x, y, z) -> (rho=Honghu.CGS.m_p / 0.7, T=1e6), sim)
+            run!(sim; tmax, verbose=false)
+            copy(sim.U)
+        end
+        builtin = PowerLawCooling(; Lambda0=1e-22, T0=1e6, alpha=0.5, X_H=0.7)
+        @test cooled(ToyCooling(1e-22, 0.5)) ≈ cooled(builtin) rtol = 1e-12
+        @test cooled(ToyCooling(1e-22, -0.5)) != cooled(ToyCooling(1e-22, 0.5))
+        exact = cooled(builtin)
+        @test cooled(builtin; solver=ToyCoolingSolver(1000)) ≈ exact rtol = 1e-3
+        @test !(cooled(builtin; solver=ToyCoolingSolver(1)) ≈ exact)
     end
 
     @testset "AbstractClosure" begin
