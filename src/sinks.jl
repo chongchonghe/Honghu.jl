@@ -246,13 +246,18 @@ function _bondi_rate(U::AbstractArray{T,4}, B, eos, G::T, geo, ix, iy, iz, xp::T
     vz_inf = sum_pz / sum_rho - vzp
     cs_inf = sum_cs / sum_rho
     beta = _plasma_beta(sum_P, sum_emag)
-    # the fast speed, c_f^2 = c_s^2 + v_A^2 = c_s^2 (1 + 2/beta)
-    cf2 = cs_inf * cs_inf * (1 + 2 / beta)
+    # the fast speed, c_f^2 = c_s^2 + v_A^2 = c_s^2 (1 + 2/beta); at zero pressure
+    # (beta = 0) that form is 0 * Inf, and v_A^2 = 2 E_mag / rho is its limit
+    cf2 = beta > 0 ? cs_inf * cs_inf * (1 + 2 / beta) : 2 * sum_emag / sum_rho
     v2 = vx_inf * vx_inf + vy_inf * vy_inf + vz_inf * vz_inf
+    # cold gas at rest about the sink, with no field: the Bondi radius is infinite, and
+    # so is the rate (the formula gives Inf^2 * 0); `_cell_request` turns it into a
+    # request for all of each cell's mass, which `_limit_accretion!` caps
+    r_acc = geo.s * geo.dxmax
+    v2 + cf2 > 0 || return T(Inf), r_acc / 2
     r_BH = G * m / (v2 + cf2)
     lambda = T(exp(1.5) / 4)
     mdot = 4 * T(pi) * rho_inf * r_BH * r_BH * sqrt(v2 + lambda * lambda * cf2)
-    r_acc = geo.s * geo.dxmax
     r_K = r_BH < geo.dxmax / 4 ? geo.dxmax / 4 : r_BH <= r_acc / 2 ? r_BH : r_acc / 2
     return mdot, r_K
 end
@@ -330,6 +335,11 @@ function accrete!(ps::ParticleSet{T}, acc::SinkAccretion, sim, dt::T) where {T}
     return Float64(macc)
 end
 
+# A sink whose rate is infinite (`_bondi_rate`) asks each cell of its zone for all of
+# its mass, whatever the kernel, and the quarter cap of `_limit_accretion!` then holds.
+# A step of zero length takes nothing.
+@inline _infinite_request(dt::T) where {T} = dt > 0 ? -one(T) : zero(T)
+
 # Quokka's `ComputeAccretionRateInBox`: each sink adds to each cell of its zone the
 # relative change of density it asks for, `-Mdot w / w_sum dt / (V rho)`, and counts
 # itself there.
@@ -353,7 +363,7 @@ function _request_accretion!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T)
             r2 > geo.kernel2 * T(_R_ACC_TOLERANCE) && continue
             mdot_cell = -mdot * _kernel_weight(r2, r_K, geo) / w_sum
             rho = U[IRHO, ii+g.ng[1], jj+g.ng[2], kk+g.ng[3]]
-            sw.rate[ii, jj, kk] += mdot_cell * dt / (vol * rho)
+            sw.rate[ii, jj, kk] += isinf(mdot) ? _infinite_request(dt) : mdot_cell * dt / (vol * rho)
             sw.count[ii, jj, kk] += Int32(1)
         end
     end
@@ -405,6 +415,7 @@ end
 function _update_sinks!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T) where {T}
     g = geo.g
     s = geo.s
+    vol = cellvolume(g)
     macc = zero(T)
     @inbounds for p in 1:length(ps)
         ix, iy, iz = _host(ps, p, g)
@@ -422,10 +433,13 @@ function _update_sinks!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T) wher
             x, y, z = _zone_offset(g, ix + a, iy + b, iz + c, xp, yp, zp)
             r2 = x * x + y * y + z * z
             r2 > geo.kernel2 * T(_R_ACC_TOLERANCE) && continue
-            mdot_cell = -mdot * _kernel_weight(r2, r_K, geo) / w_sum
-            dmc = -mdot_cell * dt * sw.scale[ii, jj, kk]
             i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
             rho = U[IRHO, i, j, k]
+            dmc = if isinf(mdot)     # the share of an infinite request, as it was made
+                -_infinite_request(dt) * vol * rho * sw.scale[ii, jj, kk]
+            else
+                mdot * _kernel_weight(r2, r_K, geo) / w_sum * dt * sw.scale[ii, jj, kk]
+            end
             vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
             vrx, vry, vrz = vx - pvx, vy - pvy, vz - pvz
             dm += dmc
@@ -444,7 +458,7 @@ function _update_sinks!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T) wher
             ps.vy[p] = (m * pvy + dpy) / mnew
             ps.vz[p] = (m * pvz + dpz) / mnew
         end
-        ps.mdot[p] = dm / dt
+        ps.mdot[p] = dt > 0 ? dm / dt : zero(T)     # a step of zero length takes nothing
         ps.Lx[p] += dLx
         ps.Ly[p] += dLy
         ps.Lz[p] += dLz

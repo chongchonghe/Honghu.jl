@@ -102,6 +102,7 @@ with $\Sigma$ the sink step. The closing kick then solves for the density after 
 - **A sink formed in a step excludes its zone at once**, where Quokka flags every cell from one state and forms a sink in each: two cells that tie, or with the uniform kernel two maxima within each other's cube, give Quokka two sinks and Honghu one.
 - **The passes over sinks are serial**, in particle order, so the result is the same to the bit on any number of threads, with no atomic additions and none of Quokka's stripping of low-order bits (`roundoffMultiFab`). Only the scan for formation, a pass over every cell, is threaded, and its flags are gathered in cell order.
 - **The place in the step**, §3.3.
+- **Gas at zero pressure** (possible only with `Floors(pressure = 0)`) gives a defined rate, where Quokka's gives NaN. With a field, $\beta = 0$ makes $c_\infty^2(1 + 2/\beta)$ the product $0\cdot\infty$; Honghu takes its limit, the Alfvén speed $c_f^2 = 2\sum E_B/\sum\rho$. Without a field and at rest about the sink, $v_\infty^2 + c_f^2 = 0$ and the Bondi radius and the rate are infinite; the sink then asks each cell of its zone for all of its mass, $f = -1$, and the quarter cap of step 2 leaves it a quarter. A step of zero length takes nothing and sets `mdot` to 0.
 
 ## 4. Particle types, components and physics modules
 
