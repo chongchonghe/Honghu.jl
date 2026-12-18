@@ -39,11 +39,11 @@ density reset also rescales the `nscalars` mass-scalar rows, but that is not a
 repair of its own.
 
 The density reset keeps each mass fraction `X_s = rho X_s / rho` of the cell and
-writes `floors.rho * X_s`, so a scalar is not erased by the floor. Quokka scales
-`rho X_s` by `rho / rho_new` and renormalises; this departs from it on purpose,
-because a floored cell is a state the scheme has already lost and the one thing
-worth keeping is what was in it. A cell whose density was not positive and
-finite has no mass fraction to keep and gets `X_s = 0`.
+writes `floors.rho * X_s`, so a scalar is not erased by the floor: a floored
+cell is a state the scheme has already lost, and the one thing worth keeping is
+what was in it. Quokka does the same (it scales `rho X_s` by `rho_new / rho`). A
+cell whose density was not positive and finite has no mass fraction to keep and
+gets `X_s = 0`.
 
 This is deliberately a *separate* operation from [`cons2prim!`](@ref), matching
 Quokka's split between `EnforceLimits` and its `const`-qualified
