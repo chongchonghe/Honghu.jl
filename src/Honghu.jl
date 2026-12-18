@@ -136,6 +136,7 @@ include("integrators.jl")
 include("particles.jl")           # particle types, components and physics modules; the drift
 include("gravity.jl")             # self-gravity: the potential of the gas and its kick
 include("particle_mesh.jl")       # ... and of the particles: CIC deposit and kick
+include("sinks.jl")              # sink particles: accretion and formation
 include("simulation.jl")
 include("output.jl")
 include("plotting.jl")
@@ -156,7 +157,7 @@ export IdealGas, cv_from_mu, RadiationPhysics, Floors
 export ConstantOpacity, PowerLawOpacity, UserOpacity, FrequencyOpacity
 export LevermoreClosure, EddingtonClosure
 export SelfGravity, gravitational_potential
-export AbstractParticleType, Gravitating, ParticleSet, PARTICLE_COMPONENTS, particle_components
+export AbstractParticleType, Gravitating, Sink, ParticleSet, PARTICLE_COMPONENTS, particle_components
 export add_particles!, remove_particles!, particle_totals
 
 # multigroup radiation

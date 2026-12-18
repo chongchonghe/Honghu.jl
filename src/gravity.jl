@@ -407,6 +407,8 @@ function _step_quokka_order!(sim, dt)
     has_boris(sim) && boris_inertia!(sim, T(dt))
     advance_hydro!(sim, T(dt))
     apply_gravity!(sim, T(dt))
+    # Quokka's `particleMeshInteraction`, after the kick
+    has_sinks(sim) && sink_step!(sim, T(dt))
     enforce_state!(sim)
     sim.t += T(dt)
     sim.dt = T(dt)

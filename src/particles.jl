@@ -1,6 +1,6 @@
 # Particles: what a particle type is made of, and what moves them.
 #
-# The user picks particle types (`Gravitating()`, later sinks and stars); each type
+# The user picks particle types (`Gravitating()`, `Sink()`, later stars); each type
 # defines in the source its components, taken from one fixed vocabulary, and its
 # physics, composed of internal modules that declare the components they need. Its
 # storage is a `NamedTuple` of `Vector`s keyed by the component names,
@@ -27,9 +27,12 @@ const PARTICLE_COMPONENTS = (
     vx=(:real, "velocity along x"),
     vy=(:real, "velocity along y"),
     vz=(:real, "velocity along z"),
+    mdot=(:real, "mass accreted in the last step, over its length"),
+    Lx=(:real, "angular momentum of the gas accreted, about the particle, along x"),
+    Ly=(:real, "angular momentum of the gas accreted, about the particle, along y"),
+    Lz=(:real, "angular momentum of the gas accreted, about the particle, along z"),
     # Later phases add a line each, for example
     #   birth_time = (:real, "time the particle was created"),
-    #   acc_rate   = (:real, "mass accretion rate"),
     #   stage      = (:int, "stellar evolution stage"),
     #   luminosity = (:group, "luminosity in each radiation group"),
 )
