@@ -305,6 +305,25 @@ sim.particles.gravitating.x
 
 With `hydro = false` the gas does not move but still gravitates; with zero density as well, the run is pure N-body, as in [`binary_orbit`](reference/problems.qmd#binary_orbit). Two populations of one type need two names, `particles = (Gravitating(), Gravitating(name = :dark))`.
 
+`Sink()` is a gravitating particle that also accretes the gas around it and forms where the gas is Jeans unstable (Quokka's sink particle, [Sink particles](particles.md#sink-particles)). It needs a 3D simulation with `hydro = true` and self-gravity. Sinks form on their own; here one forms at the peak of a Jeans-unstable clump, in the cell that holds the maximum, and then accretes:
+
+```julia
+using Honghu
+sim = Simulation(n = 32, xlo = (-1.0, -1.0, -1.0), xhi = (1.0, 1.0, 1.0),
+                 gravity = SelfGravity(G = 1.0), particles = (Sink(),),
+                 boundaries = Boundaries(Periodic()))
+c = 1 / 32                                   # the centre of the cell above the origin
+set_initial_conditions!(sim) do x, y, z
+    r2 = (x - c)^2 + (y - c)^2 + (z - c)^2
+    (rho = 0.01 + exp(-r2 / 0.02), p = 1e-2)
+end
+run!(sim; tmax = 0.5)
+sinks = sim.particles.sink
+sinks.mass, sinks.mdot, sim.diag.sinks_formed
+```
+
+`Sink(creation_start_time = Inf)` turns formation off, for sinks placed with `add_particles!` alone; `r_acc` is the accretion radius in cells (3, Quokka's), `kernel = :uniform` spreads the accretion equally over the cube of $(2r_{\rm acc}+1)^3$ cells, and with MHD `max_alfven_speed` keeps accretion from raising the Alfven speed above it. `sim.diag` counts the mass accreted and the sinks formed.
+
 ## Add photoionization chemistry
 
 `chemistry = Photochemistry(network; emission)` evolves a chemical network in every cell after each radiation substep, with the ionizing photons in the first radiation band. The species are passive scalars, set with the key `X` in the order of the network's species. The networks' rates are in CGS, and a simulation with chemistry needs the standard reduced speed of light, `beta_order = 0`, zero thermal opacity, and $\gamma = 5/3$; it refuses anything else. Set `Erad = 0` in the initial conditions, or the default $a_r T^4$ fills the box with ionizing photons. The emission is a function of position and time, in photons per cm$^3$ per second, and is called from several threads, so it must not change any shared state. An H II region around a point source in an octant, Test 1 of Iliev et al. (2006), at low resolution:

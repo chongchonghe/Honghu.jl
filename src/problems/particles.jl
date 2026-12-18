@@ -94,3 +94,122 @@ uniform sphere (3D), cylinder (2D) or slab (1D): `4 pi G rho / 3`, `2 pi G rho`,
 """
 oscillation_omega2(dims::Integer; G::Real=1, rho::Real=1) =
     (dims == 3 ? 4pi / 3 : dims == 2 ? 2pi : 4pi) * G * rho
+
+# --- sinks ---------------------------------------------------------------------------
+# Quokka's sink tests, with Quokka's constants (`fundamental_constants.hpp`), so that the
+# numbers are its own.
+
+const _Q_G = 6.67428e-8
+const _Q_KB = 1.3806490000000002e-16
+const _Q_MP = 1.67262192595e-24
+const _Q_YEAR = 3.15576e7
+
+"""
+    bondi_hoyle_rate(; M, rho, v = 0, cs, beta = Inf, G = 6.67428e-8) -> Mdot
+
+The Bondi-Hoyle-Lyttleton rate that a [`Sink`](@ref) of mass `M` takes from
+uniform gas of density `rho` moving at `v` relative to it, with isothermal sound
+speed `cs` and plasma beta `beta` (`P / E_B`): `4 pi rho r_BH^2 sqrt(v^2 + lambda^2 c_f^2)`
+with `r_BH = G M / (v^2 + c_f^2)`, `c_f^2 = cs^2 (1 + 2/beta)` and `lambda = e^{3/2}/4`
+(Krumholz, McKee & Klein 2004, with the fast speed for the sound speed, as Quokka).
+The reference of [`sink_overlap`](@ref) and [`sink_bondi_hoyle`](@ref).
+"""
+function bondi_hoyle_rate(; M::Real, rho::Real, v::Real=0.0, cs::Real, beta::Real=Inf,
+                          G::Real=_Q_G)
+    cf2 = cs^2 * (1 + 2 / beta)
+    r_BH = G * M / (v^2 + cf2)
+    return 4pi * rho * r_BH^2 * sqrt(v^2 + (exp(1.5) / 4)^2 * cf2)
+end
+
+# A periodic MHD box of uniform gas at T = 10 K moving at `boost` along x, with a field
+# B0 along x and sinks: Quokka's `SinkProblem` and `AccretionProblem`.
+function _sink_box(; n, L, rho0, mu, B0, boost=0.0, floor, sink, kwargs...)
+    sim = Simulation(; n, xlo=-L, xhi=L, boundaries=Boundaries(Periodic()), mhd=true,
+                     riemann=HLLD(), reconstruction=PPM(), eos=IdealGas(gamma=5 / 3),
+                     gravity=SelfGravity(G=_Q_G), floors=Floors(rho=floor), particles=(sink,),
+                     kwargs...)
+    set_initial_conditions!(sim) do x, y, z
+        (rho=rho0, vx=boost, vy=0.0, vz=0.0, p=rho0 / mu * _Q_KB * 10.0, bx=B0, by=0.0, bz=0.0)
+    end
+    return sim
+end
+
+"""
+    sink_overlap(; boost = 0, n = 32, kwargs...) -> (sim, dt)
+
+Quokka's `ParticleSink`: four sinks of 10 solar masses (`1.988409871e34` g), two at
+`x = +1.5 dx` and two at `x = -1.5 dx` (`y = z = 1` cm), in a periodic box
+`[-L, L]^3`, `L = 2.393565931e17` cm, of `n^3` cells, filled with gas of density
+`m_p`, mean molecular weight `m_p` and temperature 10 K at rest (or moving with the
+sinks at `boost` along `x`), with a field `3.715708546e-8` along `x`; MHD (HLLD, PPM),
+self-gravity, `gamma = 5/3`, the uniform kernel and no formation. Over the one step
+`dt` (two years), each sink takes the same mass from each cell of its cube of `7^3`,
+`dt Mdot / (7 dx)^3` in density with `Mdot` the [`bondi_hoyle_rate`](@ref), so the
+density drops by four times that where the two cubes overlap (`|x| <= 1.5 dx`) and
+twice elsewhere in them (`|x| <= 4.5 dx`).
+"""
+function sink_overlap(; boost::Real=0.0, n::Integer=32, kwargs...)
+    sim = _sink_box(; n, L=2.393565931e17, rho0=_Q_MP, mu=_Q_MP, B0=3.715708546e-8, boost,
+                    floor=1e-34, sink=Sink(kernel=:uniform, creation_start_time=Inf), kwargs...)
+    xs = 2.243968060e16
+    add_particles!(sim, :sink; x=[xs, xs, -xs, -xs], y=1.0, z=1.0, mass=1.988409871e34,
+                   vx=boost)
+    return sim, 2 * _Q_YEAR
+end
+
+"""
+    sink_bondi_hoyle(; n = 32, kwargs...) -> (sim, Mdot)
+
+Quokka's `ParticleAccretionBH`: a sink of `0.005` solar masses (`9.942049355e30` g)
+at the centre of a periodic box `[-L, L]^3`, `L = 4.795037710e16` cm, of `n^3`
+cells, moving at `(48900.88002, 28232.93624, 0)` cm/s through gas at rest of density
+`1e-25`, mean molecular weight `2.33 m_p` and temperature 10 K, with a field `1e-7`
+along `x`; MHD (HLLD, PPM), self-gravity, `gamma = 5/3`, the Gaussian kernel and no
+formation. `Mdot` is the [`bondi_hoyle_rate`](@ref) of the sink's speed, which its
+`mdot` should give while the gas around it stays undisturbed (`r_BH` is below the
+cell size).
+"""
+function sink_bondi_hoyle(; n::Integer=32, kwargs...)
+    mu, rho0, B0, M = 2.33 * _Q_MP, 1e-25, 1e-7, 9.942049355e30
+    vx, vy = 48900.88002, 28232.93624
+    sim = _sink_box(; n, L=4.795037710e16, rho0, mu, B0, floor=1e-31,
+                    sink=Sink(creation_start_time=Inf), kwargs...)
+    add_particles!(sim, :sink; x=0.0, y=0.0, z=0.0, mass=M, vx, vy)
+    cs = sqrt(_Q_KB * 10.0 / mu)
+    beta = rho0 / mu * _Q_KB * 10.0 / (B0^2 / 2)
+    return sim, bondi_hoyle_rate(; M, rho=rho0, v=hypot(vx, vy), cs, beta)
+end
+
+"""
+    sink_formation(; n = 32, kwargs...) -> (sim, dt)
+
+Quokka's `ParticleSinkFormation`: in a periodic box `[-L, L]^3`, `L = 3.949667304e19`
+cm, of `n^3` cells, of gas at rest of density `m_p`, mean molecular weight `m_p`
+and temperature 10 K with a field `1e-7` along `x`, the cell `[0, dx)^3` holds
+`1.2 rho_J` and the cell two further along `x`, `[2dx, 3dx) x [0, dx)^2`, `1.1 rho_J`,
+with `rho_J = J^2 pi c^2 / (G dx^2)`, `J = 1/4`, of the adiabatic sound speed `c`
+(Quokka's choice for the setup; the sinks' own threshold uses the isothermal one
+with the field). MHD (HLLD, PPM), self-gravity, `gamma = 5/3`, [`Sink`](@ref) with
+formation from the start. `dt` is Quokka's first step, 0.1 Myr. The first step forms
+one sink, in the denser cell, which then accretes.
+"""
+function sink_formation(; n::Integer=32, kwargs...)
+    L, T0, B0 = 3.949667304e19, 10.0, 1e-7
+    dx = 2L / n
+    c = sqrt(5 / 3 * _Q_KB * T0 / _Q_MP)
+    rhoJ = 0.25^2 * pi * c^2 / (_Q_G * dx^2)
+    sim = Simulation(; n, xlo=-L, xhi=L, boundaries=Boundaries(Periodic()), mhd=true,
+                     riemann=HLLD(), reconstruction=PPM(), eos=IdealGas(gamma=5 / 3),
+                     gravity=SelfGravity(G=_Q_G), floors=Floors(rho=1e-34), particles=(Sink(),),
+                     kwargs...)
+    loc = dx / 10
+    set_initial_conditions!(sim) do x, y, z
+        # Quokka's test places the two cells by their low corners
+        xl, yl, zl = x - dx / 2, y - dx / 2, z - dx / 2
+        inyz = yl <= loc < yl + dx && zl <= loc < zl + dx
+        rho = inyz && xl <= loc < xl + dx ? 1.2rhoJ :
+              inyz && xl - 2dx <= loc < xl - dx ? 1.1rhoJ : _Q_MP
+        (rho=rho, p=rho / _Q_MP * _Q_KB * T0, bx=B0, by=0.0, bz=0.0)
+    end
+    return sim, 0.1e6 * _Q_YEAR
+end

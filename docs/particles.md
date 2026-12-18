@@ -1,6 +1,6 @@
 # Particles
 
-The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles), and the type defines its own components and physics; later phases (sinks, star formation, feedback) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd). Its test problems and what the unit tests check are on [Particle test problems](tests-particles.md).
+The particle module adds point masses that gravitate with the gas: their mass enters the Poisson equation of [self-gravity](gravity.md), and they move in the potential of the gas and of each other. The method is Quokka's for its CIC particles (Wibking & Krumholz 2022): cloud-in-cell (CIC) deposit and interpolation, and kick-drift-kick inside the two gravity half-kicks. Particle-particle gravity is through the mesh only (particle-mesh). A user picks a particle type, such as `Gravitating()` (Quokka's CIC particles) or `Sink()` (Quokka's sink particles, which also accrete gas and form from it), and the type defines its own components and physics; later phases (star formation, feedback) add types in the same way. The functions and types are documented on the reference page [Particles](reference/particles.qmd). Its test problems and what the unit tests check are on [Particle test problems](tests-particles.md).
 
 ## 1. Governing equations
 
@@ -54,7 +54,55 @@ The step is limited as in Quokka, by $\Delta t \le C_p\,\Delta x_{\min}/\max_p\l
 
 With `hydro = false` the gas does not evolve and is not kicked, but it still gravitates, as in Quokka, where the gas density enters the Poisson equation whether hydrodynamics is on or not. A static background, such as the uniform sphere of [the oscillation test](tests-particles.md#oscillation-through-a-uniform-body), is set this way. A pure N-body run is `hydro = false` with zero gas density: the gas floors act only with `hydro = true`, so nothing raises the density, and the source is the particles' alone.
 
-## 3. Particle types, components and physics modules
+## 3. Sink particles
+
+A `Sink` is a gravitating particle, moved by kick-drift-kick as above, that also takes gas from the cells around it and forms where the gas is Jeans unstable. The method is Quokka's: Bondi-Hoyle-Lyttleton accretion in the form of Krumholz, McKee & Klein (2004), with Quokka's kernel, limits and MHD terms, and formation by the Jeans criterion of Truelove et al. (1997). Besides `mass`, `vx`, `vy` and `vz`, a sink stores `mdot`, the mass accreted in the last step over its length, and `Lx`, `Ly`, `Lz`, the angular momentum of the gas it has accreted, about itself, summed since it formed. Sinks need a 3D simulation with `hydro = true` and [self-gravity](gravity.md), and a simulation holds at most one type of sinks.
+
+### 3.1 Accretion
+
+The zone of a sink is the set of cells whose centres lie within $r_{\rm acc} = 3\,\Delta x_{\max}$ of it ($r_{\rm acc}$ is `r_acc = 3` cells, and the test of the distance has Quokka's tolerance $1.0001$ on $r_{\rm acc}^2$). Over the $N$ cells of the zone the far-field state is
+
+$$\rho_\infty = \frac{1}{N}\sum\rho, \qquad \mathbf v_\infty = \frac{\sum\rho\mathbf v}{\sum\rho} - \mathbf v_p, \qquad c_\infty = \frac{\sum\rho\, c_s}{\sum\rho}, \qquad \beta = \frac{\sum P}{\sum E_B},$$
+
+with $c_s = \sqrt{P/\rho}$ the isothermal sound speed of each cell and $E_B = \lvert\mathbf b\rvert^2/2$ its magnetic energy ($\beta = \infty$ without a field). The velocity is relative to the sink, so the rate does not depend on the frame. With the fast speed $c_f^2 = c_\infty^2(1 + 2/\beta)$ in place of the sound speed, the rate is
+
+$$\dot M = 4\pi\rho_\infty r_{\rm BH}^2\sqrt{v_\infty^2 + \lambda^2 c_f^2}, \qquad r_{\rm BH} = \frac{GM}{v_\infty^2 + c_f^2}, \qquad \lambda = \frac{e^{3/2}}{4},$$
+
+the Bondi-Hoyle-Lyttleton rate, which interpolates between Bondi's isothermal rate at $v_\infty = 0$ and the Hoyle-Lyttleton rate at $v_\infty \gg c_f$. It is spread over the zone with the weights $w = \exp(-r^2/r_K^2)$, $r_K = \min(\max(r_{\rm BH}, \Delta x_{\max}/4), r_{\rm acc}/2)$, so that a sink whose Bondi radius is resolved takes its gas from within it; with `kernel = :uniform` every cell of the cube of $(2r_{\rm acc}+1)^3$ cells around the sink's cell has $w = 1$. A cell then loses $\dot M\,w/\sum w$ per unit time to the sink.
+
+Zones overlap, so the removal is limited per cell, over the sum of what every sink asks of it, in two passes:
+
+1. Each sink adds to each cell of its zone the relative change of density it asks for, $f = -\dot M\,w\,\Delta t/(\sum w\,\rho\,\Delta V)$, and counts itself there.
+2. In each cell the summed request $f$ is limited: to $f \ge -1/4$, so that no cell loses more than a quarter of its mass in a step; then, if $(1 + f)\rho$ is still above the Jeans density $\rho_J$ (§3.2), to $f = \rho_J/\rho - 1$, which brings the cell down to $\rho_J$ and may remove more than a quarter; and last so that $(1+f)\rho$ does not fall below the density floor (with MHD and `max_alfven_speed` $= v_{A,\max}$, below $2E_B/v_{A,\max}^2$ either). As in Quokka, the Jeans test reads the request before the quarter cap.
+
+Each sink then takes from each cell its share of the request, scaled by the ratio of the cell's limited $f$ to its requested $f$, so the gas and the sinks exchange exactly the same mass. The sink gains the mass $\Delta m$, the momentum of that gas, $\sum\Delta m_c\mathbf v_c$, so that its velocity is that of the merged mass, and the angular momentum $\sum\Delta m_c\,(\mathbf x_c - \mathbf x_p)\times(\mathbf v_c - \mathbf v_p)$; `mdot` is $\Delta m/\Delta t$. Each cell keeps its velocity, its specific internal energy and its mass fractions: the density, the momentum, the mass scalars and the gas part of the total energy, $E - E_B$, are all multiplied by $1+f$, and the field is untouched. The kinetic and internal energy of the accreted gas leave the grid; a sink has no energy.
+
+### 3.2 Formation
+
+A sink forms in a cell when three conditions hold:
+
+- the cell is denser than the Jeans density at the grid scale, $\rho > \rho_J = J^2\pi c_s^2(1 + 0.74/\beta)/(G\Delta x_{\max}^2)$ with the Jeans number $J = 1/4$ (Truelove et al. 1997), $c_s$ the cell's isothermal sound speed and $0.74/\beta$ the magnetic support of Mouschovias & Spitzer (1976) in the form of Myers et al. (2013);
+- the cell lies in no accretion zone;
+- no cell within $r_{\rm acc}$ cells of it, a sphere of radius 3 cells by default, is denser (ties are allowed).
+
+The new sink sits at the cell's centre with the mass above the Jeans density, $(\rho - \rho_J)\Delta V$, and the cell's velocity; the cell keeps $\rho_J$, its momentum and mass scalars are scaled by $\rho_J/\rho$, and its kinetic and internal energy shrink in the same proportion while $E_B$ stays. Because no sink forms in the zone of another, gas that collapses near a sink is accreted by it instead of forming a second sink beside it: the zone does the work that merging does in other codes, at birth. Sinks do not merge once formed. Formation starts at `creation_start_time` (0 by default; `Inf` turns it off, and then sinks are only those placed with `add_particles!`).
+
+### 3.3 Place in the step
+
+Accretion, then formation, run once per step at the end of the advance, after the drift:
+
+$$K_{\Delta t/2}\;S^{\rm user}_{\Delta t/2}\;\big(A_{\Delta t}\,D_{\Delta t}\,\Sigma_{\Delta t}\big)\;S^{\rm user}_{\Delta t/2}\;K_{\Delta t/2},$$
+
+with $\Sigma$ the sink step. The closing kick then solves for the density after accretion and formation, kicks the new sinks with the gas, and leaves the potential the next step opens with, so a step keeps its one Poisson solve. Quokka runs the same operations after its second kick, a first-order difference in $\Delta t$ like that of its kicks ([Self-gravity](gravity.md)). A formed sink first accretes in the next step. The accretion adds no limit to the time step; the particle Courant limit of §2.3 applies to sinks as to any moving particle.
+
+### 3.4 Where Honghu differs from Quokka
+
+- **The zone is cut at a non-periodic boundary**, where Quokka reads ghost cells. A ghost cell is not gas, so with the cut the mass of gas plus sinks is exact on any boundary. Across a periodic face the zone wraps.
+- **A cell is in a zone when a sink counted it**, where Quokka tests that its limited removal is negative. The two sets are the same except where the removal is zero (a cell at the floor) or underflows in the tail of the Gaussian, which would let Quokka form a sink inside a zone.
+- **The passes over sinks are serial**, in particle order, so the result is the same to the bit on any number of threads, with no atomic additions and none of Quokka's stripping of low-order bits (`roundoffMultiFab`). Only the scan for formation, a pass over every cell, is threaded, and its flags are gathered in cell order.
+- **The place in the step**, §3.3.
+
+## 4. Particle types, components and physics modules
 
 A user picks particle types; each type defines in the source what its particles store and what acts on them. [How to set up a simulation](howto-setup.md#particles) shows how to add particles to a run.
 
@@ -64,39 +112,46 @@ A user picks particle types; each type defines in the source what its particles 
 - Physics is composed of internal modules ([`particle_physics`](reference/particles.qmd#particle_physics)), each declaring the components it needs ([`required_components`](reference/particles.qmd#required_components)); a type whose components lack them is refused when the simulation is built. A module acts through hooks (deposit mass, kick, drift), each with a no-op default, so gravity, written once as [`CICGravity`](reference/particles.qmd#CICGravity), works for every type that gravitates, and a new module changes no existing one.
 - A simulation holds a tuple of particle sets, `sim.particles`, so the code over all of them is unrolled and dispatched statically. Particles are added with [`add_particles!`](reference/particles.qmd#add_particles-bang) and removed with [`remove_particles!`](reference/particles.qmd#remove_particles-bang), which keeps their order.
 
-A later phase adds a type as one struct and two methods:
+A type is one struct and two methods. `Sink`, shortened:
 
 ```julia
-struct Sink{T} <: AbstractParticleType
+struct Sink <: AbstractParticleType
     name::Symbol
-    r_acc::T                                   # accretion radius, in cells
+    r_acc::Int                                 # accretion radius, in cells
+    kernel::Symbol
+    max_alfven_speed::Union{Nothing,Float64}
+    creation_start_time::Float64
 end
-Sink(; name = :sink, r_acc = 4) = Sink(name, r_acc)
-particle_components(::Type{<:Sink}) = (:mass, :vx, :vy, :vz, :acc_rate, :Lx, :Ly, :Lz)
-particle_physics(s::Sink) = (CICGravity(), Accretion(s.r_acc))
+particle_components(::Type{Sink}) = (:mass, :vx, :vy, :vz, :mdot, :Lx, :Ly, :Lz)
+particle_physics(s::Sink) = (CICGravity(), SinkAccretion(s.r_acc, ...), SinkFormation(s.r_acc, s.creation_start_time))
 ```
 
-with any new component (here `:acc_rate`, `:Lx`, `:Ly`, `:Lz`) added to the vocabulary. The list of types is open: a user can define one the same way outside the package, from the components of the vocabulary. Types are named for the physical object, with each type's docstring giving its Quokka name:
+with any new component (here `:mdot`, `:Lx`, `:Ly`, `:Lz`) added to the vocabulary. The list of types is open: a user can define one the same way outside the package, from the components of the vocabulary. Types are named for the physical object, with each type's docstring giving its Quokka name:
 
-| Honghu type | Quokka | |
-|:---|:---|:---|
-| `Gravitating` | `CIC` | this version |
-| `Radiating` | `Rad` | planned: luminosity per group, birth and death times, no mass |
-| `GravitatingRadiating` | `CICRad` | planned: `Gravitating` and `Radiating` together |
-| `Sink` | `Sink` | planned: accretion |
-| `Star` | `Star` | planned: a star with a stellar-evolution model |
-| `StellarPopulation` | `StochasticStellarPop` | planned: a sampled stellar population |
+| Honghu type            | Quokka                 |                                                               |
+|:-----------------------|:-----------------------|:--------------------------------------------------------------|
+| `Gravitating`          | `CIC`                  | this version                                                  |
+| `Sink`                 | `Sink`                 | this version: accretion and formation (§3)                    |
+| `Radiating`            | `Rad`                  | planned: luminosity per group, birth and death times, no mass |
+| `GravitatingRadiating` | `CICRad`               | planned: `Gravitating` and `Radiating` together               |
+| `Star`                 | `Star`                 | planned: a star with a stellar-evolution model                |
+| `StellarPopulation`    | `StochasticStellarPop` | planned: a sampled stellar population                         |
 
 Quokka's `Test` type, every feature at once, has no counterpart. The planned names are proposals until their phase.
 
-## 4. Limitations
+## 5. Limitations
 
 - CPU only: the kick and the drift go through the particle `launch!`, but the deposit runs serially, in particle order, which is what makes it the same to the bit on any number of threads; it is $O(N_p)$, negligible beside a solve at the particle counts of this phase.
-- No sinks, star formation or feedback yet, and no particle identities: a particle is known by its position in the list, which removal keeps in order.
+- No star formation or feedback yet, and no particle identities: a particle is known by its position in the list, which removal keeps in order and formation extends at the end.
+- Sinks are 3D only, as Quokka's, and do not merge once formed; their accretion is serial over sinks, $O(N_{\rm sink}(2r_{\rm acc}+1)^3)$ per step.
 - One level: the force is softened at the scale of the grid, and orbits closer than about 8 cells are a few per cent off.
 
 ## References
 
 - Hockney, R. W. & Eastwood, J. W. 1988, Computer Simulation Using Particles (Bristol: Hilger).
+- Krumholz, M. R., McKee, C. F. & Klein, R. I. 2004, ApJ, 611, 399.
+- Mouschovias, T. Ch. & Spitzer, L., Jr. 1976, ApJ, 210, 326.
+- Myers, A. T., McKee, C. F., Cunningham, A. J., Klein, R. I. & Krumholz, M. R. 2013, ApJ, 766, 97.
+- Truelove, J. K., Klein, R. I., McKee, C. F., Holliman, J. H., II, Howell, L. H. & Greenough, J. A. 1997, ApJ, 489, L179.
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430.
-- Quokka, `src/particles/` (`particle_deposition.hpp`, `PhysicsParticles.hpp`) and `src/simulation.hpp` (`kickParticlesAllLevels`, `calculateGpotAllLevels`); AMReX, `Src/Particle/AMReX_ParticleInterpolators.H`.
+- Quokka, `src/particles/` (`particle_deposition.hpp`, `PhysicsParticles.hpp`, `particle_accretion.hpp`, `particle_creation.hpp`, `particle_utils.hpp`) and `src/simulation.hpp` (`kickParticlesAllLevels`, `calculateGpotAllLevels`, `particleMeshInteraction`); AMReX, `Src/Particle/AMReX_ParticleInterpolators.H`.
