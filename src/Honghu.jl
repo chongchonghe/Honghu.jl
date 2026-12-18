@@ -21,7 +21,8 @@ Self-gravity is solved by geometric multigrid, with isolated boundaries by
 James's method, and kicks the gas for half a step either side of the advance.
 Gravitating particles are deposited onto the grid and interpolated back by
 cloud-in-cell weights, and move by kick-drift-kick. A chemical network generated
-by JAFF evolves the species and the ionizing photons in every cell.
+by JAFF evolves the species and the ionizing photons in every cell, and the gas
+cools and heats by a tabulated or analytic law.
 
 Each method is the best that the evidence supports. Many come from Quokka
 (Wibking & Krumholz 2022; He, Wibking & Krumholz 2024a, b); where Honghu departs
@@ -95,6 +96,7 @@ using BracketingNonlinearSolve: Brent
 include("staticvec.jl")
 include("newton.jl")     # Newton on a bordered system; knows no physics
 include("constants.jl")
+include("tables.jl")     # two-dimensional tables on fast-log axes (the cooling table); no physics
 include("planck.jl")     # RadiationGroups, needed by the multigroup opacity below
 include("eos.jl")
 include("opacity.jl")
@@ -133,6 +135,9 @@ include("networks/hydrogen_iliev1.jl")  # ... and the networks JAFF generates (n
 include("networks/hydrogen_iliev2.jl")
 include("networks/hydrogen_dtype.jl")
 include("chemistry_step.jl")       # ... and the grid driver that runs a network in a simulation
+include("cooling.jl")              # radiative cooling: the laws and the `Cooling` a simulation takes
+include("cooling_solvers.jl")      # ... the integrators of a law in one cell
+include("cooling_step.jl")         # ... and the grid driver
 include("integrators.jl")
 include("particles.jl")           # particle types, components and physics modules; the drift
 include("gravity.jl")             # self-gravity: the potential of the gas and its kick
@@ -168,6 +173,11 @@ export AbstractNetwork, AbstractChemSolver, RosenbrockChem, BackwardEulerChem
 export NetworkOptions, HydrogenIliev1, HydrogenIliev2, HydrogenDType
 export nspecies, nbands, species_names, species_masses, network_reactions, band_edges
 export Photochemistry
+export TabulatedEOS, has_constant_heat_capacity
+export FastLogTable, read_table, read_cooling_table, fast_lg, fast_pow2
+export Cooling, AbstractCoolingFunction, ResampledCooling, PowerLawCooling
+export net_heating_rate, hydrogen_mass_fraction
+export AbstractCoolingSolver, ExactCooling, HeunEulerCooling, cooling_step!
 export AbstractChatLimiter, ConstantChat, StabilityBound, OpticalDepthFit, per_group, flux_form
 export AbstractJacobianSolve, DenseSolve, ArrowheadSolve
 

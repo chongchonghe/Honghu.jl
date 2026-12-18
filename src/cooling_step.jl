@@ -1,0 +1,62 @@
+# The grid driver of the cooling: one cell kernel, launched over the interior.
+
+"""
+    CoolStepStats(cells, steps, max_steps, failures)
+
+What one [`cooling_step!`](@ref) did: the `cells` integrated, the solver's work summed
+over them (substeps of [`HeunEulerCooling`](@ref), pieces of [`ExactCooling`](@ref)), the
+most work in any one cell, and the cells whose integration did not reach the end of the
+step. Recorded in [`Diagnostics`](@ref) as `cool_cells`, `cool_steps`, `cool_max` and
+`cool_failures`.
+"""
+struct CoolStepStats
+    cells::Int
+    steps::Int
+    max_steps::Int
+    failures::Int
+end
+
+# One cell: read it, integrate its internal energy, store the total energy once. Returns
+# (work, work, failed), reduced by `_cool_reduce` to (sum, max, failures).
+@inline function _cool_cell!(i, j, k, U::AbstractArray{T,4}, f, solver, eos, dt, Tfloor,
+                             heat_per_H, bfield) where {T}
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        mx, my, mz, E = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k], U[IEGAS, i, j, k]
+    end
+    rho > 0 || return (0, 0, 0)
+    eint = E - (mx * mx + my * my + mz * mz) / (2rho) - magnetic_energy(bfield, i, j, k)
+    Efloor = eint_from_temperature(eos, rho, Tfloor)
+    if eint <= 0
+        # nothing to integrate, but the temperature floor still holds
+        @inbounds U[IEGAS, i, j, k] = E + (Efloor - eint)
+        return (0, 0, 0)
+    end
+    heat = heat_per_H * hydrogen_mass_fraction(f) * rho / CGS.m_p
+    y, n, ok = integrate_cooling(solver, f, eos, rho, heat, eint, dt, Efloor)
+    @inbounds U[IEGAS, i, j, k] = E + (max(y, Efloor) - eint)
+    return (n, n, Int(!ok))
+end
+
+@inline _cool_reduce(a, b) = (a[1] + b[1], max(a[2], b[2]), a[3] + b[3])
+
+"""
+    cooling_step!(sim, dt) -> CoolStepStats
+
+Apply `sim.cooling` ([`Cooling`](@ref)) to every interior cell over `dt`, and record what
+the solver did in `sim.diag`. [`step!`](@ref) calls it for half the step before the
+advance and half after it. Throws an `ArgumentError` for a simulation built without
+`cooling`.
+"""
+function cooling_step!(sim, dt)
+    c = sim.cooling
+    c === nothing && throw(ArgumentError("cooling_step! needs a Simulation built with `cooling`"))
+    T = eltype(sim.U)
+    box = interior_box(sim.grid)
+    nsum, nmax, nfail = launch_reduce(_cool_reduce, (0, 0, 0), CPUThreads(), box, _cool_cell!,
+                                      sim.U, c.f, c.solver, sim.eos, T(dt),
+                                      T(c.temperature_floor), T(c.heating_rate), sim.B)
+    stats = CoolStepStats(prod(length, box), nsum, nmax, nfail)
+    _record!(sim.diag, stats)
+    return stats
+end
