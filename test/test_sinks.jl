@@ -4,12 +4,14 @@
 # Honghu adds: no sink forms in a zone, mass and momentum of gas plus sinks, the same
 # flags on any thread count, and a checkpoint that keeps them.
 
-# The gas by Julia's pairwise sum: the serial sum of `conserved_totals` rounds at
-# 1e-13 relative on 32^3 nearly equal cells, which would hide what these tests check.
+# The gas summed exactly (in BigFloat): a floating-point sum of a box that holds a cell
+# 1e9 times denser than the rest rounds at 1e-14 relative or worse, by an amount that
+# changes with the order of the additions (bounds checking changes it), and would hide
+# what these tests check.
 function _sink_total_mass(sim)
     g = sim.grid
-    gas = sum(sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) * prod(g.dx)
-    return gas + sum(sim.particles.sink.mass)
+    gas = sum(big, @view sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
+    return Float64(gas * prod(g.dx) + sum(big, sim.particles.sink.mass; init=big(0.0)))
 end
 _sink_total_momentum(sim) = conserved_totals(sim).momentum .+ particle_totals(sim).momentum
 

@@ -1217,9 +1217,11 @@ end
 # tables: mass of gas plus sinks, the L1 error of the line, the accreted angular
 # momentum in the two frames, and what `sink_formation` forms.
 function figure_particles_sinks()
+    # summed in BigFloat, as test_sinks.jl does: a floating-point sum rounds at the level
+    # of the change it would measure
     total_mass(sim) = (g = sim.grid;
-                       sum(sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) * prod(g.dx) +
-                       sum(sim.particles.sink.mass))
+                       Float64(sum(big, @view sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) * prod(g.dx) +
+                               sum(big, sim.particles.sink.mass; init=big(0.0))))
     pl = plot(xlabel="x / dx", ylabel="rho / rho_0", title="four sinks, one step (uniform kernel)", ylims=(0.895, 1.005), legend=:bottomleft)
     Ls = Dict{Float64,Vector{NTuple{3,Float64}}}()
     for (m, boost) in enumerate((0.0, 1e7))

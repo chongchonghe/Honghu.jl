@@ -97,9 +97,9 @@ In uniform gas at rest relative to a sink, the far-field state of its zone is th
 |:----------------------------------------|---------------------:|---------------------:|
 | sinks                                   |                    1 |                    1 |
 | sink mass (g)                           | $4.918\times10^{33}$ | $7.663\times10^{33}$ |
-| mass of gas plus sinks, relative change | $-2.7\times10^{-15}$ | $-2.8\times10^{-15}$ |
+| mass of gas plus sinks, relative change |                    0 |                    0 |
 
-The overlapping zones give the exact profile to the precision that the hydrodynamic step disturbs it, $3\times10^{-7}$ against Quokka's bound $10^{-5}$, and the mass that leaves the gas is the mass the sinks gain, to round-off. The accreted angular momentum changes by 0.4% under the boost. The rate of the moving sink departs from the exact one only as the sink's gravity starts to gather gas, by $10^{-4}$ after eight steps, against Quokka's bound of 1%. The formation test forms one sink at the centre of the denser cell, $(0.5, 0.5, 0.5)\Delta x$, with its mass above the threshold; the second cell, two cells away, forms none, and the sink then grows by accretion, the mass of gas plus sinks constant to $3\times10^{-15}$, Quokka's bounds being $10^{-14}$ and $10^{-13}$.
+The overlapping zones give the exact profile to the precision that the hydrodynamic step disturbs it, $3\times10^{-7}$ against Quokka's bound $10^{-5}$, and the mass that leaves the gas is the mass the sinks gain, to round-off. The accreted angular momentum changes by 0.4% under the boost. The rate of the moving sink departs from the exact one only as the sink's gravity starts to gather gas, by $10^{-4}$ after eight steps, against Quokka's bound of 1%. The formation test forms one sink at the centre of the denser cell, $(0.5, 0.5, 0.5)\Delta x$, with its mass above the threshold; the second cell, two cells away, forms none, and the sink then grows by accretion, the mass of gas plus sinks constant to the last bit of an exact sum, Quokka's bounds being $10^{-14}$ and $10^{-13}$. The masses here are summed exactly: a floating-point sum of these boxes rounds at $10^{-15}$ to $10^{-14}$, by an amount that depends on the order of the additions.
 
 ## 4. What the unit tests check
 

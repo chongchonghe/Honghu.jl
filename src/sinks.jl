@@ -302,17 +302,17 @@ the drift and before the closing half-kick. Adds the mass accreted to
 `sim.diag.mass_accreted` and the number of sinks formed to `sim.diag.sinks_formed`.
 """
 function sink_step!(sim, dt)
-    T = eltype(sim.U)
-    _foreach(values(sim.particles)) do ps
-        _foreach(_physics(ps)) do m
-            sim.diag.mass_accreted += accrete!(ps, m, sim, T(dt))
-        end
+    dtT = convert(eltype(sim.U), dt)
+    # folds that return their sums: a closure here that updated captured state would
+    # allocate on every call (Julia 1.10)
+    accreted = _foldtypes(values(sim.particles), 0.0) do a, ps
+        _foldtypes((b, m) -> b + accrete!(ps, m, sim, dtT), _physics(ps), a)
     end
-    _foreach(values(sim.particles)) do ps
-        _foreach(_physics(ps)) do m
-            sim.diag.sinks_formed += form_sinks!(ps, m, sim, T(dt))
-        end
+    formed = _foldtypes(values(sim.particles), 0) do a, ps
+        _foldtypes((b, m) -> b + form_sinks!(ps, m, sim, dtT), _physics(ps), a)
     end
+    sim.diag.mass_accreted += accreted
+    sim.diag.sinks_formed += formed
     _clear_zones!(sim)
     return sim
 end
