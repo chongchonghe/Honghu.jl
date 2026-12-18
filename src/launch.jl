@@ -2,9 +2,9 @@
 #
 # A kernel is a function of one cell, `f(i, j, k, args...)`, and `launch!` calls
 # it for every cell of a box. Which hardware runs the calls is the backend's
-# business, not the kernel's. This is AMReX's `ParallelFor`, which is how Quokka
-# runs the same kernel on a CPU and on a GPU, and it is what lets Honghu's
-# kernels transliterate there and back.
+# business, not the kernel's. It is the pattern of AMReX's `ParallelFor`, chosen
+# here on its own merits: one kernel serves the whole-grid, tiled and GPU paths,
+# so they run the same code, and a kernel of one cell is short to read and test.
 #
 # The arguments are passed to `launch!` explicitly rather than captured by a
 # closure, for two reasons. A GPU backend has to convert every array argument to

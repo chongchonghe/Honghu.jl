@@ -23,8 +23,9 @@ Gravitating particles are deposited onto the grid and interpolated back by
 cloud-in-cell weights, and move by kick-drift-kick. A chemical network generated
 by JAFF evolves the species and the ionizing photons in every cell.
 
-The algorithms follow Quokka (Wibking & Krumholz 2022; He, Wibking & Krumholz
-2024a, b).
+Each method is the best that the evidence supports. Many come from Quokka
+(Wibking & Krumholz 2022; He, Wibking & Krumholz 2024a, b); where Honghu departs
+from Quokka, the documentation names the test that decided it.
 
 # Getting started
 
