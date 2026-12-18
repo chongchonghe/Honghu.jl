@@ -21,7 +21,7 @@ Honghu leads and Quokka is a baseline. When a feature is one Quokka already has,
 ```bash
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
-julia --project=. -t auto test/runtests.jl --figures # ... and redraw docs/figures/
+julia --project=. -t auto test/runtests.jl --figures # ... and draw the figures into figures/ (git-ignored)
 julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
 test/ci.sh -j                                       # the local check before pushing: the suite on Julia 1.10 and 1.13 at once, as CI runs it
 test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs build, or some test files
@@ -46,7 +46,7 @@ julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without preco
 
 ## Scripts and figures
 
-A new example `include`s `examples/common.jl` (flags `--no-plot`, `--outdir=DIR`; positional arguments in `OPTS`), guards its plotting with `PLOTTING`, routes every output path through `outpath`, ends with `plotting_note()`, and builds its figures from `plotstate` / `plotpanels` rather than raw Plots calls. Figures are on by default in examples and off in the test suite; `--figures` (or `HONGHU_FIGURES=1`) turns them on there, running `docs/make_figures.jl` in a subprocess.
+A new example `include`s `examples/common.jl` (flags `--no-plot`, `--outdir=DIR`; positional arguments in `OPTS`), guards its plotting with `PLOTTING`, routes every output path through `outpath`, ends with `plotting_note()`, and builds its figures from `plotstate` / `plotpanels` rather than raw Plots calls. Figures are on by default in examples and off in the test suite; `--figures` (or `HONGHU_FIGURES=1`) turns them on there, running `docs/make_figures.jl --outdir=figures` in a subprocess; the site's figures in `docs/figures/` are redrawn only by running `docs/make_figures.jl` itself.
 
 ## Documentation site
 
@@ -74,7 +74,7 @@ The feature lands on `main` as one squash commit of its pull request. Before pus
 
 The user merges the pull request on GitHub once `test/pre-pr.sh` has passed and the change is approved, without waiting for GitHub CI. CI still runs on every pull request and on `main`. A run that has already failed before the merge is understood first, and fixed or explained in the pull request's checks (a fault of the GitHub runner, say). A failure that shows up after the merge is fixed in a pull request of its own, merged before any other, so that `main` does not fail the local checks of other branches.
 
-The pull request follows `.github/pull_request_template.md`, whose comments say what goes in each part. Its title (a Conventional Commit that states the result) and its body become the squash commit on `main`. Keep the body as short as the change allows: a doc tweak gets one or two sentences, a physics or algorithm change gets bullets of facts (what changed, why, how it was checked, with numbers). Delete the Details section when the summary is enough, and do not restate the diff, narrate the work or list what stays the same. Say which existing results, defaults or interface change only when some do. Keep every checklist item: mark it `[x]` when done or `[N/A]` when it does not apply. Explain under an item, as a second-level bullet, only what matters: the evidence (the commit, the test, the number of tests passed), why an item is unticked or a check failed, or why `[N/A]` when that is not obvious. Once the pull request is open, tell the user to type `/ship <level>`, which reviews it and watches it until it merges; only the user can start it. Choose the level by judgement: `medium` by default, `high` or `xhigh` for a complex change, such as a new algorithm or a change to a hot kernel or a physics module.
+The pull request follows `.github/pull_request_template.md`, whose comments say what goes in each part. Its title (a Conventional Commit that states the result) and its body become the squash commit on `main`. Keep the body as short as the change allows: a doc tweak gets one or two sentences, a physics or algorithm change gets bullets of facts (what changed, why, how it was checked, with numbers). Delete the Details section when the summary is enough, and do not restate the diff, narrate the work or list what stays the same. Say which existing results, defaults or interface change only when some do. Keep every checklist item: mark it `[x]` when done or `[N/A]` when it does not apply. Explain under an item, as a second-level bullet, only what matters: the evidence (the commit, the test, the number of tests passed), why an item is unticked or a check failed, or why `[N/A]` when that is not obvious. Before opening the pull request, do every check on the list that you can run yourself, the review included: run `/code-review <level>` on the branch, fix the real findings, and tick its item with the level and the commit reviewed. Choose the level by judgement: `medium` by default, `high` or `xhigh` for a complex change, such as a new algorithm or a change to a hot kernel or a physics module.
 
 ## Releases
 
