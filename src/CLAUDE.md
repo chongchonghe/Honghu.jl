@@ -52,7 +52,7 @@ Any change here must keep two tests passing: `matter_coupling` at `kappa = 1e9` 
 
 ## Source terms
 
-Two hooks, not interchangeable. `source` is a *radiation* energy source, consumed inside `radiation_source_step!` so a stiff emission term is implicit with the coupling. `strang_sources`, `f(sim, t, dt, order)`, is the general operator-split hook, applied at `dt/2` either side of the advance as Quokka's `addStrangSplitSources`. Nothing is built on it (it exists so cooling, driving or a field need no edit to `step!`); self-gravity is not either (next section).
+Two hooks, not interchangeable. `source` is a *radiation* energy source, consumed inside `radiation_source_step!` so a stiff emission term is implicit with the coupling. `strang_sources`, `f(sim, t, dt, order)`, is the general operator-split hook, applied at `dt/2` either side of the advance as Quokka's `addStrangSplitSources`. Nothing built in uses it (it exists so driving or a field need no edit to `step!`): the cooling is a built-in source that runs around it (`_builtin_sources!`, Radiative cooling below), and self-gravity outside it (next section).
 
 Two properties the tests pin:
 
@@ -74,6 +74,20 @@ Two properties the tests pin:
 - **Set `Erad` in the initial conditions:** the default `a_r T^4` is about `1e12` ionizing photons per cm^3 at `1e4` K. Pass `Erad = 0.0`, as `stromgren_iliev` does.
 - **`deltaE0` of Test 2 is tied to the photon energy by hand** (`photon_energy - 13.6 eV`, 16.05 eV, Quokka's choice; JAFF never sees `photon_energy`), and it overheats (`docs/photochemistry.md` §1.4). The Test 2 temperature profile is checked for its shape, not against data.
 
+## Radiative cooling
+
+`Simulation(cooling = Cooling(ResampledCooling(table)), eos = TabulatedEOS(table))`. `docs/cooling.md` is the Physics page and `docs/tests-cooling.md` its tests. Three layers, as the chemistry has them: a law (`AbstractCoolingFunction`: `net_heating_rate`, `hydrogen_mass_fraction`), a solver (`AbstractCoolingSolver`: `integrate_cooling`, and `supports_cooling` if it is not generic), and `Cooling`, which holds both with the floor and the heating.
+
+- **`ExactCooling` is the default for a table, not Quokka's `HeunEulerCooling`:** over 480 cells it has no failures where Quokka's pair has 28, and costs 30 times less (`docs/cooling.md` §2.5). It relies on two facts: the interpolated rate is linear in `fast_lg(e)` inside a table cell, and `e` is linear in `fast_lg(e)` inside an octave. Change the interpolation (say to `log2`) and the exact solver must be derived again; "ExactCooling is exact" in `test_cooling.jl` will notice.
+- **The walk never turns back:** a scalar autonomous ODE is monotone, so a sign change of the rate at a piece boundary is a root, and the solver stops there. Do not let it reverse; that is how it would oscillate about an equilibrium.
+- **`HeunEulerCooling` keeps every constant of Quokka's `rk_adaptive_integrate`** (`rtol 1e-4`, `abstol` 1% of the floor energy, `eta_max 20`, the retry limits, 2000 steps). With them the MHD test matches Quokka's final temperature to ten digits (`test/data/quokka/resampled_cooling.txt`).
+- **The floor goes through `sim.eos`** (`eint_from_temperature`), not the table, so cooling runs with `IdealGas` too. It must be positive: both solvers stop the energy at it where the gas would cool to zero in a finite time.
+- **The fast-log coordinate is the table's grid,** not a Quokka quirk to remove: the data were sampled at its nodes. `TabulatedEOS` inverts `T(e)` exactly in it (no bisection); `read_cooling_table` checks that `T` increases with `e` at every density node, which the inverse needs.
+- **The pressure stays gamma-law;** only the temperature is the table's. `has_constant_heat_capacity(eos) == false` makes `Simulation` refuse radiation, since the coupling solvers take one `c_v` per cell.
+- **Its place in the step is Quokka's:** before the user's `strang_sources` on the way out and after them on the way back, `enforce_state!` after both. A new built-in source goes through `_builtin_source!` and `_builtin_sources!` in `simulation.jl`, in reverse order on the way back.
+- **The internal energy excludes the field's** (`magnetic_energy`), as everywhere.
+- **Refused:** no gas, a precision other than `Float64`, chemistry (its network carries its own heating and cooling, as Quokka refuses resampled cooling with photochemistry), a device run.
+
 ## Self-gravity
 
 `Simulation(gravity = SelfGravity(G = ...))`. `docs/gravity.md` is the Physics page and `docs/tests-gravity.md` its tests.
@@ -81,7 +95,7 @@ Two properties the tests pin:
 - **A uniform field rides on the same kick:** `external_gravity = (gx, gy, gz)` is added to `-grad phi`, or kicked alone (`_uniform_kick_cell!`) without self-gravity; `_has_kick(sim)` decides whether `step!` calls `apply_gravity!`.
 - **A stratified gas needs PLM or SSP-RK3:** with PPM, HLLC and SSP-RK2 (the default) an isothermal atmosphere grows a spurious flow that does not converge, cause unknown (`docs/tests-gravity.md`, Isothermal atmosphere). `isothermal_atmosphere` and `bonnor_ebert` default to PLM.
 - **One solve per step, detected, not tracked:** `update_potential!` solves again only if the interior density differs bit for bit from `GravityWorkspace.rho_solved`. Do not add a "dirty" flag.
-- **The palindrome:** gravity, user forward, advance, user reverse, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
+- **The palindrome:** gravity, cooling, user forward, advance, user reverse, cooling, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
 - **Warm start** (`warm_start = :auto`) is on without particles (the user's choice) and off with gravitating particles (`docs/particles.md` §2.2); `warm_start = false` gives bit-for-bit restarts. The potential is not in the checkpoint, on purpose.
 - **Tolerances are AMReX's rule with one change:** on a periodic box `abstol` is scaled by the right-hand side actually solved, `4 pi G (rho - mean rho)` (`gravity.jl`). A test that wants a tight solve sets `abstol = 0` as well as `reltol`.
 - **The potential's ghost layer is real** (wrapped, AMReX's `maxorder` polynomial, or the enlarged second solve) and the kick reads it at boundary cells.

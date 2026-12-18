@@ -86,3 +86,12 @@ The setups and the results: [Particle test problems](tests-particles.md).
 | [`dtype_front`](reference/problems.qmd#dtype_front)         | Quokka's `DTypeFront_JAFF`: a D-type front in dense, cold gas with heating and cooling                                                                   | [`dtype_front_reference`](reference/problems.qmd#dtype_front_reference), [`dtype_equilibrium_temperatures`](reference/problems.qmd#dtype_equilibrium_temperatures)                                                                        |         |                   |
 
 The setups and the results: [Photochemistry test problems](tests-photochemistry.md).
+
+## Cooling
+
+| Problem                                                         | What it tests                                                                                                                   | Reference solution                                                                               | Metrics | Results elsewhere |
+|:----------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------|:-------:|:------------------|
+| [`resampled_cooling`](reference/problems.qmd#resampled_cooling) | Quokka's `ResampledCoolingTest`: isochoric cooling from $10^7$ K to $10^4$ K by the resampled Grackle table, with either solver | [`cooling_reference`](reference/problems.qmd#cooling_reference), Grackle's history; Quokka's run |         |                   |
+| [`power_law_cooling`](reference/problems.qmd#power_law_cooling) | isochoric cooling by a power law $\Lambda \propto T^{\alpha}$, integrated by the Heun-Euler pair                                | [`power_law_cooling_exact`](reference/problems.qmd#power_law_cooling_exact)                      |         |                   |
+
+The setups and the results: [Cooling test problems](tests-cooling.md).
