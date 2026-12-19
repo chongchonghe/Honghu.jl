@@ -72,11 +72,10 @@ Honghu.default_metrics(::typeof(radiation_streaming)) = (;
 """
     default_metrics(radhydro_shock)
 
-Quokka's own pair for this test:
+Two metrics:
 
   - `l1_Trad`, the relative `L1` error in the radiation temperature, with the
-    numerical profile interpolated onto the reference abscissae. Quokka's pass
-    threshold is 1% at 256 cells.
+    numerical profile interpolated onto the reference abscissae; 0.19% at 256 cells.
   - `spike`, the peak matter temperature. The Zel'dovich spike is the feature
     the test exists for and an error norm alone would pass a solution with no
     spike at all; the reference value is 4.2618.
