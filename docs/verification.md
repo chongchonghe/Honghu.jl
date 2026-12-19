@@ -45,7 +45,7 @@ The setups and the results: [Radiation test problems](tests-radiation.md).
 | Problem | What it tests | Reference solution | Metrics | Results elsewhere |
 |:---|:---|:---|:---:|:---|
 | [`brio_wu`](reference/problems.qmd#brio_wu) | MHD shock tube | Quokka's run, in `test/data/quokka` | |  |
-| [`ryu_jones_2a`](reference/problems.qmd#ryu_jones_2a) | MHD shock tube with all seven waves | Quokka's run, in `test/data/quokka` | |  |
+| [`ryu_jones_2a`](reference/problems.qmd#ryu_jones_2a) | MHD shock tube with all seven waves | Quokka's run, in `test/data/quokka`, as a cross-check: Honghu has no exact MHD Riemann solver | |  |
 | [`alfven_wave`](reference/problems.qmd#alfven_wave) | oblique circularly polarised Alfven wave: second-order convergence of MHD | the initial condition, after one period | |  |
 | [`linear_wave`](reference/problems.qmd#linear_wave)`(mhd = true)` | AthenaK's 3D oblique linear wave (fast wave): second-order convergence of 3D MHD | the initial condition, after one period | | [performance](performance.md#speed-against-athenak) |
 | [`orszag_tang`](reference/problems.qmd#orszag_tang) | 2D MHD vortex with interacting shocks, $\nabla\cdot\mathbf{b}$ at round-off | none | |  |
