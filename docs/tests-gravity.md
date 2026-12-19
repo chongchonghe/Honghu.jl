@@ -2,7 +2,7 @@
 
 The test problems of the self-gravity module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Self-gravity](gravity.md). All the test problems are listed in [Test problems](verification.md).
 
-The figures and the numbers in the tables are made by `julia --project=. -t 8 docs/make_figures.jl gravity`, a few minutes on 8 threads, most of them the collapse; those of sections 4 and 5 by `julia --project=. -t 8 docs/make_figures.jl hydrostatic`, about a minute and a half, most of it the $64^3$ sphere.
+The figures and the numbers in the tables are made by `julia --project=. -t 8 docs/make_figures.jl gravity`, about a quarter of an hour on 8 threads, most of it the collapse at $64^3$; those of sections 4 and 5 by `julia --project=. -t 8 docs/make_figures.jl hydrostatic`, about a minute and a half, most of it the $64^3$ sphere.
 
 ## 1. Analytic potentials
 
@@ -60,29 +60,44 @@ with $k_J^2 = 4\pi G\rho_0/c_s^2$. The initial pressure $p = \rho^\gamma/\gamma$
 
 The growing wave converges at second order; the oscillating one is within $1.4\times10^{-4}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
 
-## 3. Spherical collapse against Quokka
+## 3. Spherical collapse
 
-Quokka's `SphericalCollapse`: a cold sphere falling in on itself, with isolated boundaries.
+Quokka's `SphericalCollapse`: a cold sphere falling in on itself, with isolated boundaries. The central density is compared with cold free fall, an exact solution, at three resolutions; Quokka's run at $32^3$ checks the transliteration.
 
 | Setup | |
 |:---|:---|
-| Physics | hydrodynamics (PCM, SSPRK2), self-gravity, $G = 1$, $\gamma = 5/3$ |
-| Domain | $[-0.6, 0.6]^3$, $32^3$ cells |
+| Physics | hydrodynamics (PCM, and PPM against free fall; SSPRK2), self-gravity, $G = 1$, $\gamma = 5/3$ |
+| Domain | $[-0.6, 0.6]^3$; $16^3$, $32^3$ and $64^3$ cells against free fall, $32^3$ against Quokka |
 | Initial condition | $\rho = \max(10^{-5},\,5[1 + \tanh((0.5 - r)/0.025)])$, $p = 0.1$, at rest |
 | Boundary conditions | reflecting walls for the gas; the potential is isolated |
-| Evolution | $t = 0$ to 0.05 in fixed steps of $5\times10^{-5}$, as Quokka's run (the problem's own Courant number is 0.25); Poisson solve to `reltol = 1e-12` |
-| Reference | Quokka's `SphericalCollapse` with `problem.num_particles = 0`, `hydro.reconstruction_order = 1`, `hydro.use_dual_energy = 0`, `poisson_reltol = 1e-12`, in `test/data/quokka`; and cold free fall, $\rho_c = \rho_0/\cos^6\beta$ with $t = (\beta + \sin\beta\cos\beta)/\sqrt{2GM/r_0^3}$ |
-| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(n = 32, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, stepped with `step!(sim, 5e-5)` |
+| Evolution | $t = 0$ to 0.05 in fixed steps of $5\times10^{-5}\,(32/n)$ on $n^3$ cells, so $5\times10^{-5}$ at $32^3$, as Quokka's run (the problem's own Courant number is 0.25); Poisson solve to `reltol = 1e-12` |
+| Reference | cold free fall, $\rho_c = \rho_0/\cos^6\beta$ with $t = (\beta + \sin\beta\cos\beta)/\sqrt{2GM/r_0^3}$; and, as the cross-check of the transliteration, Quokka's `SphericalCollapse` with `problem.num_particles = 0`, `hydro.reconstruction_order = 1`, `hydro.use_dual_energy = 0`, `poisson_reltol = 1e-12`, in `test/data/quokka` |
+| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(; n, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, or `reconstruction = PPM()`, stepped with `step!(sim, 5e-5 * 32 / n)` |
 
 For cold free fall, the sphere has $\rho_0 = 10$ and radius $r_0 = 0.5$; its pressure is small, $c_s^2/(GM/r_0) \approx 2\times10^{-3}$. Without pressure, a shell of a uniform sphere feels only the mass $M$ inside it, which does not change while shells do not cross, so every shell falls on the same time scale and the sphere stays uniform. A shell that starts at rest at $r_0$ obeys $\ddot r = -GM/r^2$, whose solution is
 
 $$r = r_0\cos^2\beta, \qquad t = \frac{\beta + \sin\beta\cos\beta}{\sqrt{2GM/r_0^3}}, \qquad \rho_c = \rho_0\left(\frac{r_0}{r}\right)^3 = \frac{\rho_0}{\cos^6\beta},$$
 
-with $2GM/r_0^3 = 8\pi G\rho_0/3$. The shell reaches the centre at $\beta = \pi/2$, the free-fall time $t_{\rm ff} = \sqrt{3\pi/32G\rho_0} = 0.172$. The run stops at $0.29\,t_{\rm ff}$, where the cold-collapse central density is 11.79. Quokka's run, with the same scheme, steps and tolerance, is the stricter reference.
+with $2GM/r_0^3 = 8\pi G\rho_0/3$. The shell reaches the centre at $\beta = \pi/2$, the free-fall time $t_{\rm ff} = \sqrt{3\pi/32G\rho_0} = 0.172$. The run stops at $0.29\,t_{\rm ff}$, where the cold-collapse central density is 11.79.
 
-![The central line at $t = 0.05$: Quokka (line), Honghu with Quokka's HLLC and with its own.](figures/gravity_collapse.png)
+This is the exact central density of the problem as set up, pressure and smooth edge included. The tanh edge is outside the inner shells, which feel only the uniform mass inside them. The pressure is uniform inside the sphere, so it exerts no force there; it rises above the ambient pressure as the core is compressed, and the rarefaction this drives in from the edge moves at the sound speed of the core, about 0.13, so it travels 0.007 by $t = 0.05$ (0.02 with the tenfold pressure below), far from the centre. Quokka's run, with the same scheme and steps, checks the transliteration; free fall checks the physics.
 
-| max relative difference from Quokka on the central line, cells 2-31 | $\rho$ | $u_x$ | $\phi$ |
+![The central line at $t = 0.05$ on $32^3$ cells with PCM: Quokka (line), cold free fall of the shells that start inside $r = 0.4$ (dashed), Honghu with Quokka's HLLC and with its own.](figures/gravity_collapse.png)
+
+| central density at $t = 0.05$, relative error against cold free fall | $16^3$ | $32^3$ | $64^3$ |
+|:---|---:|---:|---:|
+| PCM | $4.42\times10^{-2}$ | $2.88\times10^{-2}$ | $1.82\times10^{-2}$ |
+| order | | 0.62 | 0.67 |
+| PPM | $5.67\times10^{-6}$ | $4.44\times10^{-8}$ | $-6.48\times10^{-10}$ |
+| order | | 6.99 | 6.10 |
+
+With PPM the core stays at free fall, to $6.5\times10^{-10}$ at $64^3$. PPM's parabolas reproduce the uniform density and the linear velocity $u = -\alpha x$ of the falling core exactly, so the faces between core cells carry no jump and the core has no spatial truncation error. What is left at the centre falls a hundredfold per doubling of the grid, faster than any truncation error of the scheme, so its order does not measure the scheme.
+
+With PCM, the scheme of Quokka's run, the central density is too high, by 4.4, 2.9 and 1.8 per cent, and converges at order about 0.65, not 1. The error is spatial: halving the step at $16^3$ leaves it at $4.42\times10^{-2}$. It is set by the velocity jump between neighbouring cells, $\Delta u = \alpha\Delta x$ with $\alpha = 2.29$ at $t = 0.05$, against the sound speed of the core, $c_s = 0.136$: with PCM each face between core cells carries this jump, and $\Delta u/c_s$ is 1.26, 0.63 and 0.32 on the three grids. Raising the pressure tenfold, to $p = 1$, leaves free fall unchanged (the argument above holds for any uniform pressure) and raises $c_s$ by $\sqrt{10}$; at $16^3$ this gives $\Delta u/c_s = 0.40$ and an error of $2.13\times10^{-2}$, between those of $32^3$ and $64^3$, where $\Delta u/c_s$ is 0.63 and 0.32. So the four errors lie on one curve of $\Delta u/c_s$, close to $(\Delta u/c_s)^{0.65}$: on these grids the jumps are not small compared with the sound speed, and the first order of PCM is not reached by $64^3$.
+
+The check of the transliteration, on the central line at $32^3$:
+
+| max relative difference from Quokka's run on the central line, cells 2-31 | $\rho$ | $u_x$ | $\phi$ |
 |:---|---:|---:|---:|
 | Strang, Honghu's HLLC | $5.5\times10^{-3}$ | $3.7\times10^{-3}$ | $1.1\times10^{-4}$ |
 | Strang, Quokka's HLLC | $3.5\times10^{-4}$ | $4.9\times10^{-3}$ | $5.6\times10^{-5}$ |
@@ -92,8 +107,6 @@ with $2GM/r_0^3 = 8\pi G\rho_0/3$. The shell reaches the centre at $\beta = \pi/
 |:---|---:|---:|---:|
 | max relative difference | $7.29\times10^{-6}$ | $3.61\times10^{-6}$ | $1.79\times10^{-6}$ |
 | ratio | | 2.02 | 2.01 |
-
-The central density at $t = 0.05$ is 12.19 against 11.79 for cold free fall: at $32^3$ with PCM the sphere's edge, two cells wide, is smeared into the falling core.
 
 The potential of the initial state agrees with Quokka's to $2.2\times10^{-11}$, which checks the transliteration of James's method. Run in Quokka's order and with Quokka's current HLLC, which differs from Honghu's in its carbuncle blending and its Roe-averaged sound speed, Honghu reproduces Quokka to round-off for the first 10 steps (the tests hold it to $10^{-11}$ at $16^3$). After that a difference starts in the near-vacuum cells at the walls and grows there; its cause is not found yet (`future.md`). With Honghu's own HLLC the HLLC difference dominates. The difference of the Strang kicks from Quokka's ordering alone, measured at $16^3$ and $t = 0.004$ before the wall cells matter, is first order in $\Delta t$, as [section 2.4 of Self-gravity](gravity.md#the-kick-and-the-time-step) says.
 

@@ -748,7 +748,7 @@ function table_boris_radiation()
     end
 end
 
-# --- Self-gravity: analytic potentials, the Jeans wave, the collapse against Quokka ---
+# --- Self-gravity: analytic potentials, the Jeans wave, the spherical collapse ---------
 
 include(joinpath(@__DIR__, "..", "test", "quokka_hllc.jl"))   # Quokka's current HLLC
 
@@ -885,13 +885,57 @@ function figure_gravity_jeans()
     save(plot(panels...; layout=(1, 2), size=(1000, 380), bottom_margin=5Plots.mm), "gravity_jeans.png")
 end
 
-# Quokka's SphericalCollapse at 32^3 to t = 0.05 against Quokka's run (test/data/quokka):
-# the line through the centre with Honghu's HLLC and with Quokka's, and the difference
-# of the Strang kicks from Quokka's ordering at 16^3 for three steps.
+# Quokka's SphericalCollapse to t = 0.05. The physics: the central density against cold
+# free fall at 16^3, 32^3 and 64^3, with PCM (the scheme of Quokka's run) and PPM, the
+# step scaled with the cell so the Courant number is that of Quokka's run. The check of
+# the transliteration, against Quokka's run (test/data/quokka) at 32^3: the line through
+# the centre with Honghu's HLLC and with Quokka's, and the difference of the Strang
+# kicks from Quokka's ordering at 16^3 for three steps.
 function figure_gravity_collapse()
+    # cold free fall of a uniform sphere from rest: r = r0 cos^2(b), rho = rho0 / cos^6(b)
+    w = sqrt(2 * (4 / 3) * pi * 10)
+    # (the nested functions declare their names local: a name the enclosing function also
+    # assigns would otherwise be shared with it, and the last run would overwrite `sim`)
+    function freefall_beta(t)
+        local b = 0.0
+        for _ in 1:50
+            b -= ((b + sin(b) * cos(b)) / w - t) / ((1 + cos(2b)) / w)
+        end
+        return b
+    end
+    central(sim) = (c = sim.grid.n[1] ÷ 2; sum(first(field(sim, :density))[c:c+1, c:c+1, c:c+1]) / 8)
+    function freefall_run(n, reconstruction; dt=5e-5 * 32 / n, p=0.1)
+        local sim, _ = P.spherical_collapse(; n, reconstruction, integrator=SSPRK2(),
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+        p == 0.1 || set_initial_conditions!(sim) do x, y, z
+            (rho=max(1e-5, 10 * (tanh((0.5 - sqrt(x^2 + y^2 + z^2)) / 0.025) + 1) / 2), p=p)
+        end
+        for _ in 1:round(Int, 0.05 / dt)
+            step!(sim, dt)
+        end
+        return central(sim) / (10 / cos(freefall_beta(sim.t))^6) - 1
+    end
+    println("  collapse, t = 0.05, central density against cold free fall (relative error, order):")
+    for (lbl, rec) in (("PCM", PCM()), ("PPM", PPM()))
+        e = [freefall_run(n, rec) for n in (16, 32, 64)]
+        @printf("    %s: 16^3 %.2e, 32^3 %.2e, 64^3 %.2e; orders %.2f, %.2f\n", lbl, e...,
+                log2(abs(e[1] / e[2])), log2(abs(e[2] / e[3])))
+    end
+    # the velocity jump between cells of the falling core, u = -alpha x, against its sound
+    # speed after adiabatic compression from rho = 10, p = 0.1 (or p = 1)
+    let b = freefall_beta(0.05), alpha = w * sin(b) / cos(b)^3, rho = 10 / cos(b)^6
+        cs(p0) = sqrt(5 / 3 * p0 * (rho / 10)^(5 / 3) / rho)
+        @printf("    t = 0.05: alpha %.3f, core sound speed %.3f; du/cs %s, and %.2f at 16^3 with p = 1\n",
+                alpha, cs(0.1), join((@sprintf("%.2f", alpha * 1.2 / n / cs(0.1)) for n in (16, 32, 64)), ", "),
+                alpha * 1.2 / 16 / cs(1.0))
+    end
+    # what sets the PCM error: the step, and the sound speed of the core (pressure x 10,
+    # with the step halved, since the ambient sound speed rises to 408)
+    @printf("    PCM 16^3: step halved %.2e, pressure 1 instead of 0.1 %.2e\n",
+            freefall_run(16, PCM(); dt=5e-5), freefall_run(16, PCM(); dt=5e-5, p=1.0))
     ref(dt) = readline_quokka("collapse32_t0.05_dt$(dt).txt")
     function line(dt, riemann, order)
-        sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
+        local sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
                                       gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
         for _ in 1:round(Int, 0.05 / dt)
             order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
@@ -908,14 +952,8 @@ function figure_gravity_collapse()
     hh, sim = line(5e-5, HLLC(), :strang)
     hq, _ = line(5e-5, QuokkaHLLC(), :strang)
     oq, _ = line(5e-5, QuokkaHLLC(), :quokka)
-    c = 16
-    rc = sum(first(field(sim, :density))[c:c+1, c:c+1, c:c+1]) / 8
-    w = sqrt(2 * (4 / 3) * pi * 10)
-    b = 0.0
-    for _ in 1:50
-        b -= ((b + sin(b) * cos(b)) / w - sim.t) / ((1 + cos(2b)) / w)
-    end
-    @printf("  collapse 32^3, t = 0.05: central density %.6f, cold free fall %.6f\n", rc, 10 / cos(b)^6)
+    b = freefall_beta(sim.t)
+    @printf("  collapse 32^3, t = 0.05: central density %.6f, cold free fall %.6f\n", central(sim), 10 / cos(b)^6)
     for (lbl, m) in (("Strang, Honghu's HLLC", hh), ("Strang, Quokka's HLLC", hq), ("Quokka's order and HLLC", oq))
         d = rel(m, q)
         @printf("  %-24s max relative difference from Quokka (x cells 2-31): rho %.1e, vx %.1e, phi %.1e\n",
@@ -924,7 +962,7 @@ function figure_gravity_collapse()
     # the ordering alone: Strang against Quokka at 16^3, t = 0.004, three steps
     ds = map(("1e-4", "5e-5", "2.5e-5")) do t
         dt = parse(Float64, t)
-        sim, _ = P.spherical_collapse(; n=16, reconstruction=PCM(), integrator=SSPRK2(), riemann=QuokkaHLLC(),
+        local sim, _ = P.spherical_collapse(; n=16, reconstruction=PCM(), integrator=SSPRK2(), riemann=QuokkaHLLC(),
                                       gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
         for _ in 1:round(Int, 0.004 / dt)
             step!(sim, dt)
@@ -937,8 +975,14 @@ function figure_gravity_collapse()
             "; ratios ", join((@sprintf("%.2f", ds[i][2] / ds[i+1][2]) for i in 1:2), ", "))
     x = q[:, 1]
     names = ("density", "x velocity", "potential")
+    # free fall of the shells that start inside r0 = 0.4, where the tanh edge leaves the
+    # density uniform to 4e-4: rho = rho0 / cos^6(b), u = -w sin(b) / cos^3(b) x
+    xf = range(-0.4, 0.4; length=2) .* cos(b)^2
+    ff = (fill(10 / cos(b)^6, 2), -w * sin(b) / cos(b)^3 .* xf)
     panels = map(1:3) do k
-        pl = plot(x, q[:, k+1]; lw=1.5, c=:black, label=k == 1 ? "Quokka" : "", xlabel="x", ylabel=names[k])
+        pl = plot(x, q[:, k+1]; lw=1.5, c=:black, label=k == 1 ? "Quokka" : "", xlabel="x", ylabel=names[k],
+                  legend=:bottom)
+        k <= 2 && plot!(pl, xf, ff[k]; lw=2, ls=:dash, c=:red, label=k == 1 ? "cold free fall" : "")
         scatter!(pl, x, hq[:, k]; ms=2.5, msw=0, c=1, label=k == 1 ? "Honghu, Quokka's HLLC" : "")
         scatter!(pl, x, hh[:, k]; ms=2.5, msw=0, c=2, marker=:diamond, label=k == 1 ? "Honghu's HLLC" : "")
     end
