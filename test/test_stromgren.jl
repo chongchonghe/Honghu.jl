@@ -118,7 +118,8 @@ end
     # time). So the radius bound checks the expansion, not an error: measured -1.4% at the
     # end (down to -5.1% in the first t_s, when the radius is 2 cells), so 5%, below the 7.8%
     # between the two solutions. It is relative, since a bound in cells is a different
-    # fraction of the radius at each resolution.
+    # fraction of the radius at each resolution, but it holds for this resolution and time
+    # only: the offset grows with resolution, so a finer or longer run needs its own bound.
     Teq = P.dtype_equilibrium_temperatures()
     @test Teq.ionized ≈ 7808 rtol = 1e-3                 # the balance at 4.88 eV per ionization
     @test Teq.neutral ≈ 37.11 rtol = 1e-3                # its initial temperature: KI equilibrium

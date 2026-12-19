@@ -215,7 +215,7 @@ The unit tests check:
 
 - radiation free streaming with the front arriving at $\hat{c}t$ to 2% and $|\mathbf{F}| \le cE$ everywhere, and static diffusion with relative $L_1$ errors of 0.6%, 0.13%, and 0.06% at 64, 128, and 256 cells against the analytic Gaussian regardless of cell optical depth.
 - stiff matter-radiation coupling: a single step $10^{5}$ times longer than the coupling time lands on radiative equilibrium while conserving $E_\mathrm{int} + (c/\hat{c})E_r$ to $10^{-13}$, and radiation momentum transfer matches $\Delta p = (\rho\kappa/c)F_0(1-e^{-\hat{c}\rho\kappa t})/(\hat{c}\rho\kappa)$ to 1% with second-order convergence.
-- the Mach 3 radiative shock to $0.19\%$ relative $L_1$ error in $T_\mathrm{rad}$ at 256 cells against the semi-analytic solution, with the Zel'dovich spike at $4.21$ (exact $4.26$) and zero positivity floor repairs.
+- the Mach 3 radiative shock to a relative $L_1$ error in $T_\mathrm{rad}$ below $0.3\%$ (measured $0.19\%$) at 256 cells against the semi-analytic solution, with the Zel'dovich spike above $4.15$ (measured $4.21$, exact $4.26$) and zero positivity floor repairs.
 - multigroup consistency: at $N_g = 1$ the multigroup source step matches the grey $2\times2$ driver to round-off across $\kappa \in [0, 10^9]$, an optically thick multigroup cell relaxes onto $a_rT^4f_g(T)$ in every group, and at intermediate optical depths the two single-step coupling solvers converge toward the error-controlled ODE reference at second order in $\Delta t$.
 - the dust problem, grey and with four groups, against [`rad_dust_reference`](reference/problems.qmd#rad_dust_reference) over its whole history to a relative error below $10^{-3}$ (Quokka's tolerance is $3\times10^{-3}$), with no failed solve.
 

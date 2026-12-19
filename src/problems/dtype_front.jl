@@ -138,7 +138,8 @@ Matzner 2009), and uses their solution instead when `zeta = r_ch / r_s > 1`; thi
 
 Neither radius is exact. The Spitzer solution neglects the inertia of the swept-up shell;
 Hosokawa & Inutsuka (2006) include it and find `r_s (1 + sqrt(4/3) 7 t / 4 t_s)^(4/7)`,
-returned as `r_hi`, which is 7% to 8% larger once `t > 3 t_s`.
+returned as `r_hi`, which is 7.2% larger at `t = 3 t_s` and approaches
+`(4/3)^(2/7) - 1 = 8.6%` larger at late times (8.3% at the end of the run).
 """
 function dtype_front_reference(t; Q=_DTYPE_Q, n_H=_DTYPE_NH)
     CGS = Honghu.CGS
