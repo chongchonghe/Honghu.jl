@@ -177,26 +177,32 @@ end
 end
 
 # The cell-centred quantities of the padded cell (i, j, k): isothermal sound speed
-# sqrt(P/rho), thermal pressure and magnetic energy.
+# sqrt(P/rho), thermal pressure and magnetic energy. The pressure is the floor's own
+# arithmetic (`_velocity_pressure`), so a floored cell reads P >= 0 here too; with
+# other arithmetic a cell at the pressure floor with ekin/eint above ~1e16 reads
+# P < 0 by an ulp of E. It is clamped at zero all the same, because the formation
+# scan reads the state after accretion, whose rescaling of E - E_B rounds at an ulp
+# of E as well.
 @inline function _cell_thermo(U::AbstractArray{T,4}, B, eos, i, j, k) where {T}
     @inbounds begin
         rho = U[IRHO, i, j, k]
-        px, py, pz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
+        mx, my, mz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
         E = U[IEGAS, i, j, k]
     end
-    vx, vy, vz = px / rho, py / rho, pz / rho
+    P = max(_velocity_pressure(rho, mx, my, mz, E, eos, B, i, j, k)[4], zero(T))
     emag = magnetic_energy(B, i, j, k)
-    ekin = T(0.5) * rho * (vx * vx + vy * vy + vz * vz)
-    P = pressure(eos, rho, E - ekin - emag)
     return sqrt(P / rho), P, T(emag)
 end
 
 # Quokka's `computePlasmaBeta`: P / E_B, and the largest float without a field.
 @inline _plasma_beta(P::T, emag::T) where {T} = emag <= 0 ? floatmax(T) : P / emag
 
-# Quokka's `computeJeansDensity`: J^2 pi c_s^2 (1 + 0.74/beta) / (G dx^2).
-@inline function _jeans_density(cs::T, dxmax::T, beta::T, G::T) where {T}
-    cs_eff_sq = cs * cs * (1 + T(0.74) / beta)
+# Quokka's `computeJeansDensity`, J^2 pi c_s^2 (1 + 0.74/beta) / (G dx^2), with
+# c_s^2 / beta written as E_B / rho: the same number, but defined at P = 0, where
+# Quokka's form is 0 * Inf (NaN, which no density exceeds) and this one the magnetic
+# Jeans density.
+@inline function _jeans_density(cs::T, emag::T, rho::T, dxmax::T, G::T) where {T}
+    cs_eff_sq = cs * cs + T(0.74) * emag / rho
     return T(_JEANS_NUMBER)^2 * T(pi) * cs_eff_sq / (G * (dxmax * dxmax))
 end
 
@@ -393,8 +399,8 @@ function _limit_accretion!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, rho_floo
             i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
             lim = max(req, T(-0.25))
             cs, P, emag = _cell_thermo(U, B, eos, i, j, k)
-            rho_J = _jeans_density(cs, geo.dxmax, _plasma_beta(P, emag), G)
             rho = U[IRHO, i, j, k]
+            rho_J = _jeans_density(cs, emag, rho, geo.dxmax, G)
             # Quokka tests the raw request here, not the capped one
             (1 + req) * rho > rho_J && (lim = rho_J / rho - 1)
             floor_rho = rho_floor
@@ -538,7 +544,7 @@ end
     @inbounds count[ii, jj, kk] == 0 || return false
     cs, P, emag = _cell_thermo(U, B, eos, i, j, k)
     @inbounds rho = U[IRHO, i, j, k]
-    rho > _jeans_density(cs, dxmax, _plasma_beta(P, emag), G) || return false
+    rho > _jeans_density(cs, emag, rho, dxmax, G) || return false
     for c in -s:s, b in -s:s, a in -s:s
         (a == 0 && b == 0 && c == 0) && continue
         a * a + b * b + c * c <= s * s || continue
@@ -593,8 +599,8 @@ function form_sinks!(ps::ParticleSet{T}, f::SinkFormation, sim, dt::T) where {T}
         sw.count[ii, jj, kk] == 0 || continue         # in the zone of a sink just formed
         i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
         cs, P, emag = _cell_thermo(U, sim.B, sim.eos, i, j, k)
-        rho_J = _jeans_density(cs, dxmax, _plasma_beta(P, emag), G)
         rho = U[IRHO, i, j, k]
+        rho_J = _jeans_density(cs, emag, rho, dxmax, G)
         vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
         x, y, z = cellcenter(g, i, j, k)
         add_particles!(sim, ps.name; x, y, z, mass=(rho - rho_J) * vol, vx, vy, vz)

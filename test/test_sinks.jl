@@ -101,6 +101,9 @@ _overlap_line(sim) = (g = sim.grid; sim.U[1, g.lo[1]:g.hi[1], g.lo[2]+16, g.lo[3
         a, b = Lacc[0.0][p], Lacc[1e7][p]
         @test sqrt(sum(abs2, b .- a)) / sqrt(sum(abs2, a)) < 1e-2
     end
+    # the sinks sit at x = +-1.5 dx at any resolution, not only at the default n = 32
+    sim, _ = P.sink_overlap(; n=16)
+    @test sim.particles.sink.x ≈ 1.5 * sim.grid.dx[1] .* [1, 1, -1, -1] rtol = 1e-14
 end
 
 # `sink_bondi_hoyle`: a sink moving through uniform gas. The operator alone gives the
@@ -121,6 +124,14 @@ end
     end
     @test abs(macc / tlast - exact) / exact < 3e-4
     @test nrepaired(sim) == 0
+    # in Quokka's order too the sink drifts: by v dt exactly, since the kick follows
+    sim, _ = P.sink_bondi_hoyle(; n=16)
+    ps = sim.particles.sink
+    x0, y0, vx0, vy0 = ps.x[1], ps.y[1], ps.vx[1], ps.vy[1]
+    dt = timestep(sim)
+    Honghu._step_quokka_order!(sim, dt)
+    @test ps.x[1] ≈ x0 + vx0 * dt rtol = 1e-14
+    @test ps.y[1] ≈ y0 + vy0 * dt rtol = 1e-14
 end
 
 # `sink_formation`: the cell at 1.2 rho_c forms one sink at its centre with the mass
@@ -307,6 +318,25 @@ end
     @test minimum(sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) ≈ 0.75
     @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
     @test sim.particles.sink.mdot[1] > 0
+    # cold magnetized gas has the magnetic Jeans density, rho_J = pi 0.74 E_B / (16 G
+    # dx^2 rho) (the limit of c_s^2 (1 + 0.74/beta), which at beta = 0 is 0 * Inf): a
+    # cell at twice the density where rho = rho_J forms one sink, with three quarters
+    # of its mass, and is left at rho_J = rho / 4
+    sim = _sink_test_box(; n=8, sink=Sink())
+    g = sim.grid
+    for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        sim.U[Honghu.IEGAS, i, j, k] = Honghu.magnetic_energy(sim.B, i, j, k)   # P = 0, at rest
+    end
+    ic = g.lo .+ 4
+    emag = Honghu.magnetic_energy(sim.B, ic...)
+    rho = 2 * sqrt(pi * 0.74 * emag / (16 * P._Q_G * g.dx[1]^2))
+    sim.U[1, ic...] = rho
+    m0 = _sink_total_mass(sim)
+    Honghu.sink_step!(sim, 0.0)
+    @test length(sim.particles.sink) == 1
+    @test sim.particles.sink.mass[1] ≈ 0.75 * rho * prod(g.dx) rtol = 1e-13
+    @test sim.U[1, ic...] ≈ rho / 4 rtol = 1e-13
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
     # a step of zero length, cold gas or not
     for s in (cold(false), _sink_test_box(; n=8, sink=Sink(creation_start_time=Inf)))
         sg = s.grid
@@ -317,4 +347,25 @@ end
         @test s.particles.sink.mdot == [0.0] && s.U == U0
         @test s.diag.mass_accreted == 0
     end
+end
+
+# Moving gas at the pressure floor, here zero: the sinks read the pressure that the
+# floor guarantees, the primitive pressure of `cons2prim!` to the bit, so never P < 0.
+# Computed with other arithmetic (v = p / rho rather than p * (1/rho)), 29 of these 512
+# cells read P < 0 by an ulp of E, and sqrt(P / rho) threw in the formation scan.
+@testset "a floored moving cell: the sinks read the floor's pressure" begin
+    sim = Simulation(n=8, xlo=-1.0, xhi=1.0, gravity=SelfGravity(G=1.0),
+                     boundaries=Boundaries(Periodic()), floors=Floors(pressure=0.0),
+                     particles=(Sink(),))
+    set_initial_conditions!(sim) do x, y, z
+        (rho=1.0 + 0.5sin(3x + y), vx=1 + x, vy=0.3y + z, vz=0.2, p=0.0)
+    end
+    g = sim.grid
+    prim = similar(sim.U)
+    Honghu.cons2prim!(prim, sim.U, sim.eos, g)
+    cells = [(i, j, k) for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]]
+    @test all(Honghu._cell_thermo(sim.U, sim.B, sim.eos, c...)[2] == prim[Honghu.IPRE, c...]
+              for c in cells)
+    Honghu.sink_step!(sim, 1e-3)                # the formation scan reads every cell
+    @test !any(isnan, sim.U)
 end

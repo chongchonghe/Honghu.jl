@@ -406,6 +406,8 @@ function _step_quokka_order!(sim, dt)
     T = eltype(sim.U)
     has_boris(sim) && boris_inertia!(sim, T(dt))
     advance_hydro!(sim, T(dt))
+    # the drift belongs to the advance, as in `_step!`
+    has_particles(sim) && drift_particles!(sim, T(dt))
     apply_gravity!(sim, T(dt))
     # Quokka's `particleMeshInteraction`, after the kick
     # floored first: the last stage leaves the state unrepaired, and the sinks read

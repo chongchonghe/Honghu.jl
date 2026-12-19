@@ -152,7 +152,7 @@ twice elsewhere in them (`|x| <= 4.5 dx`).
 function sink_overlap(; boost::Real=0.0, n::Integer=32, kwargs...)
     sim = _sink_box(; n, L=2.393565931e17, rho0=_Q_MP, mu=_Q_MP, B0=3.715708546e-8, boost,
                     floor=1e-34, sink=Sink(kernel=:uniform, creation_start_time=Inf), kwargs...)
-    xs = 2.243968060e16
+    xs = 1.5 * (2 * 2.393565931e17 / n)      # 1.5 dx, at the centre of a cell
     add_particles!(sim, :sink; x=[xs, xs, -xs, -xs], y=1.0, z=1.0, mass=1.988409871e34,
                    vx=boost)
     return sim, 2 * _Q_YEAR
