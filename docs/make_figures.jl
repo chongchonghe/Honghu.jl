@@ -916,23 +916,47 @@ function figure_gravity_collapse()
         return central(sim) / (10 / cos(freefall_beta(sim.t))^6) - 1
     end
     println("  collapse, t = 0.05, central density against cold free fall (relative error, order):")
-    for (lbl, rec) in (("PCM", PCM()), ("PPM", PPM()))
-        e = [freefall_run(n, rec) for n in (16, 32, 64)]
-        @printf("    %s: 16^3 %.2e, 32^3 %.2e, 64^3 %.2e; orders %.2f, %.2f\n", lbl, e...,
-                log2(abs(e[1] / e[2])), log2(abs(e[2] / e[3])))
+    ep = [freefall_run(n, PCM()) for n in (16, 32, 64)]
+    @printf("    PCM: 16^3 %.2e, 32^3 %.2e, 64^3 %.2e; orders %.2f, %.2f\n", ep...,
+            log2(abs(ep[1] / ep[2])), log2(abs(ep[2] / ep[3])))
+    # PPM's error at the centre is so small that SSPRK2's time error is a part of it: each
+    # grid runs again with the step halved, and the time error, of second order, is removed
+    # by Richardson extrapolation, e_x = (4 e(dt/2) - e(dt)) / 3; at 16^3 a quarter step
+    # checks that the time error is of second order
+    e1 = [freefall_run(n, PPM()) for n in (16, 32, 64)]
+    e2 = [freefall_run(n, PPM(); dt=2.5e-5 * 32 / n) for n in (16, 32, 64)]
+    ex = @. (4 * e2 - e1) / 3
+    @printf("    PPM, step as above: 16^3 %.3e, 32^3 %.3e, 64^3 %.3e\n", e1...)
+    @printf("    PPM, step halved:   16^3 %.3e, 32^3 %.3e, 64^3 %.3e\n", e2...)
+    @printf("    PPM, time error at the step above, 4/3 (e(dt) - e(dt/2)): %s\n",
+            join((@sprintf("%.2e", 4 / 3 * (a - b)) for (a, b) in zip(e1, e2)), ", "))
+    @printf("    PPM, spatial error (time error removed): 16^3 %.2e, 32^3 %.2e, 64^3 %.2e; orders %.2f, %.2f\n",
+            ex..., log2(abs(ex[1] / ex[2])), log2(abs(ex[2] / ex[3])))
+    let e4 = freefall_run(16, PPM(); dt=2.5e-5)
+        @printf("    PPM 16^3, steps 1e-4, 5e-5, 2.5e-5: %.4e, %.4e, %.4e; ratio of differences %.2f\n",
+                e1[1], e2[1], e4, (e1[1] - e2[1]) / (e2[1] - e4))
     end
     # the velocity jump between cells of the falling core, u = -alpha x, against its sound
     # speed after adiabatic compression from rho = 10, p = 0.1 (or p = 1)
-    let b = freefall_beta(0.05), alpha = w * sin(b) / cos(b)^3, rho = 10 / cos(b)^6
-        cs(p0) = sqrt(5 / 3 * p0 * (rho / 10)^(5 / 3) / rho)
-        @printf("    t = 0.05: alpha %.3f, core sound speed %.3f; du/cs %s, and %.2f at 16^3 with p = 1\n",
-                alpha, cs(0.1), join((@sprintf("%.2f", alpha * 1.2 / n / cs(0.1)) for n in (16, 32, 64)), ", "),
-                alpha * 1.2 / 16 / cs(1.0))
-    end
+    b = freefall_beta(0.05)
+    alpha, rho = w * sin(b) / cos(b)^3, 10 / cos(b)^6
+    cs(p0, rho) = sqrt(5 / 3 * p0 * (rho / 10)^(5 / 3) / rho)
+    du = [alpha * 1.2 / n / cs(0.1, rho) for n in (16, 32, 64)]
+    @printf("    t = 0.05: alpha %.3f, core sound speed %.3f; du/cs %s, and %.2f at 16^3 with p = 1\n",
+            alpha, cs(0.1, rho), join((@sprintf("%.2f", d) for d in du), ", "), alpha * 1.2 / 16 / cs(1.0, rho))
+    # the rarefaction from the edge moves in no faster than the core's sound speed at t = 0.05
+    @printf("    core sound speed %.3f at t = 0, %.3f at t = 0.05; rarefaction travels at most %.4f by t = 0.05 (%.4f with p = 1)\n",
+            cs(0.1, 10.0), cs(0.1, rho), 0.05 * cs(0.1, rho), 0.05 * cs(1.0, rho))
+    @printf("    initial density at r = 0.4: 1 - rho/rho0 = %.1e\n", 1 - (1 + tanh(0.1 / 0.025)) / 2)
     # what sets the PCM error: the step, and the sound speed of the core (pressure x 10,
     # with the step halved, since the ambient sound speed rises to 408)
-    @printf("    PCM 16^3: step halved %.2e, pressure 1 instead of 0.1 %.2e\n",
-            freefall_run(16, PCM(); dt=5e-5), freefall_run(16, PCM(); dt=5e-5, p=1.0))
+    eh, e10 = freefall_run(16, PCM(); dt=5e-5), freefall_run(16, PCM(); dt=5e-5, p=1.0)
+    @printf("    PCM 16^3: step halved %.2e, pressure 1 instead of 0.1 %.2e\n", eh, e10)
+    # the four PCM errors against du/cs: least-squares slope of log e on log(du/cs)
+    let X = log.([du; alpha * 1.2 / 16 / cs(1.0, rho)]), Y = log.([ep; e10])
+        @printf("    PCM error against du/cs, fitted exponent %.2f\n",
+                sum((X .- sum(X) / 4) .* (Y .- sum(Y) / 4)) / sum((X .- sum(X) / 4) .^ 2))
+    end
     ref(dt) = readline_quokka("collapse32_t0.05_dt$(dt).txt")
     function line(dt, riemann, order)
         local sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
@@ -976,7 +1000,7 @@ function figure_gravity_collapse()
     x = q[:, 1]
     names = ("density", "x velocity", "potential")
     # free fall of the shells that start inside r0 = 0.4, where the tanh edge leaves the
-    # density uniform to 4e-4: rho = rho0 / cos^6(b), u = -w sin(b) / cos^3(b) x
+    # density uniform to 3.4e-4 (printed above): rho = rho0 / cos^6(b), u = -w sin(b) / cos^3(b) x
     xf = range(-0.4, 0.4; length=2) .* cos(b)^2
     ff = (fill(10 / cos(b)^6, 2), -w * sin(b) / cos(b)^3 .* xf)
     panels = map(1:3) do k
