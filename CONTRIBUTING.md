@@ -19,7 +19,7 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run `test/pre-pr.sh` and make it pass (see "Before a pull request" below).
-4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. The pull request may be merged before CI finishes, as `test/pre-pr.sh` is the check that gates it; a CI run that has already failed is explained first, and a failure found after the merge is fixed in a pull request of its own.
+4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. `test/pre-pr.sh` runs before the pull request opens, and CI tests every later push; the maintainer merges once CI has passed on the head. A failed run is explained first, and a failure found after the merge is fixed in a pull request of its own.
 
 What a change is expected to include:
 
@@ -30,7 +30,9 @@ What a change is expected to include:
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
 
-A pull request the maintainer opens from a branch of this repository gets a Claude Code session of its own, which reviews it and then watches it by the house rules in `.claude/skills/steward/SKILL.md`. The session writes the pull request's description as a comment: each of its readiness comments lists the changes the body needs, for the maintainer to apply. The label `no-agent` keeps a pull request out of this; the label `agent-blocked` means its session has stopped and waits for the maintainer, who removes the label to let it go on.
+Every pull request gets a review from GitHub Copilot, requested again on each push. Its instructions are in `.github/copilot-instructions.md` and `.github/instructions/`: it checks that the title and body, which become the commit on `main`, are true of the code, that changed docs pages agree with the code, and the rules of `REVIEW.md`. Answer each of its comments: fix what is real, and say with evidence why the rest is not. Copilot's comments are a reviewer's findings; only the maintainer decides what a pull request must change.
+
+The maintainer's own pull requests are written in a Claude Code session, which opens the pull request and, on `/ship`, reviews the change, pushes fixes and watches it by the house rules in `.claude/skills/steward/SKILL.md` until the maintainer merges it.
 
 ## Before a pull request
 
