@@ -115,9 +115,9 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
     @testset "RadDust against the error-controlled solve" begin
         # Quokka's RadDust (grey) and RadDustMG (four groups), with B = a T^4;
         # the reference integrates the model's own ODE. Compared over the whole
-        # history, as Quokka's test does; Quokka's tolerance is 3e-3, and first
-        # order in dt = 1e-8 gives 2e-4 here. With a constant opacity the answer
-        # does not depend on the grouping.
+        # history, so that an error at any time counts. The bound 1e-3 is five
+        # times the 2e-4 that first order in dt = 1e-8 gives here. With a
+        # constant opacity the answer does not depend on the grouping.
         for groups in (Honghu.GREY, RadiationGroups([1e-3, 0.1, 1.0, 10.0, 1e3]))
             sim, tmax = P.rad_dust(; groups)
             ts = Float64[]

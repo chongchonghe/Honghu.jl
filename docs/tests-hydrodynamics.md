@@ -55,7 +55,7 @@ With $u$ and $p$ uniform, the momentum and energy equations hold identically, an
 | 256 | $2.36\times10^{-2}$ | $2.05\times10^{-4}$ | $6.12\times10^{-5}$ |
 | order, last two | 0.95 | 1.98 | 2.26 |
 
-Relative $L_1$ errors. PCM and PLM converge at first and second order. PPM stops below third order because its monotonicity constraint flattens the parabola at the two extrema of the sine wave, as in Athena++ and Quokka.
+Relative $L_1$ errors. PCM and PLM converge at first and second order. PPM stops below third order because its monotonicity constraint, that of Colella & Woodward (1984), flattens the parabola at the two extrema of the sine wave, a known property of that limiter at smooth extrema (Colella & Sekora 2008).
 
 ## 3. Kelvin-Helmholtz instability
 
@@ -159,6 +159,8 @@ The unit tests check:
 
 ## References
 
+- Colella, P. & Sekora, M. D. 2008, J. Comput. Phys., 227, 7069.
+- Colella, P. & Woodward, P. R. 1984, J. Comput. Phys., 54, 174.
 - Gardiner, T. A. & Stone, J. M. 2008, J. Comput. Phys., 227, 4123.
 - Sedov, L. I. 1959, Similarity and Dimensional Methods in Mechanics (New York: Academic Press).
 - Sod, G. A. 1978, J. Comput. Phys., 27, 1.

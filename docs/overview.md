@@ -37,7 +37,7 @@ The step is the smallest of the limits of the active physics:
 - with radiation, at most 10 radiation substeps per step: $\Delta t \le 10\,\Delta t_\mathrm{rad}$, with $\Delta t_\mathrm{rad} = C_\mathrm{rad}/(\hat c\sum_d 1/\Delta x_d)$ and $C_\mathrm{rad} = 0.3$;
 - with particles, no particle may cross more than half of a cell.
 
-Self-gravity adds no limit of its own, and neither does Quokka's. Without hydrodynamics, the step is the radiation step.
+Self-gravity adds no limit of its own. The Courant condition does not see the gravitational acceleration, so a cold gas starting from rest, whose sound speed is small, can take a step longer than its free-fall time; such a run passes its own step to `step!`. Without hydrodynamics, the step is the radiation step.
 
 ## The numerical methods
 

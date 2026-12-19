@@ -8,7 +8,7 @@ The figures and the numbers in the tables are made by `julia --project=. -t auto
 
 ## 1. Brio-Wu shock tube
 
-A Riemann problem with every MHD wave but the rotational one, compared against Quokka run with the same scheme and the same time step. The solution has a fast rarefaction, a slow compound wave, a contact, a slow shock and a fast rarefaction; with the compound wave it has no closed-form solution, so the reference is another code running the same scheme.
+A Riemann problem with every MHD wave but the rotational one, compared against Quokka run with the same scheme and the same time step. The solution has a fast rarefaction, a slow compound wave, a contact, a slow shock and a fast rarefaction; with the compound wave it has no closed-form solution, so this is a cross-check against another code running the same scheme: it measures agreement, not accuracy.
 
 | Setup | |
 |:---|:---|
