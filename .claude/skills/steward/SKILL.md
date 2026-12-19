@@ -33,7 +33,7 @@ A fix is done when it is pushed. After each fix: run the test files it touches (
 
 ## The pull request body
 
-The body becomes the squash commit on `main`, so it must describe the code the maintainer merges. The watch may not edit a pull request's title or body (Claude Code blocks it), so the maintainer does, from your text. Once per settled revision, in step 3 of the readiness comment, compare the body with the code at that commit, following `.github/pull_request_template.md`. For each part that the commits since the last readiness comment made untrue or left out (a method, a number, a test, a decision, the commit a check ran on), write its replacement under **Body changes** in the readiness comment, ready to paste. Tick a checklist item in that text only for a check that ran on that revision, and name its commit under it. The readiness comment stays out of the body.
+The body becomes the squash commit on `main`, so it must describe the code the maintainer merges. Write the description as a comment: once per settled revision, in step 3 of the readiness comment, compare the body with the code at that commit, following `.github/pull_request_template.md`. For each part that the commits since the last readiness comment made untrue or left out (a method, a number, a test, a decision, the commit a check ran on), write its replacement under **Body changes** in the readiness comment, ready to paste. Tick a checklist item in that text only for a check that ran on that revision, and name its commit under it. The readiness comment stays out of the body.
 
 ## The readiness comment
 
