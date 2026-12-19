@@ -8,7 +8,11 @@ LocalPreferences.toml
 *.honghu
 *.h3d
 .DS_Store
-.claude/
+.claude/*
+# the watch of a pull request (/ship, /steward) reads its house rules from the checkout
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/steward/
 .rscode/
 
 /examples/*.png
