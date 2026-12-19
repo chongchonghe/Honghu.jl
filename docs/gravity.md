@@ -65,7 +65,7 @@ Quokka's sequence is the Strang one without its first half-kick and with an extr
 - Sizes: a grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
 - Hydrostatic equilibrium is not kept exactly. The kick and the pressure gradient of the Godunov scheme balance only to the truncation error, and the gas at rest develops a spurious flow that converges at second order ([Isothermal atmosphere](tests-gravity.md#isothermal-atmosphere)). With PPM, HLLC and SSP-RK2 together, a stratified atmosphere instead grows a flow of Mach numbers up to 0.03 that does not converge; SSP-RK3 or PLM remove it.
 - The external field is uniform; a field that varies in space or time uses a `strang_sources` hook.
-- No gravitational time-step limit: the Courant condition does not see the acceleration, so a cold gas starting from rest can take a step longer than its free-fall time, and such a run passes its own step to `step!`. Particles are in their own guide, [Particles](particles.md).
+- No gravitational time-step limit. The Courant condition keeps the step below the free-fall time where the grid resolves the Jeans length ($\Delta t/t_\mathrm{ff} \lesssim 3.3\,C\,\Delta x/\lambda_J$), but a gas whose Jeans length is not resolved, such as a nearly pressureless one, can take a longer step, and such a run passes its own step to `step!`. Particles are in their own guide, [Particles](particles.md).
 
 ## References
 
