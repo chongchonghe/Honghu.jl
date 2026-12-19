@@ -1212,6 +1212,106 @@ function figure_particles_oscillation()
 end
 
 # Names on the command line select figures; none selects all of them.
+# --- Cooling: the isochoric test, the two solvers over the table, the power law -------
+const QUOKKA_DATA = joinpath(@__DIR__, "..", "test", "data", "quokka")
+
+# The reference linearly interpolated onto the run's times, held at its ends: Quokka's
+# relative L1 norm (`testResampledCoolingTest.cpp`).
+function _cooling_l1(ts, Ts, tr, Tr)
+    Ti = map(ts) do t
+        t <= tr[1] && return Tr[1]
+        t >= tr[end] && return Tr[end]
+        i = searchsortedlast(tr, t)
+        w = (t - tr[i]) / (tr[i+1] - tr[i])
+        (1 - w) * Tr[i] + w * Tr[i+1]
+    end
+    return sum(abs.(Ts .- Ti)) / sum(abs.(Ti))
+end
+
+function figure_cooling_isochoric()
+    tr, Tr = P.cooling_reference()
+    rows = filter(l -> !startswith(l, '#'), readlines(joinpath(QUOKKA_DATA, "resampled_cooling.txt")))
+    tq = [parse(Float64, split(l)[1]) for l in rows]
+    Tq = [parse(Float64, split(l)[2]) for l in rows]
+    @printf("  Quokka (3D, MHD): %d steps, L1 vs Grackle %.4f, T_final %.6f K\n",
+            length(tq) - 1, _cooling_l1(tq, Tq, tr, Tr), Tq[end])
+    yr = Honghu.CGS.year
+    pl = plot(; xscale=:log10, yscale=:log10, xlabel="t (yr)", ylabel="T (K)", legend=:bottomleft,
+              title="isochoric cooling from 1e7 K, rho = 1e-26 g/cm^3")
+    plot!(pl, tr[2:end] ./ yr, Tr[2:end]; c=:black, lw=3, label="Grackle")
+    plot!(pl, tq[2:end] ./ yr, Tq[2:end]; c=:gray, lw=1.5, ls=:dash, label="Quokka (MHD)")
+    for solver in (HeunEulerCooling(), ExactCooling()), mhd in (false, true)
+        sim, tmax = P.resampled_cooling(; mhd, solver)
+        ts, Ts = [0.0], [1.0e7]
+        while sim.t < tmax
+            step!(sim, min(timestep(sim), tmax - sim.t))
+            push!(ts, sim.t)
+            push!(Ts, gas_temperature(sim)[4, 1, 1])
+        end
+        d = sim.diag
+        @printf("  %s, %s: %d steps, L1 vs Grackle %.4f, vs Quokka %.2e, T_final %.6f K, work per cell %.2f mean / %d max, %d failures\n",
+                nameof(typeof(solver)), mhd ? "MHD" : "hydro", length(ts) - 1,
+                _cooling_l1(ts, Ts, tr, Tr), _cooling_l1(ts, Ts, tq, Tq), Ts[end],
+                d.cool_steps / d.cool_cells, d.cool_max, d.cool_failures)
+        solver isa ExactCooling &&
+            scatter!(pl, ts[2:3:end] ./ yr, Ts[2:3:end]; ms=2.5, msw=0, c=mhd ? 2 : 1,
+                     label=mhd ? "Honghu (MHD)" : "Honghu (hydro)")
+    end
+    save(plot(pl; size=(640, 440)), "cooling_isochoric.png")
+end
+
+# One half step of the table's cooling in each of 480 cells: densities 1e-30 to 1e-21
+# g cm^-3, temperatures 10 K to 3e8 K, steps of 1e3, 1e5 and 1e7 yr. The error is against
+# ExactCooling, which a Heun-Euler pair converges to as its tolerance shrinks.
+function table_cooling_solvers()
+    tab = read_cooling_table()
+    f, eos = ResampledCooling(tab), TabulatedEOS(tab)
+    yr = Honghu.CGS.year
+    cells = [(10.0^lr, 10.0^lT, dt) for lr in -30:1:-21, lT in 1:0.5:8.5, dt in (1e3yr, 1e5yr, 1e7yr)]
+    function sweep(solver)
+        E = Vector{Float64}(undef, length(cells))
+        work, wmax, fails = 0, 0, 0
+        t = @elapsed for (c, (rho, T, dt)) in enumerate(cells)
+            E0 = Honghu.eint_from_temperature(eos, rho, T)
+            Ef = Honghu.eint_from_temperature(eos, rho, 2.7)
+            y, n, ok = Honghu.integrate_cooling(solver, f, eos, rho, 0.0, E0, dt, Ef)
+            E[c] = max(y, Ef)
+            work += n
+            wmax = max(wmax, n)
+            fails += !ok
+        end
+        return E, work / length(cells), wmax, fails, t / length(cells)
+    end
+    solvers = (("HeunEulerCooling() (Quokka's tolerances)", HeunEulerCooling()),
+               ("HeunEulerCooling(reltol = 1e-8, abstol_fraction = 1e-8)",
+                HeunEulerCooling(; reltol=1e-8, abstol_fraction=1e-8, max_steps=10^8)),
+               ("ExactCooling()", ExactCooling()))
+    sweep.(last.(solvers))                       # compile
+    Eex = first(sweep(ExactCooling()))
+    println("  | solver | max relative error | mean work | max work | failures | time per cell |")
+    for (name, s) in solvers
+        E, mean, wmax, fails, t = sweep(s)
+        @printf("  | %s | %.1e | %.1f | %d | %d | %.2f us |\n", name,
+                maximum(abs.(E ./ Eex .- 1)), mean, wmax, fails, 1e6t)
+    end
+end
+
+# Heun-Euler on the power law against its closed form, at three tolerances (with room for
+# the substeps a tight tolerance needs).
+function table_cooling_power_law()
+    for alpha in (0.5, -0.5), reltol in (1e-4, 1e-6, 1e-8)
+        sim, tmax = P.power_law_cooling(; n=(4, 1, 1), alpha,
+                                        solver=HeunEulerCooling(; reltol, abstol_fraction=reltol,
+                                                                max_steps=10^6))
+        run!(sim; tmax, verbose=false)
+        T = gas_temperature(sim)[2, 1, 1]
+        d = sim.diag
+        @printf("  alpha = %4.1f, reltol = %.0e: %d steps, relative error of T(t_end) %.1e, %.1f substeps per cell (max %d), %d failures\n",
+                alpha, reltol, d.steps, abs(T / P.power_law_cooling_exact(sim, sim.t) - 1),
+                d.cool_steps / d.cool_cells, d.cool_max, d.cool_failures)
+    end
+end
+
 want(name) = isempty(ARGS) || name in ARGS
 
 println("writing figures to $OUT")
@@ -1259,4 +1359,9 @@ pwant(name) = want("particles") || "particles_$name" in ARGS
 pwant("binary") && figure_particles_binary()
 pwant("oscillation") && figure_particles_oscillation()
 pwant("warm") && table_particles_warm_start()
+# `cooling` makes the figure and both tables, `cooling_<name>` one of them
+cwant(name) = want("cooling") || "cooling_$name" in ARGS
+cwant("isochoric") && figure_cooling_isochoric()
+cwant("solvers") && table_cooling_solvers()
+cwant("power_law") && table_cooling_power_law()
 println("done")

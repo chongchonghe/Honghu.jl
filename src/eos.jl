@@ -19,7 +19,10 @@ A concrete subtype `E` must implement
   - [`heat_capacity`](@ref)`(eos, rho, T)`
 
 Only the first four are needed for pure hydrodynamics; the rest are used by the
-radiation-matter coupling. `test/test_extensions.jl` pins this list: it defines
+radiation-matter coupling, and [`temperature`](@ref) and
+[`eint_from_temperature`](@ref) also by the cooling ([`Cooling`](@ref)). An EOS whose
+heat capacity depends on the temperature also returns `false` from
+[`has_constant_heat_capacity`](@ref), so that a run with radiation refuses it. `test/test_extensions.jl` pins this list: it defines
 an EOS implementing exactly these methods and runs a simulation with it.
 
 !!! warning "The built-in HLLC solver assumes a gamma-law gas"
@@ -109,3 +112,83 @@ Volumetric heat capacity `∂(eint)/∂T` at fixed density.
 Adiabatic index `gamma`.
 """
 @inline adiabatic_index(eos::IdealGas) = eos.gamma
+
+"""
+    has_constant_heat_capacity(eos) -> Bool
+
+Whether the volumetric heat capacity per unit density, `heat_capacity(eos, rho, T) / rho`,
+is independent of the temperature. The matter-radiation coupling solvers take
+`T = E_int / (rho c_v)` with one `c_v` per cell and solve, so `Simulation` refuses
+radiation with an EOS for which this is `false`. The default is `true`; an EOS whose heat
+capacity varies with `T` must return `false`.
+"""
+has_constant_heat_capacity(::AbstractEOS) = true
+
+"""
+    TabulatedEOS(table = read_cooling_table(); gamma = 5/3)
+
+A gamma-law gas whose temperature comes from a table in density and specific internal
+energy, such as the cooling table ([`read_cooling_table`](@ref)), Quokka's `EOSTabulated`.
+The pressure, the sound speed and the internal energy are those of [`IdealGas`](@ref)
+with `gamma`; only [`temperature`](@ref) and its inverse are the table's. A cooling table's
+temperature carries the mean molecular weight of the gas as it ionizes, which a constant
+`cv` cannot. CGS units.
+
+The temperature is interpolated in the [`fast_lg`](@ref) coordinate, of `fast_lg(T)`,
+and is clamped at the table's edges. [`eint_from_temperature`](@ref) inverts that
+interpolant exactly: along the energy it is linear in each table cell, so the inverse is
+one search over the nodes and one division, not an iteration. A temperature below
+(above) the table's range at that density returns the table's lowest (highest) energy.
+[`heat_capacity`](@ref) is `rho / (dT/de)` by a centred difference over half a table
+cell, because `T(e)` has kinks at the nodes; it is not constant
+([`has_constant_heat_capacity`](@ref)), so a simulation with radiation refuses this EOS.
+"""
+struct TabulatedEOS{T<:AbstractFloat} <: AbstractEOS
+    grid::FastLogGrid{T}
+    lgT::Matrix{T}           # fast_lg of the temperature, (n_rho, n_e)
+    gamma::T
+    elo::T                   # the energy axis, physical (erg g^-1)
+    ehi::T
+end
+
+function TabulatedEOS(table::FastLogTable=read_cooling_table(); gamma::Real=5 / 3)
+    gamma > 1 || throw(ArgumentError("TabulatedEOS needs gamma > 1, got $gamma"))
+    return TabulatedEOS(table.grid, _inverse_fast_pow2.(table["temperature"]), Float64(gamma),
+                        table.lo[2], table.hi[2])
+end
+
+@inline pressure(eos::TabulatedEOS, rho, eint) = (eos.gamma - 1) * eint
+@inline internal_energy(eos::TabulatedEOS, rho, p) = p / (eos.gamma - 1)
+@inline soundspeed(eos::TabulatedEOS, rho, p) = _sqrt(eos.gamma * p / rho)
+@inline adiabatic_index(eos::TabulatedEOS) = eos.gamma
+@inline temperature(eos::TabulatedEOS, rho, eint) =
+    fast_pow2(interpolate(eos.grid, eos.lgT, rho, eint / rho))
+has_constant_heat_capacity(::TabulatedEOS) = false
+
+@inline function eint_from_temperature(eos::TabulatedEOS, rho, Tgas)
+    g = eos.grid
+    i1, w1 = _locate(g, 1, _fastlog_coord(rho))
+    v = fast_lg(Float64(Tgas))
+    # `fast_lg` inverts `fast_pow2` to round-off; one Newton step makes it exact enough
+    # that the round trip T -> e -> T holds to 1e-14.
+    p = fast_pow2(v)
+    v -= (p - Tgas) / (p * log(2.0))
+    n = g.n[2]
+    v <= _row(eos.lgT, i1, w1, 0) && return rho * eos.elo
+    v >= _row(eos.lgT, i1, w1, n - 1) && return rho * eos.ehi
+    lo, hi = 0, n - 1                       # row(lo) < v < row(hi): bisect over the nodes
+    while hi - lo > 1
+        mid = (lo + hi) >>> 1
+        _row(eos.lgT, i1, w1, mid) <= v ? (lo = mid) : (hi = mid)
+    end
+    vlo, vhi = _row(eos.lgT, i1, w1, lo), _row(eos.lgT, i1, w1, hi)
+    x = _node(g, 2, lo) + (v - vlo) / (vhi - vlo) * g.dc[2]
+    return rho * fast_pow2(x)
+end
+
+function heat_capacity(eos::TabulatedEOS, rho, Tgas)
+    e = eint_from_temperature(eos, rho, Tgas) / rho
+    h = e * (fast_pow2(eos.grid.dc[2] / 2) - 1)
+    dTde = (temperature(eos, rho, rho * (e + h)) - temperature(eos, rho, rho * (e - h))) / (2h)
+    return rho / dTde
+end
