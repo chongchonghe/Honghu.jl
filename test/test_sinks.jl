@@ -1,8 +1,7 @@
-# Sink particles: the type and what it needs of a simulation, then Quokka's three
-# sink tests (ParticleSink, ParticleAccretionBH, ParticleSinkFormation, as the
-# problems `sink_overlap`, `sink_bondi_hoyle`, `sink_formation`), then the invariants
-# Honghu adds: no sink forms in a zone, mass and momentum of gas plus sinks, the same
-# flags on any thread count, and a checkpoint that keeps them.
+# Sink particles: the type and what it needs of a simulation; the three sink problems
+# (`sink_overlap`, `sink_bondi_hoyle`, `sink_formation`) against their exact answers;
+# then the invariants: no sink forms in a zone, mass and momentum of gas plus sinks, the
+# same flags on any thread count, and a checkpoint that keeps them.
 
 # The gas summed exactly (in BigFloat): a floating-point sum of a box that holds a cell
 # 1e9 times denser than the rest rounds at 1e-14 relative or worse, by an amount that
@@ -40,13 +39,52 @@ _sink_test_box(; n=16, sink=Sink()) =
     @test !Honghu.has_sinks(Simulation(n=8, gravity=g, particles=(Gravitating(),)))
 end
 
-# Quokka's ParticleSink: the density along x after one step against the four-sink
-# profile, at rest and boosted along x, with Quokka's bounds: mass to 1e-14, the line
-# to 1e-5 in L1, the accreted angular momentum the same in both frames to 3%.
-@testset "ParticleSink: overlapping zones of four sinks (Quokka)" begin
+# The exact answers of the three sink problems. Over one step the sink operator alone
+# (`sink_step!` on the initial, uniform state) must give them to round-off; a full step
+# then moves the gas first, by the hydrodynamics and the kicks, and the bounds of those
+# checks are the measured errors with a margin. The masses of gas plus sinks are exact
+# by construction up to round-off of the largest cell's mass: at most 2.6e-15 measured,
+# where a sink takes a cell 1e9 times denser than the rest down to rho_J (bound 1e-14).
+
+# The four-sink profile of `sink_overlap` along x through the sinks' cells, and the
+# rate of each sink: uniform gas at 10 K with mean molecular weight m_p, isothermal
+# c_s^2 = k T / mu, beta = P / (B0^2 / 2); the uniform kernel lowers each cell of a
+# sink's 7^3 cube by Mdot dt / (7 dx)^3.
+function _overlap_exact(sim, dt)
+    mu, B0, T0 = P._Q_MP, 3.715708546e-8, 10.0
+    Mdot = P.bondi_hoyle_rate(; M=1.988409871e34, rho=P._Q_MP, cs=sqrt(P._Q_KB * T0 / mu),
+                              beta=P._Q_MP / mu * P._Q_KB * T0 / (B0^2 / 2))
+    g = sim.grid
+    dx = g.dx[1]
+    drho = Mdot * dt / (7dx)^3
+    profile = map(1:g.n[1]) do ii
+        x = g.xlo[1] + (ii - 0.5) * dx
+        abs(x) <= 1.5001dx ? P._Q_MP - 4drho : abs(x) <= 5.0001dx ? P._Q_MP - 2drho : P._Q_MP
+    end
+    return Mdot, profile
+end
+_overlap_line(sim) = (g = sim.grid; sim.U[1, g.lo[1]:g.hi[1], g.lo[2]+16, g.lo[3]+16])
+
+@testset "sink_overlap: four overlapping zones against the exact profile" begin
+    # the operator alone, at rest and boosted: exact to round-off, which the boost
+    # amplifies by u^2 / c_s^2 = 1.2e5 (the pressure is E - rho u^2 / 2)
+    for (boost, tol) in ((0.0, 1e-13), (1e7, 1e-10))
+        sim, dt = P.sink_overlap(; boost)
+        Mdot, profile = _overlap_exact(sim, dt)
+        m0 = _sink_total_mass(sim)
+        Honghu.sink_step!(sim, dt)
+        @test maximum(abs.(_overlap_line(sim) .- profile)) / P._Q_MP < tol
+        @test all(abs.(sim.particles.sink.mdot ./ Mdot .- 1) .< tol)
+        @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+    end
+    # a full step: the hydrodynamics and the kicks move the gas by 2.8e-7 in L1 before
+    # the sinks accrete (bound 1e-6); the accreted angular momentum differs between the
+    # frames by 3.7e-3 (bound 1e-2), since the boosted sinks drift 0.04 dx before they
+    # accrete; mass and momentum of gas plus sinks are exact
     Lacc = Dict{Float64,Vector{NTuple{3,Float64}}}()
     for boost in (0.0, 1e7)
         sim, dt = P.sink_overlap(; boost)
+        Mdot, profile = _overlap_exact(sim, dt)
         m0, p0 = _sink_total_mass(sim), _sink_total_momentum(sim)
         step!(sim, dt)
         @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
@@ -56,38 +94,24 @@ end
         @test nrepaired(sim) == 0
         ps = sim.particles.sink
         @test sim.diag.mass_accreted ≈ sum(ps.mdot) * dt rtol = 1e-14
-        @test all(ps.mdot .> 0)
-
-        g = sim.grid
-        dx = g.dx[1]
-        mu, B0 = P._Q_MP, 3.715708546e-8
-        cs = sqrt(P._Q_KB * 10.0 / mu)
-        Mdot = P.bondi_hoyle_rate(; M=1.988409871e34, rho=P._Q_MP, cs,
-                                  beta=P._Q_MP / mu * P._Q_KB * 10.0 / (B0^2 / 2))
-        drho = Mdot * dt / (7dx)^3
-        j, k = g.lo[2] + 16, g.lo[3] + 16
-        err = sol = 0.0
-        for ii in 1:g.n[1]
-            x = g.xlo[1] + (ii - 0.5) * dx
-            ex = abs(x) <= 1.5001dx ? P._Q_MP - 4drho : abs(x) <= 5.0001dx ? P._Q_MP - 2drho : P._Q_MP
-            err += abs(sim.U[1, ii+g.ng[1], j, k] - ex)
-            sol += ex
-        end
-        @test err / sol < 1e-5
+        @test sum(abs.(_overlap_line(sim) .- profile)) / sum(profile) < 1e-6
         Lacc[boost] = [(ps.Lx[p], ps.Ly[p], ps.Lz[p]) for p in 1:4]
     end
-    # the sinks drift by v dt before they accrete, so L is invariant only approximately
     for p in 1:4
         a, b = Lacc[0.0][p], Lacc[1e7][p]
-        @test sqrt(sum(abs2, b .- a)) / sqrt(sum(abs2, a)) < 0.03
+        @test sqrt(sum(abs2, b .- a)) / sqrt(sum(abs2, a)) < 1e-2
     end
 end
 
-# Quokka's ParticleAccretionBH: the rate of a moving sink over the last four of eight
-# steps against Bondi-Hoyle-Lyttleton, to 1e-3 where Quokka asks 1%, on 32^3 where it
-# runs 128^3 (r_BH is below the cell size in both). The rate is read from `mdot`:
-# differencing the sink's mass would cancel, since a step adds 1e-16 of it.
-@testset "ParticleAccretionBH: the Bondi-Hoyle rate of a moving sink (Quokka)" begin
+# `sink_bondi_hoyle`: a sink moving through uniform gas. The operator alone gives the
+# Bondi-Hoyle-Lyttleton rate to round-off. Over eight steps the sink's gravity starts
+# to gather the gas, and the rate departs from it by less than 7e-5 (bound 3e-4); the
+# rate is read from `mdot`, since differencing the sink's mass would cancel (a step
+# adds 1e-16 of it).
+@testset "sink_bondi_hoyle: the rate of a moving sink against Bondi-Hoyle-Lyttleton" begin
+    sim, exact = P.sink_bondi_hoyle()
+    Honghu.sink_step!(sim, timestep(sim))
+    @test abs(sim.particles.sink.mdot[1] / exact - 1) < 1e-13
     sim, exact = P.sink_bondi_hoyle()
     ps = sim.particles.sink
     macc = tlast = 0.0
@@ -95,16 +119,33 @@ end
         step!(sim)
         s > 4 && (macc += ps.mdot[1] * sim.dt; tlast += sim.dt)
     end
-    @test abs(macc / tlast - exact) / exact < 1e-3
+    @test abs(macc / tlast - exact) / exact < 3e-4
     @test nrepaired(sim) == 0
 end
 
-# Quokka's ParticleSinkFormation: one sink, at the centre of the denser cell; gas plus
-# sinks keep their mass to Quokka's 1e-14 after the step that forms it and 1e-13 after
-# twenty more, in which it accretes.
-@testset "ParticleSinkFormation: one sink at the density peak (Quokka)" begin
+# `sink_formation`: the cell at 1.2 rho_c forms one sink at its centre with the mass
+# above the Jeans density, rho_J = pi c_s^2 (1 + 0.74 / beta) / (16 G dx^2) with the
+# isothermal c_s^2 = k T / m_p and beta = P / (B0^2 / 2) of that cell, and is left at
+# rho_J; the cell at 1.1 rho_c, two cells away, forms none.
+@testset "sink_formation: one sink with the mass above the Jeans density" begin
     sim, dt = P.sink_formation()
-    dx = sim.grid.dx[1]
+    g = sim.grid
+    dx = g.dx[1]
+    ic = (g.lo[1] + 16, g.lo[2] + 16, g.lo[3] + 16)     # the cell [0, dx)^3
+    rho = sim.U[1, ic...]
+    cs2 = P._Q_KB * 10.0 / P._Q_MP
+    beta = rho * cs2 / (1e-7^2 / 2)
+    rhoJ = pi * cs2 * (1 + 0.74 / beta) / (16 * P._Q_G * dx^2)
+    m0 = _sink_total_mass(sim)
+    Honghu.sink_step!(sim, dt)
+    ps = sim.particles.sink
+    @test length(ps) == 1 && sim.diag.sinks_formed == 1
+    @test all(isapprox.((ps.x[1], ps.y[1], ps.z[1]), dx / 2; atol=1e-9dx))
+    @test ps.mass[1] ≈ (rho - rhoJ) * dx^3 rtol = 1e-13
+    @test sim.U[1, ic...] ≈ rhoJ rtol = 1e-13
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+    # a full step, then twenty more in which the sink accretes
+    sim, dt = P.sink_formation()
     m0 = _sink_total_mass(sim)
     step!(sim, dt)
     ps = sim.particles.sink
@@ -116,7 +157,7 @@ end
     end
     @test length(ps) == 1
     @test ps.mass[1] > 0 && ps.mdot[1] > 0
-    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-13
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
     @test nrepaired(sim) == 0
 end
 

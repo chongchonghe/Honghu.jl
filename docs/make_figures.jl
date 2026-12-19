@@ -1225,6 +1225,10 @@ function figure_particles_sinks()
     pl = plot(xlabel="x / dx", ylabel="rho / rho_0", title="four sinks, one step (uniform kernel)", ylims=(0.895, 1.005), legend=:bottomleft)
     Ls = Dict{Float64,Vector{NTuple{3,Float64}}}()
     for (m, boost) in enumerate((0.0, 1e7))
+        # the operator alone on the uniform state, against the exact answer, then a step
+        sim, dt = P.sink_overlap(; boost)
+        Honghu.sink_step!(sim, dt)
+        alone = sim
         sim, dt = P.sink_overlap(; boost)
         m0 = total_mass(sim)
         step!(sim, dt)
@@ -1238,6 +1242,9 @@ function figure_particles_sinks()
         ex = [abs(x) <= 1.5001dx ? mp - 4drho : abs(x) <= 5.0001dx ? mp - 2drho : mp for x in xs]
         line = [sim.U[1, ii+g.ng[1], g.lo[2]+16, g.lo[3]+16] for ii in 1:g.n[1]]
         l1 = sum(abs.(line .- ex)) / sum(ex)
+        aline = [alone.U[1, ii+g.ng[1], g.lo[2]+16, g.lo[3]+16] for ii in 1:g.n[1]]
+        @printf("  sink_overlap alone, boost %.0e: max |rho - exact| / rho0 %.1e, max |Mdot / exact - 1| %.1e\n",
+                boost, maximum(abs.(aline .- ex)) / mp, maximum(abs.(alone.particles.sink.mdot ./ Mdot .- 1)))
         m == 1 && plot!(pl, xs ./ dx, ex ./ mp; c=:black, lw=2, seriestype=:stepmid,
                         label="exact")
         scatter!(pl, xs ./ dx, line ./ mp; c=m, ms=(6, 3)[m], msw=0, shape=(:circle, :diamond)[m],
@@ -1252,6 +1259,9 @@ function figure_particles_sinks()
 
     pr = plot(xlabel="step", ylabel="Mdot / Mdot_BHL - 1", title="a moving sink, Gaussian kernel",
               legend=:topleft)
+    sim, exact = P.sink_bondi_hoyle()
+    Honghu.sink_step!(sim, timestep(sim))
+    @printf("  sink_bondi_hoyle alone: |Mdot / exact - 1| %.1e\n", abs(sim.particles.sink.mdot[1] / exact - 1))
     for (m, n) in enumerate((32, 64))
         sim, exact = P.sink_bondi_hoyle(; n)
         ps = sim.particles.sink
@@ -1265,11 +1275,22 @@ function figure_particles_sinks()
                 n, r[1], r[end])
     end
 
+    # the operator alone against the mass above the Jeans density of the cell [0, dx)^3
+    sim, dt = P.sink_formation()
+    g = sim.grid
+    dx = g.dx[1]
+    ic = (g.lo[1] + 16, g.lo[2] + 16, g.lo[3] + 16)
+    rho = sim.U[1, ic...]
+    cs2 = P._Q_KB * 10.0 / P._Q_MP
+    rhoJ = pi * cs2 * (1 + 0.74 / (rho * cs2 / (1e-7^2 / 2))) / (16 * P._Q_G * dx^2)
+    Honghu.sink_step!(sim, dt)
+    @printf("  sink_formation alone: %d sink(s), mass / ((rho - rho_J) dx^3) - 1 = %.1e, cell / rho_J - 1 = %.1e, rho / rho_J = %.3f\n",
+            length(sim.particles.sink), sim.particles.sink.mass[1] / ((rho - rhoJ) * dx^3) - 1,
+            sim.U[1, ic...] / rhoJ - 1, rho / rhoJ)
     sim, dt = P.sink_formation()
     m0 = total_mass(sim)
     step!(sim, dt)
     ps = sim.particles.sink
-    dx = sim.grid.dx[1]
     @printf("  sink_formation: %d sink(s) after the first step, at (%.3f, %.3f, %.3f) dx, mass %.4e g; mass of gas plus sinks %+.2e\n",
             length(ps), ps.x[1] / dx, ps.y[1] / dx, ps.z[1] / dx, ps.mass[1], total_mass(sim) / m0 - 1)
     for _ in 1:20

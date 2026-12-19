@@ -137,7 +137,8 @@ end
 """
     sink_overlap(; boost = 0, n = 32, kwargs...) -> (sim, dt)
 
-Quokka's `ParticleSink`: four sinks of 10 solar masses (`1.988409871e34` g), two at
+Four sinks whose accretion zones overlap, against the exact density profile (the
+setup of Quokka's `ParticleSink`): four sinks of 10 solar masses (`1.988409871e34` g), two at
 `x = +1.5 dx` and two at `x = -1.5 dx` (`y = z = 1` cm), in a periodic box
 `[-L, L]^3`, `L = 2.393565931e17` cm, of `n^3` cells, filled with gas of density
 `m_p`, mean molecular weight `m_p` and temperature 10 K at rest (or moving with the
@@ -160,7 +161,8 @@ end
 """
     sink_bondi_hoyle(; n = 32, kwargs...) -> (sim, Mdot)
 
-Quokka's `ParticleAccretionBH`: a sink of `0.005` solar masses (`9.942049355e30` g)
+A sink moving through uniform gas, against the Bondi-Hoyle-Lyttleton rate (the setup
+of Quokka's `ParticleAccretionBH`): a sink of `0.005` solar masses (`9.942049355e30` g)
 at the centre of a periodic box `[-L, L]^3`, `L = 4.795037710e16` cm, of `n^3`
 cells, moving at `(48900.88002, 28232.93624, 0)` cm/s through gas at rest of density
 `1e-25`, mean molecular weight `2.33 m_p` and temperature 10 K, with a field `1e-7`
@@ -183,15 +185,17 @@ end
 """
     sink_formation(; n = 32, kwargs...) -> (sim, dt)
 
-Quokka's `ParticleSinkFormation`: in a periodic box `[-L, L]^3`, `L = 3.949667304e19`
+A sink formed at a Jeans-unstable peak, against the mass above the Jeans density (the
+setup of Quokka's `ParticleSinkFormation`): in a periodic box `[-L, L]^3`, `L = 3.949667304e19`
 cm, of `n^3` cells, of gas at rest of density `m_p`, mean molecular weight `m_p`
 and temperature 10 K with a field `1e-7` along `x`, the cell `[0, dx)^3` holds
 `1.2 rho_J` and the cell two further along `x`, `[2dx, 3dx) x [0, dx)^2`, `1.1 rho_J`,
 with `rho_J = J^2 pi c^2 / (G dx^2)`, `J = 1/4`, of the adiabatic sound speed `c`
-(Quokka's choice for the setup; the sinks' own threshold uses the isothermal one
-with the field). MHD (HLLD, PPM), self-gravity, `gamma = 5/3`, [`Sink`](@ref) with
-formation from the start. `dt` is Quokka's first step, 0.1 Myr. The first step forms
-one sink, in the denser cell, which then accretes.
+(the sinks' own threshold uses the isothermal one with the field, which puts the
+denser cell at `1.99` of it). MHD (HLLD, PPM), self-gravity, `gamma = 5/3`, [`Sink`](@ref) with
+formation from the start. `dt` is 0.1 Myr. The first step forms one sink at the
+centre of the denser cell, with the mass `(rho - rho_J) dx^3` of its own `rho_J`, and
+leaves the cell at `rho_J`; the sink then accretes.
 """
 function sink_formation(; n::Integer=32, kwargs...)
     L, T0, B0 = 3.949667304e19, 10.0, 1e-7
