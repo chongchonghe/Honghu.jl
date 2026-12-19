@@ -24,4 +24,3 @@
 - [ ] Physics or algorithm change: `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together
 - [ ] Results, defaults or interface change: entry in `next-release.md`, with how to get the old behaviour back
 - [ ] New hot kernel: allocation check in `test/test_performance.jl`
-- [ ] Readiness comment on the head commit, from the maintainer's watch (`[N/A]` for an outside contributor)
