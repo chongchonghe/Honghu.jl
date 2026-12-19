@@ -175,7 +175,7 @@ In the reference solution, the two end states are in radiative equilibrium, $T =
 |---:|---:|---:|---:|
 | 256 | 0.19% | 4.21 | 0 |
 
-Quokka's tolerance for this test is 1%.
+The test requires an error below 0.3% at 256 cells, a margin of 1.6 over the measured 0.19%, and a smaller error than at 128 cells.
 
 ## 9. Mach 5 radiative shock
 

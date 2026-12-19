@@ -42,8 +42,8 @@ From Quokka (`inputs/DTypeFront_JAFF.toml`, `testDTypeFront_JAFF.cpp`):
 Choices that differ from Quokka:
 
   - **No radiation pressure.** Quokka runs with `beta_order = 1`; Honghu's photochemistry
-    needs `beta_order = 0`. Quokka's own reference is the Spitzer solution, which has no
-    radiation pressure, whenever `r_ch < r_s` ([`dtype_front_reference`](@ref)), as here.
+    needs `beta_order = 0`. The Spitzer solution, which has no radiation pressure, applies
+    when `r_ch < r_s` ([`dtype_front_reference`](@ref)), as here.
   - **`centered = true`** puts the source at the centre of a box `[-L, L]^3` and emits `Q`,
     the whole sphere, for measuring the shape of the region; Quokka has only the octant.
   - **`kernel`** is any deposition kernel of [`stromgren_iliev`](@ref); the default is
@@ -110,7 +110,7 @@ end
 """
     dtype_equilibrium_temperatures(; n_H = 139.9) -> (ionized, neutral)
 
-The two temperatures that Quokka's `DTypeFront_JAFF` test checks the gas against: the
+The equilibrium temperatures of the ionized and the neutral gas of [`dtype_front`](@ref): the
 equilibrium of fully ionized hydrogen with `n_e = n_H+ = n_H`, where photoheating (4.88 eV
 per recombination, since photoionizations balance recombinations) equals recombination,
 free-free and collisionally excited line cooling; and the equilibrium of neutral hydrogen
@@ -127,8 +127,8 @@ end
 """
     dtype_front_reference(t; Q = 4e46, n_H = 139.9)
 
-The reference radius of Quokka's `DTypeFront_JAFF` test at time `t` (s), in cm, with the
-quantities it is built from. With the ionized gas at its equilibrium temperature `T_eq`
+The Spitzer radius of [`dtype_front`](@ref) at time `t` (s), in cm, with the quantities it
+is built from. With the ionized gas at its equilibrium temperature `T_eq`
 ([`dtype_equilibrium_temperatures`](@ref)), `alpha_B = 2.63e-13 (T_eq / 1e4)^-0.7`, the
 sound speed `c_i = sqrt(k_B T_eq / (0.5 m_p))`, the Stromgren radius `r_s` and
 `t_s = r_s / c_i`, the Spitzer radius is `r_s (1 + 7 t / 4 t_s)^(4/7)`. Quokka also computes

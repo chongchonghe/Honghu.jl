@@ -108,25 +108,27 @@ end
     @test sim.diag.chem_failures == 0
 end
 
-@testset "Quokka's D-type front: Spitzer radius and equilibrium temperatures" begin
-    # Quokka's DTypeFront_JAFF at 16^3 to 0.3 of its end time (about 5.7 sound-crossing times
-    # of the Stromgren radius): its two checks, the effective radius within 3 sqrt(3) / 2
-    # cells of the Spitzer radius and the median temperatures of the cavity and of the
-    # neutral gas within 5% of their equilibria, hold already (measured: -0.06 cells,
-    # -0.05% and 0.00%).
+@testset "D-type front: Spitzer radius and equilibrium temperatures" begin
+    # dtype_front at 16^3 to 0.3 of its end time (about 5.7 sound-crossing times of the
+    # Stromgren radius). The radius bound is relative, since a bound in cells is a different
+    # fraction of the radius at each resolution. The bounds are margins over the errors
+    # measured here: the effective radius is 1.4% behind the Spitzer radius at the end
+    # (between -0.7% and -5.1% over the run, as the radius grows from 1.6 to 4.6 cells), so
+    # 5%; the median temperatures of the cavity and of the neutral gas are -0.05% and
+    # +0.003% off their equilibria at the end (at most 0.29% over the run), so 1%.
     Teq = P.dtype_equilibrium_temperatures()
-    @test Teq.ionized ≈ 7808 rtol = 1e-3                 # Quokka's balance, 4.88 eV per ionization
+    @test Teq.ionized ≈ 7808 rtol = 1e-3                 # the balance at 4.88 eV per ionization
     @test Teq.neutral ≈ 37.11 rtol = 1e-3                # its initial temperature: KI equilibrium
     @test P.dtype_front_reference(1.93e13).zeta < 1e-3   # the Spitzer regime, so no radiation pressure needed
     sim, tmax = P.dtype_front(n=16, solver=BackwardEulerChem())
     run!(sim; tmax=0.3tmax, verbose=false)
     ref = P.dtype_front_reference(sim.t)
-    @test abs(P.ionized_radius(sim) - ref.r_spitzer) < 3sqrt(3) / 2 * sim.grid.dx[1]
+    @test P.ionized_radius(sim) ≈ ref.r_spitzer rtol = 0.05
     T = gas_temperature(sim)
     x = field(sim, :X_2)[1] ./ (field(sim, :X_1)[1] .+ field(sim, :X_2)[1])
     med(v) = sort(v)[cld(length(v), 2)]
-    @test med(T[x .> 0.9]) ≈ Teq.ionized rtol = 0.05
-    @test med(T[x .< 1e-4]) ≈ Teq.neutral rtol = 0.05
+    @test med(T[x .> 0.9]) ≈ Teq.ionized rtol = 0.01
+    @test med(T[x .< 1e-4]) ≈ Teq.neutral rtol = 0.01
     # Backward Euler does not converge in a few cells at the front (3 of 7.1e6 solves
     # here); RosenbrockChem has none, but takes 40 s instead of 5.
     @test sim.diag.chem_failures <= 1e-6 * sim.diag.chem_cells

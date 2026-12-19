@@ -366,41 +366,42 @@ function figure_stromgren5(; n=32, chat_factor=3e-4)
          "stromgren_test5.png")
 end
 
-# Quokka's DTypeFront_JAFF and its two checks against time: the effective radius against the
-# Spitzer radius, in cells, and the median temperatures of the cavity and of the neutral gas
-# against their equilibria. Prints both at five times, which the test problem page tabulates.
+# The D-type front against time: the effective radius against the Spitzer radius, and the
+# median temperatures of the cavity and of the neutral gas against their equilibria, each with
+# the bound of test/test_stromgren.jl (which runs 16^3 to 0.3 of the end time). Prints both at
+# five times, which the test problem page tabulates.
 # The page shows n = 32 (`dtype_front`, about 3 minutes); `dtype_front64` makes the same figure
 # at n = 64, 8 times the cells and about twice the steps, into artifacts/dtype_front/.
 function figure_dtype_front(; n=32, dir=OUT, file="dtype_front.png")
     sim, tmax = P.dtype_front(; n, solver=BackwardEulerChem())
     dx = sim.grid.dx[1]
     Teq = P.dtype_equilibrium_temperatures()
-    ts, dr, rr, rs, Tc, Tn = Float64[], Float64[], Float64[], Float64[], Float64[], Float64[]
+    ts, dr, er, rr, rs, Tc, Tn = Float64[], Float64[], Float64[], Float64[], Float64[], Float64[], Float64[]
     for m in 1:20
         run!(sim; tmax=m * tmax / 20, verbose=false)
         ref = P.dtype_front_reference(sim.t)
         r, T, x = P.ionized_radius(sim), gas_temperature(sim), hydrogen_ionization(sim)
         push!(ts, sim.t / ref.t_s); push!(rr, r / dx); push!(rs, ref.r_spitzer / dx)
-        push!(dr, (r - ref.r_spitzer) / dx)
+        push!(dr, (r - ref.r_spitzer) / dx); push!(er, r / ref.r_spitzer - 1)
         push!(Tc, median_of(T[x.>0.9]) / Teq.ionized - 1); push!(Tn, median_of(T[x.<1e-4]) / Teq.neutral - 1)
-        m % 4 == 0 && @printf("  D-type front, t = %5.2f t_s: r - r_Spitzer = %+.2f cells, T_cavity %+.2f%%, T_neutral %+.2f%%\n",
-                              ts[end], dr[end], 100Tc[end], 100Tn[end])
+        m % 4 == 0 && @printf("  D-type front, t = %5.2f t_s: r / r_Spitzer - 1 = %+.2f%% (%+.2f cells), T_cavity %+.2f%%, T_neutral %+.2f%%\n",
+                              ts[end], 100er[end], dr[end], 100Tc[end], 100Tn[end])
     end
     d = sim.diag
     println("  D-type front: $(d.chem_failures) failed chemistry solves in $(d.chem_cells), $(sim.step) steps")
-    tol = 3sqrt(3) / 2
+    rtol_r, rtol_T = 5.0, 1.0                  # the test's bounds, in per cent
     pr = plot(ts, rs; c=:black, ls=:dash, label="Spitzer", xlabel="t / t_s", ylabel="radius (cells)",
               legend=:bottomright)
     plot!(pr, ts, rr; c=1, lw=2, m=:circle, ms=3, label="Honghu")
-    pd = plot(ts, dr; c=1, lw=2, m=:circle, ms=3, label="Honghu", xlabel="t / t_s",
-              ylabel="r - r_Spitzer (cells)", ylims=(-1.3tol, 1.3tol), legend=:bottomright)
-    hline!(pd, [-tol, tol]; c=:gray, ls=:dash, label="Quokka's tolerance")
+    pd = plot(ts, 100er; c=1, lw=2, m=:circle, ms=3, label="Honghu", xlabel="t / t_s",
+              ylabel="r / r_Spitzer - 1 (%)", ylims=(-2rtol_r, 2rtol_r), legend=:bottomright)
+    hline!(pd, [-rtol_r, rtol_r]; c=:gray, ls=:dash, label="test bound")
     pT = plot(ts, 100Tc; c=1, lw=2, m=:circle, ms=3, label="cavity", xlabel="t / t_s",
-              ylabel="T / T_eq - 1 (%)", ylims=(-6, 6), legend=:bottomright)
+              ylabel="T / T_eq - 1 (%)", ylims=(-1.3rtol_T, 1.3rtol_T), legend=:bottomright)
     plot!(pT, ts, 100Tn; c=2, lw=2, m=:utriangle, ms=3, label="neutral gas")
-    hline!(pT, [-5, 5]; c=:gray, ls=:dash, label="Quokka's tolerance")
+    hline!(pT, [-rtol_T, rtol_T]; c=:gray, ls=:dash, label="test bound")
     p = plot(pr, pd, pT; layout=(1, 3), size=(1410, 400),
-             plot_title="Quokka's DTypeFront_JAFF, $(n)^3 octant",
+             plot_title="D-type front, $(n)^3 octant",
              plot_titlevspan=0.08, bottom_margin=5Plots.mm, left_margin=8Plots.mm)
     mkpath(dir)
     savefig(p, joinpath(dir, file))
