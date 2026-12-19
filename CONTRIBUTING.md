@@ -30,7 +30,7 @@ What a change is expected to include:
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
 
-A pull request the maintainer opens from a branch of this repository gets a Claude Code session of its own, which reviews it and then watches it by the house rules in `.claude/skills/steward/SKILL.md`. The label `no-agent` keeps a pull request out of this; the label `agent-blocked` means its session has stopped and waits for the maintainer, who removes the label to let it go on.
+A pull request the maintainer opens from a branch of this repository gets a Claude Code session of its own, which reviews it and then watches it by the house rules in `.claude/skills/steward/SKILL.md`. The session cannot edit the pull request's title or body: each of its readiness comments lists the changes the body needs, for the maintainer to apply. The label `no-agent` keeps a pull request out of this; the label `agent-blocked` means its session has stopped and waits for the maintainer, who removes the label to let it go on.
 
 ## Before a pull request
 
