@@ -212,3 +212,5 @@ Physics changes need a test that would fail without them. The suite already prov
 - Invariants that must hold exactly: conservation on periodic boundaries, direction isotropy, `|F| <= cE`, positivity without floor repairs (`nrepaired(sim) == 0`), and state that a read cannot perturb (`sim.U == U0` after every accessor).
 
 Prefer the last kind. They catch real bugs and do not need retuning when the scheme improves.
+
+Judge a result against the truth: an exact or analytic solution, an exact invariant, or an order of accuracy measured from two or more resolutions. Another code (Quokka, Athena++, AthenaK) is the reference only for a problem with no exact answer, and then as a peer, not as the authority. A tolerance states its reason: round-off for an exact invariant, or a measured error with a margin.
