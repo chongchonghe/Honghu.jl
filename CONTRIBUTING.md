@@ -30,7 +30,7 @@ What a change is expected to include:
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
 
-Every pull request gets a review from GitHub Copilot, requested again on each push. Its instructions are in `.github/copilot-instructions.md` and `.github/instructions/`: it checks that the title and body, which become the commit on `main`, are true of the code, that changed docs pages agree with the code, and the rules of `REVIEW.md`. Answer each of its comments: fix what is real, and say with evidence why the rest is not. Copilot's comments are a reviewer's findings; only the maintainer decides what a pull request must change.
+Every pull request gets a review from GitHub Copilot, requested again on each push. Its instructions are in `.github/copilot-instructions.md` and `.github/instructions/`: it checks that the title and body, which become the commit on `main`, are true of the code, that changed docs pages agree with the code, and the rules of `REVIEW.md`. Answer each of its comments: fix what is real, and say with evidence why the rest is not. Every Copilot thread is resolved before the merge: the author resolves a thread whose finding was fixed, and the maintainer resolves the rest after reading the evidence. Copilot's comments are a reviewer's findings; only the maintainer decides what a pull request must change.
 
 The maintainer's own pull requests are written in a Claude Code session, which opens the pull request and, on `/ship`, reviews the change, pushes fixes and watches it by the house rules in `.claude/skills/steward/SKILL.md` until the maintainer merges it.
 
