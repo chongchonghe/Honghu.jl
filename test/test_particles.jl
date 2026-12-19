@@ -207,7 +207,7 @@ end
     function crossing(bc; v=(0.3, 0.0, 0.0), x=0.95)
         sim = _nbody((8, 8, 1); bc)
         add_particles!(sim, :p; x=[x, 0.5], y=[0.5, 0.5], mass=[2.0, 0.0], vx=[v[1], 0.0],
-                       vy=[v[2], 0.0])
+                       vy=[v[2], 0.0], vz=[v[3], 0.0])
         Honghu.drift_particles!(sim, 0.5)
         return sim, sim.particles.p
     end
@@ -219,6 +219,10 @@ end
     @test length(ps) == 1 && ps.x == [0.5]
     @test sim.diag.particles_lost == 1 && sim.diag.particle_mass_lost == 2.0
     @test sim.diag.particle_momentum_lost == (0.6, 0.0, 0.0)
+    # every component of the lost momentum lands in its own slot: distinct, nonzero
+    # transverse velocities (z is inactive here, but the particle still carries vz)
+    sim, ps = crossing(Outflow(); v=(0.3, 0.2, 0.1))
+    @test length(ps) == 1 && sim.diag.particle_momentum_lost == (0.6, 0.4, 0.2)
     sim, ps = crossing(Outflow(); x=0.1, v=(-0.1, 0.0, 0.0))   # stays in
     @test length(ps) == 2 && sim.diag.particles_lost == 0
 end
