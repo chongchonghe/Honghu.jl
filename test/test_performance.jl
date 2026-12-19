@@ -373,6 +373,29 @@ end
 
 using Random
 
+@testset "sinks: accretion does not allocate, nor the formation scan per cell" begin
+    Random.seed!(6)
+    function ssim(np; n=24, start=0.0)
+        sm = Simulation(n=(n, n, n), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0),
+                        particles=(Sink(creation_start_time=start),))
+        set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0), sm)
+        add_particles!(sm, :sink; x=rand(np), y=rand(np), z=rand(np), mass=1e-6 .* rand(np),
+                       vx=randn(np), vy=randn(np), vz=randn(np))
+        return sm
+    end
+    bytes(f) = (f(); minimum(@allocated(f()) for _ in 1:3))
+    # accretion alone: nothing
+    a = ssim(200; start=Inf)
+    @test bytes(() -> Honghu.sink_step!(a, 1e-6)) == 0
+    # the formation scan (no cell is Jeans unstable here) costs its threads' tasks only,
+    # the same for ten times the sinks and eight times the cells
+    s = ssim(200)
+    big = ssim(2000; n=48)
+    @test bytes_per_cell(() -> Honghu.sink_step!(s, 1e-6), s) < 8.0
+    @test bytes(() -> Honghu.sink_step!(s, 1e-6)) == bytes(() -> Honghu.sink_step!(big, 1e-6))
+    @test length(s.particles.sink) == 200
+end
+
 @testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin
     Random.seed!(5)
     pt = Gravitating(name=:p)

@@ -76,6 +76,7 @@ export coronal_loop, loop_measures, stratified_layer, strat_driver
 export jeans_wave, jeans_amplitude, spherical_collapse
 export isothermal_atmosphere, atmosphere_errors, bonnor_ebert, bonnor_ebert_measures
 export binary_orbit, binary_state, oscillation_in_sphere, oscillation_omega2
+export sink_overlap, sink_bondi_hoyle, sink_formation, bondi_hoyle_rate
 export rad_dust_reference, sod_exact, diffusion_exact, radhydro_shock_exact, interpolate_to
 
 end # module Problems

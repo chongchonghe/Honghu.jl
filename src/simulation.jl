@@ -41,6 +41,8 @@ them with [`reset_diagnostics!`](@ref).
 | `particles_lost` | particles removed at an [`Outflow`](@ref) boundary |
 | `particle_mass_lost` | their mass |
 | `particle_momentum_lost` | their momentum, three components |
+| `mass_accreted` | gas mass accreted by sinks ([`Sink`](@ref)) |
+| `sinks_formed` | sinks formed |
 
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
@@ -68,10 +70,12 @@ mutable struct Diagnostics
     particles_lost::Int
     particle_mass_lost::Float64
     particle_momentum_lost::NTuple{3,Float64}
+    mass_accreted::Float64
+    sinks_formed::Int
 end
 
 Diagnostics() = Diagnostics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0,
-                            (0.0, 0.0, 0.0))
+                            (0.0, 0.0, 0.0), 0.0, 0)
 
 """
     reset_diagnostics!(sim) -> Diagnostics
@@ -89,6 +93,8 @@ function reset_diagnostics!(sim)
     d.particles_lost = 0
     d.particle_mass_lost = 0.0
     d.particle_momentum_lost = (0.0, 0.0, 0.0)
+    d.mass_accreted = 0.0
+    d.sinks_formed = 0
     return d
 end
 
@@ -127,6 +133,8 @@ function Base.show(io::IO, d::Diagnostics)
                 d.gravity_cycles / d.gravity_solves)
     d.particles_lost > 0 &&
         @printf(io, ", particles lost = %d (mass %.6g)", d.particles_lost, d.particle_mass_lost)
+    d.mass_accreted > 0 && @printf(io, ", mass accreted = %.6g", d.mass_accreted)
+    d.sinks_formed > 0 && print(io, ", sinks formed = ", d.sinks_formed)
     print(io, ")")
 end
 
@@ -255,12 +263,14 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `particles = ()` : a tuple of particle types ([`AbstractParticleType`](@ref)),
     such as `(Gravitating(),)`. Each becomes a [`ParticleSet`](@ref),
     `sim.particles.<name>`, empty until [`add_particles!`](@ref). A
-    [`Gravitating`](@ref) type needs `gravity`;
+    [`Gravitating`](@ref) or [`Sink`](@ref) type needs `gravity`;
     its particles add their mass to the Poisson source, are kicked with the gas
     and drift over the advance (kick-drift-kick), and follow the hydrodynamic
     boundaries, which must then be [`Periodic`](@ref), [`Outflow`](@ref) or
     [`Reflecting`](@ref) (see [`apply_particle_boundaries!`](@ref)). The step is
-    limited by `cfl_particles` (below).
+    limited by `cfl_particles` (below). Sinks also accrete the gas and form
+    from it after the drift; they need a 3D simulation with `hydro = true`, and
+    at most one type may have them.
   - `floors = Floors()` : positivity floors.
   - `nscalars = 0` : number of passive mass scalars, stored as the conserved
     `rho * X_s` in rows `NHYDRO + 1 : NHYDRO + nscalars` of `sim.U` (see
@@ -358,7 +368,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,SW,
                           A<:AbstractArray{T,4},HW<:HydroWorkspace{T,A}}
     const grid::CartesianGrid{T}
     const eos::E
@@ -390,6 +400,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const gw::GW
     const external_gravity::GE
     const particles::PS
+    const sw::SW
     const diag::Diagnostics
     const flush_subnormals::Bool
     t::T
@@ -489,6 +500,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     psets = NamedTuple{pnames}(map(pt -> ParticleSet(pt, T, radiation === nothing ? 0 :
                                                               ngroups(radiation)), particles))
     any(_moves, values(psets)) && _check_particle_boundaries(boundaries, grid)
+    _check_sinks(particles, grid, hydro, boundaries)
+    sw = any(_has_sinks, particles) ? SinkWorkspace(grid, boundaries) : nothing
     gext = external_gravity === nothing ? nothing :
            _check_external_gravity(external_gravity, hydro || (gravity !== nothing && !isempty(particles)), grid)
     gw = gravity === nothing ? nothing :
@@ -498,7 +511,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                riemann, integrator, boundaries,
                radiation_boundaries, source, strang_sources, chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
 end
 
 # A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
@@ -1194,7 +1207,8 @@ Advance the simulation by one step. Returns the step size taken.
 A step is a palindrome: the gravity half-kick (self-gravity and the uniform
 `external_gravity` together), the user's `strang_sources` for
 half a step, the advance (hydrodynamics, then the radiation substeps with the
-chemistry after each, then the particle drift), the user's sources again, and
+chemistry after each, then the particle drift, then the sinks' accretion and
+formation, [`Sink`](@ref)), the user's sources again, and
 the second gravity half-kick. Hydrodynamics and radiation are therefore
 Lie-split, which is first order in time, and the rest Strang-split, which is
 second order; the limitations on the site's "Overview of the methods" page say
@@ -1231,6 +1245,12 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     # The drift belongs to the advance: nothing in it reads the particles, so it
     # commutes with the rest, and the closing kick sees the moved particles.
     has_particles(sim) && drift_particles!(sim, dtT)
+    # Accretion and formation, at the end of the advance, so that the closing kick sees
+    # the density after them and a step keeps its one Poisson solve (Quokka puts them
+    # after its second kick, `_step_quokka_order!`).
+    # floored first: the last stage leaves the state unrepaired, and the sinks read
+    # its pressure and divide by its density
+    has_sinks(sim) && (enforce_state!(sim); sink_step!(sim, dtT))
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
     _has_kick(sim) && apply_gravity!(sim, half)
     enforce_state!(sim)
@@ -1423,7 +1443,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, sim.gw,
-                      sim.external_gravity, sim.particles, deepcopy(sim.diag),
+                      sim.external_gravity, sim.particles, sim.sw, deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
 

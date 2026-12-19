@@ -71,10 +71,13 @@ The setups and the results: [Self-gravity test problems](tests-gravity.md).
 
 ## Particles
 
-| Problem | What it tests | Reference solution | Metrics | Results elsewhere |
-|:---|:---|:---|:---:|:---|
-| [`binary_orbit`](reference/problems.qmd#binary_orbit) | two particles on a circular orbit, through the mesh | [`binary_state`](reference/problems.qmd#binary_state), the Kepler orbit | |  |
-| [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere) | a massless particle oscillating through a uniform body | [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2) | |  |
+| Problem                                                                 | What it tests                                            | Reference solution                                                                   | Metrics | Results elsewhere |
+|:------------------------------------------------------------------------|:---------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------:|:------------------|
+| [`binary_orbit`](reference/problems.qmd#binary_orbit)                   | two particles on a circular orbit, through the mesh      | [`binary_state`](reference/problems.qmd#binary_state), the Kepler orbit              |         |                   |
+| [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere) | a massless particle oscillating through a uniform body   | [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2)                    |         |                   |
+| [`sink_overlap`](reference/problems.qmd#sink_overlap)                   | sinks whose accretion zones overlap, at rest and boosted | [`bondi_hoyle_rate`](reference/problems.qmd#bondi_hoyle_rate), the four-sink profile |         |                   |
+| [`sink_bondi_hoyle`](reference/problems.qmd#sink_bondi_hoyle)           | the accretion rate of a sink moving through uniform gas  | [`bondi_hoyle_rate`](reference/problems.qmd#bondi_hoyle_rate)                        |         |                   |
+| [`sink_formation`](reference/problems.qmd#sink_formation)               | a sink formed at a Jeans-unstable density peak           | one sink with the mass above $\rho_J$, mass conserved                                |         |                   |
 
 The setups and the results: [Particle test problems](tests-particles.md).
 

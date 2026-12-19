@@ -1215,6 +1215,97 @@ function figure_particles_oscillation()
          "particles_oscillation.png")
 end
 
+# Quokka's three sink tests. Left: the density along x through the sinks of
+# `sink_overlap` after its step, at rest and boosted, against the four-sink profile.
+# Right: the rate of `sink_bondi_hoyle` over the exact one, per step. The numbers of the
+# tables: mass of gas plus sinks, the L1 error of the line, the accreted angular
+# momentum in the two frames, and what `sink_formation` forms.
+function figure_particles_sinks()
+    # summed in BigFloat, as test_sinks.jl does: a floating-point sum rounds at the level
+    # of the change it would measure
+    total_mass(sim) = (g = sim.grid;
+                       Float64(sum(big, @view sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) * prod(g.dx) +
+                               sum(big, sim.particles.sink.mass; init=big(0.0))))
+    pl = plot(xlabel="x / dx", ylabel="rho / rho_0", title="four sinks, one step (uniform kernel)", ylims=(0.895, 1.005), legend=:bottomleft)
+    Ls = Dict{Float64,Vector{NTuple{3,Float64}}}()
+    for (m, boost) in enumerate((0.0, 1e7))
+        # the operator alone on the uniform state, against the exact answer, then a step
+        sim, dt = P.sink_overlap(; boost)
+        Honghu.sink_step!(sim, dt)
+        alone = sim
+        sim, dt = P.sink_overlap(; boost)
+        m0 = total_mass(sim)
+        step!(sim, dt)
+        g = sim.grid
+        dx = g.dx[1]
+        mu, B0, mp = P._Q_MP, 3.715708546e-8, P._Q_MP
+        Mdot = P.bondi_hoyle_rate(; M=1.988409871e34, rho=mp, cs=sqrt(P._Q_KB * 10.0 / mu),
+                                  beta=mp / mu * P._Q_KB * 10.0 / (B0^2 / 2))
+        drho = Mdot * dt / (7dx)^3
+        xs = [g.xlo[1] + (ii - 0.5) * dx for ii in 1:g.n[1]]
+        ex = [abs(x) <= 1.5001dx ? mp - 4drho : abs(x) <= 5.0001dx ? mp - 2drho : mp for x in xs]
+        line = [sim.U[1, ii+g.ng[1], g.lo[2]+16, g.lo[3]+16] for ii in 1:g.n[1]]
+        l1 = sum(abs.(line .- ex)) / sum(ex)
+        aline = [alone.U[1, ii+g.ng[1], g.lo[2]+16, g.lo[3]+16] for ii in 1:g.n[1]]
+        @printf("  sink_overlap alone, boost %.0e: max |rho - exact| / rho0 %.1e, max |Mdot / exact - 1| %.1e\n",
+                boost, maximum(abs.(aline .- ex)) / mp, maximum(abs.(alone.particles.sink.mdot ./ Mdot .- 1)))
+        m == 1 && plot!(pl, xs ./ dx, ex ./ mp; c=:black, lw=2, seriestype=:stepmid,
+                        label="exact")
+        scatter!(pl, xs ./ dx, line ./ mp; c=m, ms=(6, 3)[m], msw=0, shape=(:circle, :diamond)[m],
+                 label=boost == 0 ? "at rest" : "boosted")
+        ps = sim.particles.sink
+        Ls[boost] = [(ps.Lx[p], ps.Ly[p], ps.Lz[p]) for p in 1:4]
+        @printf("  sink_overlap, boost %.0e: drho/rho0 = %.4e, L1 error of the line %.2e, mass of gas plus sinks %+.2e, mdot / exact %.6f\n",
+                boost, drho / mp, l1, total_mass(sim) / m0 - 1, ps.mdot[1] / Mdot)
+    end
+    dL = maximum(sqrt(sum(abs2, Ls[1e7][p] .- Ls[0.0][p])) / sqrt(sum(abs2, Ls[0.0][p])) for p in 1:4)
+    @printf("  sink_overlap: largest relative change of the accreted L under the boost %.2e\n", dL)
+
+    pr = plot(xlabel="step", ylabel="Mdot / Mdot_BHL - 1", title="a moving sink, Gaussian kernel",
+              legend=:topleft)
+    sim, exact = P.sink_bondi_hoyle()
+    Honghu.sink_step!(sim, timestep(sim))
+    @printf("  sink_bondi_hoyle alone: |Mdot / exact - 1| %.1e\n", abs(sim.particles.sink.mdot[1] / exact - 1))
+    for (m, n) in enumerate((32, 64))
+        sim, exact = P.sink_bondi_hoyle(; n)
+        ps = sim.particles.sink
+        r = Float64[]
+        for _ in 1:8
+            step!(sim)
+            push!(r, ps.mdot[1] / exact - 1)
+        end
+        plot!(pr, 1:8, r; marker=:circle, c=m, label="n = $n")
+        @printf("  sink_bondi_hoyle, n = %d: Mdot / exact - 1 over 8 steps: first %+.2e, last %+.2e\n",
+                n, r[1], r[end])
+    end
+
+    # the operator alone against the mass above the Jeans density of the cell [0, dx)^3
+    sim, dt = P.sink_formation()
+    g = sim.grid
+    dx = g.dx[1]
+    ic = (g.lo[1] + 16, g.lo[2] + 16, g.lo[3] + 16)
+    rho = sim.U[1, ic...]
+    cs2 = P._Q_KB * 10.0 / P._Q_MP
+    rhoJ = pi * cs2 * (1 + 0.74 / (rho * cs2 / (1e-7^2 / 2))) / (16 * P._Q_G * dx^2)
+    Honghu.sink_step!(sim, dt)
+    @printf("  sink_formation alone: %d sink(s), mass / ((rho - rho_J) dx^3) - 1 = %.1e, cell / rho_J - 1 = %.1e, rho / rho_J = %.3f\n",
+            length(sim.particles.sink), sim.particles.sink.mass[1] / ((rho - rhoJ) * dx^3) - 1,
+            sim.U[1, ic...] / rhoJ - 1, rho / rhoJ)
+    sim, dt = P.sink_formation()
+    m0 = total_mass(sim)
+    step!(sim, dt)
+    ps = sim.particles.sink
+    @printf("  sink_formation: %d sink(s) after the first step, at (%.3f, %.3f, %.3f) dx, mass %.4e g; mass of gas plus sinks %+.2e\n",
+            length(ps), ps.x[1] / dx, ps.y[1] / dx, ps.z[1] / dx, ps.mass[1], total_mass(sim) / m0 - 1)
+    for _ in 1:20
+        step!(sim)
+    end
+    @printf("  sink_formation: after 20 more steps (t = %.3e s) %d sink(s), mass %.4e g, mass of gas plus sinks %+.2e\n",
+            sim.t, length(ps), ps.mass[1], total_mass(sim) / m0 - 1)
+    save(plot(pl, pr; layout=(1, 2), size=(1000, 400), bottom_margin=5Plots.mm, left_margin=3Plots.mm),
+         "particles_sinks.png")
+end
+
 # Names on the command line select figures; none selects all of them.
 want(name) = isempty(ARGS) || name in ARGS
 
@@ -1258,9 +1349,10 @@ gwant("warm") && table_gravity_warm_start()
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
 hwant("atmosphere") && figure_hydrostatic_atmosphere()
 hwant("bonnor_ebert") && figure_hydrostatic_bonnor_ebert()
-# `particles` makes both, `particles_<name>` one
+# `particles` makes them all, `particles_<name>` one
 pwant(name) = want("particles") || "particles_$name" in ARGS
 pwant("binary") && figure_particles_binary()
 pwant("oscillation") && figure_particles_oscillation()
 pwant("warm") && table_particles_warm_start()
+pwant("sinks") && figure_particles_sinks()
 println("done")

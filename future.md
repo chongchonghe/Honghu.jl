@@ -205,7 +205,7 @@ The MHD module (`src/magnetic_field.jl`, `src/mhd_system.jl`, `docs/mhd.md`) is 
 
 What `feat/particles` (phase 1: the framework and CIC dynamics) left for later phases, each a new physics module and its components:
 
-- **Sinks** (Quokka's `Sink` particles): accretion from the gas within a radius, angular momentum (`:acc_rate`, `:Lx`, `:Ly`, `:Lz`), merging. They need particle identities (`:id`), which phase 1 left out because removal keeps the order.
+- **Sinks after phase 2**: `Sink` accretes and forms as Quokka does, and no sink forms in another's zone, which merges sinks at birth; sinks do not merge once formed (Quokka neither), and they carry no identity. Merging, and stars that need yields and output across snapshots, need particle identities (`:id`).
 - **Star formation** from the gas state (Quokka's `particle_creation.hpp`), with `:birth_time` and `:mass_at_birth`.
 - **Feedback**: supernovae, radiation (a `:luminosity` component of kind `:group`, deposited as a radiation source), early feedback and chemical yields. Quokka does its particle-mesh interactions after the closing kick; in Honghu's palindrome they would go there too, or be split symmetrically.
 - **A threaded deposit** (per-chunk buffers summed in chunk order) once particle counts grow, and the particle kernels on `KABackend` (the kick and the drift go through `launch!` already; the deposit would need atomics or the chunked sum).
