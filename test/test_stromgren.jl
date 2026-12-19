@@ -110,12 +110,15 @@ end
 
 @testset "D-type front: Spitzer radius and equilibrium temperatures" begin
     # dtype_front at 16^3 to 0.3 of its end time (about 5.7 sound-crossing times of the
-    # Stromgren radius). The radius bound is relative, since a bound in cells is a different
-    # fraction of the radius at each resolution. The bounds are margins over the errors
-    # measured here: the effective radius is 1.4% behind the Spitzer radius at the end
-    # (between -0.7% and -5.1% over the run, as the radius grows from 1.6 to 4.6 cells), so
-    # 5%; the median temperatures of the cavity and of the neutral gas are -0.05% and
-    # +0.003% off their equilibria at the end (at most 0.29% over the run), so 1%.
+    # Stromgren radius), checked at that time. The temperatures are exact equilibria: measured
+    # -0.05% and +0.003% off at the end (at most 0.29% over the run), so a bound of 1%. The
+    # Spitzer radius is not exact (it neglects the inertia of the shell; the radius of
+    # Hosokawa & Inutsuka 2006, which includes it, is 7.8% larger here), and the front runs
+    # further ahead of it as the grid is refined (+4.4% at 32^3 and +6.8% at 64^3 at the end
+    # time). So the radius bound checks the expansion, not an error: measured -1.4% at the
+    # end (down to -5.1% in the first t_s, when the radius is 2 cells), so 5%, below the 7.8%
+    # between the two solutions. It is relative, since a bound in cells is a different
+    # fraction of the radius at each resolution.
     Teq = P.dtype_equilibrium_temperatures()
     @test Teq.ionized ≈ 7808 rtol = 1e-3                 # the balance at 4.88 eV per ionization
     @test Teq.neutral ≈ 37.11 rtol = 1e-3                # its initial temperature: KI equilibrium
@@ -123,6 +126,7 @@ end
     sim, tmax = P.dtype_front(n=16, solver=BackwardEulerChem())
     run!(sim; tmax=0.3tmax, verbose=false)
     ref = P.dtype_front_reference(sim.t)
+    @test ref.r_hi / ref.r_spitzer ≈ 1.078 rtol = 1e-3       # the 7.8% between the two solutions
     @test P.ionized_radius(sim) ≈ ref.r_spitzer rtol = 0.05
     T = gas_temperature(sim)
     x = field(sim, :X_2)[1] ./ (field(sim, :X_1)[1] .+ field(sim, :X_2)[1])

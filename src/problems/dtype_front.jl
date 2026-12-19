@@ -135,6 +135,10 @@ sound speed `c_i = sqrt(k_B T_eq / (0.5 m_p))`, the Stromgren radius `r_s` and
 `r_ch`, the radius inside which radiation pressure dominates the expansion (Krumholz &
 Matzner 2009), and uses their solution instead when `zeta = r_ch / r_s > 1`; this returns
 `zeta` so a caller can see which applies, and `r_spitzer` either way (Honghu has no radiation pressure).
+
+Neither radius is exact. The Spitzer solution neglects the inertia of the swept-up shell;
+Hosokawa & Inutsuka (2006) include it and find `r_s (1 + sqrt(4/3) 7 t / 4 t_s)^(4/7)`,
+returned as `r_hi`, which is 7% to 8% larger once `t > 3 t_s`.
 """
 function dtype_front_reference(t; Q=_DTYPE_Q, n_H=_DTYPE_NH)
     CGS = Honghu.CGS
@@ -145,6 +149,6 @@ function dtype_front_reference(t; Q=_DTYPE_Q, n_H=_DTYPE_NH)
     t_s = r_s / c_i
     eps = _DTYPE_EPS * CGS.eV
     r_ch = Q * eps^2 * aB / (12pi * CGS.k_B^2 * T^2 * CGS.c_light^2)
-    return (r_spitzer=r_s * (1 + 7t / (4t_s))^(4 / 7), r_s=r_s, t_s=t_s, c_i=c_i, T_eq=T,
-            zeta=r_ch / r_s)
+    return (r_spitzer=r_s * (1 + 7t / (4t_s))^(4 / 7), r_hi=r_s * (1 + sqrt(4 / 3) * 7t / (4t_s))^(4 / 7),
+            r_s=r_s, t_s=t_s, c_i=c_i, T_eq=T, zeta=r_ch / r_s)
 end
