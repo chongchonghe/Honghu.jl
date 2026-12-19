@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Watching a Honghu pull request
 
-The watch keeps the pull request correct, current and honest until the maintainer merges it. Its work is checking the code against what the pull request claims: the body, the docs pages and the comments. The GitHub workflow tests the code: during a watch, do not run `test/pre-pr.sh` or `test/ci.sh`, whatever `CLAUDE.md` says about the local check; read the CI runs on GitHub instead. Its last word on each settled revision is a **readiness comment** bound to the head commit. `CLAUDE.md` holds the project's rules, and `REVIEW.md` the rules of a review; apply both whenever you review code here, including code you wrote during the watch.
+The watch keeps the pull request correct, current and honest until the maintainer merges it. Its work is checking the code against what the pull request claims: the body, the docs pages and the comments. GitHub CI tests each push, as `CLAUDE.md` says; read its runs on GitHub, and do not run `test/pre-pr.sh` or `test/ci.sh`. Its last word on each settled revision is a **readiness comment** bound to the head commit. `CLAUDE.md` holds the project's rules, and `REVIEW.md` the rules of a review; apply both whenever you review code here, including code you wrote during the watch.
 
 ## Every check-in
 
