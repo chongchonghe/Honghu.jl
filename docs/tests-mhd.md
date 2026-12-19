@@ -32,7 +32,7 @@ With PCM the two codes run the same scheme and agree to round-off. With PLM and 
 
 ## 2. Ryu-Jones 2a shock tube
 
-All seven MHD waves, with a field out of the plane of the jump.
+All seven MHD waves, with a field out of the plane of the jump. Every wave is regular, so an exact solution exists and an exact MHD Riemann solver (Torrilhon 2002) would give it; Honghu has none, so this too is a cross-check against Quokka running the same scheme: it measures agreement, not accuracy.
 
 | Setup | |
 |:---|:---|
@@ -371,6 +371,7 @@ The unit tests check:
 - Ryu, D. & Jones, T. W. 1995, ApJ, 442, 228.
 - Stone, J. M., Gardiner, T. A., Teuben, P., Hawley, J. F. & Simon, J. B. 2008, ApJS, 178, 137.
 - Stone, J. M., Mullen, P. D., Fielding, D., et al. 2024, AthenaK: a performance-portable version of the Athena++ AMR framework, arXiv:2409.16053.
+- Torrilhon, M. 2002, Exact solver and uniqueness conditions for Riemann problems of ideal magnetohydrodynamics, Research Report 2002-06, Seminar for Applied Mathematics, ETH Zürich.
 - Toth, G. 2000, J. Comput. Phys., 161, 605.
 - AthenaK, `src/pgen/tests/linear_wave.cpp` and `inputs/tests/linear_wave_mhd.athinput`, commit c5a0d7f (github.com/IAS-Astrophysics/athenak).
 - Quokka, `src/hydro/mhd_system.hpp`, `src/hydro/HLLD.hpp` and `src/hydro/LLF_mhd.hpp`.
