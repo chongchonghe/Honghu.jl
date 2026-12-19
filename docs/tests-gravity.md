@@ -2,7 +2,7 @@
 
 The test problems of the self-gravity module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Self-gravity](gravity.md). All the test problems are listed in [Test problems](verification.md).
 
-The figures and the numbers in the tables are made by `julia --project=. -t 8 docs/make_figures.jl gravity`, about a quarter of an hour on 8 threads, most of it the collapse at $64^3$; those of sections 4 and 5 by `julia --project=. -t 8 docs/make_figures.jl hydrostatic`, about a minute and a half, most of it the $64^3$ sphere.
+The figures and the numbers in the tables are made by `julia --project=. -t 8 docs/make_figures.jl gravity`, about ten minutes on 8 threads, most of it the collapse at $64^3$; those of sections 4 and 5 by `julia --project=. -t 8 docs/make_figures.jl hydrostatic`, about a minute and a half, most of it the $64^3$ sphere.
 
 ## 1. Analytic potentials
 
