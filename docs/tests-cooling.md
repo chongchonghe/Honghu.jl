@@ -80,7 +80,7 @@ The unit tests (`test/test_cooling.jl`) check:
 - the test of §1 against Grackle within 0.02, with and without a field, cooling the temperature by more than a factor of 10, with no floor repairs and no integration failures, and the density, the momentum and the magnetic energy unchanged;
 - the same test with MHD against Quokka's run within $5\times10^{-4}$ and its final temperature to $10^{-9}$, with either solver;
 - the test of §3 within twenty times the tolerance;
-- the temperature floor holds after a step of $10^{17}$ s with either solver, and gas with no internal energy left is raised to it;
+- the temperature floor holds after a step of $10^{17}$ s with either solver, and gas with no internal energy left is raised to it and counted as a floor repair in `nrepaired`, while gas that cools to it is not;
 - the cooling runs before the user's operator-split sources on the way out and after them on the way back;
 - a read does not change the state, and a run with cooling and no gas, in single precision, or with something other than a `Cooling`, and a `TabulatedEOS` with radiation, are refused;
 - a cooling law and a solver written from their docstrings alone run in a simulation (`test/test_extensions.jl`);
