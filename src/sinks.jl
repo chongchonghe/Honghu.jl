@@ -21,6 +21,13 @@
 # - The sinks act after the drift, before the closing half-kick (`_step!`), so the kick
 #   sees the density after accretion and a step keeps its one Poisson solve; Quokka's
 #   order, after the second kick, is `_step_quokka_order!`'s.
+# - A limited cell keeps the fraction of its mass formed directly (rho_J / rho, where
+#   Quokka's 1 + (rho_J / rho - 1) rounds to zero), the sinks divide the removal by
+#   their shares of the request (Quokka's ratio of limited to requested change
+#   overflows for a subnormal request), and a cell stays strictly above the density
+#   floor in accretion and formation, where the floor would reset it.
+# - Gas at zero pressure has a defined rate and Jeans density (`_bondi_rate`,
+#   `_jeans_density`), where Quokka's are NaN; a massless sink accretes nothing.
 #
 # The zone of a sink is the cube of `2 r_acc + 1` cells around the cell that holds
 # it, and within it the cells whose centres lie within `r_acc dx_max` of the sink
@@ -117,7 +124,7 @@ _is_sink_module(m) = m isa Union{SinkAccretion,SinkFormation}
 _has_sinks(pt::AbstractParticleType) = any(_is_sink_module, particle_physics(pt))
 
 # What sinks need of a simulation; `particles` are the types, before their sets exist.
-function _check_sinks(particles, grid::CartesianGrid, hydro::Bool)
+function _check_sinks(particles, grid::CartesianGrid, hydro::Bool, boundaries::Boundaries)
     sinks = filter(_has_sinks, collect(particles))
     isempty(sinks) && return nothing
     length(sinks) == 1 ||
@@ -128,6 +135,15 @@ function _check_sinks(particles, grid::CartesianGrid, hydro::Bool)
         throw(ArgumentError("sinks (:$(pt.name)) need a 3D simulation: the Bondi-Hoyle rate " *
                             "and the Jeans density are 3D"))
     hydro || throw(ArgumentError("sinks (:$(pt.name)) accrete the gas: they need hydro = true"))
+    # a zone wraps across a direction only when both its faces are periodic (as the
+    # gravity solver does), so a periodic face beside another kind would cut it there
+    bcs = (boundaries.x, boundaries.y, boundaries.z)
+    for d in 1:3
+        (bcs[d][1] isa Periodic) == (bcs[d][2] isa Periodic) ||
+            throw(ArgumentError("sinks (:$(pt.name)) need both faces of a direction periodic " *
+                                "or neither, got $(nameof(typeof(bcs[d][1]))) and " *
+                                "$(nameof(typeof(bcs[d][2]))) in direction $d"))
+    end
     return nothing
 end
 
@@ -135,8 +151,10 @@ end
     SinkWorkspace{T}
 
 The per-cell buffers of the sinks, over the interior cells: `rate`, the relative
-change of density that the sinks ask of each cell and then the one it is limited to;
-`scale`, the ratio of the two, by which each sink's share is scaled; `count`, the
+change of density that the sinks ask of each cell, and then zero where the cell
+grants it or the fraction of its mass that the cell keeps where the Jeans density or
+a floor clamps it; `scale`, that request, kept for the sinks to divide the removal
+in proportion to their shares of it; `count`, the
 number of zones that cover the cell (negative while the cell is being limited, and
 read by formation); and `flag`, the cells that form a sink. Allocated once by
 [`Simulation`](@ref) when it has sinks; every buffer is back to zero between steps.
@@ -189,7 +207,8 @@ end
         mx, my, mz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
         E = U[IEGAS, i, j, k]
     end
-    P = max(_velocity_pressure(rho, mx, my, mz, E, eos, B, i, j, k)[4], zero(T))
+    # in the state's precision, whatever the equation of state's
+    P = max(T(_velocity_pressure(rho, mx, my, mz, E, eos, B, i, j, k)[4]), zero(T))
     emag = magnetic_energy(B, i, j, k)
     return sqrt(P / rho), P, T(emag)
 end
@@ -258,9 +277,10 @@ function _bondi_rate(U::AbstractArray{T,4}, B, eos, G::T, geo, ix, iy, iz, xp::T
     v2 = vx_inf * vx_inf + vy_inf * vy_inf + vz_inf * vz_inf
     # cold gas at rest about the sink, with no field: the Bondi radius is infinite, and
     # so is the rate (the formula gives Inf^2 * 0); `_cell_request` turns it into a
-    # request for all of each cell's mass, which `_limit_accretion!` caps
+    # request for all of each cell's mass, which `_limit_accretion!` caps. A massless
+    # sink has r_BH = 0 * Inf there, and the limit of G m / (v^2 + c_f^2) at m = 0: no rate.
     r_acc = geo.s * geo.dxmax
-    v2 + cf2 > 0 || return T(Inf), r_acc / 2
+    v2 + cf2 > 0 || return (m > 0 ? T(Inf) : zero(T)), r_acc / 2
     r_BH = G * m / (v2 + cf2)
     lambda = T(exp(1.5) / 4)
     mdot = 4 * T(pi) * rho_inf * r_BH * r_BH * sqrt(v2 + lambda * lambda * cf2)
@@ -346,6 +366,12 @@ end
 # A step of zero length takes nothing.
 @inline _infinite_request(dt::T) where {T} = dt > 0 ? -one(T) : zero(T)
 
+# The relative change of density that a sink of rate `mdot` asks of a zone cell of
+# kernel weight `w`: the request pass and the update pass both compute it here, so a
+# sink's share of a cell's summed request is exact.
+@inline _cell_request(mdot::T, w::T, w_sum::T, dt::T, vol::T, rho::T) where {T} =
+    isinf(mdot) ? _infinite_request(dt) : (-mdot * w / w_sum) * dt / (vol * rho)
+
 # Quokka's `ComputeAccretionRateInBox`: each sink adds to each cell of its zone the
 # relative change of density it asks for, `-Mdot w / w_sum dt / (V rho)`, and counts
 # itself there.
@@ -367,9 +393,9 @@ function _request_accretion!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T)
             x, y, z = _zone_offset(g, ix + a, iy + b, iz + c, xp, yp, zp)
             r2 = x * x + y * y + z * z
             r2 > geo.kernel2 * T(_R_ACC_TOLERANCE) && continue
-            mdot_cell = -mdot * _kernel_weight(r2, r_K, geo) / w_sum
             rho = U[IRHO, ii+g.ng[1], jj+g.ng[2], kk+g.ng[3]]
-            sw.rate[ii, jj, kk] += isinf(mdot) ? _infinite_request(dt) : mdot_cell * dt / (vol * rho)
+            sw.rate[ii, jj, kk] += _cell_request(mdot, _kernel_weight(r2, r_K, geo), w_sum,
+                                                 dt, vol, rho)
             sw.count[ii, jj, kk] += Int32(1)
         end
     end
@@ -380,6 +406,12 @@ end
 # request is capped at a quarter of the cell's mass, then a cell that the request
 # leaves above the Jeans density is brought down to it, and no cell goes below the
 # density floor (or the Alfven-speed floor). A limited cell's count turns negative.
+# `scale` then holds the request, and `rate` zero where the cell grants it (capped at
+# a quarter or not), or the fraction of its mass that the cell keeps where the Jeans
+# density or a floor clamps it, formed directly (rho_J / rho, not 1 + (rho_J / rho - 1),
+# which rounds to 0 below rho_J / rho ~ 1e-16); a clamped fraction is never zero. A
+# cell is left strictly above the density floor, where `enforce_state!` would reset
+# it, momentum and energy included.
 function _limit_accretion!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, rho_floor::T,
                            max_alfven::T) where {T}
     g = geo.g
@@ -394,21 +426,29 @@ function _limit_accretion!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, rho_floo
             sw.count[ii, jj, kk] > 0 || continue        # outside every zone, or done
             sw.count[ii, jj, kk] = -sw.count[ii, jj, kk]
             req = sw.rate[ii, jj, kk]
-            sw.scale[ii, jj, kk] = one(T)
+            sw.scale[ii, jj, kk] = req
+            sw.rate[ii, jj, kk] = zero(T)
             req < 0 || continue
             i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
-            lim = max(req, T(-0.25))
+            keep = max(1 + req, T(0.75))
+            clamped = false
             cs, P, emag = _cell_thermo(U, B, eos, i, j, k)
             rho = U[IRHO, i, j, k]
             rho_J = _jeans_density(cs, emag, rho, geo.dxmax, G)
             # Quokka tests the raw request here, not the capped one
-            (1 + req) * rho > rho_J && (lim = rho_J / rho - 1)
+            (1 + req) * rho > rho_J && (keep = rho_J / rho; clamped = true)
             floor_rho = rho_floor
             max_alfven > 0 && (floor_rho = max(floor_rho, 2 * emag / (max_alfven * max_alfven)))
             eff = min(floor_rho, rho)
-            (1 + lim) * rho < eff && (lim = eff / rho - 1)
-            sw.rate[ii, jj, kk] = lim
-            sw.scale[ii, jj, kk] = lim / req
+            keep * rho < eff && (keep = eff / rho; clamped = true)
+            if keep < 1 && !(keep * rho > rho_floor)
+                keep = min(nextfloat(max(rho_floor, floatmin(T))) / rho, one(T))
+                while keep < 1 && !(keep * rho > rho_floor)
+                    keep = nextfloat(keep)
+                end
+                clamped = true
+            end
+            clamped && (sw.rate[ii, jj, kk] = keep)
         end
     end
     return nothing
@@ -441,10 +481,19 @@ function _update_sinks!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T) wher
             r2 > geo.kernel2 * T(_R_ACC_TOLERANCE) && continue
             i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
             rho = U[IRHO, i, j, k]
-            dmc = if isinf(mdot)     # the share of an infinite request, as it was made
-                -_infinite_request(dt) * vol * rho * sw.scale[ii, jj, kk]
+            w = _kernel_weight(r2, r_K, geo)
+            req = sw.scale[ii, jj, kk]
+            keep = sw.rate[ii, jj, kk]
+            dmc = if !(req < 0)
+                zero(T)
+            elseif iszero(keep) && req >= T(-0.25)     # the cell grants every request
+                isinf(mdot) ? -_infinite_request(dt) * vol * rho : mdot * w / w_sum * dt
             else
-                mdot * _kernel_weight(r2, r_K, geo) / w_sum * dt * sw.scale[ii, jj, kk]
+                # this sink's part of the cell's request, as it was made, times the mass
+                # that the cell gives up (a ratio of the limited to the requested change,
+                # formed first, overflows for a subnormal request)
+                rem = iszero(keep) ? T(0.25) : 1 - keep
+                _cell_request(mdot, w, w_sum, dt, vol, rho) / req * (rem * vol * rho)
             end
             vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
             vrx, vry, vrz = vx - pvx, vy - pvy, vz - pvz
@@ -474,8 +523,8 @@ function _update_sinks!(sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt::T) wher
 end
 
 # Quokka's `UpdateHydroState`, over the cells of the zones, each once: the density, the
-# momentum, the gas part of the total energy and the mass scalars shrink by
-# 1 + (limited rate), so the velocity, the specific internal energy and the mass
+# momentum, the gas part of the total energy and the mass scalars shrink to the
+# fraction that the cell keeps, so the velocity, the specific internal energy and the mass
 # fractions are kept, and the field with its energy. The counts turn positive again.
 function _update_gas!(sw::SinkWorkspace{T}, ps, U::AbstractArray{T,4}, B, geo, nscalars::Int) where {T}
     g = geo.g
@@ -489,7 +538,8 @@ function _update_gas!(sw::SinkWorkspace{T}, ps, U::AbstractArray{T,4}, B, geo, n
             (ii == 0 || jj == 0 || kk == 0) && continue
             sw.count[ii, jj, kk] < 0 || continue
             sw.count[ii, jj, kk] = -sw.count[ii, jj, kk]
-            f = 1 + sw.rate[ii, jj, kk]
+            keep = sw.rate[ii, jj, kk]
+            f = iszero(keep) ? max(1 + sw.scale[ii, jj, kk], T(0.75)) : keep
             i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
             emag = T(magnetic_energy(B, i, j, k))
             U[IRHO, i, j, k] *= f
@@ -600,17 +650,23 @@ function form_sinks!(ps::ParticleSet{T}, f::SinkFormation, sim, dt::T) where {T}
         i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
         cs, P, emag = _cell_thermo(U, sim.B, sim.eos, i, j, k)
         rho = U[IRHO, i, j, k]
-        rho_J = _jeans_density(cs, emag, rho, dxmax, G)
+        # the cell keeps rho_J, but strictly above the density floor, where
+        # `enforce_state!` would reset it and make again mass given to the sink
+        rho_keep = max(_jeans_density(cs, emag, rho, dxmax, G), sim.floors.rho)
+        while !(rho_keep > sim.floors.rho)
+            rho_keep = nextfloat(rho_keep)
+        end
+        rho > rho_keep || continue                    # no mass above both to give
         vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
         x, y, z = cellcenter(g, i, j, k)
-        add_particles!(sim, ps.name; x, y, z, mass=(rho - rho_J) * vol, vx, vy, vz)
+        add_particles!(sim, ps.name; x, y, z, mass=(rho - rho_keep) * vol, vx, vy, vz)
         # The field and its energy stay; the kinetic and internal energy leave with the
-        # mass, both in proportion to it at fixed velocity and temperature.
-        sc = rho_J / rho
-        ekin = T(0.5) * rho * (vx * vx + vy * vy + vz * vz)
-        eint = U[IEGAS, i, j, k] - ekin - emag
-        U[IEGAS, i, j, k] -= (1 - sc) * ekin + (1 - sc) * eint
-        U[IRHO, i, j, k] = rho_J
+        # mass, both in proportion to it at fixed velocity and temperature: E - E_B is
+        # scaled, as `_update_gas!` does (subtracting the part that leaves would cancel
+        # to zero for a cell that keeps less than 1e-16 of its mass).
+        sc = rho_keep / rho
+        U[IEGAS, i, j, k] = (U[IEGAS, i, j, k] - emag) * sc + emag
+        U[IRHO, i, j, k] = rho_keep
         U[IMX, i, j, k] *= sc
         U[IMY, i, j, k] *= sc
         U[IMZ, i, j, k] *= sc

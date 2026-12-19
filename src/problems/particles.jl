@@ -117,6 +117,8 @@ The reference of [`sink_overlap`](@ref) and [`sink_bondi_hoyle`](@ref).
 function bondi_hoyle_rate(; M::Real, rho::Real, v::Real=0.0, cs::Real, beta::Real=Inf,
                           G::Real=_Q_G)
     cf2 = cs^2 * (1 + 2 / beta)
+    # cold gas at rest, no field: an infinite Bondi radius, and rate, as the sinks take it
+    v^2 + cf2 > 0 || return M > 0 ? Inf : 0.0
     r_BH = G * M / (v^2 + cf2)
     return 4pi * rho * r_BH^2 * sqrt(v^2 + (exp(1.5) / 4)^2 * cf2)
 end

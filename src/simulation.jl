@@ -500,7 +500,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     psets = NamedTuple{pnames}(map(pt -> ParticleSet(pt, T, radiation === nothing ? 0 :
                                                               ngroups(radiation)), particles))
     any(_moves, values(psets)) && _check_particle_boundaries(boundaries, grid)
-    _check_sinks(particles, grid, hydro)
+    _check_sinks(particles, grid, hydro, boundaries)
     sw = any(_has_sinks, particles) ? SinkWorkspace(grid, boundaries) : nothing
     gext = external_gravity === nothing ? nothing :
            _check_external_gravity(external_gravity, hydro || (gravity !== nothing && !isempty(particles)), grid)

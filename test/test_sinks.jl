@@ -34,6 +34,11 @@ _sink_test_box(; n=16, sink=Sink()) =
     @test_throws ArgumentError Simulation(n=8, particles=(Sink(),))
     @test_throws ArgumentError Simulation(n=8, hydro=false, gravity=g, particles=(Sink(),))
     @test_throws ArgumentError Simulation(n=8, gravity=g, particles=(Sink(), Sink(name=:other)))
+    # periodic on one face only: the zone could not wrap there, as the gravity solver
+    @test_throws ArgumentError Simulation(n=8, gravity=g, particles=(Sink(),),
+                                          boundaries=Boundaries((Periodic(), Outflow()),
+                                                                (Periodic(), Periodic()),
+                                                                (Periodic(), Periodic())))
     sim = Simulation(n=8, gravity=g, boundaries=Boundaries(Periodic()), particles=(Sink(),))
     @test Honghu.has_sinks(sim) && size(sim.sw.rate) == (8, 8, 8)
     @test !Honghu.has_sinks(Simulation(n=8, gravity=g, particles=(Gravitating(),)))
@@ -368,4 +373,95 @@ end
               for c in cells)
     Honghu.sink_step!(sim, 1e-3)                # the formation scan reads every cell
     @test !any(isnan, sim.U)
+end
+
+# A unit box for the limits of the sink operator: n^3 cells of width 1/n (or `dx`),
+# G = 1, periodic.
+function _sink_unit_box(; n=8, dx=1.0 / n, floors=Floors(), sink=Sink(creation_start_time=Inf))
+    Simulation(; n, xlo=0.0, xhi=n * dx, gravity=SelfGravity(G=1.0), floors,
+               boundaries=Boundaries(Periodic()), particles=(sink,))
+end
+_unit_centre(sim, c) = sim.grid.xlo[1] + (c - 0.5) * sim.grid.dx[1]
+_interior(sim) = (g = sim.grid; view(sim.U, :, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]))
+
+@testset "the sink operator at the limits of floating point" begin
+    # The thermodynamics in the state's precision, whatever the equation of state's:
+    # a Float64 IdealGas with a Float32 state gives Float32, so the Jeans density can
+    # be formed from it (a Float64 pressure beside a Float32 E_B had no method).
+    U = zeros(Float32, 5, 1, 1, 1)
+    U[1] = 1; U[5] = 1.5f0
+    cs, Pc, emag = Honghu._cell_thermo(U, nothing, IdealGas(), 1, 1, 1)
+    @test (cs, Pc, emag) isa NTuple{3,Float32}
+    @test Honghu._jeans_density(cs, emag, 1.0f0, 1.0f0, 1.0f0) isa Float32
+    # A massless sink in cold gas at rest, with no field, accretes nothing: its rate is
+    # the limit m -> 0 of G m / (v^2 + c_f^2), not the infinite rate of a massive one.
+    sim = _sink_unit_box(floors=Floors(pressure=0.0))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.0, vy=0.0, vz=0.0, p=0.0), sim)
+    c = _unit_centre(sim, 5)
+    add_particles!(sim, :sink; x=c, y=c, z=c, mass=0.0)
+    U0 = copy(sim.U)
+    Honghu.sink_step!(sim, 1e-3)
+    @test sim.U == U0 && sim.particles.sink.mass == [0.0]
+    @test P.bondi_hoyle_rate(M=1.0, rho=1.0, cs=0.0) == Inf
+    @test P.bondi_hoyle_rate(M=0.0, rho=1.0, cs=0.0) == 0
+    # The Jeans clamp at rho_J / rho = 1.3e-19: each zone cell keeps rho_J, formed
+    # directly; formed as 1 + (rho_J / rho - 1) it rounded to zero density.
+    sim = _sink_unit_box(floors=Floors(rho=1e-30))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.0, vy=0.0, vz=0.0, p=1e-20), sim)
+    add_particles!(sim, :sink; x=c, y=c, z=c, mass=1e-18)
+    rhoJ = pi * 1e-20 / (16 * sim.grid.dx[1]^2)
+    m0 = _sink_total_mass(sim)
+    Honghu.sink_step!(sim, 1e-3)
+    rho = _interior(sim)[1, :, :, :]
+    @test minimum(rho) ≈ rhoJ rtol = 1e-14
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+    # The Jeans clamp where the Gaussian tail asks a subnormal change (Float64, no flush
+    # to zero): the sink gets the finite mass that the cells give up; a ratio of the
+    # limited to the requested change, formed first, was Inf there.
+    sim = _sink_unit_box(n=24, dx=1.0, sink=Sink(r_acc=8, creation_start_time=Inf))
+    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.0, vy=0.0, vz=0.0, p=1.0), sim)
+    c = _unit_centre(sim, 13)
+    add_particles!(sim, :sink; x=c, y=c, z=c, mass=0.01)
+    m0 = _sink_total_mass(sim)
+    Honghu._request_accretion!(sim.sw, sim.particles.sink, sim.U, sim.B, sim.eos, 1.0,
+                               Honghu._sink_geometry(sim, 8, false), 0.01)
+    # the case: requests so small that the clamp's removal of 0.8 over them overflows
+    @test any(r -> -1e-309 < r < 0, sim.sw.rate)
+    Honghu._clear_zones!(sim)
+    Honghu.sink_step!(sim, 0.01)
+    @test isfinite(sim.particles.sink.mass[1])
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+end
+
+# Formation where rho_J is below the density floor keeps the least density above the
+# floor, so that the floor does not make again mass given to the sink; and the cell's
+# E - E_B is scaled with its mass, so its temperature stays even where it keeps 1e-19
+# of its mass (subtracting the part that leaves cancelled to zero).
+@testset "formation at the floor and far above rho_J" begin
+    # a peak at rho = 1, P = 1e-3 (rho_J = 0.0126) in gas at 0.15 that is Jeans stable,
+    # with a floor of 0.1
+    sim = _sink_unit_box(floors=Floors(rho=0.1), sink=Sink())
+    set_initial_conditions!((x, y, z) -> (rho=0.15, vx=0.0, vy=0.0, vz=0.0, p=1e-2), sim)
+    g = sim.grid
+    ic = g.lo .+ 4
+    sim.U[1, ic...] = 1.0
+    sim.U[Honghu.IEGAS, ic...] = 1e-3 / (5 / 3 - 1)
+    m0 = _sink_total_mass(sim)
+    Honghu.sink_step!(sim, 0.0)
+    @test length(sim.particles.sink) == 1
+    @test sim.U[1, ic...] > 0.1
+    @test sim.U[1, ic...] ≈ 0.1 rtol = 1e-15
+    Honghu.enforce_state!(sim)
+    @test nrepaired(sim) == 0
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+    # a peak at rho = 1, P = 1e-20 (rho_J = 1.3e-19) in gas at 1e-3, P = 1
+    sim = _sink_unit_box(floors=Floors(rho=1e-30), sink=Sink())
+    set_initial_conditions!((x, y, z) -> (rho=1e-3, vx=0.0, vy=0.0, vz=0.0, p=1.0), sim)
+    sim.U[1, ic...] = 1.0
+    sim.U[Honghu.IEGAS, ic...] = 1e-20 / (5 / 3 - 1)
+    Honghu.sink_step!(sim, 0.0)
+    @test length(sim.particles.sink) == 1
+    rhoJ = pi * 1e-20 / (16 * g.dx[1]^2)
+    @test sim.U[1, ic...] ≈ rhoJ rtol = 1e-14
+    @test sim.U[Honghu.IEGAS, ic...] / sim.U[1, ic...] ≈ 1e-20 / (5 / 3 - 1) rtol = 1e-14
 end
