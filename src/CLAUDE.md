@@ -115,7 +115,7 @@ Two properties the tests pin:
 
 ## The Boris correction
 
-`Simulation(mhd = true, boris = AdaptiveBoris(c_B0))` (He 2026, arXiv:2612.00378; `docs/boris.md` is the Physics page, `docs/tests-mhd.md` the tests, `examples/boris_paper.jl` every number of the paper). The paper is the specification, and the exact solutions of its tests are the reference. Quokka's branch `feature/adaptive-boris-correction` (`quokka-astro/quokka`, PR #2485) is a second implementation, cross-checked to $10^{-11}$ on Brio-Wu (`test/test_boris.jl`); both are public.
+`Simulation(mhd = true, boris = AdaptiveBoris(c_B0))` (He 2026, arXiv:2612.00378; `docs/boris.md` is the Physics page, `docs/tests-mhd.md` the tests, `examples/boris_paper.jl` every number of the paper). The paper is the specification; a test's reference is its exact solution where one exists, and ideal MHD on the same grid otherwise (`docs/tests-mhd.md` §6). Quokka's branch `feature/adaptive-boris-correction` (`quokka-astro/quokka`, PR #2485) is a second implementation, cross-checked to $10^{-11}$ on Brio-Wu (`test/test_boris.jl`); both are public.
 
 - **`rho_A` is frozen for the whole step:** `boris_inertia!` sets it once, ghosts included, at the start of `_step!` before the first half-kick. Only the stage update of the last sweep (`_divergence_cell!` with `rhoA`) works in the Boris variables; everything else reads physical states. `rho_A = 0` gives the ideal bits, which `GlobalBoris(Inf)` against ideal MHD pins.
 - **Each side of a face keeps the inertia of its own cell;** one common face value fails. With no inertia on either side every solver returns its ideal flux.
