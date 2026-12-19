@@ -227,3 +227,53 @@ end
         @test a.particles.sink.mdot[1] > 0
     end
 end
+
+# Cold gas (P = 0) at rest about a sink, with no field: the Bondi radius is infinite, so
+# is the rate, and the sink takes the quarter of each zone cell's mass that the limiter
+# allows, with no NaN and the mass of gas plus sink conserved. With a field (beta = 0,
+# where c_s^2 (1 + 2/beta) is 0 * Inf) the fast speed is the Alfven speed and the rate
+# finite. A step of zero length takes nothing and gives every sink mdot = 0, not 0/0.
+@testset "cold gas and a zero step: no NaN" begin
+    function cold(mhd)
+        sim = mhd ? _sink_test_box(; n=8, sink=Sink(creation_start_time=Inf)) :
+              Simulation(n=8, xlo=-1.0, xhi=1.0, gravity=SelfGravity(G=1.0),
+                         boundaries=Boundaries(Periodic()), floors=Floors(pressure=0.0),
+                         particles=(Sink(creation_start_time=Inf),))
+        mhd || set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.0, vy=0.0, vz=0.0, p=1.0), sim)
+        g = sim.grid
+        for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+            sim.U[Honghu.IEGAS, i, j, k] = Honghu.magnetic_energy(sim.B, i, j, k)   # P = 0, at rest
+        end
+        return sim
+    end
+    for mhd in (true, false)
+        sim = cold(mhd)
+        geo = Honghu._sink_geometry(sim, 3, false)
+        T = eltype(sim.U)
+        mdot, r_K = Honghu._bondi_rate(sim.U, sim.B, sim.eos, T(1.0), geo, 4, 4, 4,
+                                       T(0.0), T(0.0), T(0.0), T(1.0), T(0.0), T(0.0), T(0.0))
+        @test !isnan(mdot) && mdot > 0 && isfinite(r_K)
+        @test isfinite(mdot) == mhd
+    end
+    sim = cold(false)
+    g = sim.grid
+    xc = g.xlo[1] + 4.5 * g.dx[1]                # the centre of cell 5 (from 1)
+    add_particles!(sim, :sink; x=xc, y=xc, z=xc, mass=1.0)
+    m0 = _sink_total_mass(sim)
+    Honghu.sink_step!(sim, 1e-3)
+    @test !any(isnan, sim.U) && all(isfinite, sim.particles.sink.mass)
+    @test sim.U[1, g.lo[1] + 4, g.lo[2] + 4, g.lo[3] + 4] ≈ 0.75
+    @test minimum(sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) ≈ 0.75
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+    @test sim.particles.sink.mdot[1] > 0
+    # a step of zero length, cold gas or not
+    for s in (cold(false), _sink_test_box(; n=8, sink=Sink(creation_start_time=Inf)))
+        sg = s.grid
+        x = sg.xlo[1] + 4.5 * sg.dx[1]
+        add_particles!(s, :sink; x=x, y=x, z=x, mass=1.0)
+        U0 = copy(s.U)
+        Honghu.sink_step!(s, 0.0)
+        @test s.particles.sink.mdot == [0.0] && s.U == U0
+        @test s.diag.mass_accreted == 0
+    end
+end
