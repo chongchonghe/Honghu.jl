@@ -370,7 +370,7 @@ function _particle_bcs!(ps::ParticleSet{T}, g::CartesianGrid{T}, b::Boundaries) 
             lost += 1
             m = Float64(ps.mass[p])
             mlost += m
-            plost = plost .+ (m * ps.vx[p], m * ps.vy[p], m * ps.vz[p])
+            plost = plost .+ _particle_momentum(ps, p, m)
             continue
         end
         w += 1
@@ -378,6 +378,11 @@ function _particle_bcs!(ps::ParticleSet{T}, g::CartesianGrid{T}, b::Boundaries) 
     end
     return w, lost, mlost, plost
 end
+
+# The momentum `m v` of particle `p`, in `Float64` whatever the particles' type, so
+# that the tally of what has left the box does not round with the particles.
+@inline _particle_momentum(ps::ParticleSet, p::Int, m::Float64) =
+    (m * Float64(ps.vx[p]), m * Float64(ps.vz[p]), m * Float64(ps.vy[p]))
 
 # One direction of one particle; returns whether the particle has left the box.
 @inline function _particle_bc!(x::Vector{T}, v::Vector{T}, p::Int, xlo::T, xhi::T, bc) where {T}
