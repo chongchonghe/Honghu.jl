@@ -303,6 +303,8 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "sedov PLM flattening" => () -> P.sedov_blast(; n=16, reconstruction=PLM(), flattening=true)[1],
         "reflecting flattening" => () -> _reflecting_blast(; flattening=true),
         "2D blast flattening" => _blast_2d,
+        # ... and of the scalar rows, which the CPU's flattening pass moves with the gas
+        "mass scalars, flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
         "mass scalars" => _portable_blast,
         "held boundaries, a cell source, PLM" => _held_blast,
         "held boundaries, a cell source, PPM" => () -> _held_blast(; recon=PPM()),
@@ -468,6 +470,7 @@ end
                                                                            flattening=true),
         # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
         "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
+        "outflow blast 3D, scalars, flattening" => () -> _mhd_outflow_blast(; nscalars=2, flattening=true),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
@@ -497,7 +500,8 @@ end
             end
             c = Honghu.on_backend(b, Honghu.CPUThreads())
             # flattening acted, and the device kept its fused right-hand side
-            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 && Honghu._fuses_mhd_rhs(b)
+            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 &&
+                                        Honghu._fuses_mhd_faces(b) && (b.nscalars > 0 || Honghu._fuses_mhd_rhs(b))
             ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
             ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
             @test ok
@@ -719,16 +723,19 @@ end
 # Supernova feedback: a 16^3 periodic box of 4 pc cells, uniform or lumpy gas moving at
 # `u`, and stars near the middle with their death times in the first step.
 function _sn_box(; scheme=SNThermalOrThermalMomentum(), boundaries=Boundaries(Periodic()), mhd=false,
-                 u=(2e6, 0.0, -1e6), lumpy=true, xstar=(8.99, 8.5, 8.2))
+                 u=(2e6, 0.0, -1e6), lumpy=true, xstar=(8.99, 8.5, 8.2), nscalars=0)
     pc, msun = Honghu.CGS.parsec, Honghu.CGS.M_sun
     L = 64pc
     sim = Simulation(; n=(16, 16, 16), xhi=(L, L, L), eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
-                     boundaries, mhd, riemann=mhd ? HLLD() : HLLC(), particles=(MassiveStar(; scheme),))
+                     boundaries, mhd, riemann=mhd ? HLLD() : HLLC(), particles=(MassiveStar(; scheme),), nscalars)
     rho0 = Honghu.CGS.m_u / Honghu._SN_X_H
     p0 = rho0 * Honghu.CGS.k_B * 100 / Honghu.CGS.m_u
     rho(x, y) = lumpy ? rho0 * (1 + 0.5 * sin(5e-19 * x) * cos(7e-19 * y + 1)) : rho0
     if mhd
         set_initial_conditions!((x, y, z) -> (rho=rho(x, y), vx=u[1], vy=u[2], vz=u[3], p=p0, bx=1e-6), sim)
+    elseif nscalars > 0
+        set_initial_conditions!((x, y, z) -> (rho=rho(x, y), vx=u[1], vy=u[2], vz=u[3], p=p0,
+                                              X=(x < 32pc ? 0.9 : 0.2, x < 32pc ? 0.1 : 0.8)), sim)
     else
         set_initial_conditions!((x, y, z) -> (rho=rho(x, y), vx=u[1], vy=u[2], vz=u[3], p=p0), sim)
     end
@@ -752,6 +759,8 @@ end
         "outflow, near a face" => () -> _sn_box(; boundaries=Boundaries(Outflow()), xstar=(0.5, 8.5, 8.5)),
         "periodic, across a face" => () -> _sn_box(; xstar=(15.6, 8.5, 0.3)),
         "MHD" => () -> _sn_box(; mhd=true),
+        # the ejecta take the mass fractions of the gas they join (`_sn_scalars!`)
+        "mass scalars" => () -> _sn_box(; nscalars=2),
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -783,6 +792,13 @@ end
             end
         end
         @test nrepaired(b) == 0
+        if b.nscalars > 0
+            # each scalar grows with the density, so the mass fractions stay where they were
+            ir = Honghu.interior_box(b.grid)
+            X(s, n) = s.U[5+n, ir...] ./ s.U[1, ir...]
+            a0 = mk()
+            @test all(n -> isapprox(X(b, n), X(a0, n); rtol=1e-13), 1:2)
+        end
         # a step on, and a step with nothing to explode allocates nothing on the host side
         dt = Honghu.timestep(a)
         step!(a, dt)
