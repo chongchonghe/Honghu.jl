@@ -213,14 +213,18 @@ const YR = Honghu.CGS.year
             set_initial_conditions!((x, y, z) -> (rho=1e-26, T=1e7), sim)
             cooling_step!(sim, 1e17)
             @test all(gas_temperature(sim) .≈ 5e5)
+            @test nrepaired(sim) == 0   # cooling to the floor is the floor, not a repair
         end
-        # a gas with no internal energy left is still raised to the floor
+        # a gas with no internal energy left is still raised to the floor, and the raise
+        # counts as a repair, since enforce_floors! will no longer see the cell
         sz = Simulation(; n=(4, 1, 1), xhi=(1e23, 1e23, 1e23), eos=COOL_EOS,
                         cooling=Cooling(COOL_F; temperature_floor=1e4))
         set_initial_conditions!((x, y, z) -> (rho=1e-26, T=1e6), sz)
         sz.U[IEGAS, sz.grid.lo[1], 1, 1] = 0.0
-        cooling_step!(sz, 1e10)
+        n0 = nrepaired(sz)
+        stats = cooling_step!(sz, 1e10)
         @test gas_temperature(sz)[1, 1, 1] ≈ 1e4 rtol = 1e-12
+        @test stats.repairs == 1 && nrepaired(sz) == n0 + 1
         # a cell already at the floor whose gas still cools there (here by a negative
         # uniform heating, as a table that cools at its lowest energy would) stays at the
         # floor at once; without the stop the exact walk ran down to e = 0 and failed

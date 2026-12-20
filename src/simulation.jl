@@ -113,6 +113,7 @@ end
     d.cool_steps += s.steps
     d.cool_max = max(d.cool_max, s.max_steps)
     d.cool_failures += s.failures
+    d.floors_hydro += s.repairs
     return d
 end
 
