@@ -123,9 +123,9 @@ What self-gravity costs on a device, from `test/amdgpu/gravity_gpu.jl`: each pro
 
 | problem | grid | boundaries | Mzcps, no gravity | Mzcps, gravity | gravity's share of the step | V-cycles per solve |
 |:--|:--|:--|--:|--:|--:|--:|
-| Jeans wave, $k_J/k = 1/2$ | $256^3$ | periodic | 353.2 | 172.7 | 51% | 3.9 |
-| Quokka's spherical collapse | $128^3$ | isolated | 318.2 | 176.6 | 45% | 0.7 |
-| Sedov blast | $256^3$ | isolated | 415.2 | 112.4 | 73% | 7.1 |
+| Jeans wave, $k_J/k = 1/2$ | $256^3$ | periodic | 352.4 | 171.5 | 51% | 3.9 |
+| Quokka's spherical collapse | $128^3$ | isolated | 318.5 | 174.5 | 45% | 0.7 |
+| Sedov blast | $256^3$ | isolated | 415.5 | 111.4 | 73% | 7.1 |
 
 Gravity's share follows the V-cycles per solve, which a warm start keeps low where the density changes little in a step: 0.7 in the collapse, 7.1 in the blast, whose shock moves mass across cells every step. Even with less than one V-cycle per solve, the collapse spends 45% of its step on gravity: the right-hand side, the boundary values of James's method and the two kicks are paid every step.
 
