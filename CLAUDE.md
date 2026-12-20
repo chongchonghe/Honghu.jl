@@ -25,7 +25,7 @@ julia --project=. -t auto test/runtests.jl --figures # ... and draw the figures 
 julia --project=. -t 4 test/runtests.jl mhd boris   # only the named test files, e.g. test_mhd.jl and test_boris.jl (names: TESTFILES in runtests.jl)
 test/ci.sh -j                                       # the suite on Julia 1.10 and 1.13 at once, as CI runs it
 test/ci.sh [-v 1.10] [-j] [--docs] [testfile ...]    # ... one version, the docs build, or some test files
-test/pre-pr.sh [--docs-only]                        # before a pull request: lint, the suite on 1.10 and 1.13, the bounds-checked suite, the docs build
+test/pre-pr.sh [--docs-only | --no-docs]            # before a pull request: lint, the suite on 1.10 and 1.13, the bounds-checked suite, the docs build
 test/ci.sh -v 1.13 --bounds-only                    # the suite with every @inbounds off and deprecations as errors (local only, not on CI)
 julia --project=. -t auto examples/sod_1d.jl        # run an example (writes a figure)
 julia --project=. -t 4 examples/irsla_paper.jl --outdir=DIR [section ...]  # the ARSA paper's Sec. 5
