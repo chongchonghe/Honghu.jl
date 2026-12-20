@@ -230,7 +230,9 @@ function boris_timestep(prim::AbstractArray{T,4}, eos, g, cfl, bfield, boris;
     return T(cfl) * h / smax
 end
 
-# The largest signal speed of one cell at its base `gamma_A` (`boris_timestep`).
+# The largest signal speed of one cell at its base `gamma_A` (`boris_timestep`), as a `T`: a
+# correction built with a wider `c` (`GlobalBoris(0.3)` in a Float32 run) would otherwise give
+# a wider maximum on one thread than on several or on a device, which round each part to `T`.
 @inline function _boris_signal_cell(i, j, k, prim::AbstractArray{T,4}, eos, bfield, boris) where {T}
     @inbounds begin
         rho = prim[IRHO, i, j, k]
@@ -238,6 +240,6 @@ end
         b2 = cell_centred_field(bfield, 1, i, j, k)^2 + cell_centred_field(bfield, 2, i, j, k)^2 +
              cell_centred_field(bfield, 3, i, j, k)^2
         c1, c2, c3 = _signal_speeds(bfield, eos, rho, prim[IPRE, i, j, k], i, j, k)
-        return boris_signal_speed(sqrt(v2), max(c1, c2, c3), base_gamma(boris, rho, b2))
+        return T(boris_signal_speed(sqrt(v2), max(c1, c2, c3), base_gamma(boris, rho, b2)))
     end
 end

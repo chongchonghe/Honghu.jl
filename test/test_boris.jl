@@ -243,6 +243,19 @@ end
         Honghu.boris_inertia!(s, timestep(s))
         @test all(s.mw.rhoA .== 0)
     end
+
+    # a Float32 run with a Float64 c_B0: the step is a Float32, the same on every backend and
+    # thread count (a serial or one-thread reduction once kept the cells' Float64 maximum)
+    for b in (GlobalBoris(0.3), AdaptiveBoris(0.3), RempelBoris(0.3))
+        s = Simulation(n=(8, 8, 1), T=Float32, eos=IdealGas(gamma=5.0f0 / 3, cv=1.0f0), mhd=true, boris=b,
+                       boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1.0f0 + 0.3f0 * sinpi(2x) * cospi(2y), p=0.1f0, vx=0.2f0,
+                                              bx=1.0f0, by=0.3f0), s)
+        dt = timestep(s)                                          # fills the primitives
+        @test dt isa Float32
+        @test all(be -> Honghu.boris_timestep(s.hw.prim, s.eos, s.grid, s.cfl, s.B, s.boris; backend=be) === dt,
+                  (Honghu.CPUSerial(), Honghu.CPUThreads()))
+    end
 end
 
 # The Orszag-Tang vortex of test_mhd.jl, with a correction (`nz > 1`: a thin periodic 3D box).
