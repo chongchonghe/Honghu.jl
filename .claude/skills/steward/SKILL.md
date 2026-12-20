@@ -46,9 +46,11 @@ A failed run on the head is something to fix: read its log (`gh run view <id> --
 
 ## The pull request body
 
-The body becomes the squash commit on `main`, so it must describe the code the maintainer merges. Write the description as a comment: once per settled revision, in step 2 of the readiness comment, compare the body with the code at that commit, following `.github/pull_request_template.md`. For each part that the commits since the last readiness comment made untrue or left out (a method, a number, a test, a decision, the commit a check ran on), write its replacement under **Body changes** in the readiness comment, ready to paste. Tick a checklist item in that text only for a check that ran on that revision, and name its commit under it. The readiness comment stays out of the body.
+The body becomes the squash commit on `main`, so it must describe the code the maintainer merges. Once per settled revision, in step 2 of the readiness comment, compare the body with the code at that commit, following `.github/pull_request_template.md`. For each statement the code contradicts or the commits left out (a method, a number, a test, a decision, the commit a check ran on), list it under **Description vs code** in the readiness comment: the statement, what the code does, and, when the body needs rewriting, the replacement text ready to paste. Tick a checklist item in that text only for a check that ran on that revision, and name its commit under it. The readiness comment stays out of the body.
 
 ## The readiness comment
+
+The maintainer reads every pull request description and every comment, so the readiness comment is **brief**: it carries only what the description and the review threads do not already say. The ticked boxes stand for what you checked; the sections below them hold the exceptions: where the description disagrees with the code, what nothing checked, what changed since the last readiness comment, and what the maintainer must decide. One line per item, or "none". Findings of the code review go in review comments and their threads, as "Comments" says, not here.
 
 Post one when the revision has **settled**: every fix is pushed, every review comment is answered, no design question is open, and every CI run on the head has finished.
 
@@ -65,17 +67,16 @@ Status is **READY FOR HUMAN REVIEW** only when every box is ticked; otherwise **
 Reviewed head: `<short sha>` (`<full sha>`)
 
 - [ ] Code agrees with the changed docs pages
-- [ ] Code agrees with the pull request body, or every change the body needs is under **Body changes**
+- [ ] Code agrees with the pull request body, or every disagreement is under **Description vs code**
 - [ ] Own review of the code and the method done on `<short sha>` (`REVIEW.md`)
 - [ ] Tests can fail, and their tolerances are justified
 - [ ] Every review comment fixed, with its thread resolved, or answered with evidence, with its thread listed for the maintainer
 - [ ] GitHub CI passed on `<short sha>` (a failure is explained below)
 
-**Verified:** each claim checked, with the file and line or the test and its number.
-**Not verified:** claims that are guaranteed by nothing and tested by nothing, and checks that did not run.
-**Since the last readiness comment:** the commits and what they fixed.
-**Body changes:** for each part of the body to change, its heading and the replacement text, ready to paste; or "none".
-**For the maintainer:** open decisions, the open review threads for the maintainer to resolve, each with a link and one line of evidence, remaining risks, what to read closely.
+**Description vs code:** each statement of the body that the code contradicts or that the commits left out: the statement, what the code does, and the replacement text ready to paste where the body needs rewriting; or "none".
+**Not verified:** claims in the code, the pull request body or the docs pages that no test, run or reading checked, and checks that did not run; or "none".
+**Since the last readiness comment:** the commits since, one line each with what it changed; or "first readiness comment".
+**For the maintainer:** open decisions, a CI failure the change did not cause, and the open review threads for the maintainer to resolve, each with a link and one line of evidence; or "none".
 
 The maintainer merges; nothing here approves it.
 ```
