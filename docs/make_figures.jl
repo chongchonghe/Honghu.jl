@@ -1375,6 +1375,72 @@ function figure_particles_sinks()
 end
 
 # Names on the command line select figures; none selects all of them.
+# --- Supernova remnants: the terminal momentum against the ambient density --------------
+# He et al. (2026), Sec. 4.4: one supernova in uniform gas with cooling, 4 pc cells in a
+# box of 256 pc, n_H from 0.1 to 100 at 0.2 dex, the composite scheme beside heat alone.
+function _sn_run(n_H, scheme)
+    sim, tmax = P.sn_remnant(; n_H, scheme)
+    c = P.sn_center(sim)
+    pmax = radial_momentum(sim, c)
+    Tmax = maximum(gas_temperature(sim))       # just after the deposit
+    while sim.t < tmax                         # at least 100 steps, so p_r(t) is sampled
+        step!(sim, min(timestep(sim), tmax / 100, tmax - sim.t))
+        pmax = max(pmax, radial_momentum(sim, c))
+        Tmax = max(Tmax, maximum(gas_temperature(sim)))
+    end
+    return (; pmax, Tmax, steps=sim.step, floors=sim.diag.floors_hydro)
+end
+
+function figure_sn_remnant(; nHs=exp10.(range(-1, 2; length=16)))
+    CGS = Honghu.CGS
+    pu = CGS.M_sun * 1e5
+    rK = 3 * 4 * CGS.parsec
+    # the regime of the composite scheme at each density, from the kernel's mass
+    s = SNThermalOrThermalMomentum()
+    regime(n) = begin
+        rho = n * CGS.m_u / Honghu._SN_X_H
+        Msnr = rho * Honghu.SN_STENCIL_VOLUME * (4 * CGS.parsec)^3 + s.M_ej
+        _, RM = sn_momentum_fraction(s, Msnr, n)
+        RM >= 1 ? "MC" : RM > 0.027 ? "ST" : "EJ"
+    end
+    runs = Dict{String,Vector}()
+    for (name, sch) in (("composite", s), ("thermal", SNThermalOnly()))
+        runs[name] = [_sn_run(n, sch) for n in nHs]
+    end
+    println("  | n_H | r_K/r_sf | regime | p_r,max / p_emp (composite) | (thermal only) | T_max (K) (composite) | (thermal only) | steps | floors |")
+    for (i, n) in enumerate(nHs)
+        a, b = runs["composite"][i], runs["thermal"][i]
+        pe = P.sn_terminal_momentum(n)
+        @printf("  | %6.3g | %5.2f | %s | %.3f (%.3g) | %.3f (%.3g) | %.3g | %.3g | %d / %d | %d / %d |\n",
+                n, rK / P.shell_formation(n).r_sf, regime(n), a.pmax / pe, a.pmax / pu, b.pmax / pe,
+                b.pmax / pu, a.Tmax, b.Tmax, a.steps, b.steps, a.floors, b.floors)
+    end
+    nf = exp10.(range(-1, 2; length=200))
+    pe = P.sn_terminal_momentum.(nf) ./ pu
+    ticks = ([0.1, 1, 10, 100], ["0.1", "1", "10", "100"])
+    pp = plot(; xscale=:log10, yscale=:log10, ylabel="p_r,max (M_sun km/s)", legend=:bottomleft,
+              ylims=(1e4, 1e6), xlims=(0.1, 100), xticks=(ticks[1], fill("", 4)),
+              title="single supernova, 4 pc cells, 256 pc box")
+    pT = plot(; xscale=:log10, yscale=:log10, xlabel="n_H (cm^-3)", ylabel="T_max (K)", legend=false,
+              xlims=(0.1, 100), xticks=ticks)
+    # the regimes, shaded
+    edges = [nf[1]; [nf[i] for i in 2:length(nf) if regime(nf[i]) != regime(nf[i-1])]; nf[end]]
+    for (k, pl) in enumerate((pp, pT)), i in 1:length(edges)-1
+        r = regime(sqrt(edges[i] * edges[i+1]))
+        col = r == "EJ" ? :lightblue : r == "ST" ? :lightgreen : :mistyrose
+        vspan!(pl, [edges[i], edges[i+1]]; c=col, alpha=0.5, label="")
+        k == 1 && annotate!(pl, sqrt(edges[i] * edges[i+1]), 7e5, text(r, 9))
+    end
+    plot!(pp, nf, pe; ribbon=0.25 .* pe, c=:gray, fillalpha=0.4, lw=1, label="2.8e5 n_H^-0.17 ± 25%")
+    for (name, lbl, c, ms) in (("thermal", "heat alone (SNThermalOnly)", 1, 7),
+                               ("composite", "composite (SNThermalOrThermalMomentum)", 2, 4))
+        plot!(pp, nHs, [r.pmax / pu for r in runs[name]]; marker=:circle, ms, c, label=lbl)
+        plot!(pT, nHs, [r.Tmax for r in runs[name]]; marker=:circle, ms, c)
+    end
+    save(plot(pp, pT; layout=grid(2, 1; heights=[0.55, 0.45]), size=(620, 720), left_margin=4Plots.mm),
+         "sn_remnant.png")
+end
+
 # --- Cooling: the isochoric test, the two solvers over the table, the power law -------
 const QUOKKA_DATA = joinpath(@__DIR__, "..", "test", "data", "quokka")
 
@@ -1528,4 +1594,5 @@ cwant(name) = want("cooling") || "cooling_$name" in ARGS
 cwant("isochoric") && figure_cooling_isochoric()
 cwant("solvers") && table_cooling_solvers()
 cwant("power_law") && table_cooling_power_law()
+want("sn_remnant") && figure_sn_remnant()
 println("done")
