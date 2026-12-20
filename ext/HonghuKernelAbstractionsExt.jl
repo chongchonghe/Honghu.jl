@@ -23,9 +23,11 @@ Adapt.adapt_structure(to, B::Honghu.MagneticField) =
     Honghu.MagneticField(map(A -> Adapt.adapt(to, A), B.b), B.o)
 
 # A struct that reads a table in a cell kernel goes to the device with its arrays as
-# device arrays (`_map_tables`, `src/tables.jl`). A new such struct is added to this list.
-for S in (Honghu.TabulatedEOS,)
-    @eval Adapt.adapt_structure(to, x::$S) = Honghu._map_tables(A -> Adapt.adapt(to, A), x)
+# device arrays (`_map_tables`, `src/tables.jl`), and without what a kernel never reads
+# (`_kernel_form`). A new such struct is added to this list.
+for S in (Honghu.TabulatedEOS, Honghu.ResampledCooling, Honghu.Cooling)
+    @eval Adapt.adapt_structure(to, x::$S) =
+        Honghu._map_tables(A -> Adapt.adapt(to, A), Honghu._kernel_form(x))
 end
 
 # The work-item `I` of an `ndrange` the size of the box is the cell

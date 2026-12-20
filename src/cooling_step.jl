@@ -1,4 +1,5 @@
-# The grid driver of the cooling: one cell kernel, launched over the interior.
+# The grid driver of the cooling: one cell kernel, launched over the interior on the
+# simulation's backend (a GPU's too, with the table on the device: `on_backend`).
 
 """
     CoolStepStats(cells, steps, max_steps, failures, repairs)
@@ -59,7 +60,7 @@ function cooling_step!(sim, dt)
     c === nothing && throw(ArgumentError("cooling_step! needs a Simulation built with `cooling`"))
     T = eltype(sim.U)
     box = interior_box(sim.grid)
-    nsum, nmax, nfail, nrep = launch_reduce(_cool_reduce, (0, 0, 0, 0), CPUThreads(), box,
+    nsum, nmax, nfail, nrep = launch_reduce(_cool_reduce, (0, 0, 0, 0), sim.hw.backend, box,
                                             _cool_cell!, sim.U, c.f, c.solver, sim.eos, T(dt),
                                             T(c.temperature_floor), T(c.heating_rate), sim.B)
     stats = CoolStepStats(prod(length, box), nsum, nmax, nfail, nrep)

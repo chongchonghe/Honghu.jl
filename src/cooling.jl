@@ -64,12 +64,12 @@ Its default solver is [`ExactCooling`](@ref), which integrates this interpolant 
 Use [`TabulatedEOS`](@ref) of the same table as the `eos`, so that the temperature the run
 reports, and the temperature floor, are the table's.
 """
-struct ResampledCooling{T<:AbstractFloat} <: AbstractCoolingFunction
+struct ResampledCooling{T<:AbstractFloat,M<:AbstractMatrix{T},S<:Union{String,Nothing}} <: AbstractCoolingFunction
     grid::FastLogGrid{T}
-    rate::Matrix{T}          # net heating rate / rho^2, (n_rho, n_e)
+    rate::M                  # net heating rate / rho^2, (n_rho, n_e); a device array on a GPU
     X_H::T
     include_pe::Bool
-    source::String
+    source::S                # the file it came from; `nothing` in a kernel (`_kernel_form`)
 end
 
 function ResampledCooling(table::FastLogTable=read_cooling_table())
@@ -77,6 +77,11 @@ function ResampledCooling(table::FastLogTable=read_cooling_table())
     pe = parse(Int, get(table.attributes, "include_pe", "0")) != 0
     return ResampledCooling(table.grid, table["cooling_rate"], X_H, pe, table.source)
 end
+
+# Its table where a kernel reads it (`_map_tables`, `tables.jl`), and without its file name,
+# a `String` that a device kernel cannot take, as a kernel's argument (`_kernel_form`).
+_map_tables(g, f::ResampledCooling) = ResampledCooling(f.grid, g(f.rate), f.X_H, f.include_pe, f.source)
+_kernel_form(f::ResampledCooling) = ResampledCooling(f.grid, f.rate, f.X_H, f.include_pe, nothing)
 
 function Base.show(io::IO, f::ResampledCooling)
     print(io, "ResampledCooling(", f.source, ", ", f.grid.n[1], " x ", f.grid.n[2], ", X_H = ",
@@ -184,6 +189,12 @@ function Cooling(f::AbstractCoolingFunction; solver::AbstractCoolingSolver=defau
         throw(ArgumentError("$(nameof(typeof(solver))) does not integrate a $(nameof(typeof(f)))"))
     return Cooling(f, solver, Float64(temperature_floor), Float64(heating_rate))
 end
+
+# Its law with its tables where a kernel reads them (`_map_tables`, `tables.jl`). A cooling
+# can run on a device when its law and its solver can be kernel arguments.
+_map_tables(g, c::Cooling) = Cooling(_map_tables(g, c.f), c.solver, c.temperature_floor, c.heating_rate)
+_kernel_form(c::Cooling) = Cooling(_kernel_form(c.f), c.solver, c.temperature_floor, c.heating_rate)
+_device_ready(c::Cooling) = _device_ready(_kernel_form(c.f)) && _device_ready(c.solver)
 
 function Base.show(io::IO, c::Cooling)
     print(io, "Cooling(", c.f, ", ", c.solver, ", T_floor = ", c.temperature_floor, " K")

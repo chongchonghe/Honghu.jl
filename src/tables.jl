@@ -143,9 +143,15 @@ end
 # `_tables_to` (`f = to_backend`, and `Array` on the way back); the KernelAbstractions
 # extension lists it among the types whose `Adapt.adapt_structure` is `_map_tables` with
 # `f = adapt`, which turns a device array (a `ROCArray`, a `CuArray`) into the isbits form a kernel takes.
+# A struct that also holds what no kernel reads and a device cannot take (the file name of
+# `ResampledCooling`, a `String`) defines `_kernel_form(x)`, which drops it; the extension
+# applies it before `_map_tables`, and `on_backend` does not, so the host keeps the name.
 
 # `x` with `f` applied to every array it holds; `x` itself for a struct with none.
 _map_tables(f, x) = x
+
+# `x` as a kernel's argument: without the fields a kernel never reads. `x` itself by default.
+_kernel_form(x) = x
 
 # Whether `x` can be the argument of a device kernel: isbits, or with a `_map_tables`
 # method of its own that moves its arrays.

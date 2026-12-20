@@ -121,7 +121,7 @@ A solver is a subtype of [AbstractCoolingSolver](reference/cooling.qmd#AbstractC
 - The cooling does not limit the time step, so where the cooling time is short against the step, the splitting error of §2.1, not the solver, sets the accuracy.
 - The heating $\Gamma$ is uniform in space and time.
 - [TabulatedEOS](reference/hydro.qmd#TabulatedEOS) does not run with radiation (§1.3).
-- Double precision only. A device run ([`on_backend`](reference/simulation.qmd#on_backend)) takes [TabulatedEOS](reference/hydro.qmd#TabulatedEOS), whose table moves to the device with it, but refuses cooling.
+- Double precision only. A device run ([`on_backend`](reference/simulation.qmd#on_backend)) takes the cooling and [TabulatedEOS](reference/hydro.qmd#TabulatedEOS), whose tables move to the device with them: `cooling_step!` is a cell kernel there, with either solver, and its work counts are a device reduction. The device's `log1p`, `expm1` and `^` are its own, so its answer agrees with the CPU's to round-off rather than to the bit (within 1e-10 of each variable's scale after 500 steps of a supernova remnant, `test/amdgpu/cooling_gpu.jl`).
 
 ## References
 

@@ -60,8 +60,11 @@ Base.show(io::IO, s::HeunEulerCooling) =
             k2 = h * rhs(y + k1)
             ynew = y + (k1 + k2) / 2              # Heun; its difference from Euler is the error
             epsilon = abs((k2 - k1) / 2) / (reltol * y + abstol)
-            # Inf^(-1/2) is 0, which would freeze the substep at h = 0 for good
-            eta = isfinite(epsilon) ? epsilon^(-1 / 2) : eta_min_multiple
+            # Inf^(-1/2) is 0, which would freeze the substep at h = 0 for good. Quokka's
+            # epsilon^(-1/2) as 1/sqrt: both correctly rounded on every device, where `^`
+            # is a library's and differs in the last bit from one compilation to another,
+            # which the accept-reject test turns into a different substep sequence.
+            eta = isfinite(epsilon) ? inv(sqrt(epsilon)) : eta_min_multiple
             if epsilon < 1
                 # cooled to the floor: the solution is monotone and would stay below it
                 ynew < y && ynew <= Efloor && return Efloor, i, true

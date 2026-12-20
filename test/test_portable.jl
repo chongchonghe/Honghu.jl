@@ -65,9 +65,9 @@ end
 # that the table's inverse sets the energies. Its device form carries the table as a device
 # array. With `mhd = true`, a field of plasma beta about 1 in the ambient gas.
 const _TABLE_EOS = TabulatedEOS()
-function _tabulated_blast(; mhd=false, kw...)
+function _tabulated_blast(; mhd=false, eos=_TABLE_EOS, kw...)
     L = 10 * Honghu.CGS.parsec
-    sim = Simulation(; n=(12, 10, 8), xhi=(L, L, L), eos=_TABLE_EOS, mhd, kw...)
+    sim = Simulation(; n=(12, 10, 8), xhi=(L, L, L), eos, mhd, kw...)
     ic = (x, y, z) -> begin
         r2 = (x - 0.4L)^2 + (y - 0.5L)^2 + (z - 0.6L)^2
         (rho=1e-24 * (1 + x / L), vx=1e5, T=r2 < (0.2L)^2 ? 1e7 : 1e4)
@@ -79,6 +79,25 @@ function _tabulated_blast(; mhd=false, kw...)
     end
     return sim
 end
+
+# A cooling law that holds a host array and has no `_map_tables`: refused on a device.
+struct _HostOnlyCooling <: Honghu.AbstractCoolingFunction
+    Lambda::Vector{Float64}
+end
+Honghu.net_heating_rate(f::_HostOnlyCooling, eos, rho, eint) = -f.Lambda[1] * rho^2
+Honghu.hydrogen_mass_fraction(::_HostOnlyCooling) = 0.7
+
+# The same blast cooling (`cooling_step!` as a cell kernel): the table's law integrated
+# exactly with the table's temperature, the same by the Heun-Euler pair with a uniform
+# heating, and a power law with an ideal gas. The hot sphere cools by about a tenth of
+# its energy in a step, through several pieces of the table per cell.
+const _COOL_LAW = ResampledCooling()
+_cooling_blast(; kw...) = _tabulated_blast(; cooling=Cooling(_COOL_LAW), kw...)
+_heun_blast(; kw...) = _tabulated_blast(; cooling=Cooling(_COOL_LAW; solver=HeunEulerCooling(),
+                                                          heating_rate=1e-26), kw...)
+_power_law_blast() =
+    _tabulated_blast(; eos=IdealGas(; gamma=5 / 3, cv=cv_from_mu(0.6, 5 / 3)),
+                     cooling=Cooling(PowerLawCooling(; Lambda0=1e-22, T0=1e6, alpha=0.5)))
 
 @testset "ghost cells as cell kernels equal the slab copies" begin
     # A face with more ghost cells than interior cells wraps more than once: the slab
@@ -119,6 +138,9 @@ end
         "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
         "tabulated EOS, CGS" => _tabulated_blast,
         "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
+        "cooling, ExactCooling" => _cooling_blast,
+        "cooling, HeunEulerCooling" => _heun_blast,
+        "cooling, power law" => _power_law_blast,
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -134,6 +156,9 @@ end
         ok || @info "on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         @test nrepaired(b) == nrepaired(a)
+        # the cooling's work, reduced on the device
+        @test (b.diag.cool_cells, b.diag.cool_steps, b.diag.cool_max, b.diag.cool_failures) ==
+              (a.diag.cool_cells, a.diag.cool_steps, a.diag.cool_max, a.diag.cool_failures)
         # and back: the host copy continues the run as the CPU one does
         c = Honghu.on_backend(b, Honghu.CPUThreads())
         @test c.U == a.U && c.t == a.t && c.step == a.step
@@ -147,6 +172,8 @@ end
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
+        "a cooling law with a host array" =>
+            () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
@@ -176,6 +203,32 @@ end
     @test c.eos.lgT isa Matrix{Float64} && c.eos.lgT == eos.lgT
     @test Honghu._device_ready(eos) && Honghu._device_ready(IdealGas())
     @test !Honghu._device_ready(_HostOnlyEOS([1.0]))
+end
+
+# A cooling's table goes the same way, and its file name, a `String` no device kernel can
+# take, stays on the host: the kernel's argument has none (`_kernel_form`).
+@testset "a cooling table has a device form" begin
+    c = Cooling(_COOL_LAW; heating_rate=1e-26)
+    for x in (c, c.f)
+        a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), x)
+        f = a isa Cooling ? a.f : a
+        @test f isa ResampledCooling && f.rate isa SubArray && f.rate == _COOL_LAW.rate
+        @test f.source === nothing && f.grid == _COOL_LAW.grid && f.X_H == _COOL_LAW.X_H
+    end
+    a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), c)
+    @test a.heating_rate == c.heating_rate && a.solver === c.solver
+    @test Honghu.net_heating_rate(a.f, _TABLE_EOS, 1e-24, 1e-12) ==
+          Honghu.net_heating_rate(c.f, _TABLE_EOS, 1e-24, 1e-12)
+    @test Honghu.integrate_cooling(ExactCooling(), a.f, _TABLE_EOS, 1e-24, 0.0, 1e-9, 1e12, 1e-14) ==
+          Honghu.integrate_cooling(ExactCooling(), c.f, _TABLE_EOS, 1e-24, 0.0, 1e-9, 1e12, 1e-14)
+    sim = _cooling_blast()
+    b = Honghu.on_backend(sim, Honghu.KABackend(KernelAbstractions.CPU()))
+    @test b.cooling.f.rate == c.f.rate && b.cooling.f.rate !== sim.cooling.f.rate
+    @test b.cooling.f.source == c.f.source        # the host keeps the name
+    h = Honghu.on_backend(b, Honghu.CPUThreads())
+    @test h.cooling.f.rate isa Matrix{Float64} && h.cooling.f.rate == c.f.rate
+    @test Honghu._device_ready(c) && Honghu._device_ready(Cooling(PowerLawCooling(; Lambda0=1e-22, alpha=0.5)))
+    @test !Honghu._device_ready(Cooling(_HostOnlyCooling([1e-22])))
 end
 
 # Ideal MHD on the device path: the sweeps with their face arrays, the EMFs, the induction
@@ -210,6 +263,8 @@ end
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
         "tabulated EOS, CGS, eint" => () -> _tabulated_blast(; mhd=true, reconstruction=PLM(),
                                                              reconstruct_eint=true),
+        # the cooling leaves the field's energy alone (`magnetic_energy` in the kernel)
+        "cooling, CGS" => () -> _cooling_blast(; mhd=true),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),

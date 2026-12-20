@@ -1485,6 +1485,8 @@ or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
 faces, the EMFs, the induction update and `divergence_b` included), with
 `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state, and
+radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table of a
+[`ResampledCooling`](@ref) moved with the state), and
 refuses a simulation with anything else: radiation, a Boris correction, gravity,
 particles, mass scalars, chemistry, user sources or shock flattening. On the
 CPU, the tile of `tile = :auto` is chosen again.
@@ -1506,7 +1508,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      _tables_to(backend, sim.cooling), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, sim.gw,
                       sim.external_gravity, sim.particles, sim.sw, deepcopy(sim.diag),
@@ -1527,7 +1529,9 @@ function _check_device(sim::Simulation)
     sim.nscalars > 0 && no("mass scalars")
     sim.chemistry === nothing || no("chemistry")
     sim.strang_sources === nothing || no("user sources (strang_sources)")
-    sim.cooling === nothing || no("cooling")
+    # cooling runs on a device, its table moved there with it (`_map_tables`)
+    sim.cooling === nothing || _device_ready(sim.cooling) ||
+        no("a cooling law or solver that holds arrays and has no `_map_tables` method to move them")
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays and has no `_map_tables` method to move them")
