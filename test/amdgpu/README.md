@@ -30,7 +30,9 @@ with no arguments, as `CLAUDE.md` here asks of every script.
 collapse at 64^3 in a periodic box (multigrid), with its reflecting walls (isolated,
 James's method) and periodic along x between walls, a clump with isolated boundaries at
 128^2 and on 256 cells, and the Sedov blast in a uniform field, 500 steps each against the CPU, then the
-throughput of a 256^3 Jeans wave and a 128^3 collapse. The multigrid's norms and the
+throughput of a 256^3 Jeans wave, a 128^3 collapse and a 256^3 Sedov blast with self-gravity,
+each again with `gravity = nothing` as its baseline, ending with a table of the two rates,
+gravity's share of the step and the V-cycles per solve. The multigrid's norms and the
 mean of a periodic right-hand side are the device's own reductions, so the potential
 agrees with the CPU's to the solver's tolerance, not to the bit: the agreement runs solve
 to `reltol = 1e-10` and must agree to `1e-10`; the throughput runs use the default
