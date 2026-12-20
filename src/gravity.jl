@@ -296,17 +296,22 @@ function _density_changed(::_HostBackend, gw::GravityWorkspace{T}, U::Array{T,4}
     return d > 0
 end
 
-# On a device: an `or` over the cells, which no order changes.
-function _density_changed(be::KABackend, gw::GravityWorkspace, U, n)
-    return launch_reduce(|, false, be, (1:n[1], 1:n[2], 1:n[3]), _density_differs, U,
-                         gw.rho_solved, _rhop(gw.pm), gw.offset, _ghosts(n))
+# On a device: an `or` over the cells, which no order changes, as the device's own
+# `mapreduce` over views of the gas density, the cache and, with particles, their density
+# (no buffer the size of the grid).
+function _density_changed(::KABackend, gw::GravityWorkspace, U, n)
+    g, off = _ghosts(n), gw.offset
+    box = ntuple(d -> (1+g[d]):(n[d]+g[d]), 3)
+    rho = view(U, IRHO, box[1] .+ off[1], box[2] .+ off[2], box[3] .+ off[3])
+    return _differs_any(rho, gw.rho_solved, _rhop(gw.pm), box)
 end
+_differs_any(rho, rs, ::Nothing, box) = mapreduce(_differs, |, rho, rs; init=false)
+_differs_any(rho, rs, rhop::AbstractArray, box) =
+    mapreduce(_differs, |, rho, view(rhop, box...), rs; init=false)
 
-@inline function _density_differs(i, j, k, U, rs, rhop, off, g)
-    ip, jp, kp = i + g[1], j + g[2], k + g[3]
-    @inbounds rho = U[IRHO, ip+off[1], jp+off[2], kp+off[3]] + _particle_density(rhop, ip, jp, kp)
-    return @inbounds !isequal(rho, rs[i, j, k])
-end
+# Whether a cell's density, gas (plus particles), differs bit for bit from the cached one.
+@inline _differs(rho, rs) = !isequal(rho, rs)
+@inline _differs(rho, rhop, rs) = !isequal(rho + rhop, rs)
 
 # The right-hand side `4 pi G rho` at cell (i, j, k) of the potential, and the density
 # it is built from, kept for the cache.

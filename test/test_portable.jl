@@ -278,6 +278,8 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
             step!(b, dt)
         end
         exact = a.gw === nothing
+        # the device's cache sees the same density changes as the CPU's: one solve each
+        exact || @test b.diag.gravity_solves == a.diag.gravity_solves
         ok = exact ? a.U == b.U : _close(a.U, b.U)
         ok || @info "gravity: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
@@ -303,6 +305,8 @@ end
         ((16, 16, 16), (n, dx) -> Honghu.MultigridPoisson(n, dx; periodic=(true, false, false))),
         ((12, 10, 1), (n, dx) -> Honghu.MultigridPoisson(n, dx; periodic=(false, false, false))),
         ((16, 16, 16), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
+        # 150 blocks: the device's runs of the node sums hold three blocks, the last empty
+        ((40, 40, 40), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
         ((16, 16, 1), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
         ((32, 1, 1), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
     ]
@@ -318,6 +322,9 @@ end
         Honghu.poisson_solve!(a; reltol=1e-12)
         Honghu.poisson_solve!(b; reltol=1e-12)
         @test isapprox(b.phi, a.phi; rtol=1e-10)
+        # a NaN in the right-hand side throws on the device too, not a NaN potential
+        Honghu.poisson_rhs(b)[ir[2], jr[1], kr[1]] = NaN
+        @test_throws ErrorException Honghu.poisson_solve!(b)
     end
 end
 

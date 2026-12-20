@@ -611,6 +611,10 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
     _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
     r0 = _maxabs(mg.backend, res, box, buf, th)
     target = max(abstol, max(reltol, eps(T)) * max(_maxabs(mg.backend, mg.rhs, box, buf, th), r0))
+    # a NaN compares false, so `rnorm > target` would end the loop on a NaN right-hand side
+    # and return its NaN potential as solved
+    (isfinite(r0) && isfinite(target)) ||
+        throw(ErrorException("poisson_solve!: the residual is $r0 and the target $target"))
     rnorm, cycles = r0, 0
     while rnorm > target
         isfinite(rnorm) || throw(ErrorException("poisson_solve!: the residual is $rnorm"))
@@ -624,6 +628,7 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
         _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
         rnorm = _maxabs(mg.backend, res, box, buf, th)
         cycles += 1
+        isfinite(rnorm) || throw(ErrorException("poisson_solve!: the residual is $rnorm"))
     end
     if singular
         _remove_mean!(mg.backend, mg.phi, box, buf, th)

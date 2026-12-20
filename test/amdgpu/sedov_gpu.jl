@@ -13,7 +13,7 @@
 # states are compared variable by variable, the largest difference over the largest
 # `|value|` of that variable. The cell kernels are the same functions on both, so a
 # difference can only be the device's compilation of the arithmetic (fused
-# multiply-adds); the script exits non-zero if it exceeds 1e-12. Then an `n^3` blast
+# multiply-adds); the script exits non-zero if it exceeds `TOL`, 1e-12. Then an `n^3` blast
 # (default 256) is stepped `steps` times (default 500) on the GPU after two warm-up
 # steps, and the throughput printed in Mcell-updates per second: interior cells times
 # steps over the wall time, each step a full SSP-RK2 step with its time step. The state
@@ -43,6 +43,7 @@ AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 n = length(args) >= 1 ? parse(Int, args[1]) : 256
 nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
 const NAGREE = 500   # steps of the agreement check, long enough for a late difference to show
+const TOL = 1e-12      # the agreement tolerance: the same kernels, so only fused multiply-adds differ
 recon = length(args) >= 3 ? getfield(Honghu, Symbol(args[3]))() : PLM()
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
@@ -63,7 +64,7 @@ worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v,
         a == b, worst, dev.t, cpu.t)
 scheme = join((nameof(typeof(x)) for x in (cpu.reconstruction, cpu.riemann, cpu.integrator)), " ")
 record!(; test="sedov", kind="agreement", grid="64^3", scheme, steps=NAGREE, mzcps=nothing,
-        bit_identical=a == b, max_rel_diff=worst)
+        bit_identical=a == b, max_rel_diff=worst, tolerance=TOL)
 
 # --- throughput --------------------------------------------------------------
 sim, _ = P.sedov_blast(; n, reconstruction=recon, tile=nothing)
@@ -85,6 +86,6 @@ finite = isfinite(dev.t) && all(isfinite, dev.U)   # reduced on the device
         finite, dev.t)
 record!(; test="sedov", kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
         mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, floors=nrepaired(dev), finite)
-println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
+println(worst <= TOL ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
 finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
-exit(worst <= 1e-12 && finite ? 0 : 1)
+exit(worst <= TOL && finite ? 0 : 1)
