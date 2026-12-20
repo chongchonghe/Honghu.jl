@@ -53,7 +53,8 @@ function record!(; kw...)
     return nothing
 end
 
-AMDGPU.functional() || error("AMDGPU is not functional on this machine")
+# the CPU's run to tmax needs no device
+terminal == "cpu" || AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 n = length(args) >= 1 ? parse(Int, args[1]) : 256
 nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
 const NAGREE = 500
@@ -65,7 +66,7 @@ const TABLE = read_cooling_table()
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
 
-println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(),
+println("device: ", terminal == "cpu" ? "none" : AMDGPU.device(), "   threads: ", Threads.nthreads(),
         "   ROCm: ", get(ENV, "ROCM_VERSION", "?"))
 
 # The target: `sn_remnant` at 4 pc with self-gravity and a gravitating star.
@@ -80,8 +81,9 @@ host(v) = Honghu._host_array(v)
 
 # A star of 15 M_sun at `where` (fractions of the box), moving at `v` along x, dying at `tdeath`.
 function add_star!(sim, where, v, tdeath)
-    L = sim.grid.xhi[1] - sim.grid.xlo[1]
-    add_particles!(sim, :star; x=where[1] * L, y=where[2] * L, z=where[3] * L, mass=15CGS.M_sun,
+    g = sim.grid
+    x = ntuple(d -> g.xlo[d] + where[d] * (g.xhi[d] - g.xlo[d]), 3)
+    add_particles!(sim, :star; x=x[1], y=x[2], z=x[3], mass=15CGS.M_sun,
                    vx=v, death_time=tdeath)
 end
 
@@ -90,16 +92,16 @@ if terminal !== nothing
     sim, tmax = P.sn_remnant(; n=64, table=TABLE, gravity=SelfGravity(G=CGS.G_grav), gravitating=true,
                              flush_subnormals=false)
     c = P.sn_center(sim)
-    run = terminal == "gpu" ? Honghu.on_backend(sim, gpu) : sim
+    rs = terminal == "gpu" ? Honghu.on_backend(sim, gpu) : sim
     pmax = 0.0
-    t = @elapsed while run.t < tmax
-        step!(run, min(timestep(run), tmax - run.t))
-        global pmax = max(pmax, radial_momentum(run, c))
+    t = @elapsed while rs.t < tmax
+        step!(rs, min(timestep(rs), tmax - rs.t))
+        global pmax = max(pmax, radial_momentum(rs, c))
     end
     frac = pmax / P.sn_terminal_momentum(1.0)
     @printf("terminal %s: 64^3, %d steps to t = %.6e s, max p_r = %.6e g cm/s = %.6f p_term, %.1f s, supernovae %d, finite %s\n",
-            terminal, run.step, run.t, pmax, frac, t, run.diag.supernovae, all(isfinite, run.U))
-    record!(; test=TEST, kind="terminal", grid="64^3", scheme="$terminal " * schemeof(run), steps=run.step,
+            terminal, rs.step, rs.t, pmax, frac, t, rs.diag.supernovae, all(isfinite, rs.U))
+    record!(; test=TEST, kind="terminal", grid="64^3", scheme="$terminal " * schemeof(rs), steps=rs.step,
             p_max=pmax, p_over_terminal=frac, seconds=t)
     exit(isfinite(frac) ? 0 : 1)
 end
@@ -196,7 +198,8 @@ noflat = Simulation(; n=(n, n, n), xlo=(-h, -h, -h), xhi=(h, h, h), eos=Tabulate
                     reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), cfl=0.3,
                     floors=Floors(rho=1e-30, pressure=1e-20), tile=nothing)
 noflat = Honghu.on_backend(noflat, gpu)
-copyto!(noflat.U, dev.U)
+# the interiors: without flattening the ghost layers are thinner
+view(noflat.U, :, Honghu.interior_box(noflat.grid)...) .= view(dev.U, :, Honghu.interior_box(dev.grid)...)
 th = 0.0
 for _ in 1:k
     dt = eltype(noflat.U)(timestep(noflat))
