@@ -27,10 +27,12 @@ and nothing else. Each script must therefore:
   The collector fails the same records. Bit-identity is reported, not required: performance
   and portability come first, so a kernel may use device atomics, device reductions or
   another summation order where that is faster or more portable, as long as the GPU stays
-  within the tolerance. The CPU reference runs with `Simulation(flush_subnormals = false)`:
+  within the tolerance. The CPU reference runs with `Simulation(flush_subnormals = false)`
+  (`tabulated_eos_gpu.jl` does; the older scripts, `sedov_gpu.jl` among them, do not yet):
   the CPU flushes subnormals by default and a GPU keeps them, so differences near `1e-300`
-  are the flush, not a kernel. The script asserts that the state it steps is a device array
-  (`sim.U isa ROCArray`), so a run left on the host cannot pass. A claim of bit-identity names the CPU it was compared with.
+  are the flush, not a kernel. A new script asserts that the state it steps is a device array
+  (`sim.U isa ROCArray`), so a run left on the host cannot pass; the existing ones do not
+  yet. A claim of bit-identity names the CPU it was compared with.
   Where a variable spans orders of magnitude, the largest difference over its scale hides
   the small cells (by 10 times in one case): give a per-cell relative difference in the PR.
 

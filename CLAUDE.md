@@ -213,7 +213,7 @@ The traps of running on a device and the non-obvious facts of each physics modul
 - Every exported name has a docstring saying what it is *for*, not just what it does.
 - Comments explain *why*. Reference the paper and equation when a formula is not obvious (`Minoshima & Miyoshi (2021) eq. 23`).
 - Concrete types in struct fields; `where {T}` on kernels; `@inbounds` only in loops whose ranges are provably safe.
-- An iteration's convergence test lets NaN out: `while !(r <= tol)`, or check `isfinite(r)` and throw. `while r > tol` is false for NaN and returns a NaN answer with no error.
+- An iteration fails loudly on NaN: check `isfinite(r)` in the loop and throw, and cap the iterations. `while r > tol` alone is false for NaN and returns a NaN answer with no error.
 - Match the surrounding code. Do not reformat or refactor adjacent code that the task does not touch.
 
 ## Testing changes
