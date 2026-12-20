@@ -71,7 +71,8 @@ schemestr(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riema
 # --- agreement ---------------------------------------------------------------
 agree = true
 for boris in (GlobalBoris(CB0), AdaptiveBoris(CB0), RempelBoris(CB0))
-    cpu = low_beta_blast(32, boris)
+    # the CPU keeps subnormals as the GPU does, so that a flushed 1e-310 hides no real difference
+    cpu = low_beta_blast(32, boris; flush_subnormals=false)
     dev = Honghu.on_backend(cpu, gpu)
     for _ in 1:NAGREE
         step!(cpu)
