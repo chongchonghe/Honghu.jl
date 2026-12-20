@@ -113,7 +113,7 @@ function agreement(grid, mk)
     end
     # what the cooling acts on, cell by cell: the largest relative difference of the
     # internal energy, which a variable's scale would hide in the cold gas
-    ea, eb = field(host, :internal_energy), field(cpu, :internal_energy)
+    ea, eb = first(field(host, :internal_energy)), first(field(cpu, :internal_energy))
     we = maximum(abs.(ea .- eb) ./ abs.(eb))
     # the work of a solver that walks a table can differ by a piece where round-off moves
     # an energy across a node; reported, and judged only through the state
