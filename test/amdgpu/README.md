@@ -37,11 +37,17 @@ machine:
 julia --project=test/amdgpu -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)'
 ```
 
-On Setonix (Pawsey), after Quokka's `scripts/hpc_profiles/setonix-gpu.profile`:
+On Setonix (Pawsey), after Quokka's `scripts/hpc_profiles/setonix-gpu.profile`, load the
+modules one at a time and in this order: `rocm` needs `gcc-native` loaded again after the
+switch to `pawseyenv/2025.08`, and given all on one line it fails to load:
 
 ```bash
 source /opt/cray/pe/cpe/25.03/restore_lmod_system_defaults.sh
-module load cpe/25.03 pawseyenv/2025.08 craype-accel-amd-gfx90a rocm/6.4.1
+module load cpe/25.03
+module load pawseyenv/2025.08
+module load gcc-native/14.2
+module load craype-accel-amd-gfx90a
+module load rocm/6.4.1
 srun -A <project>-gpu -p gpu-dev -N1 -n1 --gres=gpu:1 --time=00:20:00 \
     julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl 256 20 PLM
 ```
