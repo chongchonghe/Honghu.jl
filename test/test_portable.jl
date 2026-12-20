@@ -8,6 +8,7 @@
 # path; set it up with `julia --project=test/ka -e 'using Pkg; Pkg.resolve();
 # Pkg.instantiate()'`, and again when `test/ka/Project.toml` changes.
 using KernelAbstractions: KernelAbstractions
+using JLArrays: JLArrays, JLArray, JLBackend
 
 function _portable_blast(; kw...)
     sim = Simulation(; n=(14, 11, 9), nscalars=2, kw...)
@@ -503,4 +504,41 @@ end
     end
     @test c.U == d.U
     @test times == [0.25, 0.25 + 0.5e-3]
+end
+
+# The device paths on a GPU-like array: JLArrays' `JLArray` lives on the CPU but
+# behaves as a GPU array, and with scalar indexing off it throws where a device
+# would. KA's own CPU backend runs on host `Array`s and so cannot see a host array
+# left inside a device struct, or a cell read one at a time from the host; this can.
+# The cell kernels are the same, so the answer is the CPU's to the bit.
+@testset "on_backend on a GPU-like array, scalar indexing off" begin
+    JLArrays.GPUArrays.allowscalar(false)
+    P = Honghu.Problems
+    be = Honghu.KABackend(JLBackend())
+    makers = [
+        "sedov PPM" => () -> P.sedov_blast(; n=8)[1],
+        "reflecting" => _reflecting_blast,
+        "sod 1D" => () -> P.sod_shock_tube(; n=32)[1],
+        "tabulated EOS, CGS" => _tabulated_blast,
+        "held boundaries, a cell source" => _held_blast,
+        "every face held" => () -> _held_blast(; all_held=true),
+        "orszag-tang 2D" => () -> P.orszag_tang(; n=16)[1],
+        "MHD outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
+    ]
+    for (name, mk) in makers
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        @test b.U isa JLArray
+        @test_throws ErrorException b.U[1, 1, 1, 1]   # the guard is on
+        for _ in 1:3
+            dt = Honghu.timestep(a)
+            @test Honghu.timestep(b) == dt
+            step!(a, dt)
+            step!(b, dt)
+        end
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        ok = c.U == a.U && (!Honghu.has_mhd(a) || all(d -> c.B[d] == a.B[d], 1:3))
+        ok || @info "JLArray: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
+        @test ok
+    end
 end

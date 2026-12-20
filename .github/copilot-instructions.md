@@ -33,3 +33,5 @@ They become the squash commit on `main`, so a false statement in them is a defec
 - A direction with `n[d] == 1` is inactive: code that indexes `j±1` checks `grid.active[d]` first.
 - Conversion kernels (`cons2prim!`, `rad_cons2prim!`), accessors and `timestep` only read the state; they never floor or repair it.
 - Hot kernels do not allocate in the cell loop (a closure that captures a reassigned variable allocates), threaded reductions do not use `threadid()`, and `@inbounds` is used only where the range is provably safe. A new kernel has an allocation check in `test/test_performance.jl`.
+- Device code depends on no GPU vendor's package and reads a device array only through a kernel or a whole-array copy. A new field of a struct with a device form (an `Adapt.adapt_structure` in `ext/`, a `_..._to` conversion in `on_backend`) is carried by that form.
+- A convergence loop throws on a NaN residual (an `isfinite` check) and caps its iterations: `while r > tol` alone is false for NaN and returns a NaN answer silently.
