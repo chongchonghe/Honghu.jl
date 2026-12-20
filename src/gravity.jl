@@ -38,9 +38,15 @@ the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
 
 The solve stops when the max-norm residual is below
 `max(abstol * |min f|, reltol * |f|)`, `f = 4 pi G rho` (minus its mean on a
-periodic box), Quokka's defaults and AMReX's rule. Quokka scales `abstol` by the
-minimum of `4 pi G rho` on a periodic box too, which there lets a small density
-perturbation go unresolved; Honghu scales it by the right-hand side it solves. `maxorder` is the polynomial order of the ghost cells on faces with
+periodic box), with Quokka's defaults. Quokka scales `abstol` by the minimum of
+`4 pi G rho` on a periodic box too, which there lets a small density
+perturbation go unresolved; Honghu scales it by the right-hand side it solves.
+AMReX's rule, which Quokka uses, takes `reltol` times the larger of `|f|` and the
+initial residual, which with isolated boundaries grows as the grid is refined, and
+the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver's
+share of the error at or below 10% of the truncation error on an isolated sphere
+(at most 0.2% up to `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
+does (`docs/tests-gravity.md`, "Cost of a solve"). `maxorder` is the polynomial order of the ghost cells on faces with
 `phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which
 makes a run restarted from a checkpoint repeat an uninterrupted one to the bit
@@ -97,11 +103,11 @@ one yet. `kind` is `:periodic`, `:mixed` or `:isolated`; `kick_gas` is false wit
 `hydro = false`, where the gas gravitates but does not move; `pm` is the
 [`ParticleMesh`](@ref), or `nothing` without gravitating particles.
 """
-mutable struct GravityWorkspace{T<:AbstractFloat,S,PM}
+mutable struct GravityWorkspace{T<:AbstractFloat,S,PM,A<:AbstractArray{T,3}}
     const params::SelfGravity{T}
     const solver::S
     const kind::Symbol
-    const rho_solved::Array{T,3}
+    const rho_solved::A
     const offset::NTuple{3,Int}     # hydro index minus potential index, per direction
     const rowbuf::Vector{T}
     const kick_gas::Bool
@@ -140,11 +146,19 @@ function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Bo
     g = _ghosts(grid.n)
     np = grid.n .+ 2 .* g
     pm = particles ? ParticleMesh{T}(zeros(T, np), zeros(T, 3, np...), per) : nothing
-    GravityWorkspace{T,typeof(solver),typeof(pm)}(params, solver, kind, zeros(T, grid.n),
-                                                  grid.ng .- g, zeros(T, grid.n[2] * grid.n[3]),
-                                                  gas, pm, false,
-                                                  PoissonStats{T}(0, zero(T), zero(T), zero(T), 0))
+    GravityWorkspace(params, solver, kind, zeros(T, grid.n), grid.ng .- g,
+                     zeros(T, grid.n[2] * grid.n[3]), gas, pm, false,
+                     PoissonStats{T}(0, zero(T), zero(T), zero(T), 0))
 end
+
+# The workspace with its solver and arrays where `backend` runs (`on_backend`): the
+# potential, the density it was solved for and whether there is one carry over, so the
+# copy solves again exactly when the original would. The particle mesh stays where it
+# is (a device run refuses particles).
+_gravity_to(backend::AbstractBackend, gw::GravityWorkspace) =
+    GravityWorkspace(gw.params, _poisson_to(backend, gw.solver), gw.kind,
+                     to_backend(backend, gw.rho_solved), gw.offset, copy(gw.rowbuf), gw.kick_gas,
+                     gw.pm, gw.solved, gw.last)
 
 has_gravity(sim) = sim.gw !== nothing
 
@@ -249,13 +263,19 @@ _potential(gw::GravityWorkspace) = gw.solver.phi
 
 # The particles' density at a cell of the potential's index space; `false`, a zero of
 # every float type (`x + false === x`), without particles, so the gas-only numbers
-# are those of a simulation that has never heard of particles.
+# are those of a simulation that has never heard of particles. The kernels take the
+# mesh's `rhop` (or `nothing`), not the mesh.
 @inline _particle_density(::Nothing, i, j, k) = false
 @inline _particle_density(pm::ParticleMesh, i, j, k) = @inbounds pm.rhop[i, j, k]
+@inline _particle_density(rhop::AbstractArray, i, j, k) = @inbounds rhop[i, j, k]
+_rhop(::Nothing) = nothing
+_rhop(pm::ParticleMesh) = pm.rhop
 
 # Whether the interior density, gas plus particles, differs bit for bit from the one
 # the potential was solved for.
-function _density_changed(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
+_density_changed(gw::GravityWorkspace, U, n) = _density_changed(_backend(gw.solver), gw, U, n)
+
+function _density_changed(::_HostBackend, gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
     off = gw.offset
     g = _ghosts(n)
     rs = gw.rho_solved
@@ -272,6 +292,47 @@ function _density_changed(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
     end
     return d > 0
 end
+
+# On a device: an `or` over the cells, which no order changes, as the device's own
+# `mapreduce` over views of the gas density, the cache and, with particles, their density
+# (no buffer the size of the grid).
+function _density_changed(::KABackend, gw::GravityWorkspace, U, n)
+    g, off = _ghosts(n), gw.offset
+    box = ntuple(d -> (1+g[d]):(n[d]+g[d]), 3)
+    rho = view(U, IRHO, box[1] .+ off[1], box[2] .+ off[2], box[3] .+ off[3])
+    return _differs_any(rho, gw.rho_solved, _rhop(gw.pm), box)
+end
+_differs_any(rho, rs, ::Nothing, box) = mapreduce(_differs, |, rho, rs; init=false)
+_differs_any(rho, rs, rhop::AbstractArray, box) =
+    mapreduce(_differs, |, rho, view(rhop, box...), rs; init=false)
+
+# Whether a cell's density, gas (plus particles), differs bit for bit from the cached one.
+@inline _differs(rho, rs) = !isequal(rho, rs)
+@inline _differs(rho, rhop, rs) = !isequal(rho + rhop, rs)
+
+# The right-hand side `4 pi G rho` at cell (i, j, k) of the potential, and the density
+# it is built from, kept for the cache.
+@inline function _gravity_rhs_cell!(i, j, k, rhs, rs, U, rhop, off, g, fourpiG)
+    @inbounds begin
+        rho = U[IRHO, i+off[1], j+off[2], k+off[3]] + _particle_density(rhop, i, j, k)
+        rhs[i, j, k] = fourpiG * rho
+        rs[i-g[1], j-g[2], k-g[3]] = rho
+    end
+    return nothing
+end
+
+# The minimum of the right-hand side over the interior.
+function _rhs_min(::_HostBackend, gw::GravityWorkspace{T}, rhs, box) where {T}
+    return -_reduce_rows(max, gw.rowbuf, box, true) do j, k
+        m = typemin(T)
+        @inbounds for i in box[1]
+            m = max(m, -rhs[i, j, k])
+        end
+        m
+    end
+end
+_rhs_min(::KABackend, gw::GravityWorkspace{T}, rhs, box) where {T} =
+    -mapreduce(-, max, view(rhs, box...); init=typemin(T))
 
 """
     update_potential!(sim) -> sim
@@ -293,37 +354,28 @@ function update_potential!(sim)
     return sim
 end
 
-function _solve_potential!(gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
+function _solve_potential!(gw::GravityWorkspace{T}, U::AbstractArray{T,4}, n) where {T}
     s, p = gw.solver, gw.params
+    be = _backend(s)
     rhs = poisson_rhs(s)
     box = interior_ranges(s)
-    g = _ghosts(n)
     fourpiG = 4 * T(pi) * p.G
-    off = gw.offset
-    rs = gw.rho_solved
-    pm = gw.pm
+    # The cache is invalid from here until the solve returns: the kernel below writes the
+    # new density into it, and a solve that throws (a non-finite residual) must not leave
+    # `solved` set over that density, or the next read would take the old potential as
+    # current (a NaN density compares `isequal` to itself).
+    gw.solved = false
     # the right-hand side, and the density it is built from for the cache
-    threaded_jk(box[2], box[3]) do j, k
-        @inbounds for i in box[1]
-            rho = U[IRHO, i+off[1], j+off[2], k+off[3]] + _particle_density(pm, i, j, k)
-            rhs[i, j, k] = fourpiG * rho
-            rs[i-g[1], j-g[2], k-g[3]] = rho
-        end
-    end
-    rhsmin = -_reduce_rows(max, gw.rowbuf, box, true) do j, k
-        m = typemin(T)
-        @inbounds for i in box[1]
-            m = max(m, -rhs[i, j, k])
-        end
-        m
-    end
+    launch!(be, box, _gravity_rhs_cell!, rhs, gw.rho_solved, U, _rhop(gw.pm), gw.offset,
+            _ghosts(n), fourpiG)
+    rhsmin = _rhs_min(be, gw, rhs, box)
     # Quokka scales abstol by |min 4 pi G rho|. On a periodic box the equation solved
     # is for 4 pi G (rho - mean rho), and against the background density that scale
     # lets a small perturbation go unsolved: for a 1e-4 Jeans wave it allowed a
     # residual of a tenth of the right-hand side. So there the scale is the minimum
     # of the right-hand side actually solved.
     if gw.kind === :periodic
-        rhsmin -= _sum(rhs, box, gw.rowbuf, true) / prod(length, box)
+        rhsmin -= _sum(be, rhs, box, gw.rowbuf, true) / prod(length, box)
     end
     p.warm_start === true || _reset_guess!(s)
     gw.last = poisson_solve!(s; reltol=p.reltol, abstol=p.abstol * abs(rhsmin))
@@ -348,19 +400,23 @@ function apply_gravity!(sim, dt)
     gext = _external_acceleration(sim)
     rhoA = _kick_inertia(sim)
     if gw === nothing
-        launch!(CPUThreads(), interior_box(g), _uniform_kick_cell!, sim.U, T(dt), gext, rhoA)
+        launch!(sim.hw.backend, interior_box(g), _uniform_kick_cell!, sim.U, T(dt), gext, rhoA)
         return sim
     end
     update_potential!(sim)
     inv2dx = ntuple(d -> g.active[d] ? 1 / (2g.dx[d]) : zero(T), 3)
     gw.kick_gas &&
-        launch!(CPUThreads(), interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
+        launch!(sim.hw.backend, interior_box(g), _gravity_kick_cell!, sim.U, _potential(gw), T(dt),
                 inv2dx, gw.offset, gext, rhoA, Val(g.active))
     gw.pm === nothing || kick_particles!(gw.pm, sim, T(dt))
     return sim
 end
 
 has_external_gravity(sim) = sim.external_gravity !== nothing
+
+# An array on the host: itself if it is one, a copy from the device otherwise.
+_host_array(A::Array) = A
+_host_array(A::AbstractArray) = Array(A)
 
 # Whether a step kicks anything by gravity, self-gravity or external.
 _has_kick(sim) = has_gravity(sim) || has_external_gravity(sim)
@@ -378,7 +434,7 @@ solved for the current density if the workspace does not already hold it.
 function gravitational_potential(sim)
     update_potential!(sim)
     phi = _potential(sim.gw)
-    return phi[interior_ranges(sim.gw.solver)...]
+    return _host_array(phi[interior_ranges(sim.gw.solver)...])
 end
 
 # The acceleration along `d` over the interior: -grad phi by the kick's central
@@ -388,7 +444,7 @@ function _gravitational_acceleration(sim, d::Int)
     ext = _external_acceleration(sim)[d]
     has_gravity(sim) || return fill(ext, g.n)
     update_potential!(sim)
-    phi = _potential(sim.gw)
+    phi = _host_array(_potential(sim.gw))
     g.active[d] || return fill(ext, g.n)
     gh = _ghosts(g.n)
     e = ntuple(q -> q == d ? 1 : 0, 3)
