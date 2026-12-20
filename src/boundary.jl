@@ -19,7 +19,9 @@ Honghu.fill_face!(A, ::MyBC, grid, dir::Int, side::Int, t) = ...
 ```
 
 where `side` is `1` for the low face and `2` for the high face, and `A` is the
-`(nvar, i, j, k)` state array whose ghost cells must be written.
+`(nvar, i, j, k)` state array whose ghost cells must be written. Such a condition
+runs on the CPU only; on a device ([`on_backend`](@ref)) write it as a
+[`FunctionBC`](@ref), which runs there as a cell kernel.
 """
 abstract type BoundaryCondition end
 
@@ -90,8 +92,11 @@ that varies across the face:
 FunctionBC((x, y, z, t) -> (min(t, 1.0), 0.999 * min(t, 1.0), 0.0, 0.0))
 ```
 
-`f` is called once per ghost cell per fill, so it should be cheap, but it is not
-in the cell loop and need not be allocation-free.
+`f` is called once per ghost cell per fill, so it should be cheap. On the CPU it is
+not in the cell loop and need not be allocation-free. On a device
+([`on_backend`](@ref)) it is called inside a cell kernel, so there it must be
+`isbits` (a function, or a closure or callable struct holding only numbers and
+tuples), allocate nothing and compile for the device.
 """
 struct FunctionBC{F} <: BoundaryCondition
     f::F
@@ -187,15 +192,53 @@ end
 # The side is lifted to a type here, so the kernel tests no run-time flag.
 @inline function _launch_ghosts!(backend, box, A, bc, d::Val, side, lo, hi, nflip)
     if side == 1
-        launch!(backend, box, _ghost_cell!, A, bc, d, Val(1), lo, hi, nflip)
+        launch!(backend, box, _ghost_cell!, A, bc, d, Val(1), lo, hi, nflip, Val(size(A, 1)))
     else
-        launch!(backend, box, _ghost_cell!, A, bc, d, Val(2), lo, hi, nflip)
+        launch!(backend, box, _ghost_cell!, A, bc, d, Val(2), lo, hi, nflip, Val(size(A, 1)))
     end
     return nothing
 end
 _fill_face!(::CPUThreads, A, bc::Union{Periodic,Outflow,Reflecting}, g::CartesianGrid,
             dir::Int, side::Int, t, momentum_blocks) =
     _fill_face!(A, bc, g, dir, side, t, momentum_blocks)
+
+# A face held at a state, constant (`Fixed`) or of position and time (`FunctionBC`): one
+# cell kernel over the face's ghost cells, each computing its state on the spot, as
+# `fill_face!` does slab by slab on the CPU. The number of rows is checked here, on the
+# host, where a mismatch can be reported, before the kernel stores them.
+function _fill_face!(backend::AbstractBackend, A::AbstractArray{T,4}, bc::Union{Fixed,FunctionBC},
+                     g::CartesianGrid, dir::Int, side::Int, t, momentum_blocks) where {T}
+    ng, lo, hi = g.ng[dir], g.lo[dir], g.hi[dir]
+    ghosts = side == 1 ? ((lo - ng):(lo - 1)) : ((hi + 1):(hi + ng))
+    box = ntuple(d -> d == dir ? ghosts : (1:size(A, d + 1)), Val(3))
+    _check_rows(bc, size(A, 1), g, (first(box[1]), first(box[2]), first(box[3])), t)
+    launch!(backend, box, _held_ghost_cell!, A, bc, g, t, Val(size(A, 1)))
+    return nothing
+end
+_fill_face!(::CPUThreads, A::AbstractArray{T,4}, bc::Union{Fixed,FunctionBC},
+            g::CartesianGrid, dir::Int, side::Int, t, momentum_blocks) where {T} =
+    _fill_face!(A, bc, g, dir, side, t, momentum_blocks)
+
+_check_rows(::Fixed{N}, nv, g, cell, t) where {N} = N == nv ||
+    throw(DimensionMismatch("Fixed boundary has $N components but the state has $nv"))
+function _check_rows(bc::FunctionBC, nv, g, cell, t)
+    m = length(bc.f(cellcenter(g, cell...)..., t))
+    m == nv ||
+        throw(DimensionMismatch("FunctionBC returned $m components but the state has $nv"))
+    return nothing
+end
+
+# One ghost cell of a held face: the state of `fill_face!`, every row converted as it does.
+@inline _held_state(bc::Fixed, g, i, j, k, t) = bc.state
+@inline function _held_state(bc::FunctionBC, g, i, j, k, t)
+    x, y, z = cellcenter(g, i, j, k)
+    return bc.f(x, y, z, t)
+end
+@inline function _held_ghost_cell!(i, j, k, A::AbstractArray{T}, bc, g, t, ::Val{N}) where {T,N}
+    s = _held_state(bc, g, i, j, k, t)
+    _store_rows!(A, ntuple(n -> T(s[n]), Val(N)), i, j, k)
+    return nothing
+end
 
 # The index along the face's direction of the cell a ghost cell copies, an interior
 # cell always, so that every ghost cell of a face can be filled at once. The slab
@@ -218,11 +261,13 @@ _fill_face!(::CPUThreads, A, bc::Union{Periodic,Outflow,Reflecting}, g::Cartesia
 end
 @inline _flips(bc, n, ::Val, nflip) = false
 
-# One ghost cell of a face along `D`: every row copied from its source cell.
-@inline function _ghost_cell!(i, j, k, A, bc, d::Val{D}, side::Val, lo, hi, nflip) where {D}
+# One ghost cell of a face along `D`: every row copied from its source cell. The row
+# count is a type, so that the loop unrolls on a device.
+@inline function _ghost_cell!(i, j, k, A, bc, d::Val{D}, side::Val, lo, hi, nflip,
+                              ::Val{N}) where {D,N}
     s = _ghost_source(bc, D == 1 ? i : D == 2 ? j : k, side, lo, hi)
     si, sj, sk = D == 1 ? (s, j, k) : D == 2 ? (i, s, k) : (i, j, s)
-    @inbounds for n in 1:size(A, 1)
+    @inbounds for n in 1:N
         v = A[n, si, sj, sk]
         A[n, i, j, k] = _flips(bc, n, d, nflip) ? -v : v
     end
