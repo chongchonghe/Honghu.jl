@@ -53,6 +53,28 @@ particles to 4e-16 of their scales, with the same number of solves.
 julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps]
 ```
 
+`tabulated_eos_gpu.jl` runs a blast in CGS units with the cooling table's temperature
+(`TabulatedEOS`), whose table `on_backend` moves to the device: three agreement cases (PLM
+with HLLC and PPM with LLF at 64^3, MHD with the internal energy reconstructed at
+32x24x16, against a CPU that keeps subnormal numbers as the GPU does), and a kernel that reads
+the table itself (`temperature`, `eint_from_temperature`), then the throughput at `n^3`:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps]
+```
+
+`cooling_gpu.jl` runs a supernova remnant cooling in a uniform medium (`sn_remnant` without
+its star: 1e51 erg of thermal energy in a sphere at n_H = 1 cm^-3, CGS, PPM with HLLC,
+`TabulatedEOS`), with `cooling_step!` a cell kernel and the cooling table on the device:
+four agreement cases (`ExactCooling` at 64^3, `HeunEulerCooling` with a uniform heating
+and a power law with an ideal gas at 32^3, MHD at 32x24x16), with the CPU reference run
+without flushing subnormals, as the GPU does not; then the throughput at `n^3`, and
+`cooling_step!` alone:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

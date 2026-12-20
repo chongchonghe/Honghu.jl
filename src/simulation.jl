@@ -1480,13 +1480,18 @@ sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count and the time step; with self-gravity the host also reads
-whether the density changed (once per kick), the residual norm after every V-cycle
-and the dot products and norms of the bottom solve's BiCGStab. It covers the
-hydrodynamics (PCM, PLM
+host but the floor count, the time step and the cooling's work counts; with
+self-gravity the host also reads whether the density changed (once per kick), the
+residual norm after every V-cycle and the dot products and norms of the bottom
+solve's BiCGStab. Without cooling or gravity the state is that of a CPU run with
+`flush_subnormals = false` to the bit; with cooling it agrees to round-off, the
+device's `log1p`, `expm1` and `^` being its own. It covers the hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
-faces, the EMFs, the induction update and `divergence_b` included), self-gravity
+faces, the EMFs, the induction update and `divergence_b` included), with
+`IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state, radiative
+[`Cooling`](@ref) (`cooling_step!` a cell kernel, the table of a
+[`ResampledCooling`](@ref) moved with the state), self-gravity
 (the multigrid solver, James's method for isolated boundaries and the kicks, its
 norms and mean the device's own reductions, so that the potential agrees with the
 CPU's to the solver's tolerance rather than to the bit) and a uniform
@@ -1495,9 +1500,9 @@ the device, and the drift, kicks, boundaries, time step and cloud-in-cell deposi
 there, the deposit by atomic adds, so to round-off rather than to the bit; the copy's
 particles are its own, not `sim`'s), and refuses a simulation with anything else:
 `hydro = false`, radiation, a Boris correction, sinks, supernova feedback, mass
-scalars, chemistry, user sources (`strang_sources`), cooling, an equation of state
-that holds arrays (`TabulatedEOS`), shock flattening, a reconstruction without a cell
-kernel, or a boundary other than `Periodic`, `Outflow` or `Reflecting`.
+scalars, chemistry, user sources (`strang_sources`), a cooling law or an equation of
+state that holds arrays and cannot move them, shock flattening, a reconstruction
+without a cell kernel, or a boundary other than `Periodic`, `Outflow` or `Reflecting`.
 On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
@@ -1518,10 +1523,10 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
                          hw.chi, hw.chid)
-    return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
+    return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      _tables_to(backend, sim.cooling), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, sim.sw, deepcopy(sim.diag),
@@ -1544,10 +1549,13 @@ function _check_device(sim::Simulation)
     sim.nscalars > 0 && no("mass scalars")
     sim.chemistry === nothing || no("chemistry")
     sim.strang_sources === nothing || no("user sources (strang_sources)")
-    sim.cooling === nothing || no("cooling")
-    # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
-    isbitstype(typeof(sim.eos)) ||
-        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
+    # cooling runs on a device, its table moved there with it (`_map_tables`)
+    sim.cooling === nothing || _device_ready(sim.cooling) ||
+        no("a cooling law or solver that holds arrays and has no `_map_tables` method to move them")
+    # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
+    _device_ready(sim.eos) ||
+        no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
+           "it is not isbits once its tables are moved (`_map_tables`)")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")

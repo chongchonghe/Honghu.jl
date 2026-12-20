@@ -61,6 +61,79 @@ function _reflecting_blast()
     return sim
 end
 
+# A blast in CGS units with the cooling table's temperature (`TabulatedEOS`): a hot sphere
+# of 1e7 K in gas of 1e4 K at 1e-24 g cm^-3, in a box 10 pc across, set by temperature so
+# that the table's inverse sets the energies. Its device form carries the table as a device
+# array. With `mhd = true`, a field of plasma beta about 1 in the ambient gas.
+const _TABLE_EOS = TabulatedEOS()
+function _tabulated_blast(; mhd=false, eos=_TABLE_EOS, kw...)
+    L = 10 * Honghu.CGS.parsec
+    sim = Simulation(; n=(12, 10, 8), xhi=(L, L, L), eos, mhd, kw...)
+    ic = (x, y, z) -> begin
+        r2 = (x - 0.4L)^2 + (y - 0.5L)^2 + (z - 0.6L)^2
+        (rho=1e-24 * (1 + x / L), vx=1e5, T=r2 < (0.2L)^2 ? 1e7 : 1e4)
+    end
+    if mhd
+        set_initial_conditions!(ic, sim; vector_potential=(x, y, z) -> (0.0, 0.0, 2e-6 * y))
+    else
+        set_initial_conditions!(ic, sim)
+    end
+    return sim
+end
+
+# An EOS that a device kernel cannot take: a gamma-law gas whose gamma sits in a host
+# array, with no `_map_tables` method to move it.
+struct _HostOnlyEOS <: Honghu.AbstractEOS
+    gamma::Vector{Float64}
+end
+Honghu.pressure(e::_HostOnlyEOS, rho, eint) = (e.gamma[1] - 1) * eint
+Honghu.internal_energy(e::_HostOnlyEOS, rho, p) = p / (e.gamma[1] - 1)
+Honghu.soundspeed(e::_HostOnlyEOS, rho, p) = sqrt(e.gamma[1] * p / rho)
+Honghu.adiabatic_index(e::_HostOnlyEOS) = e.gamma[1]
+# One that moves its table but keeps a host field, a `String`, as a table's `source`.
+struct _NamedTableEOS{M} <: Honghu.AbstractEOS
+    lgT::M
+    source::String
+end
+Honghu._map_tables(f, e::_NamedTableEOS) = _NamedTableEOS(f(e.lgT), e.source)
+# One that keeps such a field on the host and hands kernels a form without it.
+struct _SourcedEOS{M,S} <: Honghu.AbstractEOS
+    lgT::M
+    source::S
+end
+Honghu._map_tables(f, e::_SourcedEOS) = _SourcedEOS(f(e.lgT), e.source)
+Honghu._kernel_form(e::_SourcedEOS) = _SourcedEOS(e.lgT, nothing)
+
+# The table read inside a kernel: the temperature of the cell and the energy it inverts to.
+@inline function _table_lookup_cell!(i, j, k, Tout, eout, rho, e, eos)
+    @inbounds begin
+        r = rho[i, j, k]
+        T = Honghu.temperature(eos, r, r * e[i, j, k])
+        Tout[i, j, k] = T
+        eout[i, j, k] = Honghu.eint_from_temperature(eos, r, T)
+    end
+    return nothing
+end
+
+# A cooling law that holds a host array and has no `_map_tables`: refused on a device.
+struct _HostOnlyCooling <: Honghu.AbstractCoolingFunction
+    Lambda::Vector{Float64}
+end
+Honghu.net_heating_rate(f::_HostOnlyCooling, eos, rho, eint) = -f.Lambda[1] * rho^2
+Honghu.hydrogen_mass_fraction(::_HostOnlyCooling) = 0.7
+
+# The same blast cooling (`cooling_step!` as a cell kernel): the table's law integrated
+# exactly with the table's temperature, the same by the Heun-Euler pair with a uniform
+# heating, and a power law with an ideal gas. The hot sphere cools by about a tenth of
+# its energy in a step, through several pieces of the table per cell.
+const _COOL_LAW = ResampledCooling()
+_cooling_blast(; kw...) = _tabulated_blast(; cooling=Cooling(_COOL_LAW), kw...)
+_heun_blast(; kw...) = _tabulated_blast(; cooling=Cooling(_COOL_LAW; solver=HeunEulerCooling(),
+                                                          heating_rate=1e-26), kw...)
+_power_law_blast() =
+    _tabulated_blast(; eos=IdealGas(; gamma=5 / 3, cv=cv_from_mu(0.6, 5 / 3)),
+                     cooling=Cooling(PowerLawCooling(; Lambda0=1e-22, T0=1e6, alpha=0.5)))
+
 @testset "ghost cells as cell kernels equal the slab copies" begin
     # A face with more ghost cells than interior cells wraps more than once: the slab
     # copies then read ghost cells filled by an earlier copy, which a kernel filling the
@@ -98,6 +171,11 @@ end
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         # periodic, with fewer cells along y and z (2) than PPM's ghost cells (3)
         "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
+        "tabulated EOS, CGS" => _tabulated_blast,
+        "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
+        "cooling, ExactCooling" => _cooling_blast,
+        "cooling, HeunEulerCooling" => _heun_blast,
+        "cooling, power law" => _power_law_blast,
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -113,6 +191,9 @@ end
         ok || @info "on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         @test nrepaired(b) == nrepaired(a)
+        # the cooling's work, reduced on the device
+        @test (b.diag.cool_cells, b.diag.cool_steps, b.diag.cool_max, b.diag.cool_failures) ==
+              (a.diag.cool_cells, a.diag.cool_steps, a.diag.cool_max, a.diag.cool_failures)
         # and back: the host copy continues the run as the CPU one does
         c = Honghu.on_backend(b, Honghu.CPUThreads())
         @test c.U == a.U && c.t == a.t && c.step == a.step
@@ -126,10 +207,82 @@ end
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
-        "a tabulated EOS" => () -> Simulation(; n=8, eos=TabulatedEOS()),
+        "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
+        "a cooling law with a host array" =>
+            () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
+end
+
+# The device form of a table-holding struct: `on_backend` moves the table and brings it
+# back as a host `Array`, and the extension's `Adapt.adapt_structure` converts the table
+# with the struct, as a GPU's kernel launch does to a device array. A kernel launched
+# through `launch!` reads the moved table as the host reads its own. A struct that is not
+# isbits once its tables are moved is not `_device_ready`.
+struct _ViewAdaptor end
+KernelAbstractions.Adapt.adapt_storage(::_ViewAdaptor, A::Array) = view(A, :, :)
+
+@testset "a tabulated EOS has a device form" begin
+    eos = _TABLE_EOS
+    a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), eos)
+    @test a isa TabulatedEOS && a.lgT isa SubArray && a.lgT == eos.lgT && a.grid == eos.grid
+    @test Honghu.temperature(a, 1e-24, 1e-12) == Honghu.temperature(eos, 1e-24, 1e-12)
+    @test Honghu.eint_from_temperature(a, 1e-24, 1e4) == Honghu.eint_from_temperature(eos, 1e-24, 1e4)
+    @test KernelAbstractions.Adapt.adapt(_ViewAdaptor(), IdealGas()) === IdealGas()
+    sim = _tabulated_blast()
+    ka = Honghu.KABackend(KernelAbstractions.CPU())
+    b = Honghu.on_backend(sim, ka)
+    @test b.eos.lgT == eos.lgT && b.eos.lgT !== eos.lgT   # a copy, made by `to_backend`
+    c = Honghu.on_backend(b, Honghu.CPUThreads())
+    @test c.eos.lgT isa Matrix{Float64} && c.eos.lgT == eos.lgT
+    @test Honghu._device_ready(eos) && Honghu._device_ready(IdealGas())
+    @test !Honghu._device_ready(_HostOnlyEOS([1.0]))
+    @test !Honghu._device_ready(_NamedTableEOS(eos.lgT, "cooling table"))
+    s = _SourcedEOS(eos.lgT, "cooling table")
+    @test Honghu._device_ready(s)
+    @test Honghu._tables_to(ka, s).source == "cooling table"      # the host keeps it
+    k = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), s)           # a kernel does not
+    @test k.source === nothing && k.lgT isa SubArray && isbitstype(typeof(Honghu._map_tables(Honghu._isbits_array, k)))
+
+    # densities and specific energies across the table and beyond its edges on both axes
+    rho = [10.0^(-36 + 18 * (i - 1) / 11) for i in 1:12, j in 1:10, k in 1:3]
+    e = [10.0^(8 + 10 * (j - 1) / 9) * (1 + 0.1k) for i in 1:12, j in 1:10, k in 1:3]
+    Tref = [Honghu.temperature(eos, rho[I], rho[I] * e[I]) for I in CartesianIndices(rho)]
+    eref = [Honghu.eint_from_temperature(eos, rho[I], Tref[I]) for I in CartesianIndices(rho)]
+    for be in (ka, Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2)))
+        mv(A) = Honghu.to_backend(be, A)
+        T, E = mv(zero(rho)), mv(zero(rho))
+        Honghu.launch!(be, (1:12, 1:10, 1:3), _table_lookup_cell!, T, E, mv(rho), mv(e),
+                       Honghu._tables_to(be, eos))
+        @test Array(T) == Tref && Array(E) == eref
+    end
+end
+
+# A cooling's table goes the same way, and its file name, a `String` no device kernel can
+# take, stays on the host: the kernel's argument has none (`_kernel_form`).
+@testset "a cooling table has a device form" begin
+    c = Cooling(_COOL_LAW; heating_rate=1e-26)
+    for x in (c, c.f)
+        a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), x)
+        f = a isa Cooling ? a.f : a
+        @test f isa ResampledCooling && f.rate isa SubArray && f.rate == _COOL_LAW.rate
+        @test f.source === nothing && f.grid == _COOL_LAW.grid && f.X_H == _COOL_LAW.X_H
+    end
+    a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), c)
+    @test a.heating_rate == c.heating_rate && a.solver === c.solver
+    @test Honghu.net_heating_rate(a.f, _TABLE_EOS, 1e-24, 1e-12) ==
+          Honghu.net_heating_rate(c.f, _TABLE_EOS, 1e-24, 1e-12)
+    @test Honghu.integrate_cooling(ExactCooling(), a.f, _TABLE_EOS, 1e-24, 0.0, 1e-9, 1e12, 1e-14) ==
+          Honghu.integrate_cooling(ExactCooling(), c.f, _TABLE_EOS, 1e-24, 0.0, 1e-9, 1e12, 1e-14)
+    sim = _cooling_blast()
+    b = Honghu.on_backend(sim, Honghu.KABackend(KernelAbstractions.CPU()))
+    @test b.cooling.f.rate == c.f.rate && b.cooling.f.rate !== sim.cooling.f.rate
+    @test b.cooling.f.source == c.f.source        # the host keeps the name
+    h = Honghu.on_backend(b, Honghu.CPUThreads())
+    @test h.cooling.f.rate isa Matrix{Float64} && h.cooling.f.rate == c.f.rate
+    @test Honghu._device_ready(c) && Honghu._device_ready(Cooling(PowerLawCooling(; Lambda0=1e-22, alpha=0.5)))
+    @test !Honghu._device_ready(Cooling(_HostOnlyCooling([1e-22])))
 end
 
 # Ideal MHD on the device path: the sweeps with their face arrays, the EMFs, the induction
@@ -162,6 +315,10 @@ end
                                                              reconstruction=PLM(), amplitude=0.1)[1],
         "outflow blast 3D" => _mhd_outflow_blast,
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+        "tabulated EOS, CGS, eint" => () -> _tabulated_blast(; mhd=true, reconstruction=PLM(),
+                                                             reconstruct_eint=true),
+        # the cooling leaves the field's energy alone (`magnetic_energy` in the kernel)
+        "cooling, CGS" => () -> _cooling_blast(; mhd=true),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
