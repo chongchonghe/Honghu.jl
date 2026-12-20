@@ -324,6 +324,30 @@ sinks.mass, sinks.mdot, sim.diag.sinks_formed
 
 `Sink(creation_start_time = Inf)` turns formation off, for sinks placed with `add_particles!` alone; `r_acc` is the accretion radius in cells (3, Quokka's), `kernel = :uniform` spreads the accretion equally over the cube of $(2r_{\rm acc}+1)^3$ cells, and with MHD `max_alfven_speed` keeps accretion from raising the Alfven speed above it. `sim.diag` counts the mass accreted and the sinks formed.
 
+### Supernova feedback
+
+`MassiveStar(; scheme)` is a star that explodes as a supernova at the end of the step in which its `death_time` falls ([Particles §4](particles.md#supernova-feedback)). The scheme is `SNThermalOrThermalMomentum()`, the default, or `SNThermalOnly()`; both take the supernova energy `E_sn` and the ejecta mass `M_ej`, and the first also the terminal momentum `p_term`, in CGS. The run must be 3D, have gas and use `T = Float64`, and a remnant should cool, so it goes with [radiative cooling](#add-radiative-cooling). A star of 20 $M_\odot$ that explodes after 0.1 Myr in gas of $n_{\rm H} = 1$ cm$^{-3}$, at 8 pc resolution:
+
+```julia
+using Honghu
+const CGS = Honghu.CGS
+table = read_cooling_table()
+L = 128 * CGS.parsec
+sim = Simulation(n = 16, xlo = (-L/2, -L/2, -L/2), xhi = (L/2, L/2, L/2),
+                 eos = TabulatedEOS(table), cooling = Cooling(ResampledCooling(table)),
+                 boundaries = Boundaries(Periodic()), flattening = true, cfl = 0.3,
+                 particles = (MassiveStar(scheme = SNThermalOrThermalMomentum()),))
+rho = 1.0 * CGS.m_u / 0.716                                  # n_H = 1 with X_H = 0.716
+set_initial_conditions!((x, y, z) -> (rho = rho, T = 1e3), sim)
+add_particles!(sim, :star; x = 4 * CGS.parsec, y = 4 * CGS.parsec, z = 4 * CGS.parsec,
+               mass = 20 * CGS.M_sun, death_time = 0.1e6 * CGS.year)
+run!(sim; tmax = 0.3e6 * CGS.year)
+sim.particles.star.stage, sim.diag.supernovae                # ([2], 1): SN_REMNANT, one supernova
+radial_momentum(sim, (4, 4, 4) .* CGS.parsec) / (CGS.M_sun * 1e5)   # M_sun km/s
+```
+
+New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. `sim.diag` counts the supernovae, and the ejecta lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
+
 ## Add photoionization chemistry
 
 `chemistry = Photochemistry(network; emission)` evolves a chemical network in every cell after each radiation substep, with the ionizing photons in the first radiation band. The species are passive scalars, set with the key `X` in the order of the network's species. The networks' rates are in CGS, and a simulation with chemistry needs the standard reduced speed of light, `beta_order = 0`, zero thermal opacity, and $\gamma = 5/3$; it refuses anything else. Set `Erad = 0` in the initial conditions, or the default $a_r T^4$ fills the box with ionizing photons. The emission is a function of position and time, in photons per cm$^3$ per second, and is called from several threads, so it must not change any shared state. An H II region around a point source in an octant, Test 1 of Iliev et al. (2006), at low resolution:

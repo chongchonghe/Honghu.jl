@@ -47,6 +47,8 @@ them with [`reset_diagnostics!`](@ref).
 | `particle_momentum_lost` | their momentum, three components |
 | `mass_accreted` | gas mass accreted by sinks ([`Sink`](@ref)) |
 | `sinks_formed` | sinks formed |
+| `supernovae` | supernovae deposited ([`MassiveStar`](@ref)) |
+| `sn_mass_lost` | ejecta mass that fell outside a non-periodic box |
 
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
@@ -80,6 +82,8 @@ Base.@kwdef mutable struct Diagnostics
     particle_momentum_lost::NTuple{3,Float64} = (0.0, 0.0, 0.0)
     mass_accreted::Float64 = 0.0
     sinks_formed::Int = 0
+    supernovae::Int = 0
+    sn_mass_lost::Float64 = 0.0
 end
 
 """
@@ -146,6 +150,7 @@ function Base.show(io::IO, d::Diagnostics)
         @printf(io, ", particles lost = %d (mass %.6g)", d.particles_lost, d.particle_mass_lost)
     d.mass_accreted > 0 && @printf(io, ", mass accreted = %.6g", d.mass_accreted)
     d.sinks_formed > 0 && print(io, ", sinks formed = ", d.sinks_formed)
+    d.supernovae > 0 && print(io, ", supernovae = ", d.supernovae)
     print(io, ")")
 end
 
@@ -524,6 +529,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                                                               ngroups(radiation)), particles))
     any(_moves, values(psets)) && _check_particle_boundaries(boundaries, grid)
     _check_sinks(particles, grid, hydro, boundaries)
+    _check_supernovae(particles, grid, hydro, boris, T)
     sw = any(_has_sinks, particles) ? SinkWorkspace(grid, boundaries) : nothing
     gext = external_gravity === nothing ? nothing :
            _check_external_gravity(external_gravity, hydro || (gravity !== nothing && !isempty(particles)), grid)
@@ -1247,7 +1253,8 @@ A step is a palindrome: the gravity half-kick (self-gravity and the uniform
 for half a step, the advance (hydrodynamics, then the radiation substeps with the
 chemistry after each, then the particle drift, then the sinks' accretion and
 formation, [`Sink`](@ref)), the user's sources and then the cooling again, and the
-second gravity half-kick. Hydrodynamics and radiation are therefore
+second gravity half-kick; then the particles' feedback (the supernovae of
+[`MassiveStar`](@ref) particles whose death times fall in the step). Hydrodynamics and radiation are therefore
 Lie-split, which is first order in time, and the rest Strang-split, which is
 second order; the limitations on the site's "Overview of the methods" page say
 what that costs. The step ends by projecting the state back onto the admissible set, so
@@ -1291,6 +1298,10 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     has_sinks(sim) && (enforce_state!(sim); sink_step!(sim, dtT))
     apply_strang_sources!(sim, sim.t + dtT, half, SourceReverse)
     _has_kick(sim) && apply_gravity!(sim, half)
+    # Feedback last, so that the next step's time step is sized by the remnant and the
+    # cooling acts on it only over that step; the next opening kick then solves for the
+    # ejecta's density, one more Poisson solve on a step with a supernova.
+    has_particles(sim) && particle_feedback!(sim, sim.t, dtT)
     enforce_state!(sim)
     sim.t += dtT
     sim.dt = dtT
