@@ -3,9 +3,9 @@
 # positional arguments from `ARGS_POS` and sizes its default case by `ON_GPU`.
 #
 # `--backend=auto|cpu|amdgpu` (default `auto`) picks where the step runs. `auto` takes the
-# AMD GPU when AMDGPU.jl loads and finds one, and the CPU otherwise; `amdgpu` stops with an
-# error when there is none. The same script then runs on both, as AthenaK's one source
-# runs on every Kokkos backend:
+# AMD GPU on a machine that has one and the CPU otherwise, and stops with an error, as
+# `amdgpu` does, when the machine has a GPU that AMDGPU.jl cannot use. The same script then
+# runs on both, as AthenaK's one source runs on every Kokkos backend:
 #
 # - on the GPU, the agreement check runs the steps on the device and on `CPUThreads`, and
 #   passes within 1e-12 of each variable's scale (the device may fuse multiply-adds);
@@ -33,22 +33,26 @@ BACKEND_NAME in ("auto", "cpu", "amdgpu") ||
 const ARGS_POS = [a for a in ARGS if !startswith(a, "--json=") && !startswith(a, "--backend=")]
 
 # --- backend -----------------------------------------------------------------
-# AMDGPU.jl is loaded only when a GPU may be asked for, and `auto` takes a failure to
-# load it (no package in the environment, no ROCm on the machine) as "no GPU".
-function _load_amdgpu()
+# `auto` is decided by the machine, not by whether AMDGPU.jl works: the GPU when the AMD
+# kernel driver's `/dev/kfd` is there (every node with an AMD GPU has it), the CPU
+# otherwise. A GPU node where AMDGPU.jl cannot use the device (ROCm not loaded, no
+# `LocalPreferences.toml`) is then an error, not a silent run on the CPU that an unattended
+# collector would count as a pass; and `AMDGPU.functional()` alone cannot tell, being true
+# on a node with ROCm loaded and no device.
+const ON_GPU = BACKEND_NAME == "amdgpu" || (BACKEND_NAME == "auto" && ispath("/dev/kfd"))
+const NO_GPU_HINT = "load ROCm and tell AMDGPU.jl to use it (README of `test/amdgpu`), " *
+                    "or pass --backend=cpu to run on the CPU"
+ON_GPU && @eval Main using AMDGPU
+# (a statement of its own: the module a `using` defines is seen only by the statements after it)
+function _gpu_usable()
     try
-        @eval Main using AMDGPU
-        return true
-    catch err
-        BACKEND_NAME == "amdgpu" && rethrow()
-        @info "AMDGPU.jl does not load; running on the CPU" exception = (err, catch_backtrace())
+        return Main.AMDGPU.functional() && !isempty(Main.AMDGPU.devices())
+    catch err   # `devices()` throws `hipErrorNoDevice` where there is none
+        @error "AMDGPU" exception = err
         return false
     end
 end
-# (two statements: the module a `using` defines is seen only by the statements after it)
-const HAVE_AMDGPU = BACKEND_NAME != "cpu" && _load_amdgpu()
-const ON_GPU = HAVE_AMDGPU && (Main.AMDGPU.functional() ||
-                               (BACKEND_NAME == "amdgpu" && error("AMDGPU is not functional on this machine")))
+ON_GPU && !_gpu_usable() && error("AMDGPU finds no usable GPU on this machine: $NO_GPU_HINT")
 # The backend the agreement check runs against `CPUThreads`.
 const DEVICE = ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
                Honghu.KABackend(KernelAbstractions.CPU())
