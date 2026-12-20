@@ -39,6 +39,37 @@ function Honghu.launch!(b::KABackend{<:KA.Backend},
     return nothing
 end
 
+# The particle form of the launch: `f(p, args...)` for every particle `p` of `r`, one
+# work-item each.
+@kernel function _particle_kernel!(f, offset, args)
+    p = @index(Global, Linear)
+    f(p + offset, args...)
+end
+
+function Honghu.launch!(b::KABackend{<:KA.Backend}, r::UnitRange{Int}, f::F,
+                        args::Vararg{Any,N}) where {F,N}
+    isempty(r) && return nothing
+    _particle_kernel!(b.backend, PARTICLE_WORKGROUP)(f, first(r) - 1, args; ndrange=length(r))
+    _wait(b.backend)
+    return nothing
+end
+
+# Work-items per workgroup of a particle launch: a wavefront on AMD (64) and two warps
+# on NVIDIA; the launches are a few thousand particles at most.
+const PARTICLE_WORKGROUP = 64
+
+# A scatter from particles into the grid on a device adds atomically: particles that
+# share a cell run concurrently. Atomix's `@atomic`, which KernelAbstractions re-exports,
+# is what makes this portable (CUDA, ROCm and the CPU backend all have methods for it);
+# the order of the adds is the device's, so the sum agrees with the host's serial one
+# to round-off, not to the bit.
+struct AtomicAdd end
+Honghu._scatter_adder(::KABackend{<:KA.Backend}) = AtomicAdd()
+@inline function Honghu._scatter_add!(::AtomicAdd, A, i, j, k, v)
+    KA.@atomic A[i, j, k] += v
+    return nothing
+end
+
 # A GPU runs the kernels of one stream in the order they were launched, so a launch
 # returns at once and the next waits its turn on the device; the host waits only to
 # read a result (a reduction, a copy to the host), and those wait by themselves.

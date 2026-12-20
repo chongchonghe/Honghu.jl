@@ -459,6 +459,7 @@ end
     pm = s.gw.pm
     Honghu.update_potential!(s)
     @test per_particle(() -> Honghu.deposit_particles!(pm, s), s) < 8.0
+    @test per_particle(() -> Honghu._deposit_if_moved!(pm, s), s) < 8.0     # the check alone
     @test bytes_per_cell(() -> Honghu.particle_acceleration!(pm, s), s) < 8.0
     @test per_particle(() -> Honghu.kick_particles!(pm, s, 1e-4), s) < 8.0
     @test per_particle(() -> Honghu.drift_particles!(s, 1e-4), s) < 8.0     # with the boundaries

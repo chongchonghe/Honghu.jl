@@ -79,13 +79,24 @@ The grid arrays of the particles' gravity, in the index space of the potential
 (interior and one ghost layer per active direction): `rhop`, the particles'
 cloud-in-cell density, and `acc`, the cell-centred acceleration `(3, i, j, k)`
 interpolated back to them. `periodic` says, per direction, whether the ghost layer
-wraps (periodic) or folds onto the adjacent interior cell.
+wraps (periodic) or folds onto the adjacent interior cell. `deposited` holds the `x`, `y`,
+`z` and `mass` of every particle in `rhop`, four per particle, so that a deposit is
+redone only when one of them has changed (a device's atomic deposit is not the same to
+the bit twice). The arrays are host `Array`s, or a device's after
+[`on_backend`](@ref).
 """
-struct ParticleMesh{T<:AbstractFloat}
-    rhop::Array{T,3}
-    acc::Array{T,4}
+struct ParticleMesh{T<:AbstractFloat,R<:AbstractArray{T,3},A<:AbstractArray{T,4},V<:AbstractVector{T}}
+    rhop::R
+    acc::A
     periodic::NTuple{3,Bool}
+    deposited::V
 end
+
+# The mesh's arrays where `backend` runs (`on_backend`).
+_mesh_to(::AbstractBackend, ::Nothing) = nothing
+_mesh_to(backend::AbstractBackend, pm::ParticleMesh) =
+    ParticleMesh(to_backend(backend, pm.rhop), to_backend(backend, pm.acc), pm.periodic,
+                 to_backend(backend, pm.deposited))
 
 """
     GravityWorkspace
@@ -139,7 +150,7 @@ function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Bo
     end
     g = _ghosts(grid.n)
     np = grid.n .+ 2 .* g
-    pm = particles ? ParticleMesh{T}(zeros(T, np), zeros(T, 3, np...), per) : nothing
+    pm = particles ? ParticleMesh(zeros(T, np), zeros(T, 3, np...), per, T[]) : nothing
     GravityWorkspace(params, solver, kind, zeros(T, grid.n), grid.ng .- g,
                      zeros(T, grid.n[2] * grid.n[3]), gas, pm, false,
                      PoissonStats{T}(0, zero(T), zero(T), zero(T), 0))
@@ -147,12 +158,11 @@ end
 
 # The workspace with its solver and arrays where `backend` runs (`on_backend`): the
 # potential, the density it was solved for and whether there is one carry over, so the
-# copy solves again exactly when the original would. The particle mesh stays where it
-# is (a device run refuses particles).
+# copy solves again exactly when the original would. The particle mesh moves with them.
 _gravity_to(backend::AbstractBackend, gw::GravityWorkspace) =
     GravityWorkspace(gw.params, _poisson_to(backend, gw.solver), gw.kind,
                      to_backend(backend, gw.rho_solved), gw.offset, copy(gw.rowbuf), gw.kick_gas,
-                     gw.pm, gw.solved, gw.last)
+                     _mesh_to(backend, gw.pm), gw.solved, gw.last)
 
 has_gravity(sim) = sim.gw !== nothing
 
@@ -260,7 +270,6 @@ _potential(gw::GravityWorkspace) = gw.solver.phi
 # are those of a simulation that has never heard of particles. The kernels take the
 # mesh's `rhop` (or `nothing`), not the mesh.
 @inline _particle_density(::Nothing, i, j, k) = false
-@inline _particle_density(pm::ParticleMesh, i, j, k) = @inbounds pm.rhop[i, j, k]
 @inline _particle_density(rhop::AbstractArray, i, j, k) = @inbounds rhop[i, j, k]
 _rhop(::Nothing) = nothing
 _rhop(pm::ParticleMesh) = pm.rhop
@@ -273,13 +282,13 @@ function _density_changed(::_HostBackend, gw::GravityWorkspace{T}, U::Array{T,4}
     off = gw.offset
     g = _ghosts(n)
     rs = gw.rho_solved
-    pm = gw.pm
+    rhop = _rhop(gw.pm)
     box = (1:n[1], 1:n[2], 1:n[3])
     d = _reduce_rows(max, gw.rowbuf, box, true) do j, k
         s = zero(T)
         @inbounds for i in 1:n[1]
             ip, jp, kp = i + g[1], j + g[2], k + g[3]
-            rho = U[IRHO, ip+off[1], jp+off[2], kp+off[3]] + _particle_density(pm, ip, jp, kp)
+            rho = U[IRHO, ip+off[1], jp+off[2], kp+off[3]] + _particle_density(rhop, ip, jp, kp)
             s = max(s, T(!isequal(rho, rs[i, j, k])))
         end
         s
@@ -335,7 +344,7 @@ function update_potential!(sim)
     gw = sim.gw
     gw === nothing && throw(ArgumentError("the simulation has no self-gravity"))
     n = sim.grid.n
-    gw.pm === nothing || deposit_particles!(gw.pm, sim)
+    gw.pm === nothing || _deposit_if_moved!(gw.pm, sim)
     gw.solved && !_density_changed(gw, sim.U, n) && return sim
     _solve_potential!(gw, sim.U, n)
     sim.diag.gravity_solves += 1

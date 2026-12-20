@@ -1487,9 +1487,13 @@ faces, the EMFs, the induction update and `divergence_b` included), self-gravity
 (the multigrid solver, James's method for isolated boundaries and the kicks, its
 norms and mean the device's own reductions, so that the potential agrees with the
 CPU's to the solver's tolerance rather than to the bit) and a uniform
-`external_gravity`, and refuses a simulation with anything else: radiation, a Boris
-correction, particles, mass scalars, chemistry, user sources or shock flattening.
-On the CPU, the tile of `tile = :auto` is chosen again.
+`external_gravity`, and gravitating particles (`Gravitating`: their vectors move to
+the device, and the drift, kicks, boundaries, time step and cloud-in-cell deposit run
+there, the deposit by atomic adds, so to round-off rather than to the bit), and
+refuses a simulation with anything else: radiation, a Boris correction, sinks,
+supernova feedback, mass scalars, chemistry, user sources or shock flattening. The
+copy's particles are its own, not `sim`'s. On the CPU, the tile of `tile = :auto` is
+chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1503,6 +1507,8 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     mw = has_mhd(sim) ? _workspace_to(backend, sim.mw) : nothing
     # self-gravity's solver and cache move with the gas
     gw = sim.gw === nothing ? nothing : _gravity_to(backend, sim.gw)
+    # the particles move with the gas, their mesh with self-gravity's
+    particles = map(ps -> _particle_set_to(backend, ps), sim.particles)
     mv(A) = to_backend(backend, A)
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
@@ -1513,7 +1519,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
-                      sim.external_gravity, sim.particles, sim.sw, deepcopy(sim.diag),
+                      sim.external_gravity, particles, sim.sw, deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
 
@@ -1525,7 +1531,11 @@ function _check_device(sim::Simulation)
     has_radiation(sim) && no("radiation")
     # MHD runs on a device; its Boris corrections do not yet
     has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
-    has_particles(sim) && no("particles")
+    for ps in values(sim.particles), m in _physics(ps)
+        _runs_on_device(m) ||
+            no("particles :$(ps.name) of $(nameof(typeof(ps.type))), whose $(_device_name(m)) " *
+               "runs on the CPU only")
+    end
     sim.nscalars > 0 && no("mass scalars")
     sim.chemistry === nothing || no("chemistry")
     sim.strang_sources === nothing || no("user sources (strang_sources)")

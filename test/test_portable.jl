@@ -8,6 +8,7 @@
 # path; set it up with `julia --project=test/ka -e 'using Pkg; Pkg.resolve();
 # Pkg.instantiate()'`, and again when `test/ka/Project.toml` changes.
 using KernelAbstractions: KernelAbstractions
+using Random: Random
 
 function _portable_blast(; kw...)
     sim = Simulation(; n=(14, 11, 9), nscalars=2, kw...)
@@ -318,4 +319,86 @@ end
         Honghu.poisson_solve!(b; reltol=1e-12)
         @test isapprox(b.phi, a.phi; rtol=1e-10)
     end
+end
+
+# Gas, self-gravity and gravitating particles, some of them about to cross a face.
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60)
+    bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
+    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(),
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
+                     particles=(Gravitating(name=:p),))
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
+        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5)
+    end
+    rng = Random.Xoshiro(7)
+    x = [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
+    y = [rand(rng, np - 4); 0.5; 0.5; 0.999; 0.001]
+    z = rand(rng, np)
+    vx = [randn(rng, np - 4); 3.0; -3.0; 0.0; 0.0]
+    vy = [randn(rng, np - 4); 0.0; 0.0; 3.0; -3.0]
+    add_particles!(sim, :p; x, y, z, mass=0.05 .* rand(rng, np), vx, vy, vz=randn(rng, np))
+    return sim
+end
+
+@testset "gravitating particles on the device path" begin
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    makers = [
+        "periodic" => () -> _particle_blast(),
+        "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
+        "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
+        "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
+    ]
+    # The device deposit adds atomically, in an order of its own: the density, and the
+    # potential solved for it, agree to round-off, and the solver's tolerance.
+    pclose(a, b) = all(c -> isapprox(getproperty(b, c), getproperty(a, c); rtol=1e-10, atol=1e-13),
+                       (:x, :y, :z, :vx, :vy, :vz, :mass))
+    for (name, mk) in makers, be in backends
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        @test b.particles.p !== a.particles.p
+        for _ in 1:4
+            dt = Honghu.timestep(a)
+            @test isapprox(Honghu.timestep(b), dt; rtol=1e-10)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        @test length(b.particles.p) == length(a.particles.p)
+        @test b.diag.particles_lost == a.diag.particles_lost
+        @test b.diag.gravity_solves == a.diag.gravity_solves
+        ok = _close(a.U, b.U) && pclose(a.particles.p, b.particles.p)
+        ok || @info "particles: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
+        @test ok
+        name == "isolated, outflow" && @test a.diag.particles_lost > 0
+        tb, ta = particle_totals(b), particle_totals(a)
+        @test isapprox(tb.mass, ta.mass; rtol=1e-14)
+        # particles added and removed on the device form
+        for s in (a, b)
+            add_particles!(s, :p; x=0.3, y=0.4, z=0.6, mass=0.1, vx=0.5)
+            remove_particles!(s.particles.p, [isodd(i) for i in 1:length(s.particles.p)])
+        end
+        @test pclose(a.particles.p, b.particles.p)
+        # and back: the host copy continues the run as the CPU one does
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        @test c.U == b.U && c.particles.p.x == b.particles.p.x
+        @test Honghu._backend(c.gw.solver) isa Honghu.CPUThreads
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(c, dt)
+        @test _close(a.U, c.U) && pclose(a.particles.p, c.particles.p)
+    end
+    # a step that leaves the particles where they were keeps the potential
+    b = Honghu.on_backend(_particle_blast(), backends[1])
+    step!(b, 1e-3)
+    n = b.diag.gravity_solves
+    Honghu.update_potential!(b)
+    @test b.diag.gravity_solves == n
+    # what has no device kernel yet is refused by name
+    ka = backends[1]
+    sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
+    @test_throws r"sink accretion" Honghu.on_backend(sink, ka)
+    star = Simulation(n=(8, 8, 8), particles=(MassiveStar(),))
+    @test_throws r"supernova feedback" Honghu.on_backend(star, ka)
 end
