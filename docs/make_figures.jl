@@ -366,41 +366,45 @@ function figure_stromgren5(; n=32, chat_factor=3e-4)
          "stromgren_test5.png")
 end
 
-# Quokka's DTypeFront_JAFF and its two checks against time: the effective radius against the
-# Spitzer radius, in cells, and the median temperatures of the cavity and of the neutral gas
-# against their equilibria. Prints both at five times, which the test problem page tabulates.
+# The D-type front against time: the effective radius against the Spitzer radius and the
+# radius of Hosokawa & Inutsuka (2006), which includes the inertia of the shell, and the
+# median temperatures of the cavity and of the neutral gas against their equilibria, each with
+# the bound of test/test_stromgren.jl (which runs 16^3 to 0.3 of the end time). Prints both at
+# five times, which the test problem page tabulates.
 # The page shows n = 32 (`dtype_front`, about 3 minutes); `dtype_front64` makes the same figure
 # at n = 64, 8 times the cells and about twice the steps, into artifacts/dtype_front/.
 function figure_dtype_front(; n=32, dir=OUT, file="dtype_front.png")
     sim, tmax = P.dtype_front(; n, solver=BackwardEulerChem())
     dx = sim.grid.dx[1]
     Teq = P.dtype_equilibrium_temperatures()
-    ts, dr, rr, rs, Tc, Tn = Float64[], Float64[], Float64[], Float64[], Float64[], Float64[]
+    ts, dr, er, eh, rr, rs, rh, Tc, Tn = (Float64[] for _ in 1:9)
     for m in 1:20
         run!(sim; tmax=m * tmax / 20, verbose=false)
         ref = P.dtype_front_reference(sim.t)
         r, T, x = P.ionized_radius(sim), gas_temperature(sim), hydrogen_ionization(sim)
-        push!(ts, sim.t / ref.t_s); push!(rr, r / dx); push!(rs, ref.r_spitzer / dx)
-        push!(dr, (r - ref.r_spitzer) / dx)
+        push!(ts, sim.t / ref.t_s); push!(rr, r / dx); push!(rs, ref.r_spitzer / dx); push!(rh, ref.r_hi / dx)
+        push!(dr, (r - ref.r_spitzer) / dx); push!(er, r / ref.r_spitzer - 1); push!(eh, ref.r_hi / ref.r_spitzer - 1)
         push!(Tc, median_of(T[x.>0.9]) / Teq.ionized - 1); push!(Tn, median_of(T[x.<1e-4]) / Teq.neutral - 1)
-        m % 4 == 0 && @printf("  D-type front, t = %5.2f t_s: r - r_Spitzer = %+.2f cells, T_cavity %+.2f%%, T_neutral %+.2f%%\n",
-                              ts[end], dr[end], 100Tc[end], 100Tn[end])
+        m % 4 == 0 && @printf("  D-type front, t = %5.2f t_s: r / r_Spitzer - 1 = %+.2f%% (%+.2f cells), T_cavity %+.2f%%, T_neutral %+.2f%%\n",
+                              ts[end], 100er[end], dr[end], 100Tc[end], 100Tn[end])
     end
     d = sim.diag
     println("  D-type front: $(d.chem_failures) failed chemistry solves in $(d.chem_cells), $(sim.step) steps")
-    tol = 3sqrt(3) / 2
+    rtol_r, rtol_T = 5.0, 1.0                  # the test's bounds, in per cent
     pr = plot(ts, rs; c=:black, ls=:dash, label="Spitzer", xlabel="t / t_s", ylabel="radius (cells)",
               legend=:bottomright)
+    plot!(pr, ts, rh; c=:black, ls=:dot, label="Hosokawa & Inutsuka")
     plot!(pr, ts, rr; c=1, lw=2, m=:circle, ms=3, label="Honghu")
-    pd = plot(ts, dr; c=1, lw=2, m=:circle, ms=3, label="Honghu", xlabel="t / t_s",
-              ylabel="r - r_Spitzer (cells)", ylims=(-1.3tol, 1.3tol), legend=:bottomright)
-    hline!(pd, [-tol, tol]; c=:gray, ls=:dash, label="Quokka's tolerance")
+    pd = plot(ts, 100er; c=1, lw=2, m=:circle, ms=3, label="Honghu", xlabel="t / t_s",
+              ylabel="r / r_Spitzer - 1 (%)", ylims=(-2rtol_r, 2rtol_r), legend=:bottomright)
+    plot!(pd, ts, 100eh; c=:black, ls=:dot, label="Hosokawa & Inutsuka")
+    hline!(pd, [-rtol_r, rtol_r]; c=:gray, ls=:dash, label="test bound")
     pT = plot(ts, 100Tc; c=1, lw=2, m=:circle, ms=3, label="cavity", xlabel="t / t_s",
-              ylabel="T / T_eq - 1 (%)", ylims=(-6, 6), legend=:bottomright)
+              ylabel="T / T_eq - 1 (%)", ylims=(-1.3rtol_T, 1.3rtol_T), legend=:bottomright)
     plot!(pT, ts, 100Tn; c=2, lw=2, m=:utriangle, ms=3, label="neutral gas")
-    hline!(pT, [-5, 5]; c=:gray, ls=:dash, label="Quokka's tolerance")
+    hline!(pT, [-rtol_T, rtol_T]; c=:gray, ls=:dash, label="test bound")
     p = plot(pr, pd, pT; layout=(1, 3), size=(1410, 400),
-             plot_title="Quokka's DTypeFront_JAFF, $(n)^3 octant",
+             plot_title="D-type front, $(n)^3 octant",
              plot_titlevspan=0.08, bottom_margin=5Plots.mm, left_margin=8Plots.mm)
     mkpath(dir)
     savefig(p, joinpath(dir, file))
@@ -748,7 +752,7 @@ function table_boris_radiation()
     end
 end
 
-# --- Self-gravity: analytic potentials, the Jeans wave, the collapse against Quokka ---
+# --- Self-gravity: analytic potentials, the Jeans wave, the spherical collapse ---------
 
 include(joinpath(@__DIR__, "..", "test", "quokka_hllc.jl"))   # Quokka's current HLLC
 
@@ -885,13 +889,81 @@ function figure_gravity_jeans()
     save(plot(panels...; layout=(1, 2), size=(1000, 380), bottom_margin=5Plots.mm), "gravity_jeans.png")
 end
 
-# Quokka's SphericalCollapse at 32^3 to t = 0.05 against Quokka's run (test/data/quokka):
-# the line through the centre with Honghu's HLLC and with Quokka's, and the difference
-# of the Strang kicks from Quokka's ordering at 16^3 for three steps.
+# Quokka's SphericalCollapse to t = 0.05. The physics: the central density against cold
+# free fall at 16^3, 32^3 and 64^3, with PCM (the scheme of Quokka's run) and PPM, the
+# step scaled with the cell so the Courant number is that of Quokka's run. The check of
+# the transliteration, against Quokka's run (test/data/quokka) at 32^3: the line through
+# the centre with Honghu's HLLC and with Quokka's, and the difference of the Strang
+# kicks from Quokka's ordering at 16^3 for three steps.
 function figure_gravity_collapse()
+    # cold free fall of a uniform sphere from rest: r = r0 cos^2(b), rho = rho0 / cos^6(b)
+    w = sqrt(2 * (4 / 3) * pi * 10)
+    # (the nested functions declare their names local: a name the enclosing function also
+    # assigns would otherwise be shared with it, and the last run would overwrite `sim`)
+    function freefall_beta(t)
+        local b = 0.0
+        for _ in 1:50
+            b -= ((b + sin(b) * cos(b)) / w - t) / ((1 + cos(2b)) / w)
+        end
+        return b
+    end
+    central(sim) = (c = sim.grid.n[1] ÷ 2; sum(first(field(sim, :density))[c:c+1, c:c+1, c:c+1]) / 8)
+    function freefall_run(n, reconstruction; dt=5e-5 * 32 / n, p=0.1)
+        local sim, _ = P.spherical_collapse(; n, reconstruction, integrator=SSPRK2(),
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+        p == 0.1 || set_initial_conditions!(sim) do x, y, z
+            (rho=max(1e-5, 10 * (tanh((0.5 - sqrt(x^2 + y^2 + z^2)) / 0.025) + 1) / 2), p=p)
+        end
+        for _ in 1:round(Int, 0.05 / dt)
+            step!(sim, dt)
+        end
+        return central(sim) / (10 / cos(freefall_beta(sim.t))^6) - 1
+    end
+    println("  collapse, t = 0.05, central density against cold free fall (relative error, order):")
+    ep = [freefall_run(n, PCM()) for n in (16, 32, 64)]
+    @printf("    PCM: 16^3 %.2e, 32^3 %.2e, 64^3 %.2e; orders %.2f, %.2f\n", ep...,
+            log2(abs(ep[1] / ep[2])), log2(abs(ep[2] / ep[3])))
+    # PPM's error at the centre is so small that SSPRK2's time error is a part of it: each
+    # grid runs again with the step halved, and the time error, of second order, is removed
+    # by Richardson extrapolation, e_x = (4 e(dt/2) - e(dt)) / 3; at 16^3 a quarter step
+    # checks that the time error is of second order
+    e1 = [freefall_run(n, PPM()) for n in (16, 32, 64)]
+    e2 = [freefall_run(n, PPM(); dt=2.5e-5 * 32 / n) for n in (16, 32, 64)]
+    ex = @. (4 * e2 - e1) / 3
+    @printf("    PPM, step as above: 16^3 %.3e, 32^3 %.3e, 64^3 %.3e\n", e1...)
+    @printf("    PPM, step halved:   16^3 %.3e, 32^3 %.3e, 64^3 %.3e\n", e2...)
+    @printf("    PPM, time error at the step above, 4/3 (e(dt) - e(dt/2)): %s\n",
+            join((@sprintf("%.2e", 4 / 3 * (a - b)) for (a, b) in zip(e1, e2)), ", "))
+    @printf("    PPM, spatial error (time error removed): 16^3 %.2e, 32^3 %.2e, 64^3 %.2e; orders %.2f, %.2f\n",
+            ex..., log2(abs(ex[1] / ex[2])), log2(abs(ex[2] / ex[3])))
+    let e4 = freefall_run(16, PPM(); dt=2.5e-5)
+        @printf("    PPM 16^3, steps 1e-4, 5e-5, 2.5e-5: %.4e, %.4e, %.4e; ratio of differences %.2f\n",
+                e1[1], e2[1], e4, (e1[1] - e2[1]) / (e2[1] - e4))
+    end
+    # the velocity jump between cells of the falling core, u = -alpha x, against its sound
+    # speed after adiabatic compression from rho = 10, p = 0.1 (or p = 1)
+    b = freefall_beta(0.05)
+    alpha, rho = w * sin(b) / cos(b)^3, 10 / cos(b)^6
+    cs(p0, rho) = sqrt(5 / 3 * p0 * (rho / 10)^(5 / 3) / rho)
+    du = [alpha * 1.2 / n / cs(0.1, rho) for n in (16, 32, 64)]
+    @printf("    t = 0.05: alpha %.3f, core sound speed %.3f; du/cs %s, and %.2f at 16^3 with p = 1\n",
+            alpha, cs(0.1, rho), join((@sprintf("%.2f", d) for d in du), ", "), alpha * 1.2 / 16 / cs(1.0, rho))
+    # the rarefaction from the edge moves in no faster than the core's sound speed at t = 0.05
+    @printf("    core sound speed %.3f at t = 0, %.3f at t = 0.05; rarefaction travels at most %.4f by t = 0.05 (%.4f with p = 1)\n",
+            cs(0.1, 10.0), cs(0.1, rho), 0.05 * cs(0.1, rho), 0.05 * cs(1.0, rho))
+    @printf("    initial density at r = 0.4: 1 - rho/rho0 = %.1e\n", 1 - (1 + tanh(0.1 / 0.025)) / 2)
+    # what sets the PCM error: the step, and the sound speed of the core (pressure x 10,
+    # with the step halved, since the ambient sound speed rises to 408)
+    eh, e10 = freefall_run(16, PCM(); dt=5e-5), freefall_run(16, PCM(); dt=5e-5, p=1.0)
+    @printf("    PCM 16^3: step halved %.2e, pressure 1 instead of 0.1 %.2e\n", eh, e10)
+    # the four PCM errors against du/cs: least-squares slope of log e on log(du/cs)
+    let X = log.([du; alpha * 1.2 / 16 / cs(1.0, rho)]), Y = log.([ep; e10])
+        @printf("    PCM error against du/cs, fitted exponent %.2f\n",
+                sum((X .- sum(X) / 4) .* (Y .- sum(Y) / 4)) / sum((X .- sum(X) / 4) .^ 2))
+    end
     ref(dt) = readline_quokka("collapse32_t0.05_dt$(dt).txt")
     function line(dt, riemann, order)
-        sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
+        local sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
                                       gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
         for _ in 1:round(Int, 0.05 / dt)
             order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
@@ -908,14 +980,8 @@ function figure_gravity_collapse()
     hh, sim = line(5e-5, HLLC(), :strang)
     hq, _ = line(5e-5, QuokkaHLLC(), :strang)
     oq, _ = line(5e-5, QuokkaHLLC(), :quokka)
-    c = 16
-    rc = sum(first(field(sim, :density))[c:c+1, c:c+1, c:c+1]) / 8
-    w = sqrt(2 * (4 / 3) * pi * 10)
-    b = 0.0
-    for _ in 1:50
-        b -= ((b + sin(b) * cos(b)) / w - sim.t) / ((1 + cos(2b)) / w)
-    end
-    @printf("  collapse 32^3, t = 0.05: central density %.6f, cold free fall %.6f\n", rc, 10 / cos(b)^6)
+    b = freefall_beta(sim.t)
+    @printf("  collapse 32^3, t = 0.05: central density %.6f, cold free fall %.6f\n", central(sim), 10 / cos(b)^6)
     for (lbl, m) in (("Strang, Honghu's HLLC", hh), ("Strang, Quokka's HLLC", hq), ("Quokka's order and HLLC", oq))
         d = rel(m, q)
         @printf("  %-24s max relative difference from Quokka (x cells 2-31): rho %.1e, vx %.1e, phi %.1e\n",
@@ -924,7 +990,7 @@ function figure_gravity_collapse()
     # the ordering alone: Strang against Quokka at 16^3, t = 0.004, three steps
     ds = map(("1e-4", "5e-5", "2.5e-5")) do t
         dt = parse(Float64, t)
-        sim, _ = P.spherical_collapse(; n=16, reconstruction=PCM(), integrator=SSPRK2(), riemann=QuokkaHLLC(),
+        local sim, _ = P.spherical_collapse(; n=16, reconstruction=PCM(), integrator=SSPRK2(), riemann=QuokkaHLLC(),
                                       gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
         for _ in 1:round(Int, 0.004 / dt)
             step!(sim, dt)
@@ -937,8 +1003,14 @@ function figure_gravity_collapse()
             "; ratios ", join((@sprintf("%.2f", ds[i][2] / ds[i+1][2]) for i in 1:2), ", "))
     x = q[:, 1]
     names = ("density", "x velocity", "potential")
+    # free fall of the shells that start inside r0 = 0.4, where the tanh edge leaves the
+    # density uniform to 3.4e-4 (printed above): rho = rho0 / cos^6(b), u = -w sin(b) / cos^3(b) x
+    xf = range(-0.4, 0.4; length=2) .* cos(b)^2
+    ff = (fill(10 / cos(b)^6, 2), -w * sin(b) / cos(b)^3 .* xf)
     panels = map(1:3) do k
-        pl = plot(x, q[:, k+1]; lw=1.5, c=:black, label=k == 1 ? "Quokka" : "", xlabel="x", ylabel=names[k])
+        pl = plot(x, q[:, k+1]; lw=1.5, c=:black, label=k == 1 ? "Quokka" : "", xlabel="x", ylabel=names[k],
+                  legend=:bottom)
+        k <= 2 && plot!(pl, xf, ff[k]; lw=2, ls=:dash, c=:red, label=k == 1 ? "cold free fall" : "")
         scatter!(pl, x, hq[:, k]; ms=2.5, msw=0, c=1, label=k == 1 ? "Honghu, Quokka's HLLC" : "")
         scatter!(pl, x, hh[:, k]; ms=2.5, msw=0, c=2, marker=:diamond, label=k == 1 ? "Honghu's HLLC" : "")
     end
@@ -1211,6 +1283,97 @@ function figure_particles_oscillation()
          "particles_oscillation.png")
 end
 
+# Quokka's three sink tests. Left: the density along x through the sinks of
+# `sink_overlap` after its step, at rest and boosted, against the four-sink profile.
+# Right: the rate of `sink_bondi_hoyle` over the exact one, per step. The numbers of the
+# tables: mass of gas plus sinks, the L1 error of the line, the accreted angular
+# momentum in the two frames, and what `sink_formation` forms.
+function figure_particles_sinks()
+    # summed in BigFloat, as test_sinks.jl does: a floating-point sum rounds at the level
+    # of the change it would measure
+    total_mass(sim) = (g = sim.grid;
+                       Float64(sum(big, @view sim.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) * prod(g.dx) +
+                               sum(big, sim.particles.sink.mass; init=big(0.0))))
+    pl = plot(xlabel="x / dx", ylabel="rho / rho_0", title="four sinks, one step (uniform kernel)", ylims=(0.895, 1.005), legend=:bottomleft)
+    Ls = Dict{Float64,Vector{NTuple{3,Float64}}}()
+    for (m, boost) in enumerate((0.0, 1e7))
+        # the operator alone on the uniform state, against the exact answer, then a step
+        sim, dt = P.sink_overlap(; boost)
+        Honghu.sink_step!(sim, dt)
+        alone = sim
+        sim, dt = P.sink_overlap(; boost)
+        m0 = total_mass(sim)
+        step!(sim, dt)
+        g = sim.grid
+        dx = g.dx[1]
+        mu, B0, mp = P._Q_MP, 3.715708546e-8, P._Q_MP
+        Mdot = P.bondi_hoyle_rate(; M=1.988409871e34, rho=mp, cs=sqrt(P._Q_KB * 10.0 / mu),
+                                  beta=mp / mu * P._Q_KB * 10.0 / (B0^2 / 2))
+        drho = Mdot * dt / (7dx)^3
+        xs = [g.xlo[1] + (ii - 0.5) * dx for ii in 1:g.n[1]]
+        ex = [abs(x) <= 1.5001dx ? mp - 4drho : abs(x) <= 5.0001dx ? mp - 2drho : mp for x in xs]
+        line = [sim.U[1, ii+g.ng[1], g.lo[2]+16, g.lo[3]+16] for ii in 1:g.n[1]]
+        l1 = sum(abs.(line .- ex)) / sum(ex)
+        aline = [alone.U[1, ii+g.ng[1], g.lo[2]+16, g.lo[3]+16] for ii in 1:g.n[1]]
+        @printf("  sink_overlap alone, boost %.0e: max |rho - exact| / rho0 %.1e, max |Mdot / exact - 1| %.1e\n",
+                boost, maximum(abs.(aline .- ex)) / mp, maximum(abs.(alone.particles.sink.mdot ./ Mdot .- 1)))
+        m == 1 && plot!(pl, xs ./ dx, ex ./ mp; c=:black, lw=2, seriestype=:stepmid,
+                        label="exact")
+        scatter!(pl, xs ./ dx, line ./ mp; c=m, ms=(6, 3)[m], msw=0, shape=(:circle, :diamond)[m],
+                 label=boost == 0 ? "at rest" : "boosted")
+        ps = sim.particles.sink
+        Ls[boost] = [(ps.Lx[p], ps.Ly[p], ps.Lz[p]) for p in 1:4]
+        @printf("  sink_overlap, boost %.0e: drho/rho0 = %.4e, L1 error of the line %.2e, mass of gas plus sinks %+.2e, mdot / exact %.6f\n",
+                boost, drho / mp, l1, total_mass(sim) / m0 - 1, ps.mdot[1] / Mdot)
+    end
+    dL = maximum(sqrt(sum(abs2, Ls[1e7][p] .- Ls[0.0][p])) / sqrt(sum(abs2, Ls[0.0][p])) for p in 1:4)
+    @printf("  sink_overlap: largest relative change of the accreted L under the boost %.2e\n", dL)
+
+    pr = plot(xlabel="step", ylabel="Mdot / Mdot_BHL - 1", title="a moving sink, Gaussian kernel",
+              legend=:topleft)
+    sim, exact = P.sink_bondi_hoyle()
+    Honghu.sink_step!(sim, timestep(sim))
+    @printf("  sink_bondi_hoyle alone: |Mdot / exact - 1| %.1e\n", abs(sim.particles.sink.mdot[1] / exact - 1))
+    for (m, n) in enumerate((32, 64))
+        sim, exact = P.sink_bondi_hoyle(; n)
+        ps = sim.particles.sink
+        r = Float64[]
+        for _ in 1:8
+            step!(sim)
+            push!(r, ps.mdot[1] / exact - 1)
+        end
+        plot!(pr, 1:8, r; marker=:circle, c=m, label="n = $n")
+        @printf("  sink_bondi_hoyle, n = %d: Mdot / exact - 1 over 8 steps: first %+.2e, last %+.2e\n",
+                n, r[1], r[end])
+    end
+
+    # the operator alone against the mass above the Jeans density of the cell [0, dx)^3
+    sim, dt = P.sink_formation()
+    g = sim.grid
+    dx = g.dx[1]
+    ic = (g.lo[1] + 16, g.lo[2] + 16, g.lo[3] + 16)
+    rho = sim.U[1, ic...]
+    cs2 = P._Q_KB * 10.0 / P._Q_MP
+    rhoJ = pi * cs2 * (1 + 0.74 / (rho * cs2 / (1e-7^2 / 2))) / (16 * P._Q_G * dx^2)
+    Honghu.sink_step!(sim, dt)
+    @printf("  sink_formation alone: %d sink(s), mass / ((rho - rho_J) dx^3) - 1 = %.1e, cell / rho_J - 1 = %.1e, rho / rho_J = %.3f\n",
+            length(sim.particles.sink), sim.particles.sink.mass[1] / ((rho - rhoJ) * dx^3) - 1,
+            sim.U[1, ic...] / rhoJ - 1, rho / rhoJ)
+    sim, dt = P.sink_formation()
+    m0 = total_mass(sim)
+    step!(sim, dt)
+    ps = sim.particles.sink
+    @printf("  sink_formation: %d sink(s) after the first step, at (%.3f, %.3f, %.3f) dx, mass %.4e g; mass of gas plus sinks %+.2e\n",
+            length(ps), ps.x[1] / dx, ps.y[1] / dx, ps.z[1] / dx, ps.mass[1], total_mass(sim) / m0 - 1)
+    for _ in 1:20
+        step!(sim)
+    end
+    @printf("  sink_formation: after 20 more steps (t = %.3e s) %d sink(s), mass %.4e g, mass of gas plus sinks %+.2e\n",
+            sim.t, length(ps), ps.mass[1], total_mass(sim) / m0 - 1)
+    save(plot(pl, pr; layout=(1, 2), size=(1000, 400), bottom_margin=5Plots.mm, left_margin=3Plots.mm),
+         "particles_sinks.png")
+end
+
 # Names on the command line select figures; none selects all of them.
 # --- Cooling: the isochoric test, the two solvers over the table, the power law -------
 const QUOKKA_DATA = joinpath(@__DIR__, "..", "test", "data", "quokka")
@@ -1354,11 +1517,12 @@ gwant("warm") && table_gravity_warm_start()
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
 hwant("atmosphere") && figure_hydrostatic_atmosphere()
 hwant("bonnor_ebert") && figure_hydrostatic_bonnor_ebert()
-# `particles` makes both, `particles_<name>` one
+# `particles` makes them all, `particles_<name>` one
 pwant(name) = want("particles") || "particles_$name" in ARGS
 pwant("binary") && figure_particles_binary()
 pwant("oscillation") && figure_particles_oscillation()
 pwant("warm") && table_particles_warm_start()
+pwant("sinks") && figure_particles_sinks()
 # `cooling` makes the figure and both tables, `cooling_<name>` one of them
 cwant(name) = want("cooling") || "cooling_$name" in ARGS
 cwant("isochoric") && figure_cooling_isochoric()

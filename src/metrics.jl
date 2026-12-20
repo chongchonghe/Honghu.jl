@@ -13,8 +13,10 @@
 Relative `L1` error `Σ|num - ref| / Σ|ref|` between a numerical result and a
 reference of the same length.
 
-This is the norm Quokka reports for its radiation tests, so a number produced
-here is directly comparable with one produced there.
+It is the mean absolute error divided by the mean absolute value of the
+reference, so it does not depend on the number of points and a profile with a
+small amplitude is not judged more leniently than one with a large amplitude.
+Quokka reports the same norm for its radiation tests.
 """
 function relative_l1(num, ref)
     length(num) == length(ref) ||

@@ -9,13 +9,15 @@
 #
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
-# First a 64 x 32 x 32 wave runs five steps on the CPU and five on the GPU and the states
+# First a 64 x 32 x 32 wave runs 500 steps on the CPU and 500 on the GPU and the states
 # are compared (the script exits non-zero if they differ by more than 1e-12 of each
 # variable's scale; with `--mhd` the face-centred field too, and the same check is made
 # with PPM and HLLD, and on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU block, and
 # 512 x 256 x 256, AthenaK's GPU mesh, run here as one block) is stepped `steps` times
-# (default 20) after two warm-up steps, and the throughput printed in million cell
-# updates per second (Mzcps), each step a full SSP-RK2 step with its time step.
+# (default 500) after two warm-up steps, and the throughput printed in million cell
+# updates per second (Mzcps), each step a full SSP-RK2 step with its time step. The
+# state must then still be finite (the field too, with `--mhd`), or the script exits
+# non-zero: the long run checks that nothing breaks over many steps.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
@@ -39,7 +41,10 @@ end
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 const MHD = "--mhd" in args
 args = filter(!=("--mhd"), args)
-nsteps = length(args) >= 1 ? parse(Int, args[1]) : 20
+nsteps = length(args) >= 1 ? parse(Int, args[1]) : 500
+# Steps of each agreement check: long enough that a difference in a branch that is
+# rarely taken shows, or that a round-off difference grows past round-off.
+const NAGREE = 500
 grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:end]] :
         [(128, 128, 128), (512, 256, 256)]
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
@@ -57,11 +62,11 @@ println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(), "   ",
 
 # --- agreement ---------------------------------------------------------------
 # The largest difference of any variable (and with MHD of any field component) over
-# its scale, after five steps on each.
+# its scale, after NAGREE steps on each.
 function agreement(name, mk; scheme=SCHEME)
     cpu = mk()
     dev = Honghu.on_backend(mk(), gpu)
-    for _ in 1:5
+    for _ in 1:NAGREE
         step!(cpu)
         step!(dev)
     end
@@ -77,9 +82,9 @@ function agreement(name, mk; scheme=SCHEME)
         end
         @printf("%s: max |div b| %.2e on the GPU\n", name, maximum(abs, Honghu.divergence_b(dev)))
     end
-    @printf("%s, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
-            name, same, w, dev.t, cpu.t)
-    record!(; test=TEST, kind="agreement", grid=name, scheme, steps=5,
+    @printf("%s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
+            name, NAGREE, same, w, dev.t, cpu.t)
+    record!(; test=TEST, kind="agreement", grid=name, scheme, steps=NAGREE,
             mzcps=nothing, bit_identical=same, max_rel_diff=w)
     return w
 end
@@ -104,6 +109,7 @@ if MHD
 end
 
 # --- throughput --------------------------------------------------------------
+healthy = true
 for (nx, ny, nz) in grids
     local sim = wave(nx, ny, nz; tile=nothing)
     local dev = Honghu.on_backend(sim, gpu)
@@ -118,13 +124,17 @@ for (nx, ny, nz) in grids
         end
         AMDGPU.synchronize()
     end
-    @printf("%dx%dx%d, %d steps: %.4f s per step, %.1f Mzcps, floors %d\n", nx, ny, nz, nsteps,
-            t / nsteps, nx * ny * nz * nsteps / t / 1e6, nrepaired(dev))
+    # reduced on the device: no copy of the state to the host
+    finite = isfinite(dev.t) && all(isfinite, dev.U) && (!MHD || all(d -> all(isfinite, dev.B[d]), 1:3))
+    global healthy &= finite
+    @printf("%dx%dx%d, %d steps: %.4f s per step, %.1f Mzcps, floors %d, finite %s, t = %.6e\n",
+            nx, ny, nz, nsteps, t / nsteps, nx * ny * nz * nsteps / t / 1e6, nrepaired(dev), finite, dev.t)
     record!(; test=TEST, kind="throughput", grid="$(nx)x$(ny)x$(nz)", scheme=SCHEME,
             steps=nsteps, mzcps=nx * ny * nz * nsteps / t / 1e6, s_per_step=t / nsteps,
-            floors=nrepaired(dev))
+            floors=nrepaired(dev), finite)
     dev = nothing
     GC.gc()
 end
 println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
-exit(worst <= 1e-12 ? 0 : 1)
+healthy || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
+exit(worst <= 1e-12 && healthy ? 0 : 1)

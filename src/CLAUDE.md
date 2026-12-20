@@ -113,6 +113,10 @@ Two properties the tests pin:
 - **`hydro = false` freezes the gas, it does not remove it:** the gas stays in the Poisson source and is not kicked.
 - **The deposit is serial,** for the same bits on any thread count; thread it (per-chunk buffers summed in order) only when particle counts make it matter.
 - **A particle on a face is inside,** and the boundaries run once per step, after the drift.
+- **Sinks (`sinks.jl`) transliterate Quokka's `particle_accretion.hpp` and the sink half of `particle_creation.hpp`;** its header lists where Honghu departs on purpose (zone cut at non-periodic faces, zone membership by count, a new sink's zone excluding later flags in the same step, serial passes, place in the step). Keep the Jeans clamp testing the *raw* request before the quarter cap, as Quokka does, and the two-pass request-then-limit: each sink's share is scaled by its cell's `scale`, which is what makes gas plus sinks conserve mass to round-off with overlapping zones.
+- **`sink_step!` runs after the drift, before the reverse user sources and the closing kick,** after `enforce_state!` (the last stage is unfloored, and the sinks take `sqrt(P/rho)` everywhere), so that the kick sees the accreted density and the step keeps one Poisson solve; moved after the kick, the cache would solve twice per step. `_step_quokka_order!` keeps Quokka's place.
+- **The sink buffers (`sim.sw`) are zero between steps** and only the zones are cleared, so no pass but the formation scan touches the whole grid; `test_sinks.jl` checks it. A new sink pass must not leave the `count` sign flipped.
+- **Measure a sink's mass change through `mdot`, not by differencing `mass`:** a step adds as little as 1e-16 of a massive sink, and a floating-point sum of the gas rounds at 1e-14 to 1e-13 relative on a box with a dense peak, by an amount that depends on the order of the additions, which bounds checking changes (the sink tests sum in BigFloat).
 
 ## Magnetohydrodynamics
 
@@ -129,7 +133,7 @@ Two properties the tests pin:
 
 ## The Boris correction
 
-`Simulation(mhd = true, boris = AdaptiveBoris(c_B0))` (He 2026, arXiv:2612.00378; `docs/boris.md` is the Physics page, `docs/tests-mhd.md` the tests, `examples/boris_paper.jl` every number of the paper). The paper is the specification and Quokka's branch `feature/adaptive-boris-correction` (`quokka-astro/quokka`, PR #2485) the reference; both are public.
+`Simulation(mhd = true, boris = AdaptiveBoris(c_B0))` (He 2026, arXiv:2612.00378; `docs/boris.md` is the Physics page, `docs/tests-mhd.md` the tests, `examples/boris_paper.jl` every number of the paper). The paper is the specification; a test's reference is its exact solution where one exists, and ideal MHD on the same grid otherwise (`docs/tests-mhd.md` §6). Quokka's branch `feature/adaptive-boris-correction` (`quokka-astro/quokka`, PR #2485) is a second implementation, cross-checked to $10^{-11}$ on Brio-Wu (`test/test_boris.jl`); both are public.
 
 - **`rho_A` is frozen for the whole step:** `boris_inertia!` sets it once, ghosts included, at the start of `_step!` before the first half-kick. Only the stage update of the last sweep (`_divergence_cell!` with `rhoA`) works in the Boris variables; everything else reads physical states. `rho_A = 0` gives the ideal bits, which `GlobalBoris(Inf)` against ideal MHD pins.
 - **Each side of a face keeps the inertia of its own cell;** one common face value fails. With no inertia on either side every solver returns its ideal flux.

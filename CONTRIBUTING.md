@@ -19,7 +19,7 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run `test/pre-pr.sh` and make it pass (see "Before a pull request" below).
-4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. The pull request may be merged before CI finishes, as `test/pre-pr.sh` is the check that gates it; a CI run that has already failed is explained first, and a failure found after the merge is fixed in a pull request of its own.
+4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. `test/pre-pr.sh` runs before the pull request opens, and CI tests every later push; the maintainer merges once CI has passed on the head. A failed run is explained first, and a failure found after the merge is fixed in a pull request of its own.
 
 What a change is expected to include:
 
@@ -30,7 +30,9 @@ What a change is expected to include:
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
 
-A pull request the maintainer opens from a branch of this repository gets a Claude Code session of its own, which reviews it and then watches it by the house rules in `.claude/skills/steward/SKILL.md`. The label `no-agent` keeps a pull request out of this; the label `agent-blocked` means its session has stopped and waits for the maintainer, who removes the label to let it go on.
+GitHub Copilot reviews each pull request, by the checks in `.github/copilot-instructions.md` and `.github/instructions/`. Answer each of its comments, and every other reviewer's: fix what is real, and say with evidence why the rest is not. Every review thread is resolved before the merge: the author resolves a thread whose finding was fixed, and the maintainer resolves the rest after reading the evidence. A reviewer's comments are findings; only the maintainer decides what a pull request must change.
+
+On the maintainer's own pull requests, `/ship` in Claude Code reviews the change, fixes what it finds, answers the comments and watches the pull request by the house rules in `.claude/skills/steward/SKILL.md` until the maintainer merges it.
 
 ## Before a pull request
 

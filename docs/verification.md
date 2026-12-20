@@ -45,7 +45,7 @@ The setups and the results: [Radiation test problems](tests-radiation.md).
 | Problem | What it tests | Reference solution | Metrics | Results elsewhere |
 |:---|:---|:---|:---:|:---|
 | [`brio_wu`](reference/problems.qmd#brio_wu) | MHD shock tube | Quokka's run, in `test/data/quokka` | |  |
-| [`ryu_jones_2a`](reference/problems.qmd#ryu_jones_2a) | MHD shock tube with all seven waves | Quokka's run, in `test/data/quokka` | |  |
+| [`ryu_jones_2a`](reference/problems.qmd#ryu_jones_2a) | MHD shock tube with all seven waves | Quokka's run, in `test/data/quokka`, as a cross-check: Honghu has no exact MHD Riemann solver | |  |
 | [`alfven_wave`](reference/problems.qmd#alfven_wave) | oblique circularly polarised Alfven wave: second-order convergence of MHD | the initial condition, after one period | |  |
 | [`linear_wave`](reference/problems.qmd#linear_wave)`(mhd = true)` | AthenaK's 3D oblique linear wave (fast wave): second-order convergence of 3D MHD | the initial condition, after one period | | [performance](performance.md#speed-against-athenak) |
 | [`orszag_tang`](reference/problems.qmd#orszag_tang) | 2D MHD vortex with interacting shocks, $\nabla\cdot\mathbf{b}$ at round-off | none | |  |
@@ -63,7 +63,7 @@ The setups and the results: [Magnetohydrodynamics test problems](tests-mhd.md).
 | Problem | What it tests | Reference solution | Metrics | Results elsewhere |
 |:---|:---|:---|:---:|:---|
 | [`jeans_wave`](reference/problems.qmd#jeans_wave) | a self-gravitating wave that oscillates or grows | [`jeans_amplitude`](reference/problems.qmd#jeans_amplitude), linear theory | |  |
-| [`spherical_collapse`](reference/problems.qmd#spherical_collapse) | cold collapse with isolated boundaries | Quokka's run, in `test/data/quokka`; cold free fall | |  |
+| [`spherical_collapse`](reference/problems.qmd#spherical_collapse) | cold collapse with isolated boundaries | cold free fall; Quokka's run, in `test/data/quokka`, as the cross-check of the transliteration | |  |
 | [`isothermal_atmosphere`](reference/problems.qmd#isothermal_atmosphere) | hydrostatic balance in a uniform external field, along each axis and oblique | the exponential atmosphere; measured with [`atmosphere_errors`](reference/problems.qmd#atmosphere_errors) | |  |
 | [`bonnor_ebert`](reference/problems.qmd#bonnor_ebert) | hydrostatic balance under self-gravity in 3D, with isolated boundaries | the isothermal Lane-Emden sphere; measured with [`bonnor_ebert_measures`](reference/problems.qmd#bonnor_ebert_measures) | |  |
 
@@ -71,10 +71,13 @@ The setups and the results: [Self-gravity test problems](tests-gravity.md).
 
 ## Particles
 
-| Problem | What it tests | Reference solution | Metrics | Results elsewhere |
-|:---|:---|:---|:---:|:---|
-| [`binary_orbit`](reference/problems.qmd#binary_orbit) | two particles on a circular orbit, through the mesh | [`binary_state`](reference/problems.qmd#binary_state), the Kepler orbit | |  |
-| [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere) | a massless particle oscillating through a uniform body | [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2) | |  |
+| Problem                                                                 | What it tests                                            | Reference solution                                                                   | Metrics | Results elsewhere |
+|:------------------------------------------------------------------------|:---------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------:|:------------------|
+| [`binary_orbit`](reference/problems.qmd#binary_orbit)                   | two particles on a circular orbit, through the mesh      | [`binary_state`](reference/problems.qmd#binary_state), the Kepler orbit              |         |                   |
+| [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere) | a massless particle oscillating through a uniform body   | [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2)                    |         |                   |
+| [`sink_overlap`](reference/problems.qmd#sink_overlap)                   | sinks whose accretion zones overlap, at rest and boosted | [`bondi_hoyle_rate`](reference/problems.qmd#bondi_hoyle_rate), the four-sink profile |         |                   |
+| [`sink_bondi_hoyle`](reference/problems.qmd#sink_bondi_hoyle)           | the accretion rate of a sink moving through uniform gas  | [`bondi_hoyle_rate`](reference/problems.qmd#bondi_hoyle_rate)                        |         |                   |
+| [`sink_formation`](reference/problems.qmd#sink_formation)               | a sink formed at a Jeans-unstable density peak           | one sink with the mass above $\rho_J$, mass conserved                                |         |                   |
 
 The setups and the results: [Particle test problems](tests-particles.md).
 

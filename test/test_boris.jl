@@ -981,11 +981,12 @@ end
     end
     @test maximum(abs, field(sim, :pressure)[1] .- 0.6) < 1e-13
     # the coarse loop that pressure reconstruction cannot run (16^3, rho_c = 1e-3, c_B0 = 4): with
-    # the internal energy reconstructed, as Quokka does, it runs to t = 0.1 in Quokka's 23 steps
+    # the internal energy reconstructed, as Quokka does, it runs to t = 0.1 without a floor repair,
+    # in 23 steps (measured); `maxsteps` stops a run whose time step collapses short of t = 0.1
     sim, _ = P.coronal_loop(n=16, rho_c=1e-3, boris=AdaptiveBoris(4.0), reconstruct_eint=true,
                             reconstruction=PPM(), integrator=SSPRK2(), cfl=0.3)
-    run!(sim; tmax=0.1, verbose=false)
-    @test nrepaired(sim) == 0 && sim.step <= 25
+    run!(sim; tmax=0.1, maxsteps=25, verbose=false)
+    @test sim.t ≈ 0.1 && nrepaired(sim) == 0
 end
 
 @testset "coronal loop at a strong contact, with shock flattening" begin

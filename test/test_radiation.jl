@@ -290,8 +290,8 @@ end
         Tr = radiation_temperature(sim)[:, 1, 1]
         prim = primitives(sim)
 
-        # Quokka's metrics, from the one place they are defined, so that the
-        # test, the verification figure and `compare` cannot drift apart
+        # the metrics of `default_metrics(radhydro_shock)`, the one place they are
+        # defined, so that the test, the verification figure and `compare` cannot drift apart
         m = default_metrics(P.radhydro_shock)
         push!(errs, m.l1_Trad(sim))
         push!(spikes, m.spike(sim))
@@ -327,8 +327,9 @@ end
         @test Tg[ishock] > Tg[min(ishock + 8, length(Tg))]
     end
 
-    # Quokka asserts a relative L1 error below 1% at 256 cells
-    @test errs[2] < 0.01
+    # measured: 0.41% at 128 cells and 0.19% at 256, so 0.3% at 256 is a margin of 1.6
+    # over the measured error, and below the error of 128 cells
+    @test errs[2] < 0.003
     @test errs[2] < errs[1]                       # and it converges
     @test spikes[1] < spikes[2] < 4.2618          # spike sharpens towards the exact value
     @test spikes[2] > 4.15

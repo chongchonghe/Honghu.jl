@@ -92,8 +92,8 @@ end
     end
     # PPM tops out near 2.3 rather than 3 because the Colella-Woodward
     # monotonicity constraint drops to a limited line at the two extrema of the
-    # sine wave; this matches the behaviour of the same limiter in Athena++ and
-    # Quokka.
+    # sine wave, a known property of that limiter at smooth extrema (Colella &
+    # Sekora 2008, who remove it with an extremum-preserving limiter).
     for (recon, expected) in ((PCM(), 0.75), (PLM(), 1.7), (PPM(), 2.0))
         e1 = l1(32, recon)
         e2 = l1(64, recon)

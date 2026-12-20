@@ -140,7 +140,7 @@ The right shape is probably a `@kernel` plus a thin dispatch layer, so the CPU p
 
 State arrays are `(nvar, i, j, k)` (`CLAUDE.md`, "Array layout"). Variable-index-first makes a cell's components contiguous, which is what the CPU Riemann solvers want. On a GPU, with consecutive threads handling consecutive `i`, those threads read addresses `nvar` apart — uncoalesced, and the bandwidth loss is the usual factor of several.
 
-AMReX, and so Quokka, uses `(i,j,k,n)` for exactly this reason. Since structural fidelity to Quokka is a design goal, flipping would align two things at once — but it touches every kernel and every `IRHO`/`IMX`-style index, and it makes the CPU path slower. Measure before deciding. A layout type parameter is a third option and probably a bad one.
+AMReX, and so Quokka, uses `(i,j,k,n)` for exactly this reason. Flipping would also match AMReX's layout, but it touches every kernel and every `IRHO`/`IMX`-style index, and it makes the CPU path slower. Measure before deciding. A layout type parameter is a third option and probably a bad one.
 
 **3. Atomics and reductions.**
 
@@ -181,8 +181,8 @@ Considered and consciously postponed, with the reason:
 | | Why it was deferred |
 |:---|:---|
 | External gravity, cooling | The `strang_sources` hook exists so these can be added without touching `step!`. Nothing needs them yet. Self-gravity has since been built (`src/gravity.jl`, `docs/gravity.md`). |
-| A subsystem protocol (`AbstractSubsystem`) | Two subsystems do not justify one, and a Julia tuple-of-subsystems has no AMReX counterpart, so it works against the transliteration goal. |
-| A pluggable radiation Riemann solver | Quokka has none either, and there is no second M1 solver to ship, so the extension point would have exactly one implementation. |
+| A subsystem protocol (`AbstractSubsystem`) | Two subsystems do not justify one. |
+| A pluggable radiation Riemann solver | There is no second M1 solver to ship, so the extension point would have exactly one implementation. |
 | Strang splitting of hydro against radiation | Currently Lie, and documented as such. Source terms are already Strang-split. |
 | Renaming `source` to `radiation_source` | Clearer now that there are two source kinds, but it breaks callers to fix a documentation problem. |
 
@@ -205,7 +205,7 @@ The MHD module (`src/magnetic_field.jl`, `src/mhd_system.jl`, `docs/mhd.md`) is 
 
 What `feat/particles` (phase 1: the framework and CIC dynamics) left for later phases, each a new physics module and its components:
 
-- **Sinks** (Quokka's `Sink` particles): accretion from the gas within a radius, angular momentum (`:acc_rate`, `:Lx`, `:Ly`, `:Lz`), merging. They need particle identities (`:id`), which phase 1 left out because removal keeps the order.
+- **Sinks after phase 2**: `Sink` accretes and forms as Quokka does, and no sink forms in another's zone, which merges sinks at birth; sinks do not merge once formed (Quokka neither), and they carry no identity. Merging, and stars that need yields and output across snapshots, need particle identities (`:id`).
 - **Star formation** from the gas state (Quokka's `particle_creation.hpp`), with `:birth_time` and `:mass_at_birth`.
 - **Feedback**: supernovae, radiation (a `:luminosity` component of kind `:group`, deposited as a radiation source), early feedback and chemical yields. Quokka does its particle-mesh interactions after the closing kick; in Honghu's palindrome they would go there too, or be split symmetrically.
 - **A threaded deposit** (per-chunk buffers summed in chunk order) once particle counts grow, and the particle kernels on `KABackend` (the kick and the drift go through `launch!` already; the deposit would need atomics or the chunked sum).
@@ -218,4 +218,4 @@ What `feat/self-gravity` left open. The HLLC and Quokka findings are under "To d
 - **The collapse departs from Quokka in the wall cells.** Run in Quokka's order with Quokka's HLLC (`test/quokka_hllc.jl`), the 16^3 `SphericalCollapse` agrees with Quokka to round-off for 10 steps of 1e-4. From about step 15 a difference starts in the cells next to the reflecting walls, where the gas is near vacuum (density 1e-5 to 1e-3, sound speed 129), and grows by about 1.25 per step: 4.5e-12 in the density of the wall cell at step 20, 4.9e-9 at step 50, 7% at step 100 in some wall cells, while the interior stays at 1e-9. It is not round-off growth (a 1e-15 perturbation of Honghu's run stays below 1e-12 over 100 steps), Quokka applies no first-order flux correction (its log has no FOFC line), and the kick at the wall cells agrees to 5e-14 for the first 10 steps. Suspects not yet checked: the corner ghost cells of the reflecting walls feeding the HLLC carbuncle sensor `dw`, and any branch of Quokka's HLLC that only near-vacuum states reach. At 32^3 to t = 0.05 it reaches 5e-3 in the velocity on the central line and hides the first-order difference between the Strang and Quokka orderings there, which is why that is measured at 16^3 and t = 0.004.
 - **GPU.** The solver's kernels go through `launch!`, but it runs on `CPUThreads`/`CPUSerial` only, and its reductions are CPU code.
 - **Sizes.** A grid whose `n` has no factor `2^k` has a large bottom solve and solves slowly (no odd-size coarsening); isolated 3D needs every `n[d]` to be a multiple of 8 (partial blocks and coarse nodes not aligned with cells would lift it).
-- **No gravitational time-step limit** (Quokka has none). A free-fall limit $\Delta t \le C\sqrt{\Delta x/|g|}$ could be added if a collapse needs it.
+- **No gravitational time-step limit.** The Courant condition keeps the step below the free-fall time where the grid resolves the Jeans length ($\Delta t/t_\mathrm{ff} \lesssim 3.3\,C\,\Delta x/\lambda_J$), but a gas whose Jeans length is not resolved, such as a nearly pressureless one, can take a longer step; such a run passes its own step to `step!`. A free-fall limit $\Delta t \le C\sqrt{\Delta x/|g|}$ could be added if a collapse needs it.

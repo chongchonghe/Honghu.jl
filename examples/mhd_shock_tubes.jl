@@ -7,8 +7,10 @@
 # Runs both tubes at 256 cells with Quokka's scheme (HLLD, the Q26 EMF with LD04
 # averaging, RK2, PLM with Quokka's default Sweby 1.5 limiter) and the constant step
 # of the Quokka runs in test/data/quokka, prints the L1 difference of each variable,
-# and writes mhd_shock_tubes.png. The two codes differ only by Quokka's shock
-# flattening; with PCM they agree to round-off (test/test_mhd.jl).
+# and writes mhd_shock_tubes.png. With PLM the two codes differ by two choices,
+# Quokka's shock flattening and its reconstruction of the specific internal
+# energy, which Honghu applies only with flattening = true, reconstruct_eint = true;
+# with PCM they agree to round-off (test/test_mhd.jl).
 
 using Honghu
 using Printf

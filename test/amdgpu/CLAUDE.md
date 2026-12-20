@@ -14,12 +14,13 @@ and nothing else. Each script must therefore:
   - for `kind = "agreement"` (the same steps on the GPU and on the CPU):
     `bit_identical` (`a == b` of the states) and `max_rel_diff` (the largest difference
     over each variable's scale, `null` if not finite);
-  - for `kind = "throughput"`: `mzcps` (million cell updates per second) and `steps`.
+  - for `kind = "throughput"`: `mzcps` (million cell updates per second), `steps`
+    (500 by default: a long run, which must leave the state finite) and `finite`.
 
   Records of the same `test`, `grid` and `scheme` are compared from run to run, so keep
   them stable for the same case.
-- **Run an agreement check first**, on a small grid, and exit non-zero when the GPU
-  disagrees with the CPU. The collector itself fails any record that is not
+- **Run an agreement check first**, on a small grid and for 500 steps, and exit non-zero when the GPU
+  disagrees with the CPU, or when a long run leaves a state that is not finite. The collector itself fails any record that is not
   bit-identical.
 
 Start from `sedov_gpu.jl`: its `record!` writes the JSON with no package beyond those of
