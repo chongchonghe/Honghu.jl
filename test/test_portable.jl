@@ -590,8 +590,8 @@ end
 # outside every zone, at a tie, which form one sink. The mass scalars leave with the
 # gas, at fixed mass fraction.
 function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink(), nscalars=0)
-    sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(bc), mhd, nscalars, reconstruction=PLM(),
-                     riemann=mhd ? HLLD() : HLLC(),
+    sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(bc), mhd, nscalars,
+                     reconstruction=PLM(), riemann=mhd ? HLLD() : HLLC(),
                      gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), particles=(sink,))
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.3)^2 + (y - 0.3)^2 + (z - 0.3)^2
