@@ -10,7 +10,7 @@
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
 # First a 64 x 32 x 32 wave runs 500 steps on the CPU and 500 on the GPU and the states
-# are compared (the script exits non-zero if they differ by more than 1e-12 of each
+# are compared (the script exits non-zero if they differ by more than `TOL`, 1e-12, of each
 # variable's scale; with `--mhd` the face-centred field too, and the same check is made
 # with PPM and HLLD, and on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU block, and
 # 512 x 256 x 256, AthenaK's GPU mesh, run here as one block) is stepped `steps` times
@@ -45,6 +45,7 @@ nsteps = length(args) >= 1 ? parse(Int, args[1]) : 500
 # Steps of each agreement check: long enough that a difference in a branch that is
 # rarely taken shows, or that a round-off difference grows past round-off.
 const NAGREE = 500
+const TOL = 1e-12      # the agreement tolerance: the same kernels, so only fused multiply-adds differ
 grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:end]] :
         [(128, 128, 128), (512, 256, 256)]
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
@@ -85,7 +86,7 @@ function agreement(name, mk; scheme=SCHEME)
     @printf("%s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
             name, NAGREE, same, w, dev.t, cpu.t)
     record!(; test=TEST, kind="agreement", grid=name, scheme, steps=NAGREE,
-            mzcps=nothing, bit_identical=same, max_rel_diff=w)
+            mzcps=nothing, bit_identical=same, max_rel_diff=w, tolerance=TOL)
     return w
 end
 
@@ -135,6 +136,6 @@ for (nx, ny, nz) in grids
     dev = nothing
     GC.gc()
 end
-println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
+println(worst <= TOL ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
 healthy || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
-exit(worst <= 1e-12 && healthy ? 0 : 1)
+exit(worst <= TOL && healthy ? 0 : 1)
