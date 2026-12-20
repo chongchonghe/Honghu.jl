@@ -19,12 +19,13 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
 3. Run `test/pre-pr.sh` and make it pass (see "Before a pull request" below).
-4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. `test/pre-pr.sh` runs before the pull request opens, and CI tests every later push; the maintainer merges once CI has passed on the head. A failed run is explained first, and a failure found after the merge is fixed in a pull request of its own.
+4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. `test/pre-pr.sh` runs before the pull request opens, and CI tests every later push; the maintainer reviews the change and enables auto-merge, and GitHub merges it once CI has passed on the head. A failed run is explained first, and a failure found after the merge is fixed in a pull request of its own.
 
 What a change is expected to include:
 
 - **A test that would fail without it.** For physics, prefer invariants that must hold exactly (conservation on periodic boundaries, direction isotropy, positivity without floor repairs) over thresholds tuned to the current scheme. The section "Testing changes" in `CLAUDE.md` describes the patterns the suite uses.
 - **No allocation in hot loops.** `test/test_performance.jl` checks that every hot kernel allocates almost nothing per cell. Extend it if you add a kernel.
+- **Kernels that run on any device.** A kernel goes through `launch!`, and `test/test_portable.jl` checks it on KernelAbstractions' CPU backend and on a `JLArray` against the threaded CPU. Nothing in `src/` or `ext/` depends on a GPU vendor's package.
 - **A docstring for every exported name**, saying what it is for. Cross-references are written as ``[`name`](@ref)``, and the documentation build fails if `name` has no docstring.
 - **Matching style.** Follow the code around the change, and keep comments to the reasons that are not obvious from the code. `CLAUDE.md` describes the layout of the source, the invariants the code relies on and the performance rules.
 

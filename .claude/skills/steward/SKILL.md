@@ -38,7 +38,7 @@ A design change (a different method, a new default, a change to the interface or
 
 ## Commits
 
-A fix is done when it is pushed. After each fix: run the test files it touches (`julia --project=. -t 4 test/runtests.jl <name>`), stage the files by name, commit with a Conventional Commit message, and `git push`. Keep the working tree clean: every change is either committed and pushed or undone, so what you tested is what the pull request holds.
+A fix is done when it is pushed. After each fix: run the test files it touches (`julia --project=. -t 4 test/runtests.jl <name>`), stage the files by name, commit with a Conventional Commit message, then `git fetch origin`, merge the branch's remote head if it moved, and `git push`, never forced. The author or an agent may push to the branch while you watch it; their commits are part of the change to review, not a mistake to undo. Keep the working tree clean: every change is either committed and pushed or undone, so what you tested is what the pull request holds.
 
 ## CI
 
@@ -50,7 +50,7 @@ The body becomes the squash commit on `main`, so it must describe the code the m
 
 ## The readiness comment
 
-Post one when the revision has **settled**: every fix is pushed, every review comment is answered, no design question is open, and every CI run on the head has finished.
+Post one when the revision has **settled**: every fix is pushed, every review comment is answered and no design question is open. CI may still be running: the maintainer enables auto-merge, and GitHub merges only once it passes. A run that has failed on the head unsettles the revision until it is fixed or explained.
 
 1. Record the head: `sha=$(gh pr view <n> --json headRefOid -q .headRefOid)`, and check that `git rev-parse HEAD` equals it and that `git status --porcelain` prints nothing; otherwise the status is BLOCKED.
 2. Audit the body and the changed docs pages against the code at that commit, by `REVIEW.md`. Fix the docs pages in a commit (back to step 1); write the body's changes as "The pull request body" says.
@@ -69,7 +69,7 @@ Reviewed head: `<short sha>` (`<full sha>`)
 - [ ] Own review of the code and the method done on `<short sha>` (`REVIEW.md`)
 - [ ] Tests can fail, and their tolerances are justified
 - [ ] Every review comment fixed, with its thread resolved, or answered with evidence, with its thread listed for the maintainer
-- [ ] GitHub CI passed on `<short sha>` (a failure is explained below)
+- [ ] GitHub CI passed on `<short sha>`, or is still running with no run failed (a failure is explained below)
 
 **Verified:** each claim checked, with the file and line or the test and its number.
 **Not verified:** claims that are guaranteed by nothing and tested by nothing, and checks that did not run.

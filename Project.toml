@@ -91,6 +91,9 @@ Dates = "1"
 ExplicitImports = "1.15"
 # 0.17 has `attrs` returning a dictionary of the attributes, which the extension reads.
 HDF5 = "0.17"
+# The GPU-like array of `test/test_portable.jl`, test-only; 0.5 has `JLBackend` on
+# KernelAbstractions 0.10.
+JLArrays = "0.5"
 # The test oracle of the Poisson solvers (`test/test_gravity.jl`) and nothing else.
 FFTW = "1"
 # 0.9 and 0.10 both have the `@kernel`, `@index(Global, NTuple)` and `synchronize`
@@ -118,8 +121,9 @@ BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
 ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+JLArrays = "27aeb0d3-9eb9-45fb-866b-73c2ecf80fcb"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "Aqua", "BenchmarkTools", "ExplicitImports", "FFTW", "HDF5", "KernelAbstractions"]
+test = ["Test", "Aqua", "BenchmarkTools", "ExplicitImports", "FFTW", "HDF5", "JLArrays", "KernelAbstractions"]

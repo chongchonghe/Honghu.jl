@@ -1,6 +1,16 @@
 # Physics modules: what is not obvious from the code
 
-Loaded by Claude Code when work touches `src/`. The repository-wide rules (invariants, performance, style, testing) are in the root `CLAUDE.md`. Each section gives the rules, traps, refusals and must-pass tests; the docs pages and docstrings it points to hold the derivations and measurements.
+Loaded by Claude Code when work touches `src/`. The repository-wide rules (invariants, performance, style, testing) are in the root `CLAUDE.md`. The first section gives the traps of running a module on a device; each after it gives one module's rules, traps, refusals and must-pass tests; the docs pages and docstrings it points to hold the derivations and measurements.
+
+## On a device
+
+A module runs on a device once `on_backend` moves its state and `_check_device` (`simulation.jl`) stops refusing it. The root `CLAUDE.md` sets the policy (agreement within a tolerance, every vendor a target); these are the traps the ports met:
+
+- **A struct's device form is built by hand, so a new field can be dropped.** An `Adapt.adapt_structure` in `ext/` or a `_..._to` conversion that rebuilds a struct must carry every field; in the flattening port the rule of `FaceStates` dropped the flattening coefficients, and every device kernel read unflattened states. A new field of such a struct updates its rule, with a test that fails without it. A struct with a host-only field (a `String`) has a kernel form, as "A table goes to a device" under Radiative cooling describes.
+- **KA's CPU backend runs on host `Array`s,** so it misses a host array left inside a device struct, a device array read one element at a time, and a kernel that compiles only for the CPU. The `JLArray` testset of `test/test_portable.jl` catches the first two; only a real GPU run (`test/amdgpu/`) catches the third.
+- **Step-size control uses correctly rounded operations** (`sqrt`, `/`, `inv`), not `^`: `^` compiles differently per backend, and a one-bit difference fed into an accept test moved a result by `1e-2`.
+- **A fused device path reuses the formula of the unfused one,** through a function both call, and a test shows the fused path is the one taken; two copies of the arithmetic drift apart (the Boris stage update, the flattening of face states).
+- **Measured on an MI250X:** a kernel with a runtime direction `d` costs 2.9 times its `Val(D)` methods; a kernel over a plane (a ghost layer, a face) needs a workgroup shaped for the plane, and a 1D range a 1D workgroup, or most of the device idles; a pass over planes run on the host launches on `CPUSerial`, since `CPUThreads` launches allocate and break the 8-byte bound at 16 threads; `launch_reduce` on a `KABackend` fills a buffer of one value per cell (512 MiB at 256^3), and every scalar it returns makes the host wait for the device.
 
 ## The implicit source term
 

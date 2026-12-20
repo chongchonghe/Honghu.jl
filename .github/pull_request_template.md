@@ -1,6 +1,6 @@
 <!-- The title and this body become the squash commit on `main`. Match the length to the change: a typo or a doc tweak gets one or two sentences and its checks; a physics or algorithm change gets bullets of facts. Do not restate the diff, narrate how you worked, list what stays the same, or explain what a Honghu reviewer already knows. Delete the Details section when the summary is enough; never write "None". -->
 
-<!-- Summary, one or two sentences: what changes and why, and which results, defaults or interface change, if any. "Closes #n" if it closes an issue. -->
+<!-- Summary, one or two sentences: what changes and why, and which results, defaults or interface change, if any. "Closes #n" if it closes an issue; "Stacked on #n, merge after." first if it is built on another pull request's branch. -->
 
 ## Details
 
@@ -20,10 +20,11 @@
 
 - [ ] `test/pre-pr.sh` passed on `<commit>` (`--docs-only` for documentation alone)
 - [ ] `/code-review` run, real findings fixed
+- [ ] Physics, algorithm or device change: independent review (a fresh agent at high effort, not given the author's conclusions), real findings fixed
 - [ ] Bug fix or physics change: a test that fails without it
 - [ ] Physics or algorithm change: `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together
 - [ ] Results, defaults or interface change: entry in `next-release.md`, with how to get the old behaviour back
 - [ ] Bug fix: Details gives the cause, the commit that brought it in, and which runs change and by how much
 - [ ] Change on a step's code path: `test/benchmarks.jl` timings on `main` and on this branch, same machine and thread count; a slowdown beyond noise explained
 - [ ] New hot kernel: allocation check in `test/test_performance.jl`
-- [ ] New or changed kernel: `KABackend` equals `CPUThreads` in `test/test_portable.jl`, and results are bit-identical across thread counts in `test/test_parallel.jl`
+- [ ] New or changed kernel: `KABackend` agrees with `CPUThreads` in `test/test_portable.jl` (`==`, or a stated `rtol` with its reason), and results are bit-identical across thread counts in `test/test_parallel.jl`
