@@ -320,9 +320,13 @@ end
 # domain (AMReX's `compute_potential`). Node (I, J) of face (d, side) sits at the
 # face's normal coordinate and at in-face coordinates (I0 + I - 1) b dx, with
 # I0 = -ngrow / b - P - 1, so the 8-point stencils of every face cell fit.
-function _compute_node_potential!(ob::OpenBoundaryPoisson{T}, nblocks::Int) where {T}
+function _compute_node_potential!(ob::OpenBoundaryPoisson, nblocks::Int)
+    _compute_node_potential!(_backend(ob), ob, nblocks)
+end
+
+function _compute_node_potential!(::_HostBackend, ob::OpenBoundaryPoisson{T}, nblocks::Int) where {T}
     n, dx, b, ng = ob.n, ob.dx, ob.b, ob.ngrow
-    be = _plane_backend(_backend(ob))
+    be = _backend(ob)
     for d in 1:3, side in 1:2
         e1, e2 = _others(d)
         A = ob.nodes[d][side]
@@ -332,6 +336,55 @@ function _compute_node_potential!(ob::OpenBoundaryPoisson{T}, nblocks::Int) wher
         _mg_launch!(be, true, (1:size(A, 1), 1:size(A, 2), 1:1), _node_potential_cell!, A,
                     ob.mom, ob.centre, ob.facedir, nblocks, d, xd, (I0, J0), b, dx)
     end
+    return nothing
+end
+
+# On a device a face has too few nodes (hundreds) to fill it, each summing thousands of
+# blocks: the sum is split into `OPENBC_CHUNKS` runs of blocks, one work-item per node
+# and run, and the runs added in order. The CPU sums the blocks in one run, so the two
+# differ in the order of the additions, by round-off.
+const OPENBC_CHUNKS = 64
+
+function _compute_node_potential!(be::KABackend, ob::OpenBoundaryPoisson{T}, nblocks::Int) where {T}
+    n, dx, b, ng = ob.n, ob.dx, ob.b, ob.ngrow
+    nc = min(OPENBC_CHUNKS, nblocks)
+    per = cld(nblocks, nc)
+    pbe = _plane_backend(be)
+    for d in 1:3, side in 1:2
+        e1, e2 = _others(d)
+        A = ob.nodes[d][side]
+        xd = side == 1 ? -ng[d] * dx[d] : (n[d] + ng[d]) * dx[d]
+        I0 = -ng[e1] ÷ b - OPENBC_P - 1
+        J0 = -ng[e2] ÷ b - OPENBC_P - 1
+        part = similar(A, size(A, 1), size(A, 2), nc)
+        launch!(pbe, (1:size(A, 1), 1:size(A, 2), 1:nc), _node_partial_cell!, part, ob.mom,
+                ob.centre, ob.facedir, nblocks, per, d, xd, (I0, J0), b, dx)
+        launch!(pbe, (1:size(A, 1), 1:size(A, 2), 1:1), _node_sum_cell!, A, part, nc)
+    end
+    return nothing
+end
+
+@inline function _node_partial_cell!(I, J, c, part::AbstractArray{T,3}, mom, ctr, fd,
+                                     nblocks::Int, per::Int, d::Int, xd::T, IJ0::NTuple{2,Int},
+                                     b::Int, dx) where {T}
+    e1, e2 = _others(d)
+    pos = ntuple(q -> q == d ? xd : q == e1 ? (IJ0[1] + I - 1) * b * dx[e1] :
+                      (IJ0[2] + J - 1) * b * dx[e2], 3)
+    s = zero(T)
+    @inbounds for blk in ((c-1)*per+1):min(c * per, nblocks)
+        s += _block_potential(mom, blk, ctr[1, blk], ctr[2, blk], ctr[3, blk], fd[blk], pos[1],
+                              pos[2], pos[3])
+    end
+    @inbounds part[I, J, c] = s
+    return nothing
+end
+
+@inline function _node_sum_cell!(I, J, _, A::AbstractMatrix{T}, part, nc::Int) where {T}
+    s = zero(T)
+    @inbounds for c in 1:nc
+        s += part[I, J, c]
+    end
+    @inbounds A[I, J] = s
     return nothing
 end
 
