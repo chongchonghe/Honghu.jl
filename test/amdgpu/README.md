@@ -68,14 +68,16 @@ julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps]
 
 `sinks_gpu.jl` runs sinks in a self-gravitating collapse: Quokka's spherical collapse at
 32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
-clumps just below the Jeans density, so that sinks form as it contracts and accrete (24
-by step 500 with HLLC and reflecting walls, 12 with HLLD, a uniform field and outflow
-faces), each 500 steps against the CPU; then the throughput of the collapse at 128^3 with
-no sinks and with 1000. The device adds the sinks' requests atomically and sums over
-their zones by its own reductions, so the runs agree to round-off, not to the bit. On one
-MI250X GCD (ROCm 6.4.1) the device forms the same sinks, the gas agrees to 2e-14 (5e-13
-with MHD) and the sinks to 9e-13 (4e-12) of their scales, and 1000 sinks cost 0.6 ms of
-a 52 ms step. The CPU runs of the agreement take about 15 minutes.
+clumps just below the Jeans density, so that sinks form as it contracts and accrete (17
+by step 100 with HLLC and reflecting walls, 11 with HLLD, a uniform field and outflow
+faces), each 100 steps against the CPU; then the throughput of the collapse at 128^3 with
+no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
+requests atomically and sums over their zones by its own reductions, so the runs agree
+to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
+sinks, the gas agrees to 4e-15 (7e-12 with MHD) and the sinks to 1e-12 (3e-12) of their
+scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 49 ms step, most of which
+is gravity (about 10 V-cycles per solve: with particles the solver starts cold). Run it
+with 8 CPUs (`srun -c8`), which the CPU reference uses.
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/sinks_gpu.jl [steps]
