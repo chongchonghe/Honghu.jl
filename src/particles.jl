@@ -180,8 +180,10 @@ end
     ParticleSet
 
 The particles of one type in a simulation: `sim.particles.<name>`. Each component
-is a `Vector`, read as a property: `ps.mass[i]` is the mass of particle `i`,
-`ps.x` the vector of `x` positions. `length(ps)` is the number of particles.
+is a vector, read as a property: `ps.x` the vector of `x` positions, and on the CPU
+`ps.mass[i]` the mass of particle `i`. After [`on_backend`](@ref) to a device the
+vectors are the device's, which a kernel indexes and the host does not: copy one with
+`Array(ps.mass)`, or move the simulation back. `length(ps)` is the number of particles.
 `ps.type` is the type it was built from, with its parameters, and `ps.name` its
 name. Built by [`Simulation`](@ref) from a particle type
 ([`AbstractParticleType`](@ref)); particles are added with [`add_particles!`](@ref)
@@ -400,48 +402,70 @@ an [`Outflow`](@ref) one the particle is removed, its count, mass and momentum
 added to `sim.diag`. A particle on a face is inside. Particles keep their order.
 """
 function apply_particle_boundaries!(ps::ParticleSet{T}, sim) where {T}
-    _particle_backend(sim) isa _HostBackend || _device_bcs!(ps, sim) || return ps
-    _edit_on_host!(hps -> _apply_particle_bcs!(hps, sim), ps)
-    return ps
-end
-
-function _apply_particle_bcs!(ps::ParticleSet{T}, sim) where {T}
+    _particle_backend(sim) isa _HostBackend || return _device_particle_bcs!(ps, sim)
     np = length(ps)
     w, lost, mlost, plost = _particle_bcs!(ps, sim.grid, sim.boundaries)
     if w != np
         _foreach(v -> resize!(v, w), values(ps.data))
-        sim.diag.particles_lost += lost
-        sim.diag.particle_mass_lost += mlost
-        sim.diag.particle_momentum_lost = sim.diag.particle_momentum_lost .+ plost
+        _count_lost!(sim, lost, mlost, plost)
     end
     return ps
 end
 
-# On a device: the periodic and reflecting boundaries of every particle, as a kernel over
-# the particles, and whether any particle has left the box through an outflow face. Only
-# then do the particles come to the host (`apply_particle_boundaries!`), where the pass
-# above, finding the others inside, removes them as on the CPU.
-function _device_bcs!(ps::ParticleSet, sim)
+function _count_lost!(sim, lost, mlost, plost)
+    sim.diag.particles_lost += lost
+    sim.diag.particle_mass_lost += mlost
+    sim.diag.particle_momentum_lost = sim.diag.particle_momentum_lost .+ plost
+    return nothing
+end
+
+# On a device: the boundaries of every particle as a kernel over the particles, which
+# flags those that have left through an outflow face; then, only if one has, the
+# survivors gathered in order (`findall`, `v[keep]`), and the lost mass and momentum
+# summed, all with the device's generic array operations. The flags cost one `any` per
+# step. The sums add in the device's order, so the diagnostics agree with the CPU's to
+# round-off.
+function _device_particle_bcs!(ps::ParticleSet, sim)
     g, b = sim.grid, sim.boundaries
     np = length(ps)
-    np == 0 && return false
-    return launch_reduce(|, false, _particle_backend(sim), (1:np, 1:1, 1:1), _particle_bc_cell,
-                         ps.x, ps.y, ps.z, ps.vx, ps.vy, ps.vz, g.xlo, g.xhi,
-                         _active_bc(b.x, g.active[1]), _active_bc(b.y, g.active[2]),
-                         _active_bc(b.z, g.active[3]))
+    np == 0 && return ps
+    out = similar(ps.x, Bool, np)
+    launch!(_particle_backend(sim), 1:np, _particle_bc_flag!, out, ps.x, ps.y, ps.z, ps.vx,
+            ps.vy, ps.vz, g.xlo, g.xhi, _active_bc(b.x, g.active[1]), _active_bc(b.y, g.active[2]),
+            _active_bc(b.z, g.active[3]))
+    any(out) || return ps
+    keep = findall(!, out)
+    w = length(keep)
+    mlost = mapreduce(_lost_value, +, ps.mass, out; init=0.0)
+    plost = (mapreduce(_lost_value, +, ps.mass, ps.vx, out; init=0.0),
+             mapreduce(_lost_value, +, ps.mass, ps.vy, out; init=0.0),
+             mapreduce(_lost_value, +, ps.mass, ps.vz, out; init=0.0))
+    # a gather into a new vector, then into the set's own (whose identity the set keeps)
+    _foreach(values(getfield(ps, :data))) do v
+        kept = v[keep]
+        resize!(v, w)
+        copyto!(v, kept)
+        return nothing
+    end
+    _count_lost!(sim, np - w, mlost, plost)
+    return ps
 end
+
+@inline _lost_value(m, out::Bool) = out ? Float64(m) : 0.0
+@inline _lost_value(m, v, out::Bool) = out ? Float64(m) * Float64(v) : 0.0
 
 # A direction's boundaries as the kernel takes them, `nothing` along an inactive one.
 _active_bc(bc, active::Bool) = active ? bc : nothing
 
-@inline function _particle_bc_cell(p, _, _, x, y, z, vx, vy, vz, xlo, xhi, bx, by, bz)
-    out = false
+@inline function _particle_bc_flag!(p, out, x, y, z, vx, vy, vz, xlo, xhi, bx, by, bz)
+    o = false
     @inbounds begin
-        bx === nothing || (out |= _particle_bc!(x, vx, p, xlo[1], xhi[1], bx))
-        by === nothing || (out |= _particle_bc!(y, vy, p, xlo[2], xhi[2], by))
-        bz === nothing || (out |= _particle_bc!(z, vz, p, xlo[3], xhi[3], bz))
+        bx === nothing || (o |= _particle_bc!(x, vx, p, xlo[1], xhi[1], bx))
+        by === nothing || (o |= _particle_bc!(y, vy, p, xlo[2], xhi[2], by))
+        bz === nothing || (o |= _particle_bc!(z, vz, p, xlo[3], xhi[3], bz))
+        out[p] = o
     end
-    return out
+    return nothing
 end
 
 # The boundaries of every particle, compacting the survivors in place. The three
@@ -514,11 +538,11 @@ end
 # The largest speed of a set, a `max` (exact in any order) over its particles.
 function _vmax(be, ps::ParticleSet{T}, act::NTuple{3,Bool}) where {T}
     _moves(ps) || return zero(T)
-    return launch_reduce(max, zero(T), be, (1:length(ps), 1:1, 1:1), _particle_speed, ps.vx,
+    return launch_reduce(max, zero(T), be, 1:length(ps), _particle_speed, ps.vx,
                          ps.vy, ps.vz, Val(act))
 end
 
-@inline function _particle_speed(p, _, _, vx::AbstractVector{T}, vy, vz, ::Val{A}) where {T,A}
+@inline function _particle_speed(p, vx::AbstractVector{T}, vy, vz, ::Val{A}) where {T,A}
     @inbounds v2 = (A[1] ? vx[p]^2 : zero(T)) + (A[2] ? vy[p]^2 : zero(T)) +
                    (A[3] ? vz[p]^2 : zero(T))
     return sqrt(v2)
