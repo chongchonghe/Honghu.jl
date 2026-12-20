@@ -75,15 +75,17 @@ end
 The shock-flattening coefficient of every cell, `chi`, from the primitive state `prim` of a stage
 (Miller & Colella 2002, as Quokka's `ComputeFlatteningCoefficients`); `chid` holds the coefficient
 along each direction. With `eint`, the pressure row of `prim` holds the specific internal energy.
+Both passes are cell kernels launched on `backend`, so a device computes them in place.
 The sweeps then move a cell's two face states toward its mean by `chi`
 (`Simulation(flattening = true)`).
 """
-function flattening_coefficients!(chi::Array{T,3}, chid::Array{T,4}, prim::Array{T,4}, eos::AbstractEOS,
-                                  g::CartesianGrid{T}, ::Val{EINT}) where {T,EINT}
+function flattening_coefficients!(chi::AbstractArray{T,3}, chid::AbstractArray{T,4},
+                                  prim::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
+                                  ::Val{EINT}; backend::AbstractBackend=CPUThreads()) where {T,EINT}
     gm1 = T(adiabatic_index(eos)) - 1
     box = (1:g.dims[1], 1:g.dims[2], 1:g.dims[3])
-    launch!(CPUThreads(), box, _flat_dir_cell!, chid, prim, eos, Val(EINT), g.active, g.dims, gm1)
-    launch!(CPUThreads(), box, _flat_min_cell!, chi, chid, g.active, g.dims)
+    launch!(backend, box, _flat_dir_cell!, chid, prim, eos, Val(EINT), g.active, g.dims, gm1)
+    launch!(backend, box, _flat_min_cell!, chi, chid, g.active, g.dims)
     return nothing
 end
 
@@ -101,6 +103,16 @@ end
         end
     end
     return nothing
+end
+
+# The same flattening of one edge `e` of cell (i, j, k), for an interface state computed when
+# read (`FaceStates`): the arithmetic of `_flatten_cell!`, which leaves the edge as it is at
+# chi = 1, so that a device's fused sweep gives its fluxes to the bit.
+@inline _flat_edge(::Nothing, e, q, n, i, j, k) = e
+@inline function _flat_edge(chi::AbstractArray, e, q, n, i, j, k)
+    @inbounds c = chi[i, j, k]
+    c < one(c) || return e
+    @inbounds return c * e + (one(c) - c) * q[n, i, j, k]
 end
 
 # After the reconstruction of the cells `box` along D: nothing without flattening.

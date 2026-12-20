@@ -25,6 +25,16 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
 with no arguments, as `CLAUDE.md` here asks of every script.
 
+`flattening_gpu.jl` does the same with shock flattening (`flattening = true`): 500 steps
+against the CPU of the 64^3 Sedov blast with PPM and with PLM, and of an MHD blast with
+outflow boundaries (PPM of the specific internal energy, HLLD), then the throughput of an
+`n^3` Sedov blast with PPM and flattening (default 256), the case of
+`sedov_gpu.jl 256 500 PPM` with flattening on:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/flattening_gpu.jl [n] [steps]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

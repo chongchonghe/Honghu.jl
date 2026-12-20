@@ -181,9 +181,11 @@ otherwise; it is the one field that may be changed after construction, which is
 how the tests run a whole simulation's hydrodynamic passes through
 [`KABackend`](@ref). Any backend but `CPUThreads` runs the sweep as one whole-grid
 box, never tiled. The arrays are of type `A`: `Array` on the CPU, a device array
-after [`on_backend`](@ref).
+after [`on_backend`](@ref). `C` and `CD` are the types of the shock-flattening
+coefficients `chi` and `chid`: `Nothing` without flattening, arrays on the same device as `A` with it.
 """
-mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4}}
+mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},C<:Union{Nothing,AbstractArray{T,3}},
+                              CD<:Union{Nothing,AbstractArray{T,4}}}
     const prim::A
     const qL::A
     const qR::A
@@ -192,8 +194,8 @@ mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4}}
     const U0::A
     const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
-    const chi::Union{Nothing,Array{T,3}}         # shock flattening: the coefficient of each cell
-    const chid::Union{Nothing,Array{T,4}}        # ... and along each direction
+    const chi::C                                 # shock flattening: the coefficient of each cell
+    const chid::CD                               # ... and along each direction
 end
 
 function HydroWorkspace(g::CartesianGrid{T}, nvar::Integer=NHYDRO;
@@ -898,8 +900,7 @@ end
 # whether it runs the device form of the sweeps, `_fused_hydro_rhs!`: off the CPU, for
 # the hydrodynamics whose sweep has cell kernels throughout (the MHD sweep has a
 # device form of its own, `_mhd_sweep!`).
-_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) &&
-                                 has_tiled_method(sim.reconstruction) && sim.hw.chi === nothing
+_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) && has_tiled_method(sim.reconstruction)
 _fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
 
 """
@@ -936,7 +937,8 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     end
     has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g; backend)
     sim.hw.chi === nothing ||
-        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g, Val(has_mhd(sim) && sim.mw.eint))
+        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g,
+                                 Val(has_mhd(sim) && sim.mw.eint); backend)
     has_mhd(sim) && mhd_prepare!(sim)
     # The first active direction overwrites `dU` rather than adding to it, which
     # saves zeroing it first. Only the interior of `dU` is written or read.
@@ -952,7 +954,7 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
         hw = sim.hw
         _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
-                          sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend)
+                          sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend, hw.chi)
     elseif dfirst !== nothing && has_mhd(sim) && _fuses_mhd_rhs(sim)
         # ... and with MHD: the face arrays of every direction too, then one update
         _fused_mhd_rhs!(dU, sim, (sim.hw.flux, sim.hw.qL, sim.hw.qR), upd)
@@ -1481,11 +1483,11 @@ A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
-or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
-MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
-faces, the EMFs, the induction update and `divergence_b` included), and
-refuses a simulation with anything else: radiation, a Boris correction, gravity,
-particles, mass scalars, chemistry, user sources or shock flattening. On the
+or PPM, with or without shock flattening; HLLC or LLF; `Periodic`, `Outflow` or
+`Reflecting` boundaries) and ideal MHD with constrained transport (`HLLD`, `LLFMHD`
+or `HLLMHD`; the field's ghost faces, the EMFs, the induction update and
+`divergence_b` included), and refuses a simulation with anything else: radiation,
+a Boris correction, gravity, particles, mass scalars, chemistry or user sources. On the
 CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
@@ -1501,7 +1503,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     mv(A) = to_backend(backend, A)
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
-                         hw.chi, hw.chid)
+                         hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid))
     return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
@@ -1530,7 +1532,6 @@ function _check_device(sim::Simulation)
     # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
     isbitstype(typeof(sim.eos)) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
-    sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
     for d in 1:3, side in 1:2
