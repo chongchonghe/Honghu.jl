@@ -49,6 +49,7 @@ them with [`reset_diagnostics!`](@ref).
 | `sinks_formed` | sinks formed |
 | `supernovae` | supernovae deposited ([`MassiveStar`](@ref)) |
 | `sn_mass_lost` | ejecta mass that fell outside a non-periodic box |
+| `sn_energy_lost` | supernova energy that fell outside a non-periodic box (erg) |
 
 A handful of floor hits is normal wherever the solution genuinely reaches
 vacuum. `newton_failures > 0` is not: it means the implicit solve gave up, and
@@ -84,6 +85,7 @@ Base.@kwdef mutable struct Diagnostics
     sinks_formed::Int = 0
     supernovae::Int = 0
     sn_mass_lost::Float64 = 0.0
+    sn_energy_lost::Float64 = 0.0
 end
 
 """

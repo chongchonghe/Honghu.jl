@@ -211,17 +211,24 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
     @testset "boundaries" begin
         # across a periodic face the deposit wraps; across an outflow face it is lost and counted
         near = (0.5 * 4SN_PC, 8.5 * 4SN_PC, 8.5 * 4SN_PC)
-        for (bc, kept) in ((Periodic(), true), (Outflow(), false))
-            sim = sn_box(; xstar=near, boundaries=Boundaries(bc))
+        for scheme in (SNThermalOrThermalMomentum(), SNThermalOnly()), (bc, kept) in ((Periodic(), true), (Outflow(), false))
+            sim = sn_box(; xstar=near, boundaries=Boundaries(bc), scheme)
             m0 = interior_sum(sim, 1)
+            E0 = interior_sum(sim, 5)
             explode!(sim)
             dm = interior_sum(sim, 1) - m0
+            dE = interior_sum(sim, 5) - E0
             if kept
                 @test dm ≈ 10SN_MSUN rtol = 1e-10
                 @test sim.diag.sn_mass_lost == 0
+                @test dE ≈ 1e51 rtol = 1e-8
+                @test sim.diag.sn_energy_lost == 0
             else
                 @test dm < 10SN_MSUN
                 @test dm + sim.diag.sn_mass_lost ≈ 10SN_MSUN rtol = 1e-10
+                # a star half a cell from the face loses a large part of the energy, all counted
+                @test sim.diag.sn_energy_lost > 0.1e51
+                @test dE + sim.diag.sn_energy_lost ≈ 1e51 rtol = 1e-8
             end
         end
     end

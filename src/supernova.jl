@@ -24,8 +24,8 @@
 # - The ejecta take the mass fractions of the gas they join (every mass scalar scales
 #   with the density); Quokka adds nothing to its scalars unless a yield is set.
 # - Ejecta that would land outside a non-periodic box are counted in
-#   `sim.diag.sn_mass_lost`; Quokka drops them uncounted. Their energy and momentum
-#   are dropped uncounted, as in Quokka.
+#   `sim.diag.sn_mass_lost`, and their energy in `sim.diag.sn_energy_lost`; Quokka
+#   drops them uncounted. Their momentum is dropped uncounted.
 # - A simulation holds one particle type with supernova feedback, and its cells must be
 #   cubic: each type's set applies its own buffer, and the weights are a sphere's.
 # - The state is floored before a deposit, which divides by the density; Quokka's
@@ -273,6 +273,7 @@ function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where
     buf = Dict{Int,NTuple{NHYDRO,Float64}}()
     sizehint!(buf, nexp * (2SN_STENCIL + 1)^3)
     lost = 0.0
+    elost = 0.0
     for p in 1:length(ps)
         (ps.stage[p] == SN_PROGENITOR && tend > ps.death_time[p]) || continue
         # The ejecta are M_ej, or what the star holds above M_remnant_min if that is
@@ -280,12 +281,15 @@ function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where
         m_ej = clamp(Float64(ps.mass[p]) - s.M_remnant_min, 0.0, s.M_ej)
         ps.stage[p] = SN_REMNANT
         ps.mass[p] -= T(m_ej)
-        lost += _sn_deposit!(buf, s, sim, m_ej, (ps.x[p], ps.y[p], ps.z[p]),
-                             (Float64(ps.vx[p]), Float64(ps.vy[p]), Float64(ps.vz[p])))
+        dm, de = _sn_deposit!(buf, s, sim, m_ej, (ps.x[p], ps.y[p], ps.z[p]),
+                              (Float64(ps.vx[p]), Float64(ps.vy[p]), Float64(ps.vz[p])))
+        lost += dm
+        elost += de
     end
     _sn_apply!(sim, buf, s)
     sim.diag.supernovae += nexp
     sim.diag.sn_mass_lost += lost
+    sim.diag.sn_energy_lost += elost
     return nothing
 end
 
@@ -319,13 +323,14 @@ function _sn_frame(sim, xp)
 end
 
 # Thermal only: mass, the ejecta's momentum and E_sn plus their kinetic energy, by the
-# kernel's weights. Returns the mass deposited outside the box.
+# kernel's weights. Returns the mass and the energy deposited outside the box.
 function _sn_deposit!(buf, s::SNThermalOnly, sim, m_ej, xp, vp)
     g = sim.grid
     c, per = _sn_frame(sim, xp)
     vol = Float64(cellvolume(g))
     ek = m_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
     lost = 0.0
+    elost = 0.0
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
         w = _sn_weight(ic, jc, kc)
         w > 0 || continue
@@ -335,12 +340,13 @@ function _sn_deposit!(buf, s::SNThermalOnly, sim, m_ej, xp, vp)
         k = _sn_write(c[3] + kc, g.n[3], per[3])
         if i < 0 || j < 0 || k < 0
             lost += m_ej * w
+            elost += (s.E_sn + ek) * w
             continue
         end
         _sn_add!(buf, _sn_key(i, j, k, g.n),
                  (m_ej * fw, m_ej * vp[1] * fw, m_ej * vp[2] * fw, m_ej * vp[3] * fw, (s.E_sn + ek) * fw))
     end
-    return lost
+    return lost, elost
 end
 
 """
@@ -414,6 +420,7 @@ function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, m_ej, xp, vp)
     K_rel = s.smooth_velocity ? max(ek + K_set * vol - Mtot * (vcom[1]^2 + vcom[2]^2 + vcom[3]^2) / 2, 0.0) :
             ek
     lost = 0.0
+    elost = 0.0
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
         w = _sn_weight(ic, jc, kc)
         w > 0 || continue
@@ -448,11 +455,12 @@ function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, m_ej, xp, vp)
         k = _sn_write(c[3] + kc, g.n[3], per[3])
         if i < 0 || j < 0 || k < 0
             lost += drho * vol
+            elost += de * vol
             continue
         end
         _sn_add!(buf, _sn_key(i, j, k, g.n), (drho, dp[1], dp[2], dp[3], de))
     end
-    return lost
+    return lost, elost
 end
 
 # --- the buffer onto the state: the limiters ------------------------------------------
