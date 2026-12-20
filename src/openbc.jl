@@ -333,7 +333,9 @@ function _compute_node_potential!(::_HostBackend, ob::OpenBoundaryPoisson{T}, nb
         xd = side == 1 ? -ng[d] * dx[d] : (n[d] + ng[d]) * dx[d]
         I0 = -ng[e1] ÷ b - OPENBC_P - 1
         J0 = -ng[e2] ÷ b - OPENBC_P - 1
-        _mg_launch!(be, true, (1:size(A, 1), 1:size(A, 2), 1:1), _node_potential_cell!, A,
+        # the nodes along the second and third indices, which the CPU spreads over its
+        # threads (one node, many blocks: every node is a row of its own)
+        _mg_launch!(be, true, (1:1, 1:size(A, 1), 1:size(A, 2)), _node_potential_cell!, A,
                     ob.mom, ob.centre, ob.facedir, nblocks, d, xd, (I0, J0), b, dx)
     end
     return nothing
@@ -389,7 +391,7 @@ end
 end
 
 # Node (I, J) of one face: the sum over every block, in order.
-@inline function _node_potential_cell!(I, J, _, A::AbstractMatrix{T}, mom, ctr, fd, nblocks::Int,
+@inline function _node_potential_cell!(_, I, J, A::AbstractMatrix{T}, mom, ctr, fd, nblocks::Int,
                                        d::Int, xd::T, IJ0::NTuple{2,Int}, b::Int, dx) where {T}
     e1, e2 = _others(d)
     pos = ntuple(q -> q == d ? xd : q == e1 ? (IJ0[1] + I - 1) * b * dx[e1] :

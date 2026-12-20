@@ -24,15 +24,14 @@
 # reductions, which add in an order of their own: the potentials agree to the solver's
 # tolerance, not to the bit, and the cycle count may differ. The agreement runs therefore
 # solve to `reltol = 1e-10, abstol = 0`, five times the round-off floor of a 64^3 solve
-# (the default, 1e-5, would let two correct answers
-# differ by 1e-5 of the potential) and must agree to 1e-10 of each variable's scale; the
-# external kick has no reduction, and differs only in subnormal momenta (1e-158 of the
-# scale: a CPU step flushes subnormals to zero, the device does not). Then the throughput:
-# a 256^3 Jeans wave and a 128^3 collapse with the default tolerances, `steps` steps each
-# (default 500) after two warm-up steps, in Mcell-updates per second, interior cells
-# times steps over the wall time, each step a full SSP-RK2 step with its time step, its
-# two gravity half-kicks and the solve of the closing one. The state must then still be
-# finite.
+# (the default, 1e-5, would let two correct answers differ by 1e-5 of the potential),
+# and must agree to 1e-10 of each variable's scale; the external kick has no reduction.
+# They keep subnormals on the CPU (`flush_subnormals = false`), as the device does;
+# flushed, the two differ by 1e-158 of a scale. Then the throughput: a 256^3 Jeans wave
+# and a 128^3 collapse with the default tolerances, `steps` steps each (default 500)
+# after two warm-up steps, in Mcell-updates per second, interior cells times steps over
+# the wall time, each step a full SSP-RK2 step with its time step, its two gravity
+# half-kicks and the solve of the closing one. The state must then still be finite.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
@@ -68,15 +67,16 @@ jeans(n; tol=true) = P.jeans_wave(; n=(n, n, n), kJ_over_k=0.5, amplitude=1e-2,
                                           SelfGravity(G=3pi / 4))[1]
 collapse(n; tol=true, kw...) = tol ? P.spherical_collapse(; n, gravity=tight, kw...)[1] :
                                P.spherical_collapse(; n, kw...)[1]
-external(n) = P.sedov_blast(; n, reconstruction=PLM(), external_gravity=(0.0, 0.0, -1.0))[1]
+external(n; kw...) = P.sedov_blast(; n, reconstruction=PLM(), external_gravity=(0.0, 0.0, -1.0), kw...)[1]
 
 schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
 
 ok = true
 # --- agreement ---------------------------------------------------------------
-for (name, mk) in (("periodic", () -> collapse(64; boundaries=Boundaries(Periodic()))),
-                   ("collapse", () -> collapse(64)),
-                   ("external", () -> external(64)))
+# the CPU keeps subnormals, as the device does
+for (name, mk) in (("periodic", () -> collapse(64; boundaries=Boundaries(Periodic()), flush_subnormals=false)),
+                   ("collapse", () -> collapse(64; flush_subnormals=false)),
+                   ("external", () -> external(64; flush_subnormals=false)))
     cpu = mk()
     dev = Honghu.on_backend(cpu, gpu)
     tc = @elapsed for _ in 1:NAGREE
