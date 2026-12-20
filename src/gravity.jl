@@ -376,6 +376,9 @@ function _solve_potential!(gw::GravityWorkspace{T}, U::AbstractArray{T,4}, n) wh
         rhsmin -= _sum(be, rhs, box, gw.rowbuf, true) / prod(length, box)
     end
     p.warm_start === true || _reset_guess!(s)
+    # `rho_solved` already holds the new density: if the solve throws (a NaN, no
+    # convergence), the cache must not claim the old potential as this density's
+    gw.solved = false
     gw.last = poisson_solve!(s; reltol=p.reltol, abstol=p.abstol * abs(rhsmin))
     gw.solved = true
     return gw
