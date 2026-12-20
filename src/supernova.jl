@@ -249,6 +249,9 @@ end
 @inline _sn_read(m, n, periodic) = periodic ? mod(m, n) : clamp(m, 0, n - 1)
 @inline _sn_write(m, n, periodic) = periodic ? mod(m, n) : (0 <= m < n ? m : -1)
 
+# The cell volume in Float64: a pc-sized cell in cm^3 (~2e57 for 4 pc) overflows Float32.
+@inline _sn_cellvolume(g) = prod(Float64, g.dx)
+
 function _sn_frame(sim, xp)
     g = sim.grid
     c = ntuple(d -> _sn_cell(xp[d], g.xlo[d], g.dx[d], g.n[d]), 3)
@@ -262,8 +265,8 @@ end
 function _sn_deposit!(buf::Array{T,4}, s::SNThermalOnly, sim, xp, vp) where {T}
     g = sim.grid
     c, per = _sn_frame(sim, xp)
-    invvol = 1 / cellvolume(g)
-    ek = s.M_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
+    invvol = 1 / _sn_cellvolume(g)
+    ek =s.M_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
     lost = 0.0
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
         f = _sn_weight(ic, jc, kc) * invvol
@@ -308,7 +311,7 @@ function _sn_deposit!(buf::Array{T,4}, s::SNThermalOrThermalMomentum, sim, xp, v
     U = sim.U
     lo = g.lo
     c, per = _sn_frame(sim, xp)
-    vol = cellvolume(g)
+    vol = _sn_cellvolume(g)
     invvol = 1 / vol
     # The kernel-weighted mean density and momentum density of the gas.
     rho_avg = 0.0
@@ -467,5 +470,5 @@ function radial_momentum(sim, center)
         r > 0 || continue
         pr += (U[2, i, j, k] * dx + U[3, i, j, k] * dy + U[4, i, j, k] * dz) / r
     end
-    return pr * cellvolume(g)
+    return pr * _sn_cellvolume(g)
 end

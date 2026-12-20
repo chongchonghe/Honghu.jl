@@ -11,10 +11,9 @@ const SN_MSUN = Honghu.CGS.M_sun
 # deposit alone is tested.
 function sn_box(; n_H=1.0, u=(0.0, 0.0, 0.0), vstar=u, scheme=SNThermalOrThermalMomentum(),
                 boundaries=Boundaries(Periodic()), n=16, xstar=nothing, rho=nothing, bx=nothing,
-                kwargs...)
+                eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)), kwargs...)
     L = n * 4 * SN_PC
-    sim = Simulation(; n=(n, n, n), xhi=(L, L, L), eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
-                     boundaries, particles=(MassiveStar(; scheme),), kwargs...)
+    sim = Simulation(; n=(n, n, n), xhi=(L, L, L), eos, boundaries, particles=(MassiveStar(; scheme),), kwargs...)
     rho0 = n_H * Honghu.CGS.m_u / Honghu._SN_X_H
     p0 = rho0 * Honghu.CGS.k_B * 100 / Honghu.CGS.m_u
     rhof = rho === nothing ? ((x, y, z) -> rho0) : rho
@@ -94,6 +93,22 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
             @test interior_sum(sim, 1 + d) - p0[d] ≈ Mej * u[d] rtol = 1e-10
         end
         @test nrepaired(sim) == 0
+    end
+
+    @testset "Float32: a pc-sized cell volume does not overflow" begin
+        # (4 pc)^3 in cm^3 is ~2e57, past floatmax(Float32)
+        for scheme in (SNThermalOnly(), SNThermalOrThermalMomentum())
+            sim = sn_box(; scheme, n_H=10.0, T=Float32,
+                         eos=IdealGas(gamma=5.0f0 / 3, cv=Float32(cv_from_mu(1.0, 5 / 3))))
+            vol = Honghu._sn_cellvolume(sim.grid)
+            msum(s) = sum(Float64, @view interior(s)[1, :, :, :]) * vol
+            m0 = msum(sim)
+            explode!(sim)
+            @test msum(sim) - m0 ≈ 10 * SN_MSUN rtol = 1e-3
+            @test isfinite(radial_momentum(sim, (sim.particles.star.x[1], sim.particles.star.y[1],
+                                                 sim.particles.star.z[1])))
+            @test sim.diag.sn_mass_lost == 0
+        end
     end
 
     @testset "composite: conservation in a uniform medium, for each regime" begin
