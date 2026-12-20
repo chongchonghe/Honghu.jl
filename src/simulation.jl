@@ -1583,8 +1583,9 @@ A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count and the time step; with self-gravity the host also reads
-whether the density changed (once per kick), the residual norm after every V-cycle
-and the dot products and norms of the bottom solve's BiCGStab. It covers the
+whether the density changed (once per kick) and the residual norm after every
+V-cycle, and solves the multigrid's bottom level itself, its right-hand side copied
+over and the answer back. It covers the
 hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
 `Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
 boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
