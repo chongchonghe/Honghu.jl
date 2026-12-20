@@ -141,7 +141,12 @@ end
     end
     sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
     set_initial_conditions!((x, y, z) -> (rho=1.0 + x, p=1.0), sim)
+    Honghu.update_potential!(sim)                 # a solved cache, which the throw must void
     sim.U[Honghu.IRHO, sim.grid.lo...] = NaN
+    @test_throws ErrorException Honghu.update_potential!(sim)
+    # the density was cached before the solve threw, and NaN is `isequal` to itself, so a
+    # cache still marked solved would hand back the old potential here without solving
+    @test !sim.gw.solved
     @test_throws ErrorException Honghu.update_potential!(sim)
 end
 
