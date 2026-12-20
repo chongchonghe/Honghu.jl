@@ -342,6 +342,13 @@ function _kick_decay!(sim, t, dt, order)
     return nothing
 end
 
+_heat_by_t(u, x, y, z, t, dt) = Base.setindex(u, u[5] + t, 5)
+function _heat_by_t!(sim, t, dt, order)
+    g = sim.grid
+    sim.U[5, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .+= t
+    return nothing
+end
+
 @testset "a CellSource is the function source it stands for" begin
     a = _held_blast(; source=_kick_decay!)
     b = _held_blast()
@@ -356,4 +363,16 @@ end
     @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> (u[1], u[2], u[3], u[4])))
     # ... also where inference does not give the length
     @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> Tuple(collect(u)[1:4])))
+    # the times it is given are the function form's (the step's start before the advance,
+    # its end after it: the trapezoid rule); a source that heats by `t` tells them apart
+    c = _held_blast(; source=CellSource(_heat_by_t))
+    d = _held_blast(; source=_heat_by_t!)
+    times = Float64[]
+    e = _held_blast(; source=(sim, t, dt, order) -> push!(times, t))
+    for s in (c, d, e)
+        s.t = 0.25
+        step!(s, 0.5e-3)
+    end
+    @test c.U == d.U
+    @test times == [0.25, 0.25 + 0.5e-3]
 end

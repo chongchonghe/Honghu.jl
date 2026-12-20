@@ -177,7 +177,10 @@ A user source that changes each cell from its own state alone, given as the
 `strang_sources` of [`Simulation`](@ref): `f(u, x, y, z, t, dt) -> u_new`, where
 `u` is the cell's conserved gas state as a tuple, `(rho, mx, my, mz, E, rho X_1, ...)`,
 `NHYDRO + nscalars` numbers (with MHD `E` holds the field's energy too), `(x, y, z)`
-the cell's centre, `t` the time at the start of the half step and `dt` its length.
+the cell's centre, `t` the time of the half step's end that touches the advance
+(`sim.t` before the advance, `sim.t + dt_step` after it, as a function
+`strang_sources` gets: the two half steps together are the trapezoid rule) and `dt`
+the half step's length.
 It returns the new state, a tuple of the same length. The simulation applies it to
 every interior cell, for half a step before the advance and half after it, as it
 calls a function `strang_sources`.
