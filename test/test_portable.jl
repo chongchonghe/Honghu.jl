@@ -223,7 +223,7 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "mass scalars, PCM" => () -> _held_blast(; recon=PCM()),
         "every face held" => () -> _held_blast(; all_held=true),
         "held boundaries, 2D" => () -> _held_blast(; n=(12, 10, 1),
-                                                   source=CellSource((u, x, y, z, t, dt, order) -> u)),
+                                               source=CellSource((u, x, y, z, t, dt, order) -> u)),
     ]
     for (name, mk) in makers, be in backends
         a = mk()
