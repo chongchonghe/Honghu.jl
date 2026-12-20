@@ -55,7 +55,8 @@ println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads())
 
 function blast(nn; mhd=false, kw...)
     L = 10 * Honghu.CGS.parsec
-    sim = Simulation(; n=nn, xhi=(L, L, L), eos=EOS, mhd, kw...)
+    # no flush of subnormals: a GPU does not flush them, and the CPU reference must not either
+    sim = Simulation(; n=nn, xhi=(L, L, L), eos=EOS, mhd, flush_subnormals=false, kw...)
     ic = (x, y, z) -> begin
         r2 = (x - 0.4L)^2 + (y - 0.5L)^2 + (z - 0.6L)^2
         (rho=1e-24 * (1 + x / L), vx=1e5, T=r2 < (0.1L)^2 ? 1e7 : 1e4)
