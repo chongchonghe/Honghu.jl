@@ -123,7 +123,12 @@ than principle, and each is worth revisiting if the calculus changes:
   an `SVec`'s element type is fixed, so no dual number can flow through
   `coupling_rhs`, which is why they are handed an analytic Jacobian and `tgrad`.
 - `HDF5` / `WriteVTK` — would replace a validated ~200-line writer in
-  `src/output.jl`.
+  `src/output.jl`. HDF5 has since come in for reading, not writing, and as a weak
+  dependency (`ext/HonghuHDF5Ext.jl`): `read_table` reads Quokka's resampled
+  cooling tables in their own HDF5 files. Loading HDF5 took 0.29 s on an Apple M5
+  Max, paid only by a user who loads it; reading the 30 x 200 table takes 0.5 ms
+  once compiled, as the CSV copy does. The default table stays that CSV, so
+  cooling needs no HDF5 library.
 - a generic nonlinear solver — the arrowhead elimination in `src/newton.jl` is
   `O(NG)` and forms no matrix, and `QuokkaCoupling` around it is 0 bytes and
   ~1 μs a cell. `ImplicitEuler` was in the tree for a while as the measurement of

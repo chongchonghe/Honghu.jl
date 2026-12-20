@@ -9,10 +9,11 @@
 
 using Aqua
 using ExplicitImports
-# ExplicitImports checks the extensions that are loaded, so load the one the suite
+# ExplicitImports checks the extensions that are loaded, so load the ones the suite
 # can always load, and the result does not depend on which files ran before. Plots
 # is not in the test environment, so `HonghuPlotsExt` is not checked.
 using KernelAbstractions: KernelAbstractions
+using HDF5: HDF5
 
 @testset "Aqua" begin
     # `persistent_tasks` precompiles the package again in a subprocess, which is

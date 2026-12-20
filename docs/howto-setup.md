@@ -404,7 +404,7 @@ maximum(gas_temperature(sim))                            # K
 
 `Cooling(law; solver, temperature_floor, heating_rate)` sets the floor, which must be positive (2.7 K by default), and a uniform extra heating per H nucleus in erg s$^{-1}$, such as photoelectric heating for a table without it. The solver is [`ExactCooling`](reference/cooling.qmd#ExactCooling) for a table and [`HeunEulerCooling`](reference/cooling.qmd#HeunEulerCooling), Quokka's adaptive integrator, for any other law; `solver = HeunEulerCooling()` reproduces Quokka's runs with the table. The cooling does not shorten the step; `sim.diag` counts the solver's work and the cells where it failed ([`Diagnostics`](reference/simulation.qmd#Diagnostics)).
 
-[`PowerLawCooling`](reference/cooling.qmd#PowerLawCooling) is an analytic law, and a law of your own is a type with two methods ([Radiative cooling](cooling.md#a-cooling-law-of-your-own)). Another of Quokka's resampled tables is converted to Honghu's text format with `data/cooling/convert_quokka_table.py` (it needs `h5py`), and read with `read_cooling_table(path)`.
+[`PowerLawCooling`](reference/cooling.qmd#PowerLawCooling) is an analytic law, and a law of your own is a type with two methods ([Radiative cooling](cooling.md#a-cooling-law-of-your-own)). Another of Quokka's resampled tables (`extern/cooling/*_resampled*.h5`) is read as it is, after `using HDF5`: `read_cooling_table(path)`, with `group` for a group other than `tab1`.
 
 ## Add a source term
 

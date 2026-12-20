@@ -86,11 +86,11 @@ The pull request follows `.github/pull_request_template.md`, whose comments say 
 
 **Use a package when it earns its place**, in the right tier, and measure what it costs before letting it into an inner loop. The tiers, strongest preference first:
 
-| Tier                                    | What goes there                                                                                                          | Cost to a user who doesn't use it                     |
-|:----------------------------------------|:-------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------|
-| `[weakdeps]` + `ext/`                   | a feature a user can plausibly not want at all: plotting, IO formats, analysis (`Plots`, `KernelAbstractions`)           | nothing                                               |
-| `[extras]` / test target, and `test/ka` | anything used only by the test suite (`Test`, `Aqua`, `BenchmarkTools`, `ExplicitImports`, `FFTW`, `KernelAbstractions`) | nothing                                               |
-| `[deps]`                                | anything the package itself calls, on any path a user might take                                                         | load and precompile time, paid by everyone, every run |
+| Tier                                    | What goes there                                                                                                                  | Cost to a user who doesn't use it                     |
+|:----------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------|
+| `[weakdeps]` + `ext/`                   | a feature a user can plausibly not want at all: plotting, IO formats, analysis (`Plots`, `KernelAbstractions`, `HDF5`)           | nothing                                               |
+| `[extras]` / test target, and `test/ka` | anything used only by the test suite (`Test`, `Aqua`, `BenchmarkTools`, `ExplicitImports`, `FFTW`, `HDF5`, `KernelAbstractions`) | nothing                                               |
+| `[deps]`                                | anything the package itself calls, on any path a user might take                                                                 | load and precompile time, paid by everyone, every run |
 
 - A dependency *required for a code path* goes in `[deps]`, whatever it costs: behind an extension boundary it is untested in most checkouts. `src/plotting.jl` is the pattern for a weak one: stubs and docstrings in `src/`, methods in `ext/`, a fallback that names the package to load.
 - The `[deps]` list is `Printf`, `Dates`, `LinearAlgebra`, `OrdinaryDiffEq`, `LinearSolve`, `SciMLBase` and `BracketingNonlinearSolve`.
@@ -108,7 +108,7 @@ Include order in `src/Honghu.jl` matters, because later files use types defined 
 | `staticvec.jl`                          | `SVec{N,T}`, a stack-allocated vector, deliberately not an `AbstractArray`.                                              |
 | `newton.jl`                             | The linear solve of a Newton step on an arrowhead system (`ArrowheadSolve`, `DenseSolve`), for `QuokkaCoupling`.         |
 | `constants.jl`                          | `CGS` submodule; the code itself is unit-agnostic.                                                                       |
-| `tables.jl`                             | `FastLogTable`: 2D tables on Quokka's fast-log axes, `read_cooling_table`; no physics.                                   |
+| `tables.jl`                             | `FastLogTable`: 2D tables on Quokka's fast-log axes, CSV or HDF5 (`ext/`), `read_cooling_table`; no physics.             |
 | `planck.jl`                             | Incomplete Planck integral, `RadiationGroups`, Planck fractions.                                                         |
 | `eos.jl`                                | `AbstractEOS`, `IdealGas`, `TabulatedEOS`; energies volumetric, `cv` specific.                                           |
 | `opacity.jl`                            | `AbstractOpacity`, four laws, Planck / energy / flux means, `dkappa_dT`.                                                 |
@@ -157,7 +157,7 @@ Include order in `src/Honghu.jl` matters, because later files use types defined 
 | `compare.jl`                            | `compare`, `ComparisonTable`, table IO.                                                                                  |
 | `problems/`                             | Built-in test problems, one file per area, and the exact solutions (`exact.jl`).                                         |
 
-`ext/HonghuPlotsExt.jl` and `ext/HonghuKernelAbstractionsExt.jl` are loaded by Julia's extension mechanism when Plots or KernelAbstractions is present.
+`ext/HonghuPlotsExt.jl`, `ext/HonghuKernelAbstractionsExt.jl` and `ext/HonghuHDF5Ext.jl` are loaded by Julia's extension mechanism when Plots, KernelAbstractions or HDF5 is present.
 
 ## Invariants to preserve
 

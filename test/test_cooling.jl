@@ -1,6 +1,7 @@
 # Radiative cooling (`src/tables.jl`, `TabulatedEOS`, `src/cooling*.jl`).
 
 using Honghu: _inverse_fast_pow2, integrate_cooling, IEGAS, IMX, IRHO
+using HDF5: HDF5     # for Quokka's HDF5 table; the reader is a package extension
 
 const COOL_TABLE = read_cooling_table()
 const COOL_EOS = TabulatedEOS(COOL_TABLE)
@@ -83,6 +84,38 @@ const YR = Honghu.CGS.year
             end
         end
         @test_throws ArgumentError read_table(bad)
+    end
+
+    @testset "Quokka's HDF5 table" begin
+        # Quokka's file as it ships, read by the HDF5 extension: the same table as the CSV
+        # converted from it, bit for bit, and the outputs the CSV leaves out
+        h = read_cooling_table(Honghu.COOLING_TABLE_HDF5)
+        t = COOL_TABLE
+        @test h.grid == t.grid && h.lo == t.lo && h.hi == t.hi && h.inputs == t.inputs
+        @test h["cooling_rate"] == t["cooling_rate"]
+        @test h["temperature"] == t["temperature"]
+        @test sort!(collect(keys(h.outputs))) ==
+              ["cooling_rate", "entropy", "pressure", "sound_speed", "temperature"]
+        @test h.source == t.source == "CloudyData_UVB=HM2012_resampled.h5"
+        f = ResampledCooling(h)
+        @test f.X_H == COOL_F.X_H && f.include_pe == COOL_F.include_pe
+        @test TabulatedEOS(h).lgT == COOL_EOS.lgT
+        # Quokka's layout, not the CSV's, whatever the extension's case
+        @test_throws ArgumentError read_table(Honghu.COOLING_TABLE_HDF5; group="tab2")
+        # a table the readers refuse, written in Quokka's layout: linear spacing
+        bad = tempname() * ".H5"
+        HDF5.h5open(bad, "w") do file
+            g = HDF5.create_group(file, "tab1")
+            for (k, v) in ("Ndim" => Int32(2), "Nout" => Int32(1), "Nx" => Int32[2, 3],
+                           "xlo" => [1.0, 1.0], "xhi" => [2.0, 2.0],
+                           "spacing" => ["linear", "linear"])
+                HDF5.attrs(g)[k] = v
+            end
+            g["data"] = zeros(3, 2, 1)        # [Nout, Nx[1], Nx[2]] row-major
+        end
+        @test_throws ArgumentError read_table(bad)
+        # without the extension the reader names the package to load
+        @test_throws "using HDF5" Honghu._read_table_hdf5(nothing, nothing)
     end
 
     @testset "TabulatedEOS" begin

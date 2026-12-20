@@ -75,6 +75,7 @@ The unit tests (`test/test_cooling.jl`) check:
 
 - the fast logarithm is exact at powers of two, and its inverse holds to $10^{-14}$;
 - at a node the interpolation returns the stored rate and temperature to $10^{-12}$, and a point outside the table takes the value of its edge;
+- Quokka's HDF5 file, read through the HDF5 extension, gives the same grid, rate, temperature and attributes as the CSV converted from it, bit for bit, and the HDF5 reader refuses a table the CSV reader refuses;
 - the inverse of the temperature, $E_{\rm int}(\rho, T)$, holds to $10^{-14}$, and the heat capacity of the tabulated equation of state is that of an ideal gas with a mean molecular weight between 0.5 and 1.4;
 - `ExactCooling` agrees with a Heun-Euler pair to $10^{-5}$ at a tolerance of $10^{-8}$ and to $10^{-7}$ at $10^{-10}$; one step equals two half steps to $10^{-12}$; with a heating that balances the cooling, the energy stops at the root and does not cross it;
 - the test of §1 against Grackle within 0.02, with and without a field, cooling the temperature by more than a factor of 10, with no floor repairs and no integration failures, and the density, the momentum and the magnetic energy unchanged;

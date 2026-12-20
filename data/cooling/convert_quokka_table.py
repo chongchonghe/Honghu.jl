@@ -2,8 +2,9 @@
 """Convert a resampled cooling table of Quokka (HDF5, group `tab1`) to Honghu's text format.
 
 Quokka's tables (extern/cooling/*_resampled*.h5) are written by
-extern/cooling/resample_grackle_cooling_tables.py. Honghu reads the same numbers from a
-text file, so that the package needs no HDF5 library: the format is the CSV layout of
+extern/cooling/resample_grackle_cooling_tables.py. Honghu reads them as they are after
+`using HDF5` (a weak dependency); this converter makes the CSV copy that the default
+table is, which reads without an HDF5 library. The format is the CSV layout of
 Quokka's DataTable::CSVReader (ten header lines, then for each output Nx[1] rows of Nx[0]
 values), preceded by comment lines `# key = value` for the attributes that the CSV layout
 has no line for (`cloudy_H_mass_fraction`, `include_pe`, the source file).
