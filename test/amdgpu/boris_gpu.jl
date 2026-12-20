@@ -87,7 +87,7 @@ for boris in (GlobalBoris(CB0), AdaptiveBoris(CB0), RempelBoris(CB0))
     @printf("32^3 %s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e, max gamma_A %.3g\n",
             nameof(typeof(boris)), NAGREE, same, worst, dev.t, cpu.t, gmax)
     record!(; test="boris", kind="agreement", grid="32^3", scheme=schemestr(cpu), steps=NAGREE,
-            mzcps=nothing, bit_identical=same, max_rel_diff=worst)
+            mzcps=nothing, bit_identical=same, max_rel_diff=worst, tolerance=TOL)
     global agree &= worst <= TOL   # NaN fails
 end
 
