@@ -27,8 +27,9 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 with no arguments, as `CLAUDE.md` here asks of every script.
 
 `gravity_gpu.jl` runs self-gravity and a uniform external field: Quokka's spherical
-collapse at 64^3 in a periodic box (multigrid) and with its reflecting walls (isolated,
-James's method), and the Sedov blast in a uniform field, 500 steps each against the CPU, then the
+collapse at 64^3 in a periodic box (multigrid), with its reflecting walls (isolated,
+James's method) and periodic along x between walls, a clump with isolated boundaries at
+128^2 and on 256 cells, and the Sedov blast in a uniform field, 500 steps each against the CPU, then the
 throughput of a 256^3 Jeans wave and a 128^3 collapse. The multigrid's norms and the
 mean of a periodic right-hand side are the device's own reductions, so the potential
 agrees with the CPU's to the solver's tolerance, not to the bit: the agreement runs solve
@@ -52,6 +53,16 @@ the order of the atomic adds), with the same number of solves.
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps]
+```
+
+`tabulated_eos_gpu.jl` runs a blast in CGS units with the cooling table's temperature
+(`TabulatedEOS`), whose table `on_backend` moves to the device: three agreement cases (PLM
+with HLLC and PPM with LLF at 64^3, MHD with the internal energy reconstructed at
+32x24x16, against a CPU that keeps subnormal numbers as the GPU does), and a kernel that reads
+the table itself (`temperature`, `eint_from_temperature`), then the throughput at `n^3`:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps]
 ```
 
 `scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
