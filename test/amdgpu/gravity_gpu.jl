@@ -26,7 +26,8 @@
 # solve to `reltol = 1e-10, abstol = 0`, five times the round-off floor of a 64^3 solve
 # (the default, 1e-5, would let two correct answers
 # differ by 1e-5 of the potential) and must agree to 1e-10 of each variable's scale; the
-# external kick has no reduction, and the same tolerance holds it. Then the throughput:
+# external kick has no reduction, and differs only in subnormal momenta (1e-158 of the
+# scale: a CPU step flushes subnormals to zero, the device does not). Then the throughput:
 # a 256^3 Jeans wave and a 128^3 collapse with the default tolerances, `steps` steps each
 # (default 500) after two warm-up steps, in Mcell-updates per second, interior cells
 # times steps over the wall time, each step a full SSP-RK2 step with its time step, its
