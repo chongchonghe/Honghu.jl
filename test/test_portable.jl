@@ -729,12 +729,21 @@ end
         step!(c, dt)
         @test _close(a.U, c.U) && pclose(a.particles.p, c.particles.p)
     end
-    # a step that leaves the particles where they were keeps the potential
+    # a step that leaves the particles where they were keeps the deposit and the
+    # potential. A deposit zeroes the mesh's ghost corner, and a fresh deposit on this
+    # backend gives the same bits, so only a sentinel there shows that it was skipped.
     b = Honghu.on_backend(_particle_blast(), backends[1])
     step!(b, 1e-3)
     n = b.diag.gravity_solves
+    corner = view(b.gw.pm.rhop, 1:1, 1:1, 1:1)
+    fill!(corner, 12345.0)
     Honghu.update_potential!(b)
     @test b.diag.gravity_solves == n
+    @test Array(corner) == [12345.0;;;]
+    b.particles.p.x[1] = b.particles.p.x[1] / 2
+    Honghu.update_potential!(b)
+    @test Array(corner) == [0.0;;;]
+    @test b.diag.gravity_solves == n + 1
     # what has no device kernel yet is refused by name
     ka = backends[1]
     sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
@@ -823,7 +832,7 @@ end
             a0 = mk()
             @test all(n -> isapprox(X(b, n), X(a0, n); rtol=1e-13), 1:2)
         end
-        # a step on
+        # a step on, with nothing to explode
         dt = Honghu.timestep(a)
         step!(a, dt)
         step!(b, dt)
