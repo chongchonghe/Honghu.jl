@@ -7,12 +7,17 @@ extern/cooling/resample_grackle_cooling_tables.py. Honghu reads them as they are
 table is, which reads without an HDF5 library. The format is the CSV layout of
 Quokka's DataTable::CSVReader (ten header lines, then for each output Nx[1] rows of Nx[0]
 values), preceded by comment lines `# key = value` for the attributes that the CSV layout
-has no line for (`cloudy_H_mass_fraction`, `include_pe`, the source file).
+has no line for (`cloudy_H_mass_fraction`, `include_pe`, the source file). An output
+name ending in `.gz` is written gzip-compressed, with no name or time stamp in its
+header, so the same table gives the same bytes; Honghu's default table is one.
 
 Only the outputs Honghu reads are kept: `cooling_rate` and `temperature`.
 
-usage: convert_quokka_table.py IN.h5 OUT.csv
+usage: convert_quokka_table.py IN.h5 OUT.csv[.gz]
 """
+import contextlib
+import gzip
+import io
 import os
 import sys
 
@@ -26,6 +31,19 @@ def strings(a):
     return [s.decode() if isinstance(s, bytes) else str(s) for s in a]
 
 
+@contextlib.contextmanager
+def _open_out(dst):
+    if not dst.endswith(".gz"):
+        with open(dst, "w") as o:
+            yield o
+        return
+    # filename="" and mtime=0: reproducible bytes, as `gzip -n` writes them
+    with open(dst, "wb") as f, gzip.GzipFile(filename="", mode="wb", compresslevel=9,
+                                             mtime=0, fileobj=f) as z, \
+            io.TextIOWrapper(z, encoding="ascii", newline="\n") as o:
+        yield o
+
+
 def main(src, dst):
     with h5py.File(src, "r") as f:
         g = f["tab1"]
@@ -36,7 +54,7 @@ def main(src, dst):
         units = strings(a["output_units"])
         idx = [outs.index(k) for k in KEEP]
         data = np.asarray(g["data"])  # (Nout, Nx[0], Nx[1]), row-major
-        with open(dst, "w") as o:
+        with _open_out(dst) as o:
             o.write(f"# source = {os.path.basename(src)}\n")
             o.write(f"# cloudy_H_mass_fraction = {float(a['cloudy_H_mass_fraction']):.17g}\n")
             o.write(f"# include_pe = {int(a['include_pe'])}\n")

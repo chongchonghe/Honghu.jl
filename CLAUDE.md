@@ -93,7 +93,7 @@ The pull request follows `.github/pull_request_template.md`, whose comments say 
 | `[deps]`                                | anything the package itself calls, on any path a user might take                                                                 | load and precompile time, paid by everyone, every run |
 
 - A dependency *required for a code path* goes in `[deps]`, whatever it costs: behind an extension boundary it is untested in most checkouts. `src/plotting.jl` is the pattern for a weak one: stubs and docstrings in `src/`, methods in `ext/`, a fallback that names the package to load.
-- The `[deps]` list is `Printf`, `Dates`, `LinearAlgebra`, `OrdinaryDiffEq`, `LinearSolve`, `SciMLBase` and `BracketingNonlinearSolve`.
+- The `[deps]` list is `Printf`, `Dates`, `LinearAlgebra`, `OrdinaryDiffEq`, `LinearSolve`, `SciMLBase`, `BracketingNonlinearSolve` and `CodecZlib` (the default cooling table is gzip-compressed).
 - **Import selectively** (`using OrdinaryDiffEq: ODEProblem, ...`, never the whole package: it exports `step!`, as this package does). The list in `src/Honghu.jl` is the one to keep in step. `test/test_quality.jl` holds the rule with ExplicitImports, and Aqua's checks of ambiguities, piracy and `[compat]` entries with it.
 - Hot kernels stay allocation-free; a library enters an inner loop only after it is measured there (bytes and evaluations per call). `test/test_rootfind.jl` pins what made `Brent` acceptable.
 

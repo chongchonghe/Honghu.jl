@@ -151,7 +151,9 @@ of `path`:
   header lines (`Ndim`, `Nx`, `Nout`, the input names, the output names, the input units,
   the output units, `xlo`, `xhi`, the spacing), then for each output `Nx[2]` rows of
   `Nx[1]` values. Comment lines `# key = value` before the header become the table's
-  `attributes`, since the layout has no line for them. `group` is ignored.
+  `attributes`, since the layout has no line for them. A name ending in `.gz`
+  (`table.csv.gz`) is read through gzip, as the default cooling table is. `group` is
+  ignored.
 
 Both readers build the table the same way and check the same things: two dimensions,
 `fast_log` spacing on both axes, at least two nodes on each, and data of the announced
@@ -177,17 +179,32 @@ const _HDF5_HINT = "run `using HDF5` first; Honghu reads HDF5 tables in a packag
 # more specific than this fallback, so loading HDF5 overwrites no method).
 _read_table_hdf5(path, group) = error("read_table($(repr(path))): ", _HDF5_HINT)
 
+_is_gzip(path) = lowercase(splitext(path)[2]) == ".gz"
+
+# Call `f` on the text of `path`, decompressed on the fly when the name ends in `.gz`.
+function _open_text(f, path::AbstractString)
+    _is_gzip(path) || return open(f, path)
+    stream = GzipDecompressorStream(open(path))
+    try
+        return f(stream)
+    finally
+        close(stream)   # closes the file under it too
+    end
+end
+
 function _read_table_csv(path::AbstractString)
     attrs = Dict{String,String}()
     lines = String[]
-    for l in eachline(path)
-        s = strip(l)
-        isempty(s) && continue
-        if startswith(s, '#')
-            kv = split(s[2:end], '='; limit=2)
-            length(kv) == 2 && (attrs[strip(kv[1])] = strip(kv[2]))
-        else
-            push!(lines, s)
+    _open_text(path) do io
+        for l in eachline(io)
+            s = strip(l)
+            isempty(s) && continue
+            if startswith(s, '#')
+                kv = split(s[2:end], '='; limit=2)
+                length(kv) == 2 && (attrs[strip(kv[1])] = strip(kv[2]))
+            else
+                push!(lines, s)
+            end
         end
     end
     bad(msg) = throw(ArgumentError("$path: $msg"))
@@ -243,11 +260,12 @@ The path of the cooling table that comes with Honghu: Quokka's
 Solar metallicity in the Haardt & Madau 2012 UV background, with photoelectric heating,
 resampled on 30 densities from `2.3e-34` to `2.3e-20` g cm^-3 and 200 specific energies
 from `2.4e9` to `2.0e17` erg g^-1), converted to CSV by
-`data/cooling/convert_quokka_table.py` so that reading it needs no HDF5 library.
+`data/cooling/convert_quokka_table.py` so that reading it needs no HDF5 library, and
+stored gzip-compressed (92 kB, from 255 kB) by the same script.
 [`COOLING_TABLE_HDF5`](@ref) is Quokka's file itself.
 """
 const DEFAULT_COOLING_TABLE = normpath(joinpath(@__DIR__, "..", "data", "cooling",
-                                                "CloudyData_UVB=HM2012_resampled.csv"))
+                                                "CloudyData_UVB=HM2012_resampled.csv.gz"))
 
 """
     COOLING_TABLE_HDF5

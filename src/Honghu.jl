@@ -92,6 +92,10 @@ using LinearSolve: SimpleLUFactorization
 using SciMLBase: IntervalNonlinearProblem
 using BracketingNonlinearSolve: Brent
 
+# The default cooling table ships gzip-compressed (`data/cooling/*.csv.gz`), and
+# `read_table` decompresses it as it reads.
+using CodecZlib: GzipDecompressorStream
+
 # --- core types and kernels --------------------------------------------------
 include("staticvec.jl")
 include("newton.jl")     # Newton on a bordered system; knows no physics

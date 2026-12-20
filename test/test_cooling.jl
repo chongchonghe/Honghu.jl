@@ -84,6 +84,14 @@ const YR = Honghu.CGS.year
             end
         end
         @test_throws ArgumentError read_table(bad)
+        # the default table ships gzip-compressed; its plain text reads to the same table
+        @test endswith(Honghu.DEFAULT_COOLING_TABLE, ".csv.gz")
+        plain = tempname() * ".csv"
+        write(plain, Honghu._open_text(read, Honghu.DEFAULT_COOLING_TABLE))
+        p = read_cooling_table(plain)
+        @test p.grid == t.grid && p.lo == t.lo && p.hi == t.hi && p.attributes == t.attributes
+        @test p["cooling_rate"] == t["cooling_rate"] && p["temperature"] == t["temperature"]
+        rm(plain)
     end
 
     @testset "Quokka's HDF5 table" begin

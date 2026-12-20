@@ -3,7 +3,7 @@ uuid = "dadb9192-06c8-4952-8646-5842d530648b"
 authors = ["ChongChong He <chongchong.he@anu.edu.au> and contributors"]
 version = "0.1.0"
 
-# Three stdlibs and four packages from one tree.
+# Three stdlibs, four packages from one tree, and CodecZlib.
 #
 # OrdinaryDiffEq supplies the integrator of two things. `RosenbrockChem`, the
 # default chemistry integrator, is one reused OrdinaryDiffEq integrator per
@@ -42,8 +42,14 @@ version = "0.1.0"
 # What the tree does cost, measured on this machine: `using Honghu` goes from
 # 0.035 s to 1.53 s, and a fresh install has ~190 packages to precompile instead
 # of none. That is the price of the decision, paid by everyone on every run.
+#
+# CodecZlib reads the default cooling table, which ships gzip-compressed
+# (`data/cooling/*.csv.gz`, 92 kB instead of 255 kB). It brings one more package,
+# TranscodingStreams, and Zlib_jll, which Julia itself ships; loading it takes
+# 7 ms once precompiled.
 [deps]
 BracketingNonlinearSolve = "70df07ce-3d50-431d-a3e7-ca6ddb60ac1e"
+CodecZlib = "944b1d66-785c-5afd-91f1-9de20f533193"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LinearSolve = "7ed4a6bd-45f5-4d41-b270-4a48e9bafcae"
@@ -75,6 +81,8 @@ BenchmarkTools = "1"
 # each point once. Every method terminates on bracket width rather than on the
 # residual, which `BracketedCoupling` converts for.
 BracketingNonlinearSolve = "1.12.8"
+# 0.7 has `GzipDecompressorStream`, all that `read_table` uses.
+CodecZlib = "0.7"
 # Dates, LinearAlgebra, Printf and Test are standard libraries, which carry
 # versions of their own since Julia 1.11: "1" admits every release of each, and
 # Aqua's compat check asks for the entry.
