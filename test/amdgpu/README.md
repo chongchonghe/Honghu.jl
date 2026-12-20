@@ -25,6 +25,15 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
 with no arguments, as `CLAUDE.md` here asks of every script.
 
+`tabulated_eos_gpu.jl` runs a blast in CGS units with the cooling table's temperature
+(`TabulatedEOS`), whose table `on_backend` moves to the device: three agreement cases (PLM
+with HLLC and PPM with LLF at 64^3, MHD with the internal energy reconstructed at
+32x24x16), then the throughput at `n^3`:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

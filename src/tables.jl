@@ -133,6 +133,28 @@ function Base.show(io::IO, t::FastLogTable)
           join(sort!(collect(keys(t.outputs))), ", "), ")")
 end
 
+# --- tables on a device ----------------------------------------------------------------
+#
+# A struct that reads a table in a cell kernel (`TabulatedEOS`, a cooling law) holds the
+# isbits `FastLogGrid` and the table's matrices, parametrised by their array type, never
+# the `FastLogTable` itself, whose names and attributes are for the host. Its device form
+# is the same struct with device arrays: `_map_tables(f, x)` rebuilds `x` with `f` applied
+# to each of its arrays, and is all such a struct defines. `on_backend` moves it with
+# `_tables_to` (`f = to_backend`, and `Array` on the way back); the KernelAbstractions
+# extension lists it among the types whose `Adapt.adapt_structure` is `_map_tables` with
+# `f = adapt`, which turns a device array (a `ROCArray`, a `CuArray`) into the isbits form a kernel takes.
+
+# `x` with `f` applied to every array it holds; `x` itself for a struct with none.
+_map_tables(f, x) = x
+
+# Whether `x` can be the argument of a device kernel: isbits, or with a `_map_tables`
+# method of its own that moves its arrays.
+_device_ready(x) = isbitstype(typeof(x)) ||
+                   which(_map_tables, Tuple{Any,typeof(x)}) !== which(_map_tables, Tuple{Any,Any})
+
+# `x` with its arrays where `backend` runs.
+_tables_to(backend, x) = _map_tables(A -> to_backend(backend, A), x)
+
 """
     read_table(path; group = "tab1") -> FastLogTable
 

@@ -1483,7 +1483,8 @@ conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
-faces, the EMFs, the induction update and `divergence_b` included), and
+faces, the EMFs, the induction update and `divergence_b` included), with
+`IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state, and
 refuses a simulation with anything else: radiation, a Boris correction, gravity,
 particles, mass scalars, chemistry, user sources or shock flattening. On the
 CPU, the tile of `tile = :auto` is chosen again.
@@ -1502,7 +1503,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
                          hw.chi, hw.chid)
-    return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
+    return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
                       sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
@@ -1527,9 +1528,9 @@ function _check_device(sim::Simulation)
     sim.chemistry === nothing || no("chemistry")
     sim.strang_sources === nothing || no("user sources (strang_sources)")
     sim.cooling === nothing || no("cooling")
-    # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
-    isbitstype(typeof(sim.eos)) ||
-        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
+    # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
+    _device_ready(sim.eos) ||
+        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays and has no `_map_tables` method to move them")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")

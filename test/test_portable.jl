@@ -60,6 +60,26 @@ function _reflecting_blast()
     return sim
 end
 
+# A blast in CGS units with the cooling table's temperature (`TabulatedEOS`): a hot sphere
+# of 1e7 K in gas of 1e4 K at 1e-24 g cm^-3, in a box 10 pc across, set by temperature so
+# that the table's inverse sets the energies. Its device form carries the table as a device
+# array. With `mhd = true`, a field of plasma beta about 1 in the ambient gas.
+const _TABLE_EOS = TabulatedEOS()
+function _tabulated_blast(; mhd=false, kw...)
+    L = 10 * Honghu.CGS.parsec
+    sim = Simulation(; n=(12, 10, 8), xhi=(L, L, L), eos=_TABLE_EOS, mhd, kw...)
+    ic = (x, y, z) -> begin
+        r2 = (x - 0.4L)^2 + (y - 0.5L)^2 + (z - 0.6L)^2
+        (rho=1e-24 * (1 + x / L), vx=1e5, T=r2 < (0.2L)^2 ? 1e7 : 1e4)
+    end
+    if mhd
+        set_initial_conditions!(ic, sim; vector_potential=(x, y, z) -> (0.0, 0.0, 2e-6 * y))
+    else
+        set_initial_conditions!(ic, sim)
+    end
+    return sim
+end
+
 @testset "ghost cells as cell kernels equal the slab copies" begin
     # A face with more ghost cells than interior cells wraps more than once: the slab
     # copies then read ghost cells filled by an earlier copy, which a kernel filling the
@@ -97,6 +117,8 @@ end
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         # periodic, with fewer cells along y and z (2) than PPM's ghost cells (3)
         "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
+        "tabulated EOS, CGS" => _tabulated_blast,
+        "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -125,10 +147,35 @@ end
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
-        "a tabulated EOS" => () -> Simulation(; n=8, eos=TabulatedEOS()),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
+end
+
+# The device form of a table-holding struct: `on_backend` moves the table and brings it
+# back as a host `Array`, and the extension's `Adapt.adapt_structure` converts the table
+# with the struct, as a GPU's kernel launch does to a `ROCArray`. An EOS that holds an
+# array and has no `_map_tables` method is refused by name.
+struct _ViewAdaptor end
+KernelAbstractions.Adapt.adapt_storage(::_ViewAdaptor, A::Array) = view(A, :, :)
+struct _HostOnlyEOS <: Honghu.AbstractEOS
+    table::Vector{Float64}
+end
+
+@testset "a tabulated EOS has a device form" begin
+    eos = _TABLE_EOS
+    a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), eos)
+    @test a isa TabulatedEOS && a.lgT isa SubArray && a.lgT == eos.lgT && a.grid == eos.grid
+    @test Honghu.temperature(a, 1e-24, 1e-12) == Honghu.temperature(eos, 1e-24, 1e-12)
+    @test Honghu.eint_from_temperature(a, 1e-24, 1e4) == Honghu.eint_from_temperature(eos, 1e-24, 1e4)
+    sim = _tabulated_blast()
+    ka = Honghu.KABackend(KernelAbstractions.CPU())
+    b = Honghu.on_backend(sim, ka)
+    @test b.eos.lgT == eos.lgT && b.eos.lgT !== eos.lgT   # a copy, made by `to_backend`
+    c = Honghu.on_backend(b, Honghu.CPUThreads())
+    @test c.eos.lgT isa Matrix{Float64} && c.eos.lgT == eos.lgT
+    @test Honghu._device_ready(eos) && Honghu._device_ready(IdealGas())
+    @test !Honghu._device_ready(_HostOnlyEOS([1.0]))
 end
 
 # Ideal MHD on the device path: the sweeps with their face arrays, the EMFs, the induction
@@ -161,6 +208,8 @@ end
                                                              reconstruction=PLM(), amplitude=0.1)[1],
         "outflow blast 3D" => _mhd_outflow_blast,
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+        "tabulated EOS, CGS, eint" => () -> _tabulated_blast(; mhd=true, reconstruction=PLM(),
+                                                             reconstruct_eint=true),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
