@@ -64,6 +64,7 @@ struct OpenBoundaryPoisson{T<:AbstractFloat,I<:MultigridPoisson{T},O,M<:Abstract
     centre::M                           # (3, nblocks)
     facedir::V                          # the direction of each block's face
     nodes::NTuple{3,NTuple{2,M}}        # coarse-node potentials of the enlarged faces (3D)
+    part::NTuple{3,NTuple{2,A}}         # on a device, the node potentials' partial sums; else empty
     phi::A
 end
 
@@ -120,7 +121,18 @@ function OpenBoundaryPoisson(n, dx; threaded::Bool=true)
     centre, facedir = zeros(T, 3, nblocks), zeros(Int, nblocks)
     D == 3 && _block_geometry!(centre, facedir, nn, dxT, b)
     OpenBoundaryPoisson(nn, dxT, active, inner, outer, ngrow, b, zeros(T, OPENBC_NMOM, nblocks),
-                        centre, facedir, nodes, _ghosted_zeros(T, nn, _ghosts(nn)))
+                        centre, facedir, nodes, _no_parts(T), _ghosted_zeros(T, nn, _ghosts(nn)))
+end
+
+_no_parts(::Type{T}) where {T} = ntuple(_ -> (zeros(T, 0, 0, 0), zeros(T, 0, 0, 0)), 3)
+
+# The buffers of the partial node sums (`_compute_node_potential!`), which only a
+# device uses: one per face, nodes by runs of blocks.
+_node_parts(::_HostBackend, ob::OpenBoundaryPoisson{T}) where {T} =
+    map(p -> map(A -> Array{T,3}(undef, 0, 0, 0), p), ob.part)
+function _node_parts(backend::AbstractBackend, ob::OpenBoundaryPoisson{T}) where {T}
+    nc = max(min(OPENBC_CHUNKS, size(ob.mom, 2)), 1)
+    return map(p -> map(A -> to_backend(backend, zeros(T, size(A, 1), size(A, 2), nc)), p), ob.nodes)
 end
 
 # The solver with its arrays where `backend` runs (`on_backend`).
@@ -130,7 +142,7 @@ _poisson_to(backend::AbstractBackend, ob::OpenBoundaryPoisson) =
                         ob.b, to_backend(backend, ob.mom), to_backend(backend, ob.centre),
                         to_backend(backend, ob.facedir),
                         map(p -> map(A -> to_backend(backend, A), p), ob.nodes),
-                        to_backend(backend, ob.phi))
+                        _node_parts(backend, ob), to_backend(backend, ob.phi))
 
 _backend(ob::OpenBoundaryPoisson) = ob.inner.backend
 _backend(mg::MultigridPoisson) = mg.backend
@@ -358,7 +370,7 @@ function _compute_node_potential!(be::KABackend, ob::OpenBoundaryPoisson{T}, nbl
         xd = side == 1 ? -ng[d] * dx[d] : (n[d] + ng[d]) * dx[d]
         I0 = -ng[e1] ÷ b - OPENBC_P - 1
         J0 = -ng[e2] ÷ b - OPENBC_P - 1
-        part = similar(A, size(A, 1), size(A, 2), nc)
+        part = ob.part[d][side]
         launch!(pbe, (1:size(A, 1), 1:size(A, 2), 1:nc), _node_partial_cell!, part, ob.mom,
                 ob.centre, ob.facedir, nblocks, per, d, xd, (I0, J0), b, dx)
         launch!(pbe, (1:size(A, 1), 1:size(A, 2), 1:1), _node_sum_cell!, A, part, nc)

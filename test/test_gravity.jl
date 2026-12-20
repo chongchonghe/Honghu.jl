@@ -130,6 +130,21 @@ end
     end
 end
 
+@testset "multigrid: a NaN in the right-hand side throws" begin
+    # `rnorm > target` is false for a NaN, which once ended the solve at once and handed
+    # back a NaN potential as solved
+    f = (x, y, z) -> exp(-20((x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2))
+    for per in ((true, true, true), (false, false, false))
+        mg = _mg_problem(f, (16, 16, 16); periodic=per)
+        mg.rhs[5, 6, 7] = NaN
+        @test_throws ErrorException _H.poisson_solve!(mg)
+    end
+    sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
+    set_initial_conditions!((x, y, z) -> (rho=1.0 + x, p=1.0), sim)
+    sim.U[Honghu.IRHO, sim.grid.lo...] = NaN
+    @test_throws ErrorException Honghu.update_potential!(sim)
+end
+
 # --- isolated boundaries -----------------------------------------------------------
 
 # A smooth compact sphere (disk in 2D) of radius R, f = (1 - r^2/R^2)^2, whose

@@ -1480,15 +1480,21 @@ sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
+host but the floor count and the time step; with self-gravity the host also reads
+whether the density changed (once per kick), the residual norm after every V-cycle
+and the dot products and norms of the bottom solve's BiCGStab. It covers the
+hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
 faces, the EMFs, the induction update and `divergence_b` included), self-gravity
 (the multigrid solver, James's method for isolated boundaries and the kicks, its
 norms and mean the device's own reductions, so that the potential agrees with the
 CPU's to the solver's tolerance rather than to the bit) and a uniform
-`external_gravity`, and refuses a simulation with anything else: radiation, a Boris
-correction, particles, mass scalars, chemistry, user sources or shock flattening.
+`external_gravity`, and refuses a simulation with anything else: `hydro = false`,
+radiation, a Boris correction, particles, mass scalars, chemistry, user sources
+(`strang_sources`), cooling, an equation of state that holds arrays
+(`TabulatedEOS`), shock flattening, a reconstruction without a cell kernel, or a
+boundary other than `Periodic`, `Outflow` or `Reflecting`.
 On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
@@ -1519,7 +1525,7 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics and ideal MHD alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, ideal MHD and gravity alone; " *
                                    "this simulation has $what"))
     sim.hydro_enabled || no("hydro = false")
     has_radiation(sim) && no("radiation")

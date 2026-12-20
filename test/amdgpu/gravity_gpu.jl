@@ -18,6 +18,11 @@
 #   - `collapse`: the same collapse with its reflecting walls, so isolated gravity by
 #     James's method (two multigrid solves, the boundary moments, the node potentials
 #     and their interpolation);
+#   - `mixed`: the collapse periodic along x and between reflecting walls along y and z
+#     (multigrid, phi = 0 on the walls);
+#   - `isolated2d`, `isolated1d`: a self-gravitating clump at 128^2 and on 256 cells with
+#     outflow boundaries (James's method in 2D, the direct sum of the face charges with
+#     ln r; in 1D the exact boundary values of one Dirichlet solve);
 #   - `external`: the Sedov blast in a uniform field (0, 0, -1), with outflow boundaries.
 #
 # The multigrid's norms and the mean of a periodic right-hand side are the device's own
@@ -67,6 +72,16 @@ jeans(n; tol=true) = P.jeans_wave(; n=(n, n, n), kJ_over_k=0.5, amplitude=1e-2,
                                           SelfGravity(G=3pi / 4))[1]
 collapse(n; tol=true, kw...) = tol ? P.spherical_collapse(; n, gravity=tight, kw...)[1] :
                                P.spherical_collapse(; n, kw...)[1]
+# a Gaussian clump at rest, its pressure a tenth of its density's, in an outflow box
+function clump(n; kw...)
+    sim = Simulation(; n, boundaries=Boundaries(Outflow()), reconstruction=PLM(), gravity=tight, kw...)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.45)^2 + (n[2] > 1 ? (y - 0.55)^2 : 0.0)
+        rho = 1e-2 + exp(-r2 / 0.01)
+        (rho=rho, p=0.1rho)
+    end
+    return sim
+end
 external(n; kw...) = P.sedov_blast(; n, reconstruction=PLM(), external_gravity=(0.0, 0.0, -1.0), kw...)[1]
 
 schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
@@ -76,6 +91,11 @@ ok = true
 # the CPU keeps subnormals, as the device does
 for (name, mk) in (("periodic", () -> collapse(64; boundaries=Boundaries(Periodic()), flush_subnormals=false)),
                    ("collapse", () -> collapse(64; flush_subnormals=false)),
+                   ("mixed", () -> collapse(64; flush_subnormals=false,
+                                             boundaries=Boundaries(; x=(Periodic(), Periodic()),
+                                                                   y=(Reflecting(), Reflecting())))),
+                   ("isolated2d", () -> clump((128, 128, 1); flush_subnormals=false)),
+                   ("isolated1d", () -> clump((256, 1, 1); flush_subnormals=false)),
                    ("external", () -> external(64; flush_subnormals=false)))
     cpu = mk()
     dev = Honghu.on_backend(cpu, gpu)
@@ -89,15 +109,20 @@ for (name, mk) in (("periodic", () -> collapse(64; boundaries=Boundaries(Periodi
         AMDGPU.synchronize()
     end
     a, b = Array(dev.U), cpu.U
-    worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
-                    for v in axes(b, 1))
+    # a variable that is zero everywhere (a momentum across a 1D or 2D run) has no scale:
+    # its difference is then taken as it is
+    worst = maximum(axes(b, 1)) do v
+        d, sc = maximum(abs, a[v, :, :, :] .- b[v, :, :, :]), maximum(abs, b[v, :, :, :])
+        sc > 0 ? d / sc : d
+    end
     phidiff = cpu.gw === nothing ? 0.0 :
               (pa = Honghu.gravitational_potential(dev); pb = Honghu.gravitational_potential(cpu);
                maximum(abs, pa .- pb) / maximum(abs, pb))
-    @printf("%-8s 64^3, %d steps: identical %s, max diff / scale %.2e (potential %.2e), t = %.6e vs %.6e, solves %d vs %d, cycles %d vs %d, CPU %.1f s, GPU %.1f s\n",
-            name, NAGREE, a == b, worst, phidiff, dev.t, cpu.t, dev.diag.gravity_solves,
+    gs = join(filter(>(1), collect(cpu.grid.n)), "x")
+    @printf("%-10s %s, %d steps: identical %s, max diff / scale %.2e (potential %.2e), t = %.6e vs %.6e, solves %d vs %d, cycles %d vs %d, CPU %.1f s, GPU %.1f s\n",
+            name, gs, NAGREE, a == b, worst, phidiff, dev.t, cpu.t, dev.diag.gravity_solves,
             cpu.diag.gravity_solves, dev.diag.gravity_cycles, cpu.diag.gravity_cycles, tc, tg)
-    record!(; test="gravity", kind="agreement", grid="64^3", scheme="$name " * schemeof(cpu),
+    record!(; test="gravity", kind="agreement", grid=gs == "64x64x64" ? "64^3" : gs, scheme="$name " * schemeof(cpu),
             steps=NAGREE, mzcps=nothing, bit_identical=a == b, max_rel_diff=worst, tolerance=TOL)
     global ok &= isfinite(worst) && worst <= TOL
 end
