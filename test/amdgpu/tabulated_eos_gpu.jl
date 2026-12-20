@@ -94,7 +94,7 @@ function agreement(grid, mk)
     @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
             grid, scheme, NAGREE, same, w, dev.t, cpu.t)
     record!(; test=TEST, kind="agreement", grid, scheme, steps=NAGREE, mzcps=nothing,
-            bit_identical=same, max_rel_diff=w)
+            bit_identical=same, max_rel_diff=w, tolerance=TOL)
     return isfinite(w) ? w : Inf
 end
 
