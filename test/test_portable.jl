@@ -89,6 +89,60 @@ function _reflecting_blast()
     return sim
 end
 
+# A blast in CGS units with the cooling table's temperature (`TabulatedEOS`): a hot sphere
+# of 1e7 K in gas of 1e4 K at 1e-24 g cm^-3, in a box 10 pc across, set by temperature so
+# that the table's inverse sets the energies. Its device form carries the table as a device
+# array. With `mhd = true`, a field of plasma beta about 1 in the ambient gas.
+const _TABLE_EOS = TabulatedEOS()
+function _tabulated_blast(; mhd=false, kw...)
+    L = 10 * Honghu.CGS.parsec
+    sim = Simulation(; n=(12, 10, 8), xhi=(L, L, L), eos=_TABLE_EOS, mhd, kw...)
+    ic = (x, y, z) -> begin
+        r2 = (x - 0.4L)^2 + (y - 0.5L)^2 + (z - 0.6L)^2
+        (rho=1e-24 * (1 + x / L), vx=1e5, T=r2 < (0.2L)^2 ? 1e7 : 1e4)
+    end
+    if mhd
+        set_initial_conditions!(ic, sim; vector_potential=(x, y, z) -> (0.0, 0.0, 2e-6 * y))
+    else
+        set_initial_conditions!(ic, sim)
+    end
+    return sim
+end
+
+# An EOS that a device kernel cannot take: a gamma-law gas whose gamma sits in a host
+# array, with no `_map_tables` method to move it.
+struct _HostOnlyEOS <: Honghu.AbstractEOS
+    gamma::Vector{Float64}
+end
+Honghu.pressure(e::_HostOnlyEOS, rho, eint) = (e.gamma[1] - 1) * eint
+Honghu.internal_energy(e::_HostOnlyEOS, rho, p) = p / (e.gamma[1] - 1)
+Honghu.soundspeed(e::_HostOnlyEOS, rho, p) = sqrt(e.gamma[1] * p / rho)
+Honghu.adiabatic_index(e::_HostOnlyEOS) = e.gamma[1]
+# One that moves its table but keeps a host field, a `String`, as a table's `source`.
+struct _NamedTableEOS{M} <: Honghu.AbstractEOS
+    lgT::M
+    source::String
+end
+Honghu._map_tables(f, e::_NamedTableEOS) = _NamedTableEOS(f(e.lgT), e.source)
+# One that keeps such a field on the host and hands kernels a form without it.
+struct _SourcedEOS{M,S} <: Honghu.AbstractEOS
+    lgT::M
+    source::S
+end
+Honghu._map_tables(f, e::_SourcedEOS) = _SourcedEOS(f(e.lgT), e.source)
+Honghu._kernel_form(e::_SourcedEOS) = _SourcedEOS(e.lgT, nothing)
+
+# The table read inside a kernel: the temperature of the cell and the energy it inverts to.
+@inline function _table_lookup_cell!(i, j, k, Tout, eout, rho, e, eos)
+    @inbounds begin
+        r = rho[i, j, k]
+        T = Honghu.temperature(eos, r, r * e[i, j, k])
+        Tout[i, j, k] = T
+        eout[i, j, k] = Honghu.eint_from_temperature(eos, r, T)
+    end
+    return nothing
+end
+
 @testset "ghost cells as cell kernels equal the slab copies" begin
     # A face with more ghost cells than interior cells wraps more than once: the slab
     # copies then read ghost cells filled by an earlier copy, which a kernel filling the
@@ -197,6 +251,8 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         # periodic, with fewer cells along y and z (2) than PPM's ghost cells (3)
         "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
+        "tabulated EOS, CGS" => _tabulated_blast,
+        "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
         "mass scalars" => _portable_blast,
         "held boundaries, a cell source, PLM" => _held_blast,
         "held boundaries, a cell source, PPM" => () -> _held_blast(; recon=PPM()),
@@ -231,14 +287,58 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
+        "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         # a source that loops over the cells on the host, and a boundary with no cell kernel
         "a function source" => () -> _held_blast(; source=(sim, t, dt, order) -> nothing),
         "a user boundary" => () -> Simulation(; n=8, boundaries=Boundaries(_HostOnlyBC())),
         # a function holding an array cannot go to a device
         "a FunctionBC holding an array" => () -> _array_bc_sim([1.0, 0, 0, 0, 1]),
-        "a tabulated EOS" => () -> Simulation(; n=8, eos=TabulatedEOS()),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
+    end
+end
+
+# The device form of a table-holding struct: `on_backend` moves the table and brings it
+# back as a host `Array`, and the extension's `Adapt.adapt_structure` converts the table
+# with the struct, as a GPU's kernel launch does to a device array. A kernel launched
+# through `launch!` reads the moved table as the host reads its own. A struct that is not
+# isbits once its tables are moved is not `_device_ready`.
+struct _ViewAdaptor end
+KernelAbstractions.Adapt.adapt_storage(::_ViewAdaptor, A::Array) = view(A, :, :)
+
+@testset "a tabulated EOS has a device form" begin
+    eos = _TABLE_EOS
+    a = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), eos)
+    @test a isa TabulatedEOS && a.lgT isa SubArray && a.lgT == eos.lgT && a.grid == eos.grid
+    @test Honghu.temperature(a, 1e-24, 1e-12) == Honghu.temperature(eos, 1e-24, 1e-12)
+    @test Honghu.eint_from_temperature(a, 1e-24, 1e4) == Honghu.eint_from_temperature(eos, 1e-24, 1e4)
+    @test KernelAbstractions.Adapt.adapt(_ViewAdaptor(), IdealGas()) === IdealGas()
+    sim = _tabulated_blast()
+    ka = Honghu.KABackend(KernelAbstractions.CPU())
+    b = Honghu.on_backend(sim, ka)
+    @test b.eos.lgT == eos.lgT && b.eos.lgT !== eos.lgT   # a copy, made by `to_backend`
+    c = Honghu.on_backend(b, Honghu.CPUThreads())
+    @test c.eos.lgT isa Matrix{Float64} && c.eos.lgT == eos.lgT
+    @test Honghu._device_ready(eos) && Honghu._device_ready(IdealGas())
+    @test !Honghu._device_ready(_HostOnlyEOS([1.0]))
+    @test !Honghu._device_ready(_NamedTableEOS(eos.lgT, "cooling table"))
+    s = _SourcedEOS(eos.lgT, "cooling table")
+    @test Honghu._device_ready(s)
+    @test Honghu._tables_to(ka, s).source == "cooling table"      # the host keeps it
+    k = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), s)           # a kernel does not
+    @test k.source === nothing && k.lgT isa SubArray && isbitstype(typeof(Honghu._map_tables(Honghu._isbits_array, k)))
+
+    # densities and specific energies across the table and beyond its edges on both axes
+    rho = [10.0^(-36 + 18 * (i - 1) / 11) for i in 1:12, j in 1:10, k in 1:3]
+    e = [10.0^(8 + 10 * (j - 1) / 9) * (1 + 0.1k) for i in 1:12, j in 1:10, k in 1:3]
+    Tref = [Honghu.temperature(eos, rho[I], rho[I] * e[I]) for I in CartesianIndices(rho)]
+    eref = [Honghu.eint_from_temperature(eos, rho[I], Tref[I]) for I in CartesianIndices(rho)]
+    for be in (ka, Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2)))
+        mv(A) = Honghu.to_backend(be, A)
+        T, E = mv(zero(rho)), mv(zero(rho))
+        Honghu.launch!(be, (1:12, 1:10, 1:3), _table_lookup_cell!, T, E, mv(rho), mv(e),
+                       Honghu._tables_to(be, eos))
+        @test Array(T) == Tref && Array(E) == eref
     end
 end
 
@@ -273,6 +373,8 @@ end
                                                              reconstruction=PLM(), amplitude=0.1)[1],
         "outflow blast 3D" => _mhd_outflow_blast,
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+        "tabulated EOS, CGS, eint" => () -> _tabulated_blast(; mhd=true, reconstruction=PLM(),
+                                                             reconstruct_eint=true),
         # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
         "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
     ]
@@ -358,6 +460,9 @@ end
         "outflow blast AdaptiveBoris, two mass scalars" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), nscalars=2),
         "outflow blast AdaptiveBoris, a CellSource" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2),
                                                                                strang_sources=CellSource(_boris_cell_push)),
+        # CGS: v_A = 2e6 cm/s in the ambient gas, above c_B0, so the table's EOS meets rho_A > 0
+        "tabulated EOS, CGS, AdaptiveBoris" => () -> _tabulated_blast(; mhd=true, boris=AdaptiveBoris(3e5),
+                                                                      reconstruction=PLM()),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
