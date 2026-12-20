@@ -58,6 +58,8 @@ end
         "held boundaries, a cell source" => () -> _held_blast(),
         "plm" => () -> P.sedov_blast(; n=16, reconstruction=PLM())[1],
         "flattening" => () -> P.sedov_blast(; n=20, flattening=true)[1],
+        # the fused sweep flattens the scalar rows as the CPU's pass does
+        "scalars flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
     ]
     for (name, mk) in makers
         a, b = mk(), mk()
@@ -80,11 +82,21 @@ end
 # as a KernelAbstractions kernel on KA's CPU backend, and must give the bits of
 # `CPUThreads`, whatever the workgroup boxes. `test/amdgpu/sedov_gpu.jl` runs it on
 # an AMD GPU.
-function _reflecting_blast()
-    sim = Simulation(; n=(12, 10, 8), boundaries=Boundaries(Reflecting()), reconstruction=PLM())
+function _reflecting_blast(; kw...)
+    sim = Simulation(; n=(12, 10, 8), boundaries=Boundaries(Reflecting()), reconstruction=PLM(), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.3)^2 + (y - 0.6)^2 + (z - 0.5)^2
         (rho=1.0 + x, vx=0.3, vy=-0.2, p=r2 < 0.04 ? 10.0 : 0.1)
+    end
+    return sim
+end
+
+# a 2D blast whose shock the flattening acts on, with outflow boundaries
+function _blast_2d()
+    sim = Simulation(; n=(24, 20, 1), boundaries=Boundaries(Outflow()), flattening=true)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.45)^2 + (y - 0.55)^2
+        (rho=1.0 + 0.2y, vx=0.1, p=r2 < 0.03 ? 10.0 : 0.1)
     end
     return sim
 end
@@ -280,11 +292,20 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         # periodic, with fewer cells along y and z (2) than PPM's ghost cells (3)
         "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
+        # shock flattening, its coefficients computed and applied by the fused sweep
+        "sedov PPM flattening" => () -> P.sedov_blast(; n=16, flattening=true)[1],
+        "sedov PLM flattening" => () -> P.sedov_blast(; n=16, reconstruction=PLM(), flattening=true)[1],
+        "reflecting flattening" => () -> _reflecting_blast(; flattening=true),
+        "2D blast flattening" => _blast_2d,
+        # ... and of the scalar rows, which the CPU's flattening pass moves with the gas
+        "mass scalars, flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
         "tabulated EOS, CGS" => _tabulated_blast,
         "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
         "cooling, ExactCooling" => _cooling_blast,
         "cooling, HeunEulerCooling" => _heun_blast,
         "cooling, power law" => _power_law_blast,
+        # cooling beside the flattening of the fused sweep
+        "cooling, flattening" => () -> _cooling_blast(; flattening=true),
         "mass scalars" => _portable_blast,
         "held boundaries, a cell source, PLM" => _held_blast,
         "held boundaries, a cell source, PPM" => () -> _held_blast(; recon=PPM()),
@@ -321,6 +342,8 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         # the cooling's work, reduced on the device
         @test (b.diag.cool_cells, b.diag.cool_failures) == (a.diag.cool_cells, a.diag.cool_failures)
         @test !exact || (b.diag.cool_steps, b.diag.cool_max) == (a.diag.cool_steps, a.diag.cool_max)
+        # flattening acted, and the device kept its fused right-hand side
+        b.hw.chi === nothing || @test b.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 && Honghu._fuses_rhs(b)
         # and back: the host copy continues the run as the CPU one does
         c = Honghu.on_backend(b, Honghu.CPUThreads())
         @test c.U == b.U && c.t == b.t && c.step == a.step && same(c.U, a.U)
@@ -333,7 +356,6 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
-        "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
         "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         "a cooling law with a host array" =>
             () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),
@@ -451,12 +473,17 @@ end
                                                              reconstruction=PLM(), amplitude=0.1)[1],
         "outflow blast 3D" => _mhd_outflow_blast,
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+        "outflow blast 3D flattening" => () -> _mhd_outflow_blast(; flattening=true),
+        "outflow blast 3D eint PLM flattening" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true,
+                                                                           flattening=true),
         "tabulated EOS, CGS, eint" => () -> _tabulated_blast(; mhd=true, reconstruction=PLM(),
                                                              reconstruct_eint=true),
         # the cooling leaves the field's energy alone (`magnetic_energy` in the kernel)
         "cooling, CGS" => () -> _cooling_blast(; mhd=true),
+        "cooling, CGS, flattening" => () -> _cooling_blast(; mhd=true, flattening=true),
         # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
         "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
+        "outflow blast 3D, scalars, flattening" => () -> _mhd_outflow_blast(; nscalars=2, flattening=true),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
@@ -485,6 +512,9 @@ end
                 step!(b, dt)
             end
             c = Honghu.on_backend(b, Honghu.CPUThreads())
+            # flattening acted, and the device kept its fused right-hand side
+            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 &&
+                                        Honghu._fuses_mhd_faces(b) && (b.nscalars > 0 || Honghu._fuses_mhd_rhs(b))
             ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
             ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
             @test ok
