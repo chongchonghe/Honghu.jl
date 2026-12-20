@@ -387,6 +387,21 @@ end
     end
 end
 
+@testset "isolated Poisson: the boundary kernels do not allocate per cell" begin
+    # James's step between the two solves: the block moments, the node potentials and
+    # their interpolation, each a cell kernel per face (threaded, so a cost per launch).
+    n = 32
+    ob = Honghu.OpenBoundaryPoisson((n, n, n), ntuple(_ -> 1.0 / n, 3))
+    ir, jr, kr = Honghu.interior_ranges(ob)
+    Honghu.poisson_rhs(ob)[ir, jr, kr] .= [exp(-40((i / n - 0.5)^2 + (j / n - 0.5)^2 + (k / n - 0.5)^2))
+                                           for i in ir, j in jr, k in kr]
+    Honghu.poisson_solve!(ob)
+    boundary!() = (nb = Honghu._compute_moments!(ob); Honghu._compute_node_potential!(ob, nb);
+                   Honghu._interpolate_potential!(ob))
+    boundary!()
+    @test minimum(@allocated(boundary!()) for _ in 1:3) / n^3 < 8.0
+end
+
 @testset "self-gravity: the kick and a step do not allocate per cell" begin
     sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
     set_initial_conditions!((x, y, z) -> (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0), sim)

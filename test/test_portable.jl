@@ -470,6 +470,112 @@ end
     end
 end
 
+# Self-gravity and a uniform external field on the device path. The solver's norms and
+# the mean of a periodic right-hand side are the device's own reductions (`mapreduce`),
+# which on KA's CPU backend add in another order than `CPUThreads`' rows: the potentials
+# then agree to the solver's tolerance, not to the bit, so these runs solve to 1e-11 (near
+# round-off at 16^3) and compare each variable to 1e-10 of its scale, the potential to
+# 1e-9. The external kick alone has no reduction
+# and stays bit for bit.
+function _gravity_blast(; n=(12, 10, 8), bc=Periodic(), gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
+                        external_gravity=nothing, reconstruction=PLM(), nscalars=0)
+    bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
+    sim = Simulation(; n, boundaries=bcs, reconstruction, gravity, external_gravity, nscalars)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
+        w = (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5)
+        nscalars == 0 ? w : (; w..., X=ntuple(s -> r2 < 0.02 ? 0.7 : 0.2 / s, nscalars))
+    end
+    return sim
+end
+
+_close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, v, :, :, :)) <=
+                                    rtol * maximum(abs, view(a, v, :, :, :)), axes(a, 1))
+
+@testset "self-gravity and an external field on the device path" begin
+    P = Honghu.Problems
+    tight = SelfGravity(G=1.0, reltol=1e-11, abstol=0.0)
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    makers = [
+        "periodic 3D" => () -> _gravity_blast(),
+        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened
+        "jeans wave 3D" => () -> P.jeans_wave(; n=(16, 16, 16), kJ_over_k=0.5, amplitude=1e-2,
+                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-11, abstol=0.0))[1],
+        "mixed (periodic x)" => () -> _gravity_blast(; bc=(Periodic(), Reflecting(), Reflecting())),
+        "isolated 3D" => () -> _gravity_blast(; n=(16, 8, 8), bc=Reflecting()),
+        "collapse" => () -> P.spherical_collapse(; n=16, gravity=tight)[1],
+        "isolated 2D" => () -> _gravity_blast(; n=(16, 12, 1), bc=Outflow()),
+        "isolated 1D" => () -> _gravity_blast(; n=(32, 1, 1), bc=Outflow()),
+        "self and external" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5)),
+        "external alone" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5)),
+        # the kicks write the momenta and the energy only: the scalar rows ride in U untouched
+        "self and external, scalars" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5), nscalars=2),
+        "external alone, scalars" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5),
+                                                           nscalars=2),
+    ]
+    for (name, mk) in makers, be in backends
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        @test b.hw.backend === be
+        b.gw === nothing || @test Honghu._backend(b.gw.solver) === be
+        for _ in 1:3
+            dt = Honghu.timestep(a)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        exact = a.gw === nothing
+        # the device's cache sees the same density changes as the CPU's: one solve each
+        exact || @test b.diag.gravity_solves == a.diag.gravity_solves
+        ok = exact ? a.U == b.U : _close(a.U, b.U)
+        ok || @info "gravity: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
+        @test ok
+        if !exact
+            @test isapprox(Honghu.gravitational_potential(b), Honghu.gravitational_potential(a);
+                           rtol=1e-9)
+        end
+        # and back: the host copy continues the run as the CPU one does
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        @test c.U == b.U && c.t == a.t && c.step == a.step
+        c.gw === nothing || @test Honghu._backend(c.gw.solver) isa Honghu.CPUThreads
+        step!(a)
+        step!(c)
+        @test exact ? c.U == a.U : _close(a.U, c.U)
+    end
+end
+
+@testset "Poisson solvers on the device path" begin
+    ka = Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2))
+    f(x, y, z) = exp(-30((x - 0.45)^2 + (y - 0.55)^2 + (z - 0.5)^2))
+    for (n, mk) in [
+        ((16, 16, 16), (n, dx) -> Honghu.MultigridPoisson(n, dx; periodic=(true, true, true))),
+        ((16, 16, 16), (n, dx) -> Honghu.MultigridPoisson(n, dx; periodic=(true, false, false))),
+        ((12, 10, 1), (n, dx) -> Honghu.MultigridPoisson(n, dx; periodic=(false, false, false))),
+        ((16, 16, 16), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
+        # 150 blocks: the device's runs of the node sums hold three blocks, the last empty
+        ((40, 40, 40), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
+        ((16, 16, 1), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
+        ((32, 1, 1), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
+    ]
+        dx = ntuple(d -> 1.0 / n[1], 3)
+        a = mk(n, dx)
+        b = Honghu._poisson_to(ka, mk(n, dx))
+        ir, jr, kr = Honghu.interior_ranges(a)
+        g = Honghu._ghosts(n)
+        rhs = [f((i - g[1] - 0.5) * dx[1], (j - g[2] - 0.5) * dx[2], (k - g[3] - 0.5) * dx[3])
+               for i in ir, j in jr, k in kr]
+        Honghu.poisson_rhs(a)[ir, jr, kr] .= rhs
+        Honghu.poisson_rhs(b)[ir, jr, kr] .= rhs
+        Honghu.poisson_solve!(a; reltol=1e-12)
+        Honghu.poisson_solve!(b; reltol=1e-12)
+        @test isapprox(b.phi, a.phi; rtol=1e-10)
+        # a NaN in the right-hand side throws on the device too, not a NaN potential
+        Honghu.poisson_rhs(b)[ir[2], jr[1], kr[1]] = NaN
+        @test_throws ErrorException Honghu.poisson_solve!(b)
+    end
+end
+
 _cell_dependent_length(u, x, y, z, t, dt, order) = x > 0.5 ? u : (u[1], u[2], u[3], u[4])
 _throws_on_ones(u, x, y, z, t, dt, order) =
     u[5] > u[1] ? Tuple(collect(u)) : throw(DomainError(u[5], "no internal energy"))
