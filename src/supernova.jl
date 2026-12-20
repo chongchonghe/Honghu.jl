@@ -6,7 +6,11 @@
 # Why this scheme: at 4 pc it keeps the remnant's final momentum within 25% of the
 # terminal momentum from n_H = 0.1 to 100 cm^-3, where heat alone falls to 2-3% of it
 # from 25 cm^-3 up (docs/tests-particles.md, the density scan); it needs no parameter
-# beyond the fits of Kim & Ostriker (2015), and it is exact in mass, momentum and energy.
+# beyond the fits of Kim & Ostriker (2015), and one explosion whose kernel lies inside the
+# box (or wraps across periodic faces) adds exactly its ejecta's mass and momentum and
+# E_sn plus their kinetic energy (with `smooth_velocity`, the default). Kernels that
+# overlap in one step, the limiter's third branch, and a kernel cut by a non-periodic
+# face do not conserve energy and momentum exactly (docs/particles.md §4.2, §4.5).
 #
 # A massive star particle explodes at the end of the step in which its `death_time`
 # falls. Its ejecta, energy and (for the composite scheme) momentum go into a buffer
@@ -20,7 +24,10 @@
 # - The ejecta take the mass fractions of the gas they join (every mass scalar scales
 #   with the density); Quokka adds nothing to its scalars unless a yield is set.
 # - Ejecta that would land outside a non-periodic box are counted in
-#   `sim.diag.sn_mass_lost`; Quokka drops them uncounted.
+#   `sim.diag.sn_mass_lost`; Quokka drops them uncounted. Their energy and momentum
+#   are dropped uncounted, as in Quokka.
+# - A simulation holds one particle type with supernova feedback, and its cells must be
+#   cubic: each type's set applies its own buffer, and the weights are a sphere's.
 # - The state is floored before a deposit, which divides by the density; Quokka's
 #   `FixupState` runs before its particle-mesh step.
 
@@ -208,12 +215,22 @@ _has_supernovae(pt::AbstractParticleType) = any(_is_sn_module, particle_physics(
 # What supernova feedback needs of a simulation; `particles` are the types, before their
 # sets exist.
 function _check_supernovae(particles, grid::CartesianGrid, hydro::Bool, boris, ::Type{T}) where {T}
-    for pt in particles
-        _has_supernovae(pt) || continue
+    sn = filter(_has_supernovae, collect(particles))
+    # each set applies its own buffer, so a second type would read the state after the
+    # first type's deposit, and the result would depend on the order of the types
+    length(sn) <= 1 ||
+        throw(ArgumentError("a simulation holds at most one particle type with supernova " *
+                            "feedback, got " * join((":$(pt.name)" for pt in sn), ", ")))
+    for pt in sn
         what = "supernova feedback (:$(pt.name))"
         hydro || throw(ArgumentError("$what deposits into the gas: it needs hydro = true"))
         all(grid.active) || throw(ArgumentError("$what is three-dimensional: it needs n[d] > 1 in " *
                                                 "every direction, got n = $(grid.n)"))
+        # the kernel's weights are those of a sphere on cubic cells
+        dx = grid.dx
+        (isapprox(dx[1], dx[2]; rtol=1e-12) && isapprox(dx[1], dx[3]; rtol=1e-12)) ||
+            throw(ArgumentError("$what needs cubic cells, the kernel's weights being those of " *
+                                "a sphere on a cubic grid: got dx = $dx"))
         T === Float64 || throw(ArgumentError("$what is in CGS units, whose momenta overflow " *
                                              "Float32: it needs T = Float64, got $T"))
         boris === nothing || throw(ArgumentError("$what does not run with the Boris correction: its " *

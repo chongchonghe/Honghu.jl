@@ -244,6 +244,12 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
                                               particles=(MassiveStar(),))
         @test_throws ArgumentError Simulation(n=16, particles=(MassiveStar(gravitating=true),))
         @test_throws ArgumentError Simulation(n=16, T=Float32, particles=(MassiveStar(),))
+        # each type would read the state after the other's deposit
+        @test_throws ArgumentError Simulation(n=16, particles=(MassiveStar(name=:a),
+                                                               MassiveStar(name=:b, scheme=SNThermalOnly())))
+        # the kernel is a sphere only on cubic cells
+        @test_throws ArgumentError Simulation(n=(16, 16, 32), xhi=(1.0, 1.0, 1.0), particles=(MassiveStar(),))
+        @test Simulation(n=(16, 16, 32), xhi=(1.0, 1.0, 2.0), particles=(MassiveStar(),)) isa Simulation
         @test_throws ArgumentError SNThermalOnly(M_ej=0.0)
         @test_throws ArgumentError SNThermalOrThermalMomentum(X_H=1.5)
         @test_throws ArgumentError SNThermalOrThermalMomentum(p_term=0.0)

@@ -326,7 +326,7 @@ sinks.mass, sinks.mdot, sim.diag.sinks_formed
 
 ### Supernova feedback
 
-`MassiveStar(; scheme)` is a star that explodes as a supernova at the end of the step in which its `death_time` falls ([Particles §4](particles.md#supernova-feedback)). The scheme is `SNThermalOrThermalMomentum()`, the default, or `SNThermalOnly()`; both take the supernova energy `E_sn` and the ejecta mass `M_ej`, and the first also the terminal momentum `p_term`, in CGS. The run must be 3D, have gas and use `T = Float64`, and a remnant should cool, so it goes with [radiative cooling](#add-radiative-cooling). A star of 20 $M_\odot$ that explodes after 0.1 Myr in gas of $n_{\rm H} = 1$ cm$^{-3}$, at 8 pc resolution:
+`MassiveStar(; scheme)` is a star that explodes as a supernova at the end of the step in which its `death_time` falls ([Particles §4](particles.md#supernova-feedback)). The scheme is `SNThermalOrThermalMomentum()`, the default, or `SNThermalOnly()`; both take the supernova energy `E_sn` and the ejecta mass `M_ej`, and the first also the terminal momentum `p_term`, in CGS. The run must be 3D, have gas, use `T = Float64` and cubic cells, and hold one particle type with supernova feedback, and a remnant should cool, so it goes with [radiative cooling](#add-radiative-cooling). A star of 20 $M_\odot$ that explodes after 0.1 Myr in gas of $n_{\rm H} = 1$ cm$^{-3}$, at 8 pc resolution:
 
 ```julia
 using Honghu
