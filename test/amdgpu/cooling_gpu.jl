@@ -114,7 +114,7 @@ function agreement(grid, mk)
     # what the cooling acts on, cell by cell: the largest relative difference of the
     # internal energy, which a variable's scale would hide in the cold gas
     ea, eb = first(field(host, :internal_energy)), first(field(cpu, :internal_energy))
-    we = maximum(abs.(ea .- eb) ./ abs.(eb))
+    we = maximum(abs.(ea .- eb) ./ max.(abs.(eb), floatmin()))
     # the work of a solver that walks a table can differ by a piece where round-off moves
     # an energy across a node; reported, and judged only through the state
     work = coolwork(dev) == coolwork(cpu)
@@ -124,7 +124,9 @@ function agreement(grid, mk)
     record!(; test=TEST, kind="agreement", grid, scheme, steps=NAGREE, mzcps=nothing,
             bit_identical=same, max_rel_diff=w, tolerance=TOL, cooling_work_equal=work,
             max_rel_diff_eint_cell=we)
-    return isfinite(w) ? w : Inf
+    # the run passes on both measures: the state against its scale, and each cell's energy
+    worst = max(w, we)
+    return isfinite(worst) ? worst : Inf
 end
 
 const IDEAL = IdealGas(; gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3))
