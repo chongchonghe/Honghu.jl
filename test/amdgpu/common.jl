@@ -3,8 +3,8 @@
 # positional arguments from `ARGS_POS` and sizes its default case by `ON_GPU`.
 #
 # `--backend=auto|cpu|amdgpu` (default `auto`) picks where the step runs. `auto` takes the
-# AMD GPU when AMDGPU.jl loads and finds one, and the CPU otherwise; `amdgpu` stops with an
-# error when there is none. The same script then runs on both, as AthenaK's one source
+# AMD GPU when AMDGPU.jl loads and finds one, and the CPU otherwise, unless the job was
+# given a GPU (below); `amdgpu` stops with an error when there is none. The same script then runs on both, as AthenaK's one source
 # runs on every Kokkos backend:
 #
 # - on the GPU, the agreement check runs the steps on the device and on `CPUThreads`, and
@@ -33,22 +33,36 @@ BACKEND_NAME in ("auto", "cpu", "amdgpu") ||
 const ARGS_POS = [a for a in ARGS if !startswith(a, "--json=") && !startswith(a, "--backend=")]
 
 # --- backend -----------------------------------------------------------------
-# AMDGPU.jl is loaded only when a GPU may be asked for, and `auto` takes a failure to
-# load it (no package in the environment, no ROCm on the machine) as "no GPU".
+# A job that its scheduler gave a GPU (Slurm's `--gres=gpu`, or ROCm's device mask) is
+# meant to run on it, and the collector passes no `--backend`: there `auto` requires the
+# GPU as `amdgpu` does, so a ROCm that fails to load fails the run instead of quietly
+# measuring the CPU under `<name>_cpu`.
+_gpu_env(v) = !(get(ENV, v, "") in ("", "-1"))
+const GPU_ALLOCATED = any(_gpu_env, ("SLURM_JOB_GPUS", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"))
+const REQUIRE_GPU = BACKEND_NAME == "amdgpu" || (BACKEND_NAME == "auto" && GPU_ALLOCATED)
+# AMDGPU.jl is loaded only when a GPU may be asked for, and `auto` with no GPU allocated
+# takes a failure to load it (no package in the environment, no ROCm on the machine) as
+# "no GPU".
 function _load_amdgpu()
     try
         @eval Main using AMDGPU
         return true
     catch err
-        BACKEND_NAME == "amdgpu" && rethrow()
+        REQUIRE_GPU && rethrow()
         @info "AMDGPU.jl does not load; running on the CPU" exception = (err, catch_backtrace())
         return false
     end
 end
+function _functional()
+    Main.AMDGPU.functional() && return true
+    REQUIRE_GPU && error("AMDGPU is not functional on this machine" *
+                         (BACKEND_NAME == "auto" ? ", though the job was given a GPU" : ""))
+    @info "AMDGPU.jl finds no usable GPU; running on the CPU"
+    return false
+end
 # (two statements: the module a `using` defines is seen only by the statements after it)
 const HAVE_AMDGPU = BACKEND_NAME != "cpu" && _load_amdgpu()
-const ON_GPU = HAVE_AMDGPU && (Main.AMDGPU.functional() ||
-                               (BACKEND_NAME == "amdgpu" && error("AMDGPU is not functional on this machine")))
+const ON_GPU = HAVE_AMDGPU && _functional()
 # The backend the agreement check runs against `CPUThreads`.
 const DEVICE = ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
                Honghu.KABackend(KernelAbstractions.CPU())

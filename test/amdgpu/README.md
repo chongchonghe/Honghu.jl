@@ -9,7 +9,9 @@ KernelAbstractions' CPU backend.
 Every script here runs on the CPU as well, unchanged, as AthenaK's one source runs on
 every Kokkos backend. `--backend=auto` (the default) takes the GPU when AMDGPU.jl finds
 one and the CPU otherwise; `--backend=cpu` or `--backend=amdgpu` forces one, and
-`amdgpu` stops with an error when there is no GPU. On the CPU the agreement check runs
+`amdgpu` stops with an error when there is no GPU. In a job given a GPU (`SLURM_JOB_GPUS`,
+`ROCR_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES` set), `auto` requires it as `amdgpu`
+does, so that a ROCm that fails to load fails the run rather than measuring the CPU. On the CPU the agreement check runs
 the device path through KernelAbstractions' CPU backend against `CPUThreads` and must
 be identical, for 100 steps; the throughput runs `CPUThreads` with its tiling on a
 128^3 grid for 100 steps, about a minute for each script on 16 cores (two for the MHD
