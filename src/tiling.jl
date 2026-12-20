@@ -312,10 +312,23 @@ function _fused_sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int
     qL = FaceStates{:L}(prim, recon, Val(D))
     qR = FaceStates{:R}(prim, recon, Val(D))
     fr = ntuple(d -> d == D ? (first(box[d]):(last(box[d]) + 1)) : box[d], Val(3))
-    launch!(backend, fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam, act1,
-            act2)
-    nscalars > 0 && launch!(backend, fr, _scalar_flux_cell!, fl, qL, qR, prim, Val(D), nscalars)
+    _launch_face_fluxes!(backend, fr, fl, qL, qR, prim, eos, solver, Val(D), gam, act1, act2,
+                         nscalars)
     launch!(backend, box, _divergence_cell!, dU, fl, Val(D), invdx, _val(nvar), ow, update)
+    return nothing
+end
+
+# The Riemann kernel of a fused sweep: with mass scalars, their fluxes in the same kernel
+# (`_hydro_scalar_flux_cell!`), which reconstructs only the upwind side's.
+function _launch_face_fluxes!(backend, fr, fl, qL, qR, prim, eos, solver, ::Val{D}, gam, act1,
+                              act2, nscalars::Int) where {D}
+    if nscalars == 0
+        launch!(backend, fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam,
+                act1, act2)
+    else
+        launch!(backend, fr, _hydro_scalar_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D),
+                gam, act1, act2, Val(nscalars))
+    end
     return nothing
 end
 
@@ -349,9 +362,8 @@ function _fused_fluxes!(backend, fl, prim, recon, eos, solver, ::Val{D}, g, gam,
     qL = FaceStates{:L}(prim, recon, Val(D))
     qR = FaceStates{:R}(prim, recon, Val(D))
     fr = face_ranges(g, Val(D))
-    launch!(_sweep_backend(backend, Val(D)), fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam,
-            g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))])
-    nscalars > 0 && launch!(backend, fr, _scalar_flux_cell!, fl, qL, qR, prim, Val(D), nscalars)
+    _launch_face_fluxes!(_sweep_backend(backend, Val(D)), fr, fl, qL, qR, prim, eos, solver,
+                         Val(D), gam, g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))], nscalars)
     return nothing
 end
 

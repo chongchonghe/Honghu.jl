@@ -161,7 +161,7 @@ include("problems/Problems.jl")
 export CartesianGrid, Simulation, set_initial_conditions!, run!, step!, timestep
 export conserved_totals, primitives, gas_temperature, radiation_temperature
 export Diagnostics, reset_diagnostics!, nrepaired
-export SourceOrder, SourceForward, SourceReverse
+export SourceOrder, SourceForward, SourceReverse, CellSource
 
 # physics
 export IdealGas, cv_from_mu, RadiationPhysics, Floors
