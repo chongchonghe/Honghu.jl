@@ -1,4 +1,4 @@
-# Honghu on an AMD GPU
+# Honghu on an AMD GPU, or on the CPU
 
 `sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: 500
 steps against the CPU, which must agree to the bit (it exits non-zero past `1e-12` of
@@ -6,20 +6,31 @@ each variable's scale), then the device's throughput. Not part of the test suite
 which never needs a GPU; `test/test_portable.jl` runs the same device path through
 KernelAbstractions' CPU backend.
 
+Every script here runs on the CPU as well, unchanged, as AthenaK's one source runs on
+every Kokkos backend. `--backend=auto` (the default) takes the GPU when AMDGPU.jl finds
+one and the CPU otherwise; `--backend=cpu` or `--backend=amdgpu` forces one, and
+`amdgpu` stops with an error when there is no GPU. On the CPU the agreement check runs
+the device path through KernelAbstractions' CPU backend against `CPUThreads` and must
+be identical, for 100 steps; the throughput runs `CPUThreads` with its tiling on a
+128^3 grid for 100 steps, about a minute for each script on 16 cores (two for the MHD
+wave). Its JSON records are named `<name>_cpu` and carry `"backend": "cpu"`, so that they
+are never compared with the GPU's. `common.jl` has the shared code.
+
 ```bash
 julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
-julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM]
+julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu]
 ```
 
 `linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
 (PLM with the van Leer limiter, LLF, SSP-RK2), the GPU rows of the AthenaK table in
-`docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and 512x256x256.
+`docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and, on the GPU,
+512x256x256.
 With `--mhd` it runs the MHD wave (LLFMHD, constrained transport), and checks the
 face-centred field against the CPU's as well, on two more cases: PPM with HLLD, and a
 blast with outflow boundaries, whose ghost faces are integrated outward:
 
 ```bash
-julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...]
+julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...] [--backend=auto|cpu|amdgpu]
 ```
 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
