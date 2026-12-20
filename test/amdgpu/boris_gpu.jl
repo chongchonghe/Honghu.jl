@@ -106,7 +106,7 @@ for boris in (AdaptiveBoris(CB0), nothing)
         end
         AMDGPU.synchronize()
     end
-    finite = isfinite(dev.t) && all(isfinite, dev.U)   # reduced on the device
+    finite = isfinite(dev.t) && all(isfinite, dev.U) && all(d -> all(isfinite, dev.B[d]), 1:3)   # reduced on the device
     @printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
             n, boris === nothing ? "ideal MHD" : nameof(typeof(boris)), nsteps, t / nsteps,
             n^3 * nsteps / t / 1e6, nrepaired(dev), finite, dev.t)

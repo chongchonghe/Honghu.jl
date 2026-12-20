@@ -310,7 +310,10 @@ function _mhd_ranges(sim, ::Val{D}) where {D}
 end
 
 # Whether the MHD right-hand side takes the device form, `_fused_mhd_rhs!`: with the
-# sweeps fused and no mass scalars (whose rows the Boris form of its stage does not carry).
+# sweeps fused and no mass scalars, for two reasons: `_fused_mhd_fluxes!` computes no
+# scalar fluxes (so even ideal MHD cannot fuse with scalars), and the Boris form of its
+# stage (`_stage_store!` with `rhoA`) does not carry the scalar rows. Lift the guard only
+# when both carry them.
 _fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0
 
 # The Riemann solves of the sweep along `D` on `faces`, into `flux` and the face arrays

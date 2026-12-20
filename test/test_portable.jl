@@ -207,6 +207,16 @@ end
 # step's bound (a max, the same in any order), on a low-beta blast where `rho_A > 0` in most
 # cells. A user's source runs only with the backend swapped on the host arrays (`on_backend`
 # refuses `strang_sources`), which checks its Boris kernel too.
+# a blast in the x-z plane, the middle direction inactive
+function _boris_xz_blast()
+    sim = Simulation(; n=(12, 1, 10), mhd=true, boris=GlobalBoris(0.2), boundaries=Boundaries(Outflow()))
+    set_initial_conditions!(sim; vector_potential=(x, y, z) -> (0.0, 0.1sinpi(2x) * cospi(2z), 0.0)) do x, y, z
+        r2 = (x - 0.4)^2 + (z - 0.6)^2
+        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, bz=0.2)
+    end
+    return sim
+end
+
 # a uniform push along x, as a user's source
 function _boris_push_x!(sim, t, dt, order)
     sim.U[Honghu.IMX, :, :, :] .+= dt .* sim.U[Honghu.IRHO, :, :, :]
@@ -221,7 +231,9 @@ end
         "outflow blast RempelBoris LLFMHD" => () -> _mhd_outflow_blast(; boris=RempelBoris(0.2), riemann=LLFMHD()),
         "outflow blast AdaptiveBoris HLLMHD eint" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), riemann=HLLMHD(),
                                                                          reconstruction=PLM(), reconstruct_eint=true),
+        "outflow blast AdaptiveBoris SSPRK3" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), integrator=SSPRK3()),
         "orszag-tang 2D AdaptiveBoris" => () -> P.orszag_tang(; n=16, boris=AdaptiveBoris(0.5))[1],
+        "x-z blast GlobalBoris, y inactive" => () -> _boris_xz_blast(),
         "brio-wu 1D AdaptiveBoris" => () -> P.brio_wu(; n=64, boris=AdaptiveBoris(0.5))[1],
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),

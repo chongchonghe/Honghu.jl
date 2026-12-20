@@ -361,6 +361,21 @@ end
             end
             @test Ul == Us
         end
+        # the fused stage of a device step (`_fused_mhd_rhs!`), with the divergence along all
+        # three directions: CPU CI never runs it, so this is its guard against the same hazard
+        if nvar == 5
+            f1, f2, f3 = rand(rng, nvar, n + 1, 1, 1), rand(rng, nvar, n, 2, 1), rand(rng, nvar, n, 1, 2)
+            args3 = (f1, f2, f3, (0.3, 0.2, 0.1), Val(true), Val(true), Val(true), Val(nvar))
+            @test readbacks(Honghu._divergence3_cell!, box, dU, args3..., (0.25, U0, 0.75, U, 0.4),
+                            rhoA) == 0
+            Ul, Us = copy(U), copy(U)
+            Honghu.launch!(Honghu.CPUThreads(), box, Honghu._divergence3_cell!, dU, args3...,
+                           (0.25, U0, 0.75, Ul, 0.4), rhoA)
+            for i in 1:n
+                Honghu._divergence3_cell!(i, 1, 1, dU, args3..., (0.25, U0, 0.75, Us, 0.4), rhoA)
+            end
+            @test Ul == Us
+        end
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), rhoA) == 0
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), nothing) == 0
         @test readbacks(Honghu._boris_source_cell!, box, U, U0, rhoA) == 0
@@ -373,6 +388,12 @@ end
         chi = reshape(rand(rng, n), n, 1, 1)
         @test readbacks(Honghu._flatten_cell!, box, qL, qR, prim, chi, Val(1), Val(nvar)) == 0
     end
+    # the inertia of a step, a kernel over the ghosts too
+    sb = Simulation(; n=(8, 6, 4), mhd=true, boris=AdaptiveBoris(0.3), boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x), vy=0.2, p=0.01, bx=0.6, bz=0.3), sb)
+    gb = sb.grid
+    @test readbacks(Honghu._boris_inertia_cell!, (1:gb.dims[1], 1:gb.dims[2], 1:gb.dims[3]), sb.mw.rhoA,
+                    sb.U, sb.B, sb.eos, sb.boris, 0.5) == 0
     Bd, B0d, E1, E2 = (rand(rng, 1, n + 1, 2, 2) for _ in 1:4)
     @test readbacks(Honghu._induction_face!, box, Bd, B0d, E1, E2, (0, 1, 0), (0, 0, 1),
                     0.1, 0.2, 0.25, 0.75, 0.4) == 0
