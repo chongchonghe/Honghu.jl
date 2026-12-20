@@ -16,12 +16,13 @@
 # `CPUThreads` and as many on the device, and the states are compared (the script exits
 # non-zero if they differ by more than `TOL`, 1e-12, of each variable's scale; with
 # `--mhd` the face-centred field too, and the same check is made with PPM and HLLD, and
-# on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU block, and on the GPU also 512 x 256 x 256, AthenaK's GPU mesh, run
-# here as one block) is stepped `steps` times (default 500 on the GPU, 100 on the CPU)
-# after two warm-up steps, and the throughput printed in million cell updates per second
-# (Mzcps), each step a full SSP-RK2 step with its time step. The state must then still be
-# finite (the field too, with `--mhd`), or the script exits non-zero: the long run checks
-# that nothing breaks over many steps.
+# on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU
+# block, and on the GPU also 512 x 256 x 256, AthenaK's GPU mesh, run here as one block)
+# is stepped `steps` times (default 500 on the GPU, 100 on the CPU) after two warm-up
+# steps, and the throughput printed in million cell updates per second (Mzcps), each step
+# a full SSP-RK2 step with its time step. The state must then still be finite (the field
+# too, with `--mhd`), or the script exits non-zero: the long run checks that nothing
+# breaks over many steps.
 
 include(joinpath(@__DIR__, "common.jl"))
 

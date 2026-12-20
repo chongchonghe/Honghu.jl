@@ -18,8 +18,9 @@
 # multiply-adds); the script exits non-zero if it exceeds `TOL`, 1e-12. Then an `n^3`
 # blast (default 256 on the GPU, 128 on the CPU) is stepped `steps` times (default 500 on
 # the GPU, 100 on the CPU) after two warm-up steps, and the throughput printed in million
-# cell updates per second (Mzcps), each step a full SSP-RK2 step with its time step. The state must then still be finite, or the
-# script exits non-zero: the long run checks that nothing breaks over many steps.
+# cell updates per second (Mzcps), each step a full SSP-RK2 step with its time step. The
+# state must then still be finite, or the script exits non-zero: the long run checks that
+# nothing breaks over many steps.
 
 include(joinpath(@__DIR__, "common.jl"))
 

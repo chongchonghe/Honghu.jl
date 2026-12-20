@@ -12,11 +12,11 @@
 # - on the CPU, the agreement check runs them through KernelAbstractions' CPU backend
 #   (the device path: the same `on_backend`, launches and reductions) and on
 #   `CPUThreads`; the throughput runs `CPUThreads` with its default tiling, the CPU's own
-#   path.
+#   path. Its records are named `<name>_cpu`, so that a collector keying on `test`,
+#   `grid` and `scheme` never compares them with the GPU's.
 #
 # Either agreement passes when the largest difference over each variable's scale is within
-# the script's tolerance (CLAUDE.md here); whether the two are identical is recorded. Its records are named `<name>_cpu`, so that a collector keying on `test`,
-#   `grid` and `scheme` never compares them with the GPU's.
+# the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
 
 using Honghu, KernelAbstractions, Printf
 
