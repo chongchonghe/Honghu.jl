@@ -93,7 +93,7 @@ the CPU's to the solver's tolerance, not to the bit, and the cycle count may dif
 Built for self-gravity ([`SelfGravity`](@ref)); it knows no physics.
 """
 mutable struct MultigridPoisson{T<:AbstractFloat,A<:AbstractArray{T,3},M<:AbstractMatrix{T},
-                                B<:AbstractBackend}
+                                B<:AbstractBackend,H}
     const n::NTuple{3,Int}
     const dx::NTuple{3,T}
     const active::NTuple{3,Bool}
@@ -111,6 +111,7 @@ mutable struct MultigridPoisson{T<:AbstractFloat,A<:AbstractArray{T,3},M<:Abstra
     const bottom_reltol::T
     const bottom_maxiter::Int
     const backend::B                    # where the cell kernels run
+    const host_bottom::H                # on a device, the bottom level's solver on the host
     bottom_failures::Int
 end
 
@@ -168,7 +169,25 @@ function MultigridPoisson(n, dx; periodic, maxorder::Integer=3, threaded::Bool=t
     MultigridPoisson(nn, dxT, active, per, Int(maxorder), _ghosted_zeros(T, nn, g),
                      _ghosted_zeros(T, nn, g), bval, levels, bottom, threaded, Int(nu1),
                      Int(nu2), Int(max_cycles), T(bottom_reltol), Int(bottom_maxiter),
-                     CPUThreads(), 0)
+                     CPUThreads(), nothing, 0)
+end
+
+# On a device the bottom solve runs on the host, on a solver of the bottom level alone
+# (`_bottom_solve!`): BiCGStab on a few hundred cells is all reductions, each a sync of
+# the device (79 a V-cycle on the 9^3 bottom of a 288^3 grid, 4 ms of its 16 ms), while
+# a copy each way and the CPU's own solve cost a fraction of that. The host solve is the
+# CPU's code on the CPU's arrays, so it gives the CPU's bits.
+function _host_bottom(mg::MultigridPoisson)
+    bot = last(mg.levels)
+    dxb = mg.dx
+    for _ in 2:length(mg.levels)                  # as the constructor coarsens
+        dxb = ntuple(d -> mg.active[d] ? 2dxb[d] : dxb[d], 3)
+    end
+    hb = MultigridPoisson(bot.n, dxb; periodic=mg.periodic, maxorder=mg.maxorder, threaded=false,
+                          bottom_reltol=mg.bottom_reltol, bottom_maxiter=mg.bottom_maxiter)
+    length(hb.levels) == 1 && hb.levels[1].order == bot.order && hb.levels[1].idx2 == bot.idx2 ||
+        error("MultigridPoisson: the host copy of the bottom level differs from it")
+    return hb
 end
 
 # The solver with its arrays where `backend` runs (`on_backend`), the state of its
@@ -180,7 +199,8 @@ function _poisson_to(backend::AbstractBackend, mg::MultigridPoisson)
     return MultigridPoisson(mg.n, mg.dx, mg.active, mg.periodic, mg.maxorder, mv(mg.phi),
                             mv(mg.rhs), map(p -> map(mv, p), mg.bval), levels, map(mv, mg.bottom),
                             mg.threaded, mg.nu1, mg.nu2, mg.max_cycles, mg.bottom_reltol,
-                            mg.bottom_maxiter, backend, mg.bottom_failures)
+                            mg.bottom_maxiter, backend,
+                            backend isa _HostBackend ? nothing : _host_bottom(mg), mg.bottom_failures)
 end
 
 # The two directions other than `d`, in increasing order.
@@ -502,7 +522,7 @@ end
 function _vcycle!(mg::MultigridPoisson{T}, li::Int, ::Val{A}) where {T,A}
     l = mg.levels[li]
     if li == length(mg.levels)
-        _bottom_solve!(mg, l, Val(A))
+        _bottom!(mg, mg.host_bottom, l, Val(A))
         return nothing
     end
     for _ in 1:mg.nu1
@@ -536,6 +556,20 @@ function _remove_mean!(be, A, box, buf, threaded)
     mean = _sum(be, A, box, buf, threaded) / ncell
     _mg_launch!(be, threaded, box, _add_const_cell!, A, -mean)
     return A
+end
+
+# The bottom solve where the solver runs, or on its host copy: the right-hand side
+# over, the solution back (from zero, as on the device).
+_bottom!(mg, ::Nothing, l, ::Val{A}) where {A} = _bottom_solve!(mg, l, Val(A))
+function _bottom!(mg, hb::MultigridPoisson, l, ::Val{A}) where {A}
+    hl = hb.levels[1]
+    copyto!(hl.rhs, l.rhs)
+    fill!(hl.phi, zero(eltype(hl.phi)))
+    f0 = hb.bottom_failures
+    _bottom_solve!(hb, hl, Val(A))
+    mg.bottom_failures += hb.bottom_failures - f0
+    copyto!(l.phi, hl.phi)
+    return nothing
 end
 
 # BiCGStab for `L x = b` on the bottom level, homogeneous boundaries, from x = 0, to
