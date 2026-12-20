@@ -24,13 +24,21 @@ end
 # a `CellSource` that kicks the gas along -z and decays the first scalar.
 _held_y(x, y, z, t) = (1.0 + 0.1x, 0.0, 0.2 * (1 + t), 0.0, 1.5 + 0.02 * (1 + t)^2 / (1.0 + 0.1x),
                        0.3 * (1.0 + 0.1x), 0.7 * (1.0 + 0.1x))
-_kick_decay(u, x, y, z, t, dt) = (u[1], u[2], u[3], u[4] - u[1] * dt,
-                                  u[5] - u[4] * dt + u[1] * dt^2 / 2, u[6] * (1 - dt), u[7])
-function _held_blast(; recon=PLM(), source=CellSource(_kick_decay), n=(12, 10, 8))
+_kick_decay(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
+                                         u[5] - u[4] * dt + u[1] * dt^2 / 2,
+                                         u[6] * (order == SourceForward ? 1 - dt : 1 - 2dt), u[7])
+# Every face held: a constant inflow on the low x face and a state of position and time
+# on the five others.
+_held_all(x, y, z, t) = (1.0 + 0.1y, 0.1 * (1 + t), 0.0, -0.05z, 1.5 + (0.01 * (1 + t)^2 +
+                         0.0025 * z^2) / (2 * (1.0 + 0.1y)), 0.2, 0.8 * (1.0 + 0.1y))
+function _held_blast(; recon=PLM(), source=CellSource(_kick_decay), n=(12, 10, 8),
+                     riemann=HLLC(), all_held=false)
     inflow = Fixed((1.0, 0.5, 0.0, 0.0, 1.5 + 0.125, 0.9, 0.1))
-    b = Boundaries((inflow, Outflow()), (FunctionBC(_held_y), FunctionBC(_held_y)),
-                   (Reflecting(), Reflecting()))
-    sim = Simulation(; n, nscalars=2, boundaries=b, reconstruction=recon, strang_sources=source)
+    held = FunctionBC(all_held ? _held_all : _held_y)
+    b = all_held ? Boundaries((inflow, held), (held, held), (held, held)) :
+        Boundaries((inflow, Outflow()), (held, held), (Reflecting(), Reflecting()))
+    sim = Simulation(; n, nscalars=2, boundaries=b, reconstruction=recon, riemann,
+                     strang_sources=source)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2
         (rho=1.0 + 0.2y, vx=0.2, p=r2 < 0.04 ? 10.0 : 0.6, X=(r2 < 0.04 ? 1.0 : 0.0, 0.5))
@@ -192,8 +200,11 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "mass scalars" => _portable_blast,
         "held boundaries, a cell source, PLM" => _held_blast,
         "held boundaries, a cell source, PPM" => () -> _held_blast(; recon=PPM()),
+        "mass scalars, LLF" => () -> _held_blast(; riemann=LLF()),
+        "mass scalars, PCM" => () -> _held_blast(; recon=PCM()),
+        "every face held" => () -> _held_blast(; all_held=true),
         "held boundaries, 2D" => () -> _held_blast(; n=(12, 10, 1),
-                                               source=CellSource((u, x, y, z, t, dt) -> u)),
+                                               source=CellSource((u, x, y, z, t, dt, order) -> u)),
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -330,6 +341,10 @@ end
     end
 end
 
+_cell_dependent_length(u, x, y, z, t, dt, order) = x > 0.5 ? u : (u[1], u[2], u[3], u[4])
+_throws_on_ones(u, x, y, z, t, dt, order) =
+    u[5] > u[1] ? Tuple(collect(u)) : throw(DomainError(u[5], "no internal energy"))
+
 # A `CellSource` is the function source it stands for: the same arithmetic per cell,
 # called by the simulation instead of looped over by the user.
 function _kick_decay!(sim, t, dt, order)
@@ -337,12 +352,12 @@ function _kick_decay!(sim, t, dt, order)
     for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
         u = ntuple(n -> sim.U[n, i, j, k], 7)
         x, y, z = Honghu.cellcenter(g, i, j, k)
-        sim.U[:, i, j, k] .= _kick_decay(u, x, y, z, t, dt)
+        sim.U[:, i, j, k] .= _kick_decay(u, x, y, z, t, dt, order)
     end
     return nothing
 end
 
-_heat_by_t(u, x, y, z, t, dt) = Base.setindex(u, u[5] + t, 5)
+_heat_by_t(u, x, y, z, t, dt, order) = Base.setindex(u, u[5] + t, 5)
 function _heat_by_t!(sim, t, dt, order)
     g = sim.grid
     sim.U[5, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .+= t
@@ -359,10 +374,21 @@ end
     end
     @test a.U == b.U
     # a function of the wrong length is caught when the simulation is built
-    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> (u..., 0.0)))
-    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> (u[1], u[2], u[3], u[4])))
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt, order) -> (u..., 0.0)))
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4])))
     # ... also where inference does not give the length
-    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> Tuple(collect(u)[1:4])))
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt, order) -> Tuple(collect(u)[1:4])))
+    # a length that depends on the cell (a Union of tuple types) is refused
+    @test_throws ArgumentError Simulation(; n=8, strang_sources=CellSource(_cell_dependent_length))
+    # where inference does not give the length and `f` throws on a state of ones, the
+    # check says so rather than passing the error on
+    err = try
+        Simulation(; n=8, strang_sources=CellSource(_throws_on_ones))
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("could not be checked", err.msg)
     # the times it is given are the function form's (the step's start before the advance,
     # its end after it: the trapezoid rule); a source that heats by `t` tells them apart
     c = _held_blast(; source=CellSource(_heat_by_t))

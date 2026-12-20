@@ -57,8 +57,9 @@ blast(x, y, z) = (r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2;
 # the y faces: a gas moving along y faster as time goes on, its density varying along x
 held_y(x, y, z, t) = (1.0 + 0.1x, 0.0, 0.2 * (1 + t), 0.0, 1.5 + 0.02 * (1 + t)^2 / (1.0 + 0.1x),
                       0.3 * (1.0 + 0.1x), 0.7 * (1.0 + 0.1x))
-kick_decay(u, x, y, z, t, dt) = (u[1], u[2], u[3], u[4] - u[1] * dt,
-                                 u[5] - u[4] * dt + u[1] * dt^2 / 2, u[6] * (1 - dt), u[7])
+kick_decay(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
+                                        u[5] - u[4] * dt + u[1] * dt^2 / 2,
+                                        u[6] * (order == SourceForward ? 1 - dt : 1 - 2dt), u[7])
 
 function make(case, m; flush_subnormals=true)
     if case == "scalars"
@@ -89,7 +90,8 @@ for case in ("scalars", "held")
         step!(dev)
     end
     a, b = Array(dev.U), cpu.U
-    worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
+    worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) /
+                    max(maximum(abs, b[v, :, :, :]), floatmin(Float64))
                     for v in axes(b, 1))
     @printf("%s, 64^3, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n", case,
             NAGREE, a == b, worst, dev.t, cpu.t)

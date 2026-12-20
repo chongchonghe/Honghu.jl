@@ -174,31 +174,34 @@ Quokka's `enum class SourceOrder { forward, reverse }`.
     CellSource(f)
 
 A user source that changes each cell from its own state alone, given as the
-`strang_sources` of [`Simulation`](@ref): `f(u, x, y, z, t, dt) -> u_new`, where
-`u` is the cell's conserved gas state as a tuple, `(rho, mx, my, mz, E, rho X_1, ...)`,
-`NHYDRO + nscalars` numbers (with MHD `E` holds the field's energy too), `(x, y, z)`
-the cell's centre, `t` the time of the half step's end that touches the advance
-(`sim.t` before the advance, `sim.t + dt_step` after it, as a function
-`strang_sources` gets: the two half steps together are the trapezoid rule) and `dt`
-the half step's length.
-It returns the new state, a tuple of the same length. The simulation applies it to
-every interior cell, for half a step before the advance and half after it, as it
-calls a function `strang_sources`.
+`strang_sources` of [`Simulation`](@ref): `f(u, x, y, z, t, dt, order) -> u_new`,
+where `u` is the cell's conserved gas state as a tuple, `(rho, mx, my, mz, E, rho X_1,
+...)`, `NHYDRO + nscalars` numbers (with MHD `E` holds the field's energy too),
+`(x, y, z)` the cell's centre, `t` the time of the half step's end that touches the
+advance (`sim.t` before the advance, `sim.t + dt_step` after it: the two half steps
+together are the trapezoid rule), `dt` the half step's length and `order` its
+[`SourceOrder`](@ref), as a function `strang_sources` receives them. It returns the
+new state, a tuple of the same length, whose type inference can tell. The simulation
+applies it to every interior cell, for half a step before the advance and half after
+it, as it calls a function `strang_sources`.
+
+`f` must be pure: it may read the numbers it captures, but must not change anything,
+because the cells are called in any order and at the same time, on many threads and,
+on the CPU, several cells to a vector instruction.
 
 It is the form a device can run: `f` is called inside a cell kernel
 ([`launch!`](@ref)), so it runs wherever the simulation runs, a GPU after
-[`on_backend`](@ref) included, and on the CPU vectorised over a row. A function
-`f(sim, t, dt, order)` instead loops over the cells itself, on the host, so a
-simulation on a device refuses it. On a device `f` must be isbits (a function, or a
-callable struct or closure holding only numbers and tuples: an array it needs goes to
-the device by other means) and compile for the device (no allocation, no strings, no
-exceptions). A transcendental function (`exp`, `sin`) is the device's own there and
-may differ from the CPU's by an ulp.
+[`on_backend`](@ref) included. A function `f(sim, t, dt, order)` instead loops over
+the cells itself, on the host, so a simulation on a device refuses it. On a device `f`
+must be isbits (a function, or a callable struct or closure holding only numbers and
+tuples: an array it needs goes to the device by other means) and compile for the
+device (no allocation, no strings, no exceptions). A transcendental function (`exp`,
+`sin`) is the device's own there and may differ from the CPU's by an ulp.
 
 ```julia
 # a uniform field along -z, as a momentum and energy kick (gz = 1)
-kick(u, x, y, z, t, dt) = (u[1], u[2], u[3], u[4] - u[1] * dt,
-                           u[5] - u[4] * dt + u[1] * dt^2 / 2)
+kick(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
+                                  u[5] - u[4] * dt + u[1] * dt^2 / 2)
 Simulation(n = (64, 64, 64), strang_sources = CellSource(kick))
 ```
 
@@ -211,11 +214,25 @@ end
 
 # The rows `f` returns, checked once when the simulation is built, by inference, or, where
 # inference does not give the length, by calling it once on a state of ones: a kernel
-# cannot report the mismatch.
+# cannot report the mismatch. A `Union` of return types is refused, since its length can
+# depend on the cell.
 function _check_cell_source(src::CellSource, nvar::Int, ::Type{T}) where {T}
-    m = _returned_rows(Base.promote_op(src.f, NTuple{nvar,T}, T, T, T, T, T))
-    m === nothing && (m = length(src.f(ntuple(_ -> one(T), nvar), zero(T), zero(T), zero(T),
-                                       zero(T), zero(T))))
+    R = Base.promote_op(src.f, NTuple{nvar,T}, T, T, T, T, T, SourceOrder)
+    R isa Union && throw(ArgumentError(
+        "CellSource: f returns a Union of types ($R), whose length may depend on the cell; " *
+        "return one tuple type"))
+    m = _returned_rows(R)
+    if m === nothing
+        v = try
+            src.f(ntuple(_ -> one(T), nvar), zero(T), zero(T), zero(T), zero(T), zero(T),
+                  SourceForward)
+        catch err
+            throw(ArgumentError("CellSource: the length of what f returns could not be checked: " *
+                                "inference does not give it, and f threw $(typeof(err)) on a " *
+                                "state of ones; return a tuple whose type inference can tell"))
+        end
+        m = length(v)
+    end
     m == nvar ||
         throw(DimensionMismatch("CellSource returns $m components but the state has $nvar"))
     return nothing
@@ -227,11 +244,11 @@ _returned_rows(R) = !(R isa DataType) ? nothing :
 
 # The user's source on one cell, a kernel for `launch!`: the state loaded, the function
 # called, the result stored.
-@inline function _cell_source!(i, j, k, U::AbstractArray{T,4}, f::F, g, t, dt,
+@inline function _cell_source!(i, j, k, U::AbstractArray{T,4}, f::F, g, t, dt, order,
                                nv::Val{N}) where {T,F,N}
     u = _load_rows(U, nv, i, j, k)
     x, y, z = cellcenter(g, i, j, k)
-    v = f(u, x, y, z, t, dt)
+    v = f(u, x, y, z, t, dt, order)
     _store_rows!(U, ntuple(n -> T(v[n]), nv), i, j, k)    # checked: a short `v` throws
     return nothing
 end
@@ -241,7 +258,7 @@ end
 @inline _user_source!(f, sim, t, dt, order) = (f(sim, t, dt, order); nothing)
 @inline function _user_source!(src::CellSource, sim, t, dt, order)
     launch!(sim.hw.backend, interior_box(sim.grid), _cell_source!, sim.U, src.f, sim.grid, t,
-            dt, Val(nhydrovars(sim)))
+            dt, order, Val(nhydrovars(sim)))
     return nothing
 end
 

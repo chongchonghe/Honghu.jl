@@ -474,11 +474,11 @@ With several operators that do not commute, use `order`: it is `SourceForward` b
 
 ### A source of one cell, on the CPU or a GPU
 
-A source that changes each cell from its own state alone is a `CellSource(f)`: `f(u, x, y, z, t, dt)` takes the cell's conserved state `u`, the tuple `(rho, rho vx, rho vy, rho vz, E, rho X_1, ...)` of `5 + nscalars` numbers, its centre and the half step, and returns the new state. The simulation applies it to every interior cell, at the same two half steps, in a cell kernel: on the CPU it is threaded and vectorised over a row, and after [`on_backend`](reference/simulation.qmd#on_backend) it runs on the GPU, where a function `f(sim, t, dt, order)` is refused, because it loops over the cells on the host. On a GPU `f` must be `isbits` and allocate nothing, as a `FunctionBC` must. The field above, as a `CellSource`:
+A source that changes each cell from its own state alone is a `CellSource(f)`: `f(u, x, y, z, t, dt, order)` takes the cell's conserved state `u`, the tuple `(rho, rho vx, rho vy, rho vz, E, rho X_1, ...)` of `5 + nscalars` numbers, its centre and the half step, and returns the new state. The simulation applies it to every interior cell, at the same two half steps, in a cell kernel: on the CPU it is threaded, and after [`on_backend`](reference/simulation.qmd#on_backend) it runs on the GPU, where a function `f(sim, t, dt, order)` is refused, because it loops over the cells on the host. `f` must be pure: it may read the numbers it captures but must not change anything, since the cells run in any order and at once. `order` is `SourceForward` or `SourceReverse`, as for the function form. On a GPU `f` must be `isbits` and allocate nothing, as a `FunctionBC` must. The field above, as a `CellSource`:
 
 ```julia
 using Honghu
-function midplane_kick(u, x, y, z, t, dt)
+function midplane_kick(u, x, y, z, t, dt, order)
     dp = -sign(y - 0.5) * u[1] * dt
     return (u[1], u[2], u[3] + dp, u[4], u[5] + dp * (u[3] + dp / 2) / u[1])
 end

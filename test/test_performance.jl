@@ -110,7 +110,7 @@ end
                                                   hw.prim, sim.eos, sim.riemann, Val(D), 5 / 3,
                                                   true, true, Val(2)), sim) < LIMIT
     end
-    src = CellSource((u, x, y, z, t, dt) -> (u[1], u[2], u[3], u[4] - u[1] * dt, u[5], u[6], u[7]))
+    src = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4] - u[1] * dt, u[5], u[6], u[7]))
     @test bytes_per_cell(() -> Honghu._user_source!(src, sim, 0.0, 0.1, SourceForward), sim) < LIMIT
 end
 

@@ -132,9 +132,9 @@ function _floor_cons2prim!(prim::AbstractArray{T,4}, U::AbstractArray{T,4}, eos:
         "_floor_cons2prim!: the state has $(size(U, 1)) rows, not $(NHYDRO + nscalars)"))
     n1, n2, n3 = g.dims
     eint_min = internal_energy(eos, floors.rho, floors.pressure)
-    c = launch_reduce(+, 0, backend, (1:n1, 1:n2, 1:n3), _floor_prim_cell!, prim, U, eos,
+    c = launch_reduce(+, Int64(0), backend, (1:n1, 1:n2, 1:n3), _floor_prim_cell!, prim, U, eos,
                       floors, eint_min, bfield, Val(Int(nscalars)), Val(renormalise))
-    return c & ((1 << 32) - 1), c >> 32
+    return Int(c & ((Int64(1) << 32) - 1)), Int(c >> 32)
 end
 
 @inline function _floor_prim_cell!(i, j, k, prim, U::AbstractArray{T,4}, eos,
@@ -164,7 +164,7 @@ end
             end
         end
     end
-    return Int(reset) + Int(fixed) + (Int(clipped) << 32)
+    return Int64(reset) + Int64(fixed) + (Int64(clipped) << 32)
 end
 
 # The scalars of a cell scaled to add up to `rho`, as `_scalar_floor_cell!` does, and
