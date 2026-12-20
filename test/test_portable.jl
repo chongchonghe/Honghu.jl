@@ -121,6 +121,16 @@ end
 Honghu.net_heating_rate(f::_HostOnlyCooling, eos, rho, eint) = -f.Lambda[1] * rho^2
 Honghu.hydrogen_mass_fraction(::_HostOnlyCooling) = 0.7
 
+# One that moves its table but keeps its file name, a `String`, with no `_kernel_form` to
+# drop it: refused on a device, as `_NamedTableEOS` is.
+struct _NamedTableCooling{M} <: Honghu.AbstractCoolingFunction
+    rate::M
+    source::String
+end
+Honghu._map_tables(f, c::_NamedTableCooling) = _NamedTableCooling(f(c.rate), c.source)
+Honghu.net_heating_rate(f::_NamedTableCooling, eos, rho, eint) = -f.rate[1, 1] * rho^2
+Honghu.hydrogen_mass_fraction(::_NamedTableCooling) = 0.7
+
 # The same blast cooling (`cooling_step!` as a cell kernel): the table's law integrated
 # exactly with the table's temperature, the same by the Heun-Euler pair with a uniform
 # heating, and a power law with an ideal gas. The hot sphere cools by about a tenth of
@@ -209,6 +219,8 @@ end
         "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         "a cooling law with a host array" =>
             () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),
+        "a cooling law with a host string" =>
+            () -> Simulation(; n=8, cooling=Cooling(_NamedTableCooling(fill(1e-22, 2, 2), "a table"))),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
@@ -282,6 +294,7 @@ end
     @test h.cooling.f.rate isa Matrix{Float64} && h.cooling.f.rate == c.f.rate
     @test Honghu._device_ready(c) && Honghu._device_ready(Cooling(PowerLawCooling(; Lambda0=1e-22, alpha=0.5)))
     @test !Honghu._device_ready(Cooling(_HostOnlyCooling([1e-22])))
+    @test !Honghu._device_ready(Cooling(_NamedTableCooling(fill(1e-22, 2, 2), "a table")))
 end
 
 # Ideal MHD on the device path: the sweeps with their face arrays, the EMFs, the induction

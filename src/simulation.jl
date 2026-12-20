@@ -1482,8 +1482,10 @@ through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count, the time step and the cooling's work counts. Without
 cooling the state is that of a CPU run with `flush_subnormals = false` to the
-bit; with cooling it agrees to round-off, the device's `log1p`, `expm1` and `^`
-being its own. It covers the hydrodynamics (PCM, PLM
+bit. With cooling the device's `log1p` and `^` are its own and differ from Julia's
+in the last bit: [`ExactCooling`](@ref) turns that into round-off, while
+[`HeunEulerCooling`](@ref) can take another substep sequence, a difference of its
+own error tolerance. It covers the hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
 faces, the EMFs, the induction update and `divergence_b` included), with
@@ -1534,7 +1536,9 @@ function _check_device(sim::Simulation)
     sim.strang_sources === nothing || no("user sources (strang_sources)")
     # cooling runs on a device, its table moved there with it (`_map_tables`)
     sim.cooling === nothing || _device_ready(sim.cooling) ||
-        no("a cooling law or solver that holds arrays and has no `_map_tables` method to move them")
+        no("the cooling $(nameof(typeof(sim.cooling.f))) with $(nameof(typeof(sim.cooling.solver))), " *
+           "which a device kernel cannot take: it is not isbits once its tables are moved " *
+           "(`_map_tables`, `_kernel_form`)")
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
