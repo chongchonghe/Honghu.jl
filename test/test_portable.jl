@@ -558,12 +558,13 @@ end
 # 1e-9. The external kick alone has no reduction
 # and stays bit for bit.
 function _gravity_blast(; n=(12, 10, 8), bc=Periodic(), gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
-                        external_gravity=nothing, reconstruction=PLM())
+                        external_gravity=nothing, reconstruction=PLM(), nscalars=0)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
-    sim = Simulation(; n, boundaries=bcs, reconstruction, gravity, external_gravity)
+    sim = Simulation(; n, boundaries=bcs, reconstruction, gravity, external_gravity, nscalars)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
-        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5)
+        w = (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5)
+        nscalars == 0 ? w : (; w..., X=ntuple(s -> r2 < 0.02 ? 0.7 : 0.2 / s, nscalars))
     end
     return sim
 end
@@ -589,6 +590,10 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         "isolated 1D" => () -> _gravity_blast(; n=(32, 1, 1), bc=Outflow()),
         "self and external" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5)),
         "external alone" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5)),
+        # the kicks write the momenta and the energy only: the scalar rows ride in U untouched
+        "self and external, scalars" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5), nscalars=2),
+        "external alone, scalars" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5),
+                                                           nscalars=2),
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -652,14 +657,15 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60, nscalars=0)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
-    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(),
+    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
                      gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
                      particles=(Gravitating(name=:p),))
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
-        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5)
+        X = nscalars == 0 ? nothing : (r2 < 0.02 ? 0.9 : 0.1,)
+        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, X=X)
     end
     rng = Random.Xoshiro(7)
     x = [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
@@ -680,6 +686,8 @@ end
         "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
         "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
+        # the kicks of gas and particles leave the scalar rows to the advection
+        "with a mass scalar" => () -> _particle_blast(; nscalars=1),
     ]
     # The device deposit adds atomically, in an order of its own: the density, and the
     # potential solved for it, agree to round-off, and the solver's tolerance.
@@ -697,6 +705,8 @@ end
         end
         @test length(b.particles.p) == length(a.particles.p)
         @test b.diag.particles_lost == a.diag.particles_lost
+        @test isapprox(b.diag.particle_mass_lost, a.diag.particle_mass_lost; rtol=1e-12)
+        @test all(isapprox.(b.diag.particle_momentum_lost, a.diag.particle_momentum_lost; rtol=1e-12, atol=1e-15))
         @test b.diag.gravity_solves == a.diag.gravity_solves
         ok = _close(a.U, b.U) && pclose(a.particles.p, b.particles.p)
         ok || @info "particles: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)

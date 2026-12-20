@@ -272,15 +272,14 @@ end
 
 # Whether star `p` explodes in a step that ends at `tend`.
 @inline _sn_explodes(stage, death_time, tend) = stage == SN_PROGENITOR && tend > death_time
-@inline _sn_due(p, _, _, stage, death_time, tend) = @inbounds Int(_sn_explodes(stage[p], death_time[p], tend))
+@inline _sn_due(p, stage, death_time, tend) = @inbounds Int(_sn_explodes(stage[p], death_time[p], tend))
 
 function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where {T}
     tend = t + dt
     np = length(ps)
     np == 0 && return nothing
     # a reduction over the particles where they live: on a device, one number to the host
-    nexp = launch_reduce(+, 0, _particle_backend(sim), (1:np, 1:1, 1:1), _sn_due, ps.stage,
-                         ps.death_time, T(tend))
+    nexp = launch_reduce(+, 0, _particle_backend(sim), 1:np, _sn_due, ps.stage, ps.death_time, T(tend))
     nexp == 0 && return nothing
     # floored first: the closing kick may follow an unrepaired last stage, and the
     # deposit reads the specific energy and velocity of every cell in its kernel
