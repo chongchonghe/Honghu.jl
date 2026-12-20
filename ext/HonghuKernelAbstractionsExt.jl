@@ -22,6 +22,12 @@ Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
 Adapt.adapt_structure(to, B::Honghu.MagneticField) =
     Honghu.MagneticField(map(A -> Adapt.adapt(to, A), B.b), B.o)
 
+# An equation of state or a cooling law goes to the device in its kernel form, with the
+# arrays of its tables as device arrays (`_kernel_form`, `_map_tables`, `src/tables.jl`);
+# one with no table is itself.
+Adapt.adapt_structure(to, x::Union{Honghu.AbstractEOS,Honghu.AbstractCoolingFunction,Honghu.Cooling}) =
+    Honghu._map_tables(A -> Adapt.adapt(to, A), Honghu._kernel_form(x))
+
 # The work-item `I` of an `ndrange` the size of the box is the cell
 # `I .+ offset`, with `offset = first.(box) .- 1`.
 @kernel function _cell_kernel!(f, offset, args)
@@ -52,6 +58,24 @@ function Honghu.launch!(b::KABackend{<:KA.Backend}, r::UnitRange{Int}, f::F,
     _particle_kernel!(b.backend, PARTICLE_WORKGROUP)(f, first(r) - 1, args; ndrange=length(r))
     _wait(b.backend)
     return nothing
+end
+
+# The particle form of the reduction: every work-item writes its particle's value, and
+# the device's own `reduce` combines them.
+@kernel function _particle_reduce_kernel!(out, f, offset, args)
+    p = @index(Global, Linear)
+    @inbounds out[p] = f(p + offset, args...)
+end
+
+function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend}, r::UnitRange{Int},
+                              f::F, args::Vararg{Any,N}) where {O,V,F,N}
+    isempty(r) && return init
+    out = KA.allocate(b.backend, V, length(r))
+    _particle_reduce_kernel!(b.backend, PARTICLE_WORKGROUP)(out, f, first(r) - 1, args;
+                                                           ndrange=length(r))
+    m = reduce(op, out; init)
+    KA.unsafe_free!(out)
+    return m
 end
 
 # Work-items per workgroup of a particle launch: a wavefront on AMD (64) and two warps
