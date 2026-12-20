@@ -90,6 +90,28 @@ end
     @test bytes_per_cell(() -> Honghu.enforce_floors!(sim.U, sim.eos, g, sim.floors, 2), sim) < LIMIT
     @test bytes_per_cell(() -> Honghu.enforce_scalar_floors!(sim.U, g, 2), sim) < LIMIT
     @test bytes_per_cell(() -> Honghu.enforce_scalar_floors!(sim.U, g, 2, true), sim) < LIMIT
+    # ... and the kernels a device runs: the floors through `CPUSerial`, the held faces
+    # (`_held_ghost_cell!`, which `CPUSerial` launches where `CPUThreads` fills slabs)
+    # and a `CellSource`
+    be = Honghu.CPUSerial()
+    @test bytes_per_cell(() -> Honghu.enforce_scalar_floors!(sim.U, g, 2, true; backend=be), sim) < LIMIT
+    held = Boundaries((Fixed((1.0, 0.0, 0.0, 0.0, 1.5, 0.4, 0.6)), Outflow()),
+                      (FunctionBC((x, y, z, t) -> (1.0, 0.0, t, 0.0, 1.5 + t^2 / 2, x, y)), Periodic()),
+                      (Periodic(), Periodic()))
+    @test bytes_per_cell(() -> Honghu.fill_ghosts!(sim.U, held, g, 0.5; momentum_blocks=1,
+                                                   backend=be), sim) < LIMIT
+    @test bytes_per_cell(() -> Honghu._floor_cons2prim!(hw.prim, sim.U, sim.eos, g, sim.floors,
+                                                        nothing, Honghu.CPUThreads(), 2), sim) < LIMIT
+    for D in 1:3   # the Riemann kernel of a device with the scalar fluxes, on `FaceStates`
+        qL = Honghu.FaceStates{:L}(hw.prim, PPM(), Val(D))
+        qR = Honghu.FaceStates{:R}(hw.prim, PPM(), Val(D))
+        @test bytes_per_cell(() -> Honghu.launch!(be, Honghu.face_ranges(g, Val(D)),
+                                                  Honghu._hydro_scalar_flux_cell!, hw.flux, qL, qR,
+                                                  hw.prim, sim.eos, sim.riemann, Val(D), 5 / 3,
+                                                  true, true, Val(2)), sim) < LIMIT
+    end
+    src = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4] - u[1] * dt, u[5], u[6], u[7]))
+    @test bytes_per_cell(() -> Honghu._user_source!(src, sim, 0.0, 0.1, SourceForward), sim) < LIMIT
 end
 
 @testset "MHD kernels do not allocate per cell" begin
