@@ -248,9 +248,9 @@ function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update) where {D}
     cells, faces = _mhd_ranges(sim, Val(D))
     be = hw.backend
     if _fuses_mhd_faces(sim)
-        # a device: the Riemann kernel reconstructs as it reads (`FaceStates`), as the
-        # hydrodynamic sweep does there (`_fused_sweep_box!`)
-        qL, qR = FaceStates{:L}(hw.prim, recon, Val(D)), FaceStates{:R}(hw.prim, recon, Val(D))
+        # a device: the Riemann kernel reconstructs, and flattens the gas, as it reads
+        # (`FaceStates`), as the hydrodynamic sweep does there (`_fused_sweep_box!`)
+        qL, qR = FaceStates{:L}(hw.prim, recon, Val(D), hw.chi), FaceStates{:R}(hw.prim, recon, Val(D), hw.chi)
         bL, bR = FaceStates{:L}(mw.bcc, recon, Val(D)), FaceStates{:R}(mw.bcc, recon, Val(D))
     else
         qL, qR, bL, bR = hw.qL, hw.qR, mw.bL, mw.bR
@@ -289,7 +289,7 @@ end
 
 function _fused_mhd_fluxes!(fl, sim, ::Val{D}) where {D}
     hw, mw, recon = sim.hw, sim.mw, sim.reconstruction
-    qL, qR = FaceStates{:L}(hw.prim, recon, Val(D)), FaceStates{:R}(hw.prim, recon, Val(D))
+    qL, qR = FaceStates{:L}(hw.prim, recon, Val(D), hw.chi), FaceStates{:R}(hw.prim, recon, Val(D), hw.chi)
     bL, bR = FaceStates{:L}(mw.bcc, recon, Val(D)), FaceStates{:R}(mw.bcc, recon, Val(D))
     _mhd_fluxes!(_sweep_backend(hw.backend, Val(D)), last(_mhd_ranges(sim, Val(D))), fl, qL,
                  qR, bL, bR, sim, Val(D))
@@ -328,9 +328,9 @@ function _mhd_fluxes!(be::AbstractBackend, faces, flux, qL, qR, bL, bR, sim, ::V
     return nothing
 end
 
-# Whether the MHD sweep reconstructs inside its Riemann kernel: off the CPU's own
-# backends, without shock flattening (which rewrites the interface states in a pass).
-_fuses_mhd_faces(sim) = _fuses_faces(sim.hw.backend) && sim.hw.chi === nothing
+# Whether the MHD sweep reconstructs (and flattens) inside its Riemann kernel: off the
+# CPU's own backends.
+_fuses_mhd_faces(sim) = _fuses_faces(sim.hw.backend)
 
 # --- the EMF ---------------------------------------------------------------------------
 
