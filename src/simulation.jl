@@ -1585,21 +1585,20 @@ whether the density changed (once per kick), the residual norm after every V-cyc
 and the dot products and norms of the bottom solve's BiCGStab. It covers the
 hydrodynamics (PCM, PLM or PPM; HLLC or LLF; `Periodic`, `Outflow`, `Reflecting`,
 [`Fixed`](@ref) or [`FunctionBC`](@ref) boundaries; mass scalars; a user source
-given as a [`CellSource`](@ref)) and ideal MHD with constrained transport (`HLLD`,
+given as a [`CellSource`](@ref)), ideal MHD with constrained transport (`HLLD`,
 `LLFMHD` or `HLLMHD`; the field's ghost faces, the EMFs, the induction update and
-`divergence_b` included), with `IdealGas` or [`TabulatedEOS`](@ref), whose table
-moves with the state, self-gravity (the multigrid solver, James's method for
+`divergence_b` included), self-gravity (the multigrid solver, James's method for
 isolated boundaries and the kicks, its norms and mean the device's own reductions,
-so that the potential agrees with the CPU's to the solver's tolerance rather than to
-the bit) and a uniform `external_gravity`, and gravitating particles (`Gravitating`:
+so that the potential agrees with the CPU's to the solver's tolerance rather than
+to the bit) and a uniform `external_gravity`, gravitating particles (`Gravitating`:
 their vectors move to the device, and the drift, kicks, boundaries, time step and
 cloud-in-cell deposit run there, the deposit by atomic adds, so to round-off rather
-than to the bit; the copy's particles are its own, not `sim`'s), and refuses a
-simulation with anything else: radiation, a Boris correction, sinks, supernova
-feedback, chemistry, cooling, shock flattening, a reconstruction without a cell
-kernel, a user source given as a function of the simulation, a boundary condition of
-the user's own, or a `FunctionBC` or `CellSource` whose function is not `isbits`. On
-the CPU, the tile of `tile = :auto` is chosen again.
+than to the bit; the copy's particles are its own, not `sim`'s), with `IdealGas` or
+[`TabulatedEOS`](@ref), whose table moves with the state, and refuses a simulation with
+anything else: radiation, a Boris correction, sinks, supernova feedback, chemistry, cooling, shock
+flattening, a reconstruction without a cell kernel, a user source given as a function of the
+simulation, a boundary condition of the user's own, or a `FunctionBC` or
+`CellSource` whose function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)

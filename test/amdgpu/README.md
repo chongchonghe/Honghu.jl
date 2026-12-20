@@ -27,8 +27,9 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 with no arguments, as `CLAUDE.md` here asks of every script.
 
 `gravity_gpu.jl` runs self-gravity and a uniform external field: Quokka's spherical
-collapse at 64^3 in a periodic box (multigrid) and with its reflecting walls (isolated,
-James's method), and the Sedov blast in a uniform field, 500 steps each against the CPU, then the
+collapse at 64^3 in a periodic box (multigrid), with its reflecting walls (isolated,
+James's method) and periodic along x between walls, a clump with isolated boundaries at
+128^2 and on 256 cells, and the Sedov blast in a uniform field, 500 steps each against the CPU, then the
 throughput of a 256^3 Jeans wave and a 128^3 collapse. The multigrid's norms and the
 mean of a periodic right-hand side are the device's own reductions, so the potential
 agrees with the CPU's to the solver's tolerance, not to the bit: the agreement runs solve
