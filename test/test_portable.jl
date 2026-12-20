@@ -793,3 +793,45 @@ end
         @test _close(a.U, c.U) && sclose(a.particles.sink, c.particles.sink)
     end
 end
+
+# Cold gas at the density floor, every cell of it a candidate that has no mass above
+# what it would keep (rho <= rho_keep), with two peaks that form two sinks in one step,
+# and a sink in warm gas whose zone wraps the periodic faces at a corner of the box.
+function _sink_formation_portable()
+    sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(Periodic()),
+                     floors=Floors(rho=1e-3, pressure=1e-12),
+                     gravity=SelfGravity(G=1.0), particles=(Sink(),))
+    set_initial_conditions!(sim) do x, y, z
+        peak(x0, y0, z0) = max(abs(x - x0), abs(y - y0), abs(z - z0)) < 1 / 32
+        # warm gas, Jeans stable, about the sink across the faces
+        d(u, u0) = (r = abs(u - u0); min(r, 1 - r))
+        near = d(x, 0.02)^2 + d(y, 0.03)^2 + d(z, 0.98)^2 < 0.04
+        rho = peak(0.53125, 0.40625, 0.65625) ? 5.0 : peak(0.21875, 0.78125, 0.40625) ? 3.0 :
+              near ? 0.5 : 1e-3
+        (rho=rho, vx=0.1, vy=-0.05, p=near ? 1.0 : 1e-10)
+    end
+    add_particles!(sim, :sink; x=0.02, y=0.03, z=0.98, mass=0.01, vx=0.1)
+    return sim
+end
+
+@testset "sink formation and periodic zones on the device path" begin
+    for be in (Honghu.KABackend(KernelAbstractions.CPU()),
+               Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2)))
+        a = _sink_formation_portable()
+        b = Honghu.on_backend(_sink_formation_portable(), be)
+        for _ in 1:2
+            Honghu.sink_step!(a, 1e-2)
+            Honghu.sink_step!(b, 1e-2)
+        end
+        @test a.diag.sinks_formed == b.diag.sinks_formed == 2
+        @test length(b.particles.sink) == 3
+        @test isapprox(b.diag.mass_accreted, a.diag.mass_accreted; rtol=1e-10)
+        @test a.diag.mass_accreted > 0
+        @test _close(a.U, b.U)
+        for c in (:x, :y, :z, :vx, :vy, :vz, :mass, :Lx, :Ly, :Lz)
+            @test isapprox(getproperty(b.particles.sink, c), getproperty(a.particles.sink, c);
+                           rtol=1e-10, atol=1e-14)
+        end
+        @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
+    end
+end

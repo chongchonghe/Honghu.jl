@@ -15,7 +15,8 @@
 # direction and phase (fixed seed), so that it has no symmetry, and so no ties for a
 # sink to break by round-off, and at a pressure of 1, so that the Jeans density at 32^3,
 # 14, is just above the densest clumps: a few form sinks in the first steps, and more
-# form as the sphere contracts, 24 by step 500 (hydro), all of them accreting.
+# form as the sphere contracts (16 to 18 by step 100 with hydro, 11 with MHD), all
+# of them accreting.
 # `Sink()` (r_acc = 3, Gaussian kernel, formation from the start).
 #
 # Agreement, each case `NAGREE` steps on the CPU (`CPUThreads`) and on the GPU
@@ -36,8 +37,11 @@
 # Then the throughput: the hydro collapse at 128^3 with the default tolerances, with
 # no sinks to start with and with 1000 sinks placed in the sphere (mass 1e-4 each, at
 # rest), `steps` steps each (default 500) after two warm-up steps, in Mcell-updates per
-# second, and the time of the sinks' own step alone (`sink_step!`). The state must then
-# still be finite.
+# second, with the Poisson solves and their V-cycles (with particles the solver starts
+# cold, `warm_start = :auto`, so a solve takes about 11 V-cycles with isolated
+# boundaries: the step's cost is mostly gravity's), and the time of the sinks' own step
+# alone (`sink_step!` with the run's time step, 20 times). The state must then still be
+# finite.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf, Random
 
@@ -58,7 +62,9 @@ end
 
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 nsteps = length(args) >= 1 ? parse(Int, args[1]) : 500
-const NAGREE = 500
+# 100 steps, not 500: the CPU reference of the tight solve costs about 0.8 s a step, and
+# by step 100 sinks have formed and grown in both cases.
+const NAGREE = 100
 const TOL = 1e-10
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 
@@ -142,24 +148,29 @@ for np in (0, 1000)
     step!(dev)
     step!(dev)
     AMDGPU.synchronize()
+    s0, c0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
     t = @elapsed begin
         for _ in 1:nsteps
             step!(dev)
         end
         AMDGPU.synchronize()
     end
-    # the sinks' own step, alone, on the state the run left (dt = 0 takes no mass)
-    Honghu.sink_step!(dev, 0.0)
+    solves = dev.diag.gravity_solves - s0
+    cycles = (dev.diag.gravity_cycles - c0) / max(solves, 1)
+    # the sinks' own step, alone, with the run's time step, on the state the run left
+    dt = Honghu.timestep(dev)
+    Honghu.sink_step!(dev, dt)
     AMDGPU.synchronize()
-    ts = @elapsed (for _ in 1:20; Honghu.sink_step!(dev, 0.0); end; AMDGPU.synchronize())
+    ts = @elapsed (for _ in 1:20; Honghu.sink_step!(dev, dt); end; AMDGPU.synchronize())
     ps = dev.particles.sink
     finite = isfinite(dev.t) && all(isfinite, dev.U) &&
              all(c -> all(isfinite, getproperty(ps, c)), COMPS)
-    @printf("collapse %d^3, %4d sinks at the start, %4d at the end, %d steps: %.4f s per step, %.1f Mcell-updates/s, sink step %.2f ms, finite %s, t = %.6e\n",
-            n, np, length(ps), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, ts / 20 * 1e3, finite, dev.t)
+    @printf("collapse %d^3, %4d sinks at the start, %4d at the end, %d steps: %.4f s per step, %.1f Mcell-updates/s, %d solves, %.1f V-cycles per solve, sink step %.2f ms, finite %s, t = %.6e\n",
+            n, np, length(ps), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, solves, cycles,
+            ts / 20 * 1e3, finite, dev.t)
     record!(; test="sinks", kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
             mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, sink_step_ms=ts / 20 * 1e3,
-            sinks=length(ps), finite)
+            sinks=length(ps), solves, vcycles_per_solve=cycles, finite)
     finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS ($np sinks)")
     global ok &= finite
 end

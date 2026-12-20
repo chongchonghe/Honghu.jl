@@ -163,8 +163,9 @@ and `flag`, the cells that form a sink. Per sink, resized with their number: `su
 the sums over each sink's zone (`NZONE_TERMS` of them, sink fastest), and `sink`, each
 sink's rate, kernel radius, sum of kernel weights and mass taken. On a device, `zone`
 holds the terms that each cell of each zone adds to those sums, `(2 r_acc + 1)^3` cells
-fastest, then sinks, then terms, for the device's own reduction; on the host it stays
-empty, and each sum runs over its zone in order. Allocated once by
+fastest, then sinks, then terms, for the device's own reduction: `NZONE_TERMS (2 r_acc
++ 1)^3 N_sink` numbers, 22 MB for 1000 sinks at `r_acc = 3` in `Float64`. On the host it
+stays empty, and each sum runs over its zone in order. Allocated once by
 [`Simulation`](@ref) when it has sinks, and moved by [`on_backend`](@ref) with the gas;
 `rate`, `count` and `flag` are back to zero between steps.
 """
@@ -265,9 +266,24 @@ end
 # zone is the device's reduction, so a device agrees with the host to round-off where
 # zones overlap or a sum has more than one term.
 
+# The lattice cell, from 0, of sink `p` along each direction.
+@inline _sink_cell(p, x, y, z, g) =
+    @inbounds (_host_cell(x[p], g.xlo[1], g.dx[1], g.n[1]),
+               _host_cell(y[p], g.xlo[2], g.dx[2], g.n[2]),
+               _host_cell(z[p], g.xlo[3], g.dx[3], g.n[3]))
+
 # The cell of the zone of sink `p` at index `q`: its interior index (0 outside a
-# non-periodic box) and its lattice cell, from 0, along each direction.
-@inline function _zone_cell(q::Int, p::Int, x, y, z, geo)
+# non-periodic box) and its lattice cell, from 0, along each direction. The host's loops
+# pass the lattice cell itself as `h`, found once per sink; a device work-item passes an
+# `Int` and finds it from the sink's position, which costs divisions, a floor and a
+# clamp per zone cell: on the host, that made a pass over 2000 zones 50% slower.
+@inline function _zone_cell(q::Int, p::Int, h::NTuple{3,Int}, x, y, z, geo)
+    g = geo.g
+    ci, cj, ck = h
+    return (_zone_index(ci, g.n[1], geo.periodic[1]), _zone_index(cj, g.n[2], geo.periodic[2]),
+            _zone_index(ck, g.n[3], geo.periodic[3]), ci, cj, ck)
+end
+@inline function _zone_cell(q::Int, p::Int, h::Int, x, y, z, geo)
     g = geo.g
     s = geo.s
     w = 2s + 1
@@ -276,9 +292,10 @@ end
     r = r ÷ w
     b = r % w - s
     c = r ÷ w - s
-    @inbounds ci = _host_cell(x[p], g.xlo[1], g.dx[1], g.n[1]) + a
-    @inbounds cj = _host_cell(y[p], g.xlo[2], g.dx[2], g.n[2]) + b
-    @inbounds ck = _host_cell(z[p], g.xlo[3], g.dx[3], g.n[3]) + c
+    hx, hy, hz = _sink_cell(p, x, y, z, g)
+    ci = hx + a
+    cj = hy + b
+    ck = hz + c
     return (_zone_index(ci, g.n[1], geo.periodic[1]), _zone_index(cj, g.n[2], geo.periodic[2]),
             _zone_index(ck, g.n[3], geo.periodic[3]), ci, cj, ck)
 end
@@ -301,30 +318,44 @@ function _sink_buffers!(sw::SinkWorkspace, be, nz::Int, np::Int)
     return nothing
 end
 
-# Run a pass over the zones of `np` sinks, `f(q, p, 1, args...)`. The arguments travel
-# as one tuple: passed one by one, twenty of them, the calls were dispatched at run time
-# and allocated (Julia 1.13).
-function _launch_zones!(::_HostBackend, nz::Int, np::Int, f::F, args::Tuple) where {F}
-    for p in 1:np, q in 1:nz
-        f(q, p, 1, args...)
+# Run a pass over the zones of `np` sinks at `pos = (x, y, z, geo)`, `f(q, p, h,
+# args...)`: on the host `h` is the lattice cell of zone cell `q`, on a device the `Int`
+# 1. The arguments travel as one tuple: passed one by one, twenty of them, the calls
+# were dispatched at run time and allocated (Julia 1.13).
+function _launch_zones!(::_HostBackend, nz::Int, np::Int, f::F, args::Tuple, pos) where {F}
+    x, y, z, geo = pos
+    s = geo.s
+    for p in 1:np
+        hx, hy, hz = _sink_cell(p, x, y, z, geo.g)
+        q = 0
+        for c in -s:s, b in -s:s, a in -s:s     # `a` fastest, as `q` counts
+            q += 1
+            f(q, p, (hx + a, hy + b, hz + c), args...)
+        end
     end
     return nothing
 end
-_launch_zones!(be::AbstractBackend, nz::Int, np::Int, f::F, args::Tuple) where {F} =
+_launch_zones!(be::AbstractBackend, nz::Int, np::Int, f::F, args::Tuple, pos) where {F} =
     launch!(_plane_backend(be), (1:nz, 1:np, 1:1), _zone_call!, f, args)
 
 @inline _zone_call!(q, p, k, f::F, args::Tuple) where {F} = f(q, p, k, args...)
 
-# The sums over each zone of the terms `t(q, p, args...)` (a tuple of up to
-# `NZONE_TERMS`) into `sw.sums`: on the host in zone order from zero, as one loop over the
-# zone adds them; on a device every term is written to `sw.zone` and the device sums.
-function _zone_sums!(::_HostBackend, sw::SinkWorkspace, nz::Int, np::Int, t::F,
-                     args::Tuple) where {F}
+# The sums over each zone of the `N` terms `t(q, p, h, args...)` (a tuple, `N <=
+# NZONE_TERMS`) into `sw.sums`: on the host in zone order from zero, as one loop over the
+# zone adds them; on a device every term is written to `sw.zone` and the device sums the
+# first `N` rows.
+function _zone_sums!(::_HostBackend, sw::SinkWorkspace, nz::Int, np::Int, ::Val{N}, t::F,
+                     args::Tuple, pos) where {N,F}
     sums = sw.sums
+    x, y, z, geo = pos
+    s = geo.s
     @inbounds for p in 1:np
-        acc = map(zero, t(1, p, args...))
-        for q in 1:nz
-            acc = map(+, acc, t(q, p, args...))
+        hx, hy, hz = _sink_cell(p, x, y, z, geo.g)
+        acc = ntuple(_ -> zero(eltype(sums)), Val(N))
+        q = 0
+        for c in -s:s, b in -s:s, a in -s:s     # `a` fastest, as `q` counts
+            q += 1
+            acc = map(+, acc, t(q, p, (hx + a, hy + b, hz + c), args...))
         end
         for n in 1:length(acc)
             sums[_sum_at(p, n, np)] = acc[n]
@@ -332,18 +363,18 @@ function _zone_sums!(::_HostBackend, sw::SinkWorkspace, nz::Int, np::Int, t::F,
     end
     return nothing
 end
-function _zone_sums!(be::AbstractBackend, sw::SinkWorkspace, nz::Int, np::Int, t::F,
-                     args::Tuple) where {F}
-    _launch_zones!(be, nz, np, _zone_terms_cell!, (sw.zone, nz, np, t, args))
-    m = NZONE_TERMS * np
+function _zone_sums!(be::AbstractBackend, sw::SinkWorkspace, nz::Int, np::Int, ::Val{N},
+                     t::F, args::Tuple, pos) where {N,F}
+    _launch_zones!(be, nz, np, _zone_terms_cell!, (sw.zone, nz, np, t, args), pos)
+    m = N * np
     # reshaped views, not reshaped vectors: on Julia 1.10 an `Array` once reshaped is
     # marked shared and `_sink_buffers!` could no longer `resize!` it.
     sum!(reshape(view(sw.sums, 1:m), 1, m), reshape(view(sw.zone, 1:(nz * m)), nz, m))
     return nothing
 end
 
-@inline function _zone_terms_cell!(q, p, _, zone, nz, np, t::F, args::Tuple) where {F}
-    v = t(q, p, args...)
+@inline function _zone_terms_cell!(q, p, h, zone, nz, np, t::F, args::Tuple) where {F}
+    v = t(q, p, h, args...)
     @inbounds for n in 1:length(v)
         zone[_zone_at(q, p, n, nz, np)] = v[n]
     end
@@ -367,9 +398,9 @@ _sink_total(::AbstractBackend, sink, n::Int, np::Int) =
 # What a cell of the zone adds to the sums of Quokka's `compute_Mdot_and_r_K`: the
 # density, momentum, `c_s rho`, magnetic energy and pressure of the gas within `r_acc
 # dx_max` of the sink (with Quokka's tolerance), and one for the cell count.
-@inline function _bondi_terms(q, p, U::AbstractArray{T,4}, B, eos, x, y, z, geo) where {T}
+@inline function _bondi_terms(q, p, h, U::AbstractArray{T,4}, B, eos, x, y, z, geo) where {T}
     g = geo.g
-    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, x, y, z, geo)
+    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, h, x, y, z, geo)
     none = (zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), zero(T))
     (ii == 0 || jj == 0 || kk == 0) && return none
     @inbounds xr = x[p] - g.xlo[1] - (ci + T(0.5)) * g.dx[1]
@@ -429,7 +460,7 @@ function _bondi_rate(U::AbstractArray{T,4}, B, eos, G::T, geo, xp::T, yp::T, zp:
                      vyp::T, vzp::T) where {T}
     acc = ntuple(_ -> zero(T), Val(8))
     for q in 1:_zone_cells(geo.s)
-        acc = map(+, acc, _bondi_terms(q, 1, U, B, eos, (xp,), (yp,), (zp,), geo))
+        acc = map(+, acc, _bondi_terms(q, 1, 1, U, B, eos, (xp,), (yp,), (zp,), geo))
     end
     return _bondi_from_sums(acc..., m, vxp, vyp, vzp, G, geo)
 end
@@ -448,8 +479,8 @@ end
      g.xlo[3] + (ck + T(0.5)) * g.dx[3] - zp)
 
 # The kernel weight of zone cell `q` of sink `p`: the term of the zone's kernel sum.
-@inline function _weight_terms(q, p, x, y, z, sink::AbstractVector{T}, np::Int, geo) where {T}
-    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, x, y, z, geo)
+@inline function _weight_terms(q, p, h, x, y, z, sink::AbstractVector{T}, np::Int, geo) where {T}
+    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, h, x, y, z, geo)
     (ii == 0 || jj == 0 || kk == 0) && return (zero(T),)
     @inbounds xo, yo, zo = _zone_offset(geo.g, ci, cj, ck, x[p], y[p], z[p])
     @inbounds return (_kernel_weight(xo * xo + yo * yo + zo * zo, sink[_sum_at(p, 2, np)], geo),)
@@ -491,6 +522,7 @@ end
 @inline function _on_sink_backend(f::F, sim, args::Vararg{Any,N}) where {F,N}
     be = _particle_backend(sim)
     be isa CPUThreads && return f(CPUThreads(), args...)
+    be isa CPUSerial && return f(CPUSerial(), args...)
     return f(be, args...)
 end
 
@@ -503,12 +535,13 @@ function _accrete!(be, ps::ParticleSet{T}, acc::SinkAccretion, sim, dt::T) where
     sw = sim.sw
     nz = _zone_cells(acc.r_acc)
     lim = _sink_limits(sim, acc)
+    pos = (ps.x, ps.y, ps.z, geo)
     _request_accretion!(be, sw, ps, sim.U, sim.B, sim.eos, lim[1], geo, dt)
     # Quokka's `UpdateParticleMassAndMomentumInBox`: each sink takes its share of each
     # cell, with the gas's momentum and, about the sink, its angular momentum
-    _zone_sums!(be, sw, nz, np, _take_terms,
+    _zone_sums!(be, sw, nz, np, Val(7), _take_terms,
                 (sw.rate, sim.U, sim.B, sim.eos, ps.x, ps.y, ps.z, ps.vx, ps.vy, ps.vz, sw.sink,
-                 np, geo, dt, cellvolume(geo.g), lim))
+                 np, geo, dt, cellvolume(geo.g), lim), pos)
     sbe = _scatter_backend(be)                 # the host's sinks in order, on one task
     launch!(sbe, 1:np, _update_sink!, ps.mass, ps.vx, ps.vy, ps.vz, ps.mdot, ps.Lx, ps.Ly,
             ps.Lz, sw.sums, sw.sink, np, dt)
@@ -516,7 +549,7 @@ function _accrete!(be, ps::ParticleSet{T}, acc::SinkAccretion, sim, dt::T) where
     # Quokka's `UpdateHydroState`, each cell once
     _launch_zones!(be, nz, np, _gas_take_cell!,
                    (sim.U, sw.rate, sw.count, _scatter_adder(be), sim.B, sim.eos, ps.x, ps.y,
-                    ps.z, geo, lim, sim.nscalars))
+                    ps.z, geo, lim, sim.nscalars), pos)
     return Float64(macc)
 end
 
@@ -535,15 +568,16 @@ function _request_accretion!(be, sw::SinkWorkspace{T}, ps, U, B, eos, G, geo, dt
     np = length(ps)
     nz = _zone_cells(geo.s)
     _sink_buffers!(sw, be, nz, np)
-    _zone_sums!(be, sw, nz, np, _bondi_terms, (U, B, eos, ps.x, ps.y, ps.z, geo))
+    pos = (ps.x, ps.y, ps.z, geo)
+    _zone_sums!(be, sw, nz, np, Val(8), _bondi_terms, (U, B, eos, ps.x, ps.y, ps.z, geo), pos)
     sbe = _scatter_backend(be)                 # the host's sinks in order, on one task
     launch!(sbe, 1:np, _bondi_sink!, sw.sink, sw.sums, np, ps.mass, ps.vx, ps.vy, ps.vz, T(G),
             geo)
-    _zone_sums!(be, sw, nz, np, _weight_terms, (ps.x, ps.y, ps.z, sw.sink, np, geo))
+    _zone_sums!(be, sw, nz, np, Val(1), _weight_terms, (ps.x, ps.y, ps.z, sw.sink, np, geo), pos)
     launch!(sbe, 1:np, _copy_weight_sum!, sw.sink, sw.sums, np)
     _launch_zones!(be, nz, np, _request_cell!,
                    (sw.rate, sw.count, _scatter_adder(be), U, ps.x, ps.y, ps.z, sw.sink, np, geo,
-                    dt, cellvolume(geo.g)))
+                    dt, cellvolume(geo.g)), pos)
     return nothing
 end
 
@@ -559,10 +593,10 @@ end
     isinf(mdot) ? _infinite_request(dt) : (-mdot * w / w_sum) * dt / (vol * rho)
 
 # The request of sink `p` of zone cell `q`, added to the cell's, and the sink counted there.
-@inline function _request_cell!(q, p, _, rate::AbstractArray{T,3}, count, add, U, x, y, z, sink,
+@inline function _request_cell!(q, p, h, rate::AbstractArray{T,3}, count, add, U, x, y, z, sink,
                                 np::Int, geo, dt::T, vol::T) where {T}
     g = geo.g
-    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, x, y, z, geo)
+    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, h, x, y, z, geo)
     (ii == 0 || jj == 0 || kk == 0) && return nothing
     @inbounds xo, yo, zo = _zone_offset(g, ci, cj, ck, x[p], y[p], z[p])
     r2 = xo * xo + yo * yo + zo * zo
@@ -615,10 +649,10 @@ end
 # dt` where the cell grants every request, and otherwise its part of the request times
 # the mass that the cell gives up; with it, the gas's momentum and, about the sink, its
 # angular momentum.
-@inline function _take_terms(q, p, rate, U::AbstractArray{T,4}, B, eos, x, y, z, vx, vy, vz,
+@inline function _take_terms(q, p, h, rate, U::AbstractArray{T,4}, B, eos, x, y, z, vx, vy, vz,
                              sink, np::Int, geo, dt::T, vol::T, lim) where {T}
     g = geo.g
-    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, x, y, z, geo)
+    ii, jj, kk, ci, cj, ck = _zone_cell(q, p, h, x, y, z, geo)
     none = (zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), zero(T))
     (ii == 0 || jj == 0 || kk == 0) && return none
     @inbounds xo, yo, zo = _zone_offset(g, ci, cj, ck, x[p], y[p], z[p])
@@ -687,10 +721,10 @@ end
 # the density, the momentum, the gas part of the total energy and the mass scalars
 # shrink to the fraction that the cell keeps, so the velocity, the specific internal
 # energy and the mass fractions are kept, and the field with its energy.
-@inline function _gas_take_cell!(q, p, _, U::AbstractArray{T,4}, rate, count, add, B, eos, x, y,
+@inline function _gas_take_cell!(q, p, h, U::AbstractArray{T,4}, rate, count, add, B, eos, x, y,
                                  z, geo, lim, nscalars::Int) where {T}
     g = geo.g
-    ii, jj, kk, _, _, _ = _zone_cell(q, p, x, y, z, geo)
+    ii, jj, kk, _, _, _ = _zone_cell(q, p, h, x, y, z, geo)
     (ii == 0 || jj == 0 || kk == 0) && return nothing
     _claim!(add, count, ii, jj, kk) || return nothing
     i, j, k = ii + g.ng[1], jj + g.ng[2], kk + g.ng[3]
@@ -727,13 +761,13 @@ _clear_zones!(sim, ps, acc::SinkAccretion) =
 function _clear_zones!(be::AbstractBackend, sim, ps, acc::SinkAccretion)
     geo = _sink_geometry(sim, acc.r_acc, acc.uniform)
     _launch_zones!(be, _zone_cells(acc.r_acc), length(ps), _clear_zone_cell!,
-                   (sim.sw.rate, sim.sw.count, ps.x, ps.y, ps.z, geo))
+                   (sim.sw.rate, sim.sw.count, ps.x, ps.y, ps.z, geo), (ps.x, ps.y, ps.z, geo))
     return nothing
 end
 
 # Zone cell `q` of sink `p` cleared. Where zones overlap, every sink writes the same zeros.
-@inline function _clear_zone_cell!(q, p, _, rate::AbstractArray{T,3}, count, x, y, z, geo) where {T}
-    ii, jj, kk, _, _, _ = _zone_cell(q, p, x, y, z, geo)
+@inline function _clear_zone_cell!(q, p, h, rate::AbstractArray{T,3}, count, x, y, z, geo) where {T}
+    ii, jj, kk, _, _, _ = _zone_cell(q, p, h, x, y, z, geo)
     (ii == 0 || jj == 0 || kk == 0) && return nothing
     @inbounds rate[ii, jj, kk] = zero(T)
     @inbounds count[ii, jj, kk] = Int32(0)
@@ -875,6 +909,7 @@ function _form_sinks!(be, ps::ParticleSet{T}, f::SinkFormation, sim) where {T}
     nflag = launch_reduce(+, 0, be, interior_box(g), _sink_candidate_cell, sw.flag, sw.count,
                           sim.U, sim.B, sim.eos, g, G, dxmax, f.r_acc, sw.periodic)
     nflag == 0 && return 0
+    # `vec` marks `sw.flag` shared on Julia 1.10, which is harmless: it is never resized
     cand = findall(vec(sw.flag))                  # in cell order, where the flags are
     nc = length(cand)
     out = similar(sw.rate, T, (8, nc))
