@@ -8,8 +8,9 @@ which never needs a GPU; `test/test_portable.jl` runs the same device path throu
 KernelAbstractions' CPU backend.
 
 Every script here runs on the CPU as well, unchanged, as AthenaK's one source runs on
-every Kokkos backend. `--backend=auto` (the default) takes the GPU on a machine that
-has one (`/dev/kfd`) and the CPU otherwise; it stops with an error on a GPU node where
+every Kokkos backend. `--backend=auto` (the default) takes the GPU in a job given one
+(`SLURM_JOB_GPUS`, `ROCR_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES`) or on a machine that
+has one (`/dev/kfd`), and the CPU otherwise; it stops with an error on a GPU node where
 AMDGPU.jl cannot use the GPU (ROCm not loaded), rather than pass on the CPU.
 `--backend=cpu` or `--backend=amdgpu` forces one. On the CPU the agreement check runs
 the device path through KernelAbstractions' CPU backend against `CPUThreads`, within the

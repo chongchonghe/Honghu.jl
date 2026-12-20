@@ -34,13 +34,17 @@ BACKEND_NAME in ("auto", "cpu", "amdgpu") ||
 const ARGS_POS = [a for a in ARGS if !startswith(a, "--json=") && !startswith(a, "--backend=")]
 
 # --- backend -----------------------------------------------------------------
-# `auto` is decided by the machine, not by whether AMDGPU.jl works: the GPU when the AMD
-# kernel driver's `/dev/kfd` is there (every node with an AMD GPU has it), the CPU
-# otherwise. A GPU node where AMDGPU.jl cannot use the device (ROCm not loaded, no
-# `LocalPreferences.toml`) is then an error, not a silent run on the CPU that an unattended
-# collector would count as a pass; and `AMDGPU.functional()` alone cannot tell, being true
-# on a node with ROCm loaded and no device.
-const ON_GPU = BACKEND_NAME == "amdgpu" || (BACKEND_NAME == "auto" && ispath("/dev/kfd"))
+# `auto` is decided by the machine and the job, not by whether AMDGPU.jl works: the GPU
+# when the job was given one (Slurm's `--gres=gpu`, or ROCm's device mask) or the AMD
+# kernel driver's `/dev/kfd` is there, the CPU otherwise, without loading AMDGPU.jl. A GPU
+# node where AMDGPU.jl cannot use the device (ROCm not loaded, no `LocalPreferences.toml`)
+# is then an error, not a silent run on the CPU that the collector, which passes no
+# `--backend`, would count as a pass; and `AMDGPU.functional()` alone cannot tell, being
+# true on a login node with ROCm loaded and no device.
+_gpu_env(v) = !(get(ENV, v, "") in ("", "-1"))
+const GPU_ALLOCATED = any(_gpu_env, ("SLURM_JOB_GPUS", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"))
+const ON_GPU = BACKEND_NAME == "amdgpu" ||
+               (BACKEND_NAME == "auto" && (GPU_ALLOCATED || ispath("/dev/kfd")))
 const NO_GPU_HINT = "load ROCm and tell AMDGPU.jl to use it (README of `test/amdgpu`), " *
                     "or pass --backend=cpu to run on the CPU"
 ON_GPU && @eval Main using AMDGPU
@@ -63,7 +67,7 @@ const DEVICE_LABEL = ON_GPU ? "GPU" : "KernelAbstractions CPU"
 const BUILD_KW = ON_GPU ? (; tile=nothing) : (;)
 # Steps of the agreement check: on the GPU long enough that a difference in a branch
 # rarely taken shows, or that round-off grows past round-off; on the CPU, where the two
-# must be identical, any difference shows at once, and the device path through
+# run the same arithmetic, any difference shows at once, and the device path through
 # KernelAbstractions' CPU backend is slow.
 const NAGREE = ON_GPU ? 500 : 100
 
