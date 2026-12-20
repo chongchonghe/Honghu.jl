@@ -14,9 +14,11 @@
 # `|value|` of that variable. The cell kernels are the same functions on both, so a
 # difference can only be the device's compilation of the arithmetic (fused
 # multiply-adds); the script exits non-zero if it exceeds 1e-12. Then an `n^3` blast
-# (default 256) is stepped `steps` times (default 20) on the GPU after two warm-up
+# (default 256) is stepped `steps` times (default 500) on the GPU after two warm-up
 # steps, and the throughput printed in Mcell-updates per second: interior cells times
-# steps over the wall time, each step a full SSP-RK2 step with its time step.
+# steps over the wall time, each step a full SSP-RK2 step with its time step. The state
+# must then still be finite, or the script exits non-zero: the long run checks that
+# nothing breaks over many steps.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
@@ -39,7 +41,7 @@ end
 
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 n = length(args) >= 1 ? parse(Int, args[1]) : 256
-nsteps = length(args) >= 2 ? parse(Int, args[2]) : 20
+nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
 recon = length(args) >= 3 ? getfield(Honghu, Symbol(args[3]))() : PLM()
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
@@ -76,9 +78,12 @@ t = @elapsed begin
     end
     AMDGPU.synchronize()
 end
-@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d\n", n,
-        nameof(typeof(recon)), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nrepaired(dev))
+finite = isfinite(dev.t) && all(isfinite, dev.U)   # reduced on the device
+@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
+        n, nameof(typeof(recon)), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nrepaired(dev),
+        finite, dev.t)
 record!(; test="sedov", kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
-        mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, floors=nrepaired(dev))
+        mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, floors=nrepaired(dev), finite)
 println(worst <= 1e-12 ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
-exit(worst <= 1e-12 ? 0 : 1)
+finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
+exit(worst <= 1e-12 && finite ? 0 : 1)
