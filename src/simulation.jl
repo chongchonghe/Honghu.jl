@@ -1493,8 +1493,11 @@ CPU's to the solver's tolerance rather than to the bit) and a uniform
 `external_gravity`, and gravitating particles (`Gravitating`: their vectors move to
 the device, and the drift, kicks, boundaries, time step and cloud-in-cell deposit run
 there, the deposit by atomic adds, so to round-off rather than to the bit; the copy's
-particles are its own, not `sim`'s), and refuses a simulation with anything else:
-`hydro = false`, radiation, a Boris correction, sinks, supernova feedback, mass
+particles are its own, not `sim`'s) and sinks (`Sink`: accretion as kernels over the
+cells of each sink's zone, the requests of overlapping zones added atomically and the
+sums over a zone the device's reductions, so to round-off rather than to the bit, and
+the formation scan as a cell kernel), and refuses a simulation with anything else:
+`hydro = false`, radiation, a Boris correction, supernova feedback, mass
 scalars, chemistry, user sources (`strang_sources`), cooling, an equation of state
 that holds arrays (`TabulatedEOS`), shock flattening, a reconstruction without a cell
 kernel, or a boundary other than `Periodic`, `Outflow` or `Reflecting`.
@@ -1524,7 +1527,8 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
-                      sim.external_gravity, particles, sim.sw, deepcopy(sim.diag),
+                      sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
+                      deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
 

@@ -31,10 +31,11 @@ end
         # the branch-free square root of `staticvec.jl`, and `Base.setindex` on a tuple).
         all_explicit_imports_are_public=false,
         all_qualified_accesses_are_public=false,
-        # The extension reaches Adapt, `unsafe_free!` and Atomix's `@atomic` through
-        # KernelAbstractions, so that Honghu does not depend on Adapt, KernelInterface or
-        # Atomix itself.
-        all_qualified_accesses_via_owners=(; ignore=(:Adapt, :unsafe_free!, Symbol("@atomic"))),
+        # The extension reaches Adapt, `unsafe_free!` and Atomix's `@atomic` and
+        # `@atomicreplace` through KernelAbstractions, so that Honghu does not depend on
+        # Adapt, KernelInterface or Atomix itself.
+        all_qualified_accesses_via_owners=(; ignore=(:Adapt, :unsafe_free!, Symbol("@atomic"),
+                                                     Symbol("@atomicreplace"))),
         # The JAFF-generated network `src/networks/hydrogen_dtype.jl` is included into
         # `Honghu` itself and qualifies these names with the module; it is never
         # edited by hand, so the exception is here.

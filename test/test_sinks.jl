@@ -207,7 +207,7 @@ end
     step!(sim, yr)
     @test length(sim.particles.sink) == 1
     # the buffers are clear between steps
-    @test all(iszero, sim.sw.rate) && all(iszero, sim.sw.count) && all(isone, sim.sw.scale)
+    @test all(iszero, sim.sw.rate) && all(iszero, sim.sw.count)
     @test !any(sim.sw.flag)
 end
 
@@ -307,8 +307,8 @@ end
         sim = cold(mhd)
         geo = Honghu._sink_geometry(sim, 3, false)
         T = eltype(sim.U)
-        mdot, r_K = Honghu._bondi_rate(sim.U, sim.B, sim.eos, T(1.0), geo, 4, 4, 4,
-                                       T(0.0), T(0.0), T(0.0), T(1.0), T(0.0), T(0.0), T(0.0))
+        mdot, r_K = Honghu._bondi_rate(sim.U, sim.B, sim.eos, T(1.0), geo, T(0.0), T(0.0),
+                                       T(0.0), T(1.0), T(0.0), T(0.0), T(0.0))
         @test !isnan(mdot) && mdot > 0 && isfinite(r_K)
         @test isfinite(mdot) == mhd
     end
@@ -423,8 +423,8 @@ _interior(sim) = (g = sim.grid; view(sim.U, :, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2],
     c = _unit_centre(sim, 13)
     add_particles!(sim, :sink; x=c, y=c, z=c, mass=0.01)
     m0 = _sink_total_mass(sim)
-    Honghu._request_accretion!(sim.sw, sim.particles.sink, sim.U, sim.B, sim.eos, 1.0,
-                               Honghu._sink_geometry(sim, 8, false), 0.01)
+    Honghu._request_accretion!(Honghu.CPUThreads(), sim.sw, sim.particles.sink, sim.U, sim.B,
+                               sim.eos, 1.0, Honghu._sink_geometry(sim, 8, false), 0.01)
     # the case: requests so small that the clamp's removal of 0.8 over them overflows
     @test any(r -> -1e-309 < r < 0, sim.sw.rate)
     Honghu._clear_zones!(sim)

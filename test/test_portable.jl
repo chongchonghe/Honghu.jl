@@ -404,8 +404,73 @@ end
     @test b.diag.gravity_solves == n
     # what has no device kernel yet is refused by name
     ka = backends[1]
-    sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
-    @test_throws r"sink accretion" Honghu.on_backend(sink, ka)
     star = Simulation(n=(8, 8, 8), particles=(MassiveStar(),))
     @test_throws r"supernova feedback" Honghu.on_backend(star, ka)
+end
+
+# Gas at P = 1 (Jeans stable, rho_J = 50) with three sinks whose zones overlap, one of
+# them beside a cell above the Jeans density that accretion clamps, and two peaks
+# outside every zone, at a tie, which form one sink.
+function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink())
+    sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(bc), mhd, reconstruction=PLM(),
+                     riemann=mhd ? HLLD() : HLLC(),
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), particles=(sink,))
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.3)^2 + (y - 0.3)^2 + (z - 0.3)^2
+        hot = (abs(x - 0.71875) < 0.04 && abs(y - 0.71875) < 0.04 && 0.65 < z < 0.75)
+        merge((rho=hot ? 400.0 : 1.0 + 80exp(-r2 / 0.002), vx=0.2, vy=-0.1, p=1.0),
+              mhd ? (bx=0.5, by=0.2, bz=0.0) : (;))
+    end
+    add_particles!(sim, :sink; x=[0.27, 0.33, 0.30], y=[0.30, 0.29, 0.36], z=[0.3, 0.31, 0.27],
+                   mass=[0.05, 0.02, 0.0], vx=[0.0, 0.3, -0.2], vy=0.1)
+    return sim
+end
+
+@testset "sinks on the device path" begin
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    makers = [
+        "periodic" => () -> _sink_portable(),
+        "outflow, MHD" => () -> _sink_portable(; bc=Outflow(), mhd=true),
+        "uniform kernel" => () -> _sink_portable(; sink=Sink(kernel=:uniform)),
+    ]
+    # The device adds the requests of overlapping zones atomically, in an order of its
+    # own, and sums over each zone by its own reduction: the gas and the sinks agree
+    # to round-off, and the potential solved for them to the solver's tolerance.
+    comps = (:x, :y, :z, :vx, :vy, :vz, :mass, :mdot, :Lx, :Ly, :Lz)
+    sclose(a, b) = length(a) == length(b) &&
+                   all(c -> isapprox(getproperty(b, c), getproperty(a, c); rtol=1e-10, atol=1e-14),
+                       comps)
+    total(s) = (h = Honghu.on_backend(s, Honghu.CPUThreads()); g = h.grid;
+                sum(big, @view h.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) *
+                prod(g.dx) + sum(big, h.particles.sink.mass))
+    for (name, mk) in makers, be in backends
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        m0 = total(b)
+        for _ in 1:3
+            dt = Honghu.timestep(a)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        @test b.diag.sinks_formed == a.diag.sinks_formed == 1
+        @test isapprox(b.diag.mass_accreted, a.diag.mass_accreted; rtol=1e-10)
+        ok = _close(a.U, b.U) && sclose(a.particles.sink, b.particles.sink)
+        ok || @info "sinks: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
+        @test ok
+        # gas plus sinks keep their mass on the device path (all boundaries are closed
+        # to mass but the outflow, whose loss the step does not count here)
+        name == "outflow, MHD" || @test abs(total(b) - m0) / m0 < 1e-14
+        # the buffers are clear between steps
+        @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
+        # and back: the host copy continues the run as the CPU one does
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        @test c.U == b.U && c.particles.sink.mass == b.particles.sink.mass
+        @test c.sw isa Honghu.SinkWorkspace{Float64,Array{Float64,3}}
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(c, dt)
+        @test _close(a.U, c.U) && sclose(a.particles.sink, c.particles.sink)
+    end
 end

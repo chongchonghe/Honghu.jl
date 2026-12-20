@@ -70,6 +70,15 @@ Honghu._scatter_adder(::KABackend{<:KA.Backend}) = AtomicAdd()
     return nothing
 end
 
+# A sink takes a cell's gas once (`Honghu._claim!`): the first work-item to turn the
+# cell's positive zone count negative, by a compare-and-swap. A count only ever goes
+# from `c` to `-c`, so a failed swap means another work-item has taken the cell.
+@inline function Honghu._claim!(::AtomicAdd, count, i, j, k)
+    c = KA.@atomic count[i, j, k]
+    c > 0 || return false
+    return (KA.@atomicreplace count[i, j, k] c => -c).success
+end
+
 # A GPU runs the kernels of one stream in the order they were launched, so a launch
 # returns at once and the next waits its turn on the device; the host waits only to
 # read a result (a reduction, a copy to the host), and those wait by themselves.
