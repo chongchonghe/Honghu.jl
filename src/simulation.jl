@@ -1643,7 +1643,8 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, ideal MHD and gravity alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, ideal MHD, gravity, cooling, " *
+                                   "gravitating particles and supernova feedback alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
     # MHD runs on a device; its Boris corrections do not yet
