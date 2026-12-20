@@ -744,7 +744,7 @@ end
 # Supernova feedback: a 16^3 periodic box of 4 pc cells, uniform or lumpy gas moving at
 # `u`, and stars near the middle with their death times in the first step.
 function _sn_box(; scheme=SNThermalOrThermalMomentum(), boundaries=Boundaries(Periodic()), mhd=false,
-                 u=(2e6, 0.0, -1e6), lumpy=true, xstar=(8.99, 8.5, 8.2), nscalars=0)
+                 u=(2e6, 0.0, -1e6), lumpy=true, xstar=(8.99, 8.5, 8.2), x2=(5.5, 1.5, 13.5), nscalars=0)
     pc, msun = Honghu.CGS.parsec, Honghu.CGS.M_sun
     L = 64pc
     sim = Simulation(; n=(16, 16, 16), xhi=(L, L, L), eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
@@ -760,9 +760,9 @@ function _sn_box(; scheme=SNThermalOrThermalMomentum(), boundaries=Boundaries(Pe
     else
         set_initial_conditions!((x, y, z) -> (rho=rho(x, y), vx=u[1], vy=u[2], vz=u[3], p=p0), sim)
     end
-    # the second star's kernel overlaps no other's, so that each explosion conserves
-    add_particles!(sim, :star; x=[xstar[1], 5.5, 2.1] .* 4pc, y=[xstar[2], 1.5, 8.0] .* 4pc,
-                   z=[xstar[3], 13.5, 8.0] .* 4pc, mass=[20, 30, 5] .* msun, vx=[1e7, 1e6, 0.0],
+    # by default the second star's kernel overlaps no other's; `x2` can make them share cells
+    add_particles!(sim, :star; x=[xstar[1], x2[1], 2.1] .* 4pc, y=[xstar[2], x2[2], 8.0] .* 4pc,
+                   z=[xstar[3], x2[3], 8.0] .* 4pc, mass=[20, 30, 5] .* msun, vx=[1e7, 1e6, 0.0],
                    vy=[-3e6, 0.0, 0.0], vz=[2e6, 0.0, 0.0], death_time=[0.5, 0.5, 1e30])
     return sim
 end
@@ -779,6 +779,9 @@ end
         "thermal only" => () -> _sn_box(; scheme=SNThermalOnly()),
         "outflow, near a face" => () -> _sn_box(; boundaries=Boundaries(Outflow()), xstar=(0.5, 8.5, 8.5)),
         "periodic, across a face" => () -> _sn_box(; xstar=(15.6, 8.5, 0.3)),
+        # two explosions in one step whose kernels share cells: one buffer, summed, and
+        # the mass and momentum conserved as for two apart
+        "overlapping pair" => () -> _sn_box(; x2=(10.5, 9.5, 7.5)),
         "MHD" => () -> _sn_box(; mhd=true),
         # the ejecta take the mass fractions of the gas they join (`_sn_scalars!`)
         "mass scalars" => () -> _sn_box(; nscalars=2),
@@ -820,7 +823,7 @@ end
             a0 = mk()
             @test all(n -> isapprox(X(b, n), X(a0, n); rtol=1e-13), 1:2)
         end
-        # a step on, and a step with nothing to explode allocates nothing on the host side
+        # a step on
         dt = Honghu.timestep(a)
         step!(a, dt)
         step!(b, dt)

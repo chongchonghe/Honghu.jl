@@ -455,7 +455,7 @@ end
 
 @testset "supernovae: a step with one allocates the same on any grid" begin
     # The buffer holds only the cells the kernel touches, so the cost of an explosion
-    # (the buffer and the flooring pass's tasks, about 61 kB) does not grow with the grid.
+    # (the buffer and the flooring pass's tasks, about 54 kB on 4 threads, 64 kB on 16) does not grow with the grid.
     function snsim(n)
         C = Honghu.CGS
         L = n * 4C.parsec
