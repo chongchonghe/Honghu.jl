@@ -50,7 +50,7 @@ The body becomes the squash commit on `main`, so it must describe the code the m
 
 ## The readiness comment
 
-The maintainer reads every pull request description and every comment, so the readiness comment is **brief**: it carries only what the description and the review threads do not already say. The ticked boxes stand for what you checked; the sections below them hold the exceptions: where the description disagrees with the code, what nothing checked, what changed since the last readiness comment, and what the maintainer must decide. One line per item, or "none". Findings of the code review go in review comments and their threads, as "Comments" says, not here.
+The maintainer reads every pull request description and every comment, so the readiness comment is **brief**: it carries only what the description and the review threads do not already say. The ticked boxes stand for what you checked; the sections below them hold the exceptions: where the description disagrees with the code, what nothing checked, what changed since the last readiness comment, and what the maintainer must decide. One line per item, or "none". Fix what your own review finds; a finding you leave unfixed goes under **For the maintainer**, with its file and line.
 
 Post one when the revision has **settled**: every fix is pushed, every review comment is answered, no design question is open, and every CI run on the head has finished.
 
@@ -76,7 +76,7 @@ Reviewed head: `<short sha>` (`<full sha>`)
 **Description vs code:** each statement of the body that the code contradicts or that the commits left out: the statement, what the code does, and the replacement text ready to paste where the body needs rewriting; or "none".
 **Not verified:** claims in the code, the pull request body or the docs pages that no test, run or reading checked, and checks that did not run; or "none".
 **Since the last readiness comment:** the commits since, one line each with what it changed; or "first readiness comment".
-**For the maintainer:** open decisions, a CI failure the change did not cause, and the open review threads for the maintainer to resolve, each with a link and one line of evidence; or "none".
+**For the maintainer:** open decisions, findings of your own review left unfixed (each with its file and line), a CI failure the change did not cause, and the open review threads for the maintainer to resolve, each with a link and one line of evidence; or "none".
 
 The maintainer merges; nothing here approves it.
 ```
