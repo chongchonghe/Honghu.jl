@@ -179,6 +179,15 @@ end
         ic(x, y, z) = (rho=1 + 0.5sinpi(2x), vx=-sinpi(2x), p=1 + 0.8cospi(2x))
         set_initial_conditions!(mhd ? (x, y, z) -> (; ic(x, y, z)..., bx=0.5) : ic, s)
         @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s), s) < LIMIT
+        # ... and the kernels a device runs: the coefficients, and the fused fluxes that
+        # flatten the face states as they read them (`FaceStates` with `chi`)
+        h = s.hw
+        @test bytes_per_cell(() -> Honghu.flattening_coefficients!(h.chi, h.chid, h.prim, s.eos, s.grid,
+                                                                   Val(mhd); backend=Honghu.CPUSerial()), s) < LIMIT
+        mhd || @test bytes_per_cell(() -> Honghu._fused_hydro_rhs!(h.dU, h.prim, (h.flux, h.qL, h.qR), s.reconstruction,
+                                                                   s.eos, s.riemann, s.grid, Honghu.nhydrovars(s), 0,
+                                                                   nothing, Honghu.CPUSerial(), h.chi), s) < LIMIT
+        mhd && @test bytes_per_cell(() -> Honghu._fused_mhd_fluxes!(h.flux, s, Val(1)), s) < LIMIT
     end
 
     # outflow: the ghost faces integrated across the boundary, and the ghost energies
