@@ -134,6 +134,30 @@ end
     st = bstate(1.0, 0.0, 0.1, 0.0, 1.0, 0.5, 0.0, 1.0)
     r = Honghu._hlldb_star(st, -1.0, -2.0, 1.25, st.E, st.E, 0.5, -1.0, -2.0, 1.25, 1.0, 1.0)
     @test r.rho < 0
+    # The Alfven speeds bracket S_M exactly, for any state: with Bx = 0 one root is S_M
+    # itself, and Quokka's form of the root rounded it outside in 19% of these cases, which
+    # sent the face to the HLL fallback, an O(1) change of the flux for an ulp of input.
+    rng = Xoshiro(7)
+    ordered = true
+    for _ in 1:20000
+        s = bstate(0.1 + 3rand(rng), randn(rng), randn(rng), randn(rng), 0.1 + rand(rng), randn(rng), randn(rng), 0.0)
+        S_M = randn(rng)
+        rhoA = 10rand(rng)
+        bx = rand(rng) < 0.5 ? 0.0 : 1e-9randn(rng)
+        l = Honghu._hlldb_star(s, S_M - 5.0, -1.0, 1.0, s.E, s.E, rhoA, -1.0, S_M, 1.0, bx, bx^2)
+        r = Honghu._hlldb_star(s, S_M + 5.0, 1.0, 1.0, s.E, s.E, rhoA, 1.0, S_M, 1.0, bx, bx^2)
+        ordered &= l.S_alf <= S_M <= r.S_alf
+    end
+    @test ordered
+    # and so the flux is continuous at Bx = 0: an ulp of input moves it by round-off
+    sL = bstate(1.3, 0.21, -0.4, 0.0, 0.9, 0.3, 0.0, 0.0)
+    sR = bstate(0.8, -0.15, 0.2, 0.0, 0.6, -0.2, 0.0, 0.0)
+    F, _, _ = Honghu.mhd_flux(HLLD(), sL, sR, gam, 0.0, 0.0, 2.0, 3.0)
+    for k in 1:200
+        u = 0.21 + 1e-3 * (k - 100) * eps()
+        G, _, _ = Honghu.mhd_flux(HLLD(), bstate(1.3, u, -0.4, 0.0, 0.9, 0.3, 0.0, 0.0), sR, gam, 0.0, 0.0, 2.0, 3.0)
+        @test all(isapprox.(Tuple(G), Tuple(F); rtol=1e-12, atol=1e-14))
+    end
 end
 
 # --- the correction in a simulation -----------------------------------------------------------
@@ -675,6 +699,28 @@ end
     end
     @test a.U == b.U && all(isfinite, b.U)
     rm(path)
+    # Self-gravity with a correction is continuous in the state: an ulp of density in one
+    # cell moves the state by round-off after a step, as without the correction. Before the
+    # Alfven speeds of the two-inertia HLLD bracketed S_M exactly, the kick's round-off sent
+    # z-faces (Bz = 0) between HLLD and HLL and moved the state by 2e-2.
+    function bgrav()
+        sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
+                         boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0))
+        set_initial_conditions!(sim) do x, y, z
+            r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
+            (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
+        end
+        sim
+    end
+    a, b = bgrav(), bgrav()
+    b.U[1, 8, 8, 8] = nextfloat(b.U[1, 8, 8, 8])
+    for _ in 1:2
+        dt = timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test maximum(a.mw.rhoA) > 0
+    @test maximum(abs, a.U .- b.U) < 1e-13 * maximum(abs, a.U)
 end
 
 # --- the radiation force on a gas with extra inertia ------------------------------------------

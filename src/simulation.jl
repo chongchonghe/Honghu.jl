@@ -1597,7 +1597,7 @@ to the solver's tolerance rather than to the bit) and a uniform `external_gravit
 with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state, and
 with any of the Boris corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`:
 the inertia of the step, the two-inertia solvers and the step's bound), and refuses
-a simulation with anything else: radiation, self-gravity with a Boris correction,
+a simulation with anything else: radiation,
 particles, chemistry, cooling, a reconstruction without a cell kernel, a user source given as a
 function of the simulation, a boundary condition of the user's own, or a
 `FunctionBC` or `CellSource` whose function is not `isbits`. On the CPU, the tile of
@@ -1634,10 +1634,6 @@ function _check_device(sim::Simulation)
     no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction) and gravity alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
-    # a Boris correction with self-gravity departs from the CPU on the device path (1e-2
-    # after three steps, where each alone agrees to round-off): refused until it is found
-    has_boris(sim) && sim.gw !== nothing &&
-        no("self-gravity with a Boris correction, which a device does not yet run as the CPU does")
     has_particles(sim) && no("particles")
     sim.chemistry === nothing || no("chemistry")
     # a user source runs in a cell kernel only as a `CellSource`

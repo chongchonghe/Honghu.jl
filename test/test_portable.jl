@@ -251,7 +251,9 @@ _array_bc_sim(v) = Simulation(; n=8, boundaries=Boundaries(FunctionBC((x, y, z, 
 Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outflow(), g, dir, side, t)
 
 # Self-gravity in a periodic magnetised box with an AdaptiveBoris correction at work (v_A
-# about 0.7 in the ambient gas, above c_B0 = 0.2), which a device refuses.
+# about 0.7 in the ambient gas, above c_B0 = 0.2). Its z-faces have Bz = 0, where one
+# Alfven root of the two-inertia HLLD is S_M itself: the case that once rounded a face from
+# HLLD to HLL and moved the state by 2e-2 for an ulp of difference in the kick.
 function _boris_gravity_blast()
     sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
                      boundaries=Boundaries(Periodic()),
@@ -326,8 +328,6 @@ end
         "a user boundary" => () -> Simulation(; n=8, boundaries=Boundaries(_HostOnlyBC())),
         # a function holding an array cannot go to a device
         "a FunctionBC holding an array" => () -> _array_bc_sim([1.0, 0, 0, 0, 1]),
-        # each runs on a device alone, but together they depart from the CPU there
-        "self-gravity with a Boris correction" => _boris_gravity_blast,
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
@@ -619,6 +619,8 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         "self and external, scalars" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5), nscalars=2),
         "external alone, scalars" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5),
                                                            nscalars=2),
+        # the kicks of (rho + rho_A) u with the potential of a device's solve
+        "self-gravity, MHD with AdaptiveBoris" => _boris_gravity_blast,
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -634,6 +636,7 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         # the device's cache sees the same density changes as the CPU's: one solve each
         exact || @test b.diag.gravity_solves == a.diag.gravity_solves
         ok = exact ? a.U == b.U : _close(a.U, b.U)
+        Honghu.has_mhd(a) && (ok &= all(d -> _close(a.B[d], Array(b.B[d])), 1:3))
         ok || @info "gravity: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         if !exact
