@@ -1585,10 +1585,10 @@ or PPM; HLLC or LLF; `Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or
 [`FunctionBC`](@ref) boundaries; mass scalars; a user source given as a
 [`CellSource`](@ref)) and ideal MHD with constrained transport (`HLLD`, `LLFMHD` or
 `HLLMHD`; the field's ghost faces, the EMFs, the induction update and `divergence_b`
-included), with any of the Boris corrections (`GlobalBoris`, `AdaptiveBoris`,
+included), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the
+state, and with any of the Boris corrections (`GlobalBoris`, `AdaptiveBoris`,
 `RempelBoris`: the inertia of the step, the two-inertia solvers and the step's
-bound), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the
-state, and refuses a simulation with anything else: radiation, gravity, particles,
+bound), and refuses a simulation with anything else: radiation, gravity, particles,
 chemistry, shock flattening, a user source given as a function of the simulation, a
 boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
 function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
