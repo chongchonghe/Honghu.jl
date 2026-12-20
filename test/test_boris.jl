@@ -146,7 +146,8 @@ end
         bx = rand(rng) < 0.5 ? 0.0 : 1e-9randn(rng)
         l = Honghu._hlldb_star(s, S_M - 5.0, -1.0, 1.0, s.E, s.E, rhoA, -1.0, S_M, 1.0, bx, bx^2)
         r = Honghu._hlldb_star(s, S_M + 5.0, 1.0, 1.0, s.E, s.E, rhoA, 1.0, S_M, 1.0, bx, bx^2)
-        ordered &= l.S_alf <= S_M <= r.S_alf
+        # a negative star density goes to HLL whatever the speeds (`ordered` in `mhd_flux`)
+        (l.rho > 0 && r.rho > 0) && (ordered &= l.S_alf <= S_M <= r.S_alf)
     end
     @test ordered
     # and so the flux is continuous at Bx = 0: an ulp of input moves it by round-off
