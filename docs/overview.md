@@ -78,7 +78,7 @@ Two methods were developed in Honghu first: the adaptive reduced speed of light 
 
 ## Limitations
 
-- A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI. Only the hydrodynamic sweep runs on a GPU so far.
+- A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI. On a GPU run the hydrodynamics, ideal MHD and self-gravity so far.
 - The split between hydrodynamics and radiation is first order in time. Each part is second order on its own, and when the radiation subcycles many times per step the splitting error stays well below the spatial error. User sources and gravity are Strang-split, to second order.
 - Radiation is first order in $v/c$, and a reduced speed of light slows dynamic diffusion by $\hat c/c$ ([Radiation transport](radiation.md#limitations)).
 - Multigroup opacity is constant within each group, and groups exchange energy only through the gas.

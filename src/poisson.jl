@@ -34,16 +34,16 @@ three-index array with one ghost layer in every active direction. `order[d]` is
 the order of the Dirichlet ghost along `d` on this level (0 where `d` is periodic
 or inactive), lowered where the level has too few cells for `maxorder`.
 """
-struct PoissonLevel{T<:AbstractFloat}
+struct PoissonLevel{T<:AbstractFloat,A<:AbstractArray{T,3}}
     n::NTuple{3,Int}
     g::NTuple{3,Int}
     idx2::NTuple{3,T}           # 1 / dx^2, zero where inactive
     order::NTuple{3,Int}
     dcorr::NTuple{3,T}          # what a Dirichlet ghost adds to the diagonal of its boundary row
-    phi::Array{T,3}
-    rhs::Array{T,3}
-    res::Array{T,3}
-    rowbuf::Vector{T}           # one slot per (j, k) row, for the reductions
+    phi::A
+    rhs::A
+    res::A
+    rowbuf::Vector{T}           # one slot per (j, k) row, for the reductions on the CPU
     threaded::Bool
 end
 
@@ -84,25 +84,33 @@ and at least 4, as AMReX does, and the level where that stops is solved by
 BiCGStab. A grid whose size has no factor `2^k` therefore has a large bottom and
 solves slowly; a warning says so when the bottom has more than `16^3` cells.
 
+Every grid operation is a cell kernel launched on `mg.backend`, [`CPUThreads`](@ref)
+as built; `on_backend` gives a [`SelfGravity`](@ref) simulation a copy of its solver
+on the simulation's backend, a GPU included. On a device the norms and the mean are
+the device's own reductions, in an order of its own, so the answer there agrees with
+the CPU's to the solver's tolerance, not to the bit, and the cycle count may differ.
+
 Built for self-gravity ([`SelfGravity`](@ref)); it knows no physics.
 """
-mutable struct MultigridPoisson{T<:AbstractFloat}
+mutable struct MultigridPoisson{T<:AbstractFloat,A<:AbstractArray{T,3},M<:AbstractMatrix{T},
+                                B<:AbstractBackend}
     const n::NTuple{3,Int}
     const dx::NTuple{3,T}
     const active::NTuple{3,Bool}
     const periodic::NTuple{3,Bool}      # along active directions
     const maxorder::Int
-    const phi::Array{T,3}
-    const rhs::Array{T,3}
-    const bval::NTuple{3,NTuple{2,Matrix{T}}}
-    const levels::Vector{PoissonLevel{T}}
-    const bottom::NTuple{6,Array{T,3}}  # BiCGStab's r, rhat, p, v, s, t
+    const phi::A
+    const rhs::A
+    const bval::NTuple{3,NTuple{2,M}}
+    const levels::Vector{PoissonLevel{T,A}}
+    const bottom::NTuple{6,A}           # BiCGStab's r, rhat, p, v, s, t
     const threaded::Bool
     const nu1::Int
     const nu2::Int
     const max_cycles::Int
     const bottom_reltol::T
     const bottom_maxiter::Int
+    const backend::B                    # where the cell kernels run
     bottom_failures::Int
 end
 
@@ -123,7 +131,7 @@ function PoissonLevel(::Type{T}, n::NTuple{3,Int}, dx::NTuple{3,T}, periodic::NT
     idx2 = ntuple(d -> active[d] ? inv(dx[d]^2) : zero(T), 3)
     order = ntuple(d -> active[d] && !periodic[d] ? min(maxorder, n[d] + 1) : 0, 3)
     dcorr = ntuple(d -> order[d] > 0 ? _ghost_c1(T, order[d]) * idx2[d] : zero(T), 3)
-    PoissonLevel{T}(n, g, idx2, order, dcorr, _ghosted_zeros(T, n, g), _ghosted_zeros(T, n, g),
+    PoissonLevel{T,Array{T,3}}(n, g, idx2, order, dcorr, _ghosted_zeros(T, n, g), _ghosted_zeros(T, n, g),
                     _ghosted_zeros(T, n, g), zeros(T, n[2] * n[3]),
                     threaded && prod(n) >= POISSON_THREAD_CELLS)
 end
@@ -138,7 +146,7 @@ function MultigridPoisson(n, dx; periodic, maxorder::Integer=3, threaded::Bool=t
     any(active) || throw(ArgumentError("a Poisson problem needs at least one direction with n > 1"))
     2 <= maxorder <= 4 || throw(ArgumentError("maxorder must be 2, 3 or 4, got $maxorder"))
     per = ntuple(d -> active[d] && Bool(periodic[d]), 3)
-    levels = PoissonLevel{T}[]
+    levels = PoissonLevel{T,Array{T,3}}[]
     m, h = nn, dxT
     while true
         push!(levels, PoissonLevel(T, m, h, per, Int(maxorder), threaded))
@@ -157,9 +165,22 @@ function MultigridPoisson(n, dx; periodic, maxorder::Integer=3, threaded::Bool=t
         active[d] && !per[d] ? (zeros(T, sz), zeros(T, sz)) : (zeros(T, 0, 0), zeros(T, 0, 0))
     end
     bottom = ntuple(_ -> _ghosted_zeros(T, bot.n, bot.g), 6)
-    MultigridPoisson{T}(nn, dxT, active, per, Int(maxorder), _ghosted_zeros(T, nn, g),
-                        _ghosted_zeros(T, nn, g), bval, levels, bottom, threaded, Int(nu1),
-                        Int(nu2), Int(max_cycles), T(bottom_reltol), Int(bottom_maxiter), 0)
+    MultigridPoisson(nn, dxT, active, per, Int(maxorder), _ghosted_zeros(T, nn, g),
+                     _ghosted_zeros(T, nn, g), bval, levels, bottom, threaded, Int(nu1),
+                     Int(nu2), Int(max_cycles), T(bottom_reltol), Int(bottom_maxiter),
+                     CPUThreads(), 0)
+end
+
+# The solver with its arrays where `backend` runs (`on_backend`), the state of its
+# solves (the potential a warm start reads, the bottom failures) carried over.
+function _poisson_to(backend::AbstractBackend, mg::MultigridPoisson)
+    mv(A) = to_backend(backend, A)
+    levels = [PoissonLevel(l.n, l.g, l.idx2, l.order, l.dcorr, mv(l.phi), mv(l.rhs), mv(l.res),
+                           copy(l.rowbuf), l.threaded) for l in mg.levels]
+    return MultigridPoisson(mg.n, mg.dx, mg.active, mg.periodic, mg.maxorder, mv(mg.phi),
+                            mv(mg.rhs), map(p -> map(mv, p), mg.bval), levels, map(mv, mg.bottom),
+                            mg.threaded, mg.nu1, mg.nu2, mg.max_cycles, mg.bottom_reltol,
+                            mg.bottom_maxiter, backend, mg.bottom_failures)
 end
 
 # The two directions other than `d`, in increasing order.
@@ -179,7 +200,12 @@ _singular(mg::MultigridPoisson) = all(d -> !mg.active[d] || mg.periodic[d], 1:3)
 
 # --- launching and reductions -------------------------------------------------
 
-@inline function _mg_launch!(threaded::Bool, box, f::F, args::Vararg{Any,N}) where {F,N}
+# On the CPU a level small enough not to repay the threads runs serially; a device
+# runs every level.
+const _HostBackend = Union{CPUThreads,CPUSerial}
+
+@inline function _mg_launch!(::_HostBackend, threaded::Bool, box, f::F,
+                             args::Vararg{Any,N}) where {F,N}
     if threaded
         launch!(CPUThreads(), box, f, args...)
     else
@@ -187,6 +213,14 @@ _singular(mg::MultigridPoisson) = all(d -> !mg.active[d] || mg.periodic[d], 1:3)
     end
     return nothing
 end
+@inline _mg_launch!(b::AbstractBackend, ::Bool, box, f::F, args::Vararg{Any,N}) where {F,N} =
+    launch!(b, box, f, args...)
+
+# The backend of a kernel over a plane of cells (a ghost layer, a boundary face):
+# a device's workgroup box spans three directions and would leave most of a plane's
+# work-items idle, so a plane takes the device's own choice, a row along its first index.
+_plane_backend(b::AbstractBackend) = b
+_plane_backend(b::KABackend) = KABackend(b.backend)
 
 # A reduction over the interior: `rowf(j, k)` reduces one row, the rows are
 # written to their own slots and combined in order, so the result does not depend
@@ -209,6 +243,19 @@ function _reduce_rows(rowf::F, op::O, buf::Vector{T}, box, threaded::Bool) where
     end
     return acc
 end
+
+# On a device the reductions are the device's own (`mapreduce` over a view of the
+# box), which add in an order of their own: the multigrid stops on a norm, so its
+# answer agrees with the CPU's to the solver's tolerance.
+_maxabs(::KABackend, A::AbstractArray{T,3}, box, buf, threaded) where {T} =
+    mapreduce(abs, max, view(A, box...); init=zero(T))
+_sum(::KABackend, A::AbstractArray{T,3}, box, buf, threaded) where {T} =
+    sum(view(A, box...); init=zero(T))
+_dot(::KABackend, A::AbstractArray{T,3}, B::AbstractArray{T,3}, box, buf,
+     threaded) where {T} = mapreduce(*, +, view(A, box...), view(B, box...); init=zero(T))
+_maxabs(::_HostBackend, A, box, buf, threaded) = _maxabs(A, box, buf, threaded)
+_sum(::_HostBackend, A, box, buf, threaded) = _sum(A, box, buf, threaded)
+_dot(::_HostBackend, A, B, box, buf, threaded) = _dot(A, B, box, buf, threaded)
 
 function _maxabs(A::Array{T,3}, box, buf, threaded) where {T}
     ir = box[1]
@@ -259,51 +306,67 @@ end
 end
 
 @inline _face_value(::Nothing, side, a, b) = false
-@inline _face_value(bv::NTuple{2,Matrix{T}}, side, a, b) where {T} =
+@inline _face_value(bv::NTuple{2,AbstractMatrix{T}}, side, a, b) where {T} =
     @inbounds bv[side][clamp(a, 1, size(bv[side], 1)), clamp(b, 1, size(bv[side], 2))]
+
+# The two ghosts along `D` of the line (a, b) across the other two directions, a
+# kernel over that plane: each work-item reads the interior of its own line and
+# writes its two ghosts. `P` says whether `D` is periodic.
+@inline function _ghost_line_cell!(a, b, _, A::AbstractArray{T,3}, ::Val{D}, ::Val{P}, lo::Int,
+                                   hi::Int, m::Int, ge::NTuple{2,Int}, order::Int,
+                                   bval) where {T,D,P}
+    @inbounds if P
+        A[_ix(Val(D), lo - 1, a, b)...] = A[_ix(Val(D), hi, a, b)...]
+        A[_ix(Val(D), hi + 1, a, b)...] = A[_ix(Val(D), lo, a, b)...]
+    else
+        fa, fb = a - ge[1], b - ge[2]
+        p1 = A[_ix(Val(D), lo, a, b)...]
+        p2 = m >= 2 ? A[_ix(Val(D), lo + 1, a, b)...] : zero(T)
+        p3 = m >= 3 ? A[_ix(Val(D), lo + 2, a, b)...] : zero(T)
+        q1 = A[_ix(Val(D), hi, a, b)...]
+        q2 = m >= 2 ? A[_ix(Val(D), hi - 1, a, b)...] : zero(T)
+        q3 = m >= 3 ? A[_ix(Val(D), hi - 2, a, b)...] : zero(T)
+        A[_ix(Val(D), lo - 1, a, b)...] =
+            _dirichlet_ghost(order, T(_face_value(bval, 1, fa, fb)), p1, p2, p3)
+        A[_ix(Val(D), hi + 1, a, b)...] =
+            _dirichlet_ghost(order, T(_face_value(bval, 2, fa, fb)), q1, q2, q3)
+    end
+    return nothing
+end
 
 # Fill the ghost layer along `D` over the whole extent of the other two
 # directions, their ghost layers included. Done for D = 1, 2, 3 in turn, which
-# fills the edges and corners too (the linear prolongation reads them).
-function _fill_dir!(A::Array{T,3}, ::Val{D}, n::NTuple{3,Int}, g::NTuple{3,Int},
+# fills the edges and corners too (the linear prolongation reads them). Serial on
+# the CPU: a plane is little work, and a threaded launch costs more than it.
+function _fill_dir!(backend, A::AbstractArray{T,3}, ::Val{D}, n::NTuple{3,Int}, g::NTuple{3,Int},
                     periodic::Bool, order::Int, bval) where {T,D}
     g[D] == 0 && return nothing
     e1, e2 = _others(D)
     lo, hi = 1 + g[D], n[D] + g[D]
-    m = n[D]
-    @inbounds for b in 1:(n[e2]+2g[e2]), a in 1:(n[e1]+2g[e1])
-        if periodic
-            A[_ix(Val(D), lo - 1, a, b)...] = A[_ix(Val(D), hi, a, b)...]
-            A[_ix(Val(D), hi + 1, a, b)...] = A[_ix(Val(D), lo, a, b)...]
-        else
-            fa, fb = a - g[e1], b - g[e2]
-            p1 = A[_ix(Val(D), lo, a, b)...]
-            p2 = m >= 2 ? A[_ix(Val(D), lo + 1, a, b)...] : zero(T)
-            p3 = m >= 3 ? A[_ix(Val(D), lo + 2, a, b)...] : zero(T)
-            A[_ix(Val(D), lo - 1, a, b)...] =
-                _dirichlet_ghost(order, T(_face_value(bval, 1, fa, fb)), p1, p2, p3)
-            q1 = A[_ix(Val(D), hi, a, b)...]
-            q2 = m >= 2 ? A[_ix(Val(D), hi - 1, a, b)...] : zero(T)
-            q3 = m >= 3 ? A[_ix(Val(D), hi - 2, a, b)...] : zero(T)
-            A[_ix(Val(D), hi + 1, a, b)...] =
-                _dirichlet_ghost(order, T(_face_value(bval, 2, fa, fb)), q1, q2, q3)
-        end
+    box = (1:(n[e1]+2g[e1]), 1:(n[e2]+2g[e2]), 1:1)
+    be = _plane_backend(backend)
+    if periodic
+        _mg_launch!(be, false, box, _ghost_line_cell!, A, Val(D), Val(true), lo, hi, n[D],
+                    (g[e1], g[e2]), order, bval)
+    else
+        _mg_launch!(be, false, box, _ghost_line_cell!, A, Val(D), Val(false), lo, hi, n[D],
+                    (g[e1], g[e2]), order, bval)
     end
     return nothing
 end
 
 # `bval` is a tuple of the three directions' face values, or `nothing` for
 # homogeneous boundaries.
-function _fill_poisson_ghosts!(A::Array{T,3}, n, g, periodic::NTuple{3,Bool},
+function _fill_poisson_ghosts!(backend, A::AbstractArray{T,3}, n, g, periodic::NTuple{3,Bool},
                                order::NTuple{3,Int}, bval) where {T}
-    _fill_dir!(A, Val(1), n, g, periodic[1], order[1], bval === nothing ? nothing : bval[1])
-    _fill_dir!(A, Val(2), n, g, periodic[2], order[2], bval === nothing ? nothing : bval[2])
-    _fill_dir!(A, Val(3), n, g, periodic[3], order[3], bval === nothing ? nothing : bval[3])
+    _fill_dir!(backend, A, Val(1), n, g, periodic[1], order[1], bval === nothing ? nothing : bval[1])
+    _fill_dir!(backend, A, Val(2), n, g, periodic[2], order[2], bval === nothing ? nothing : bval[2])
+    _fill_dir!(backend, A, Val(3), n, g, periodic[3], order[3], bval === nothing ? nothing : bval[3])
     return A
 end
 
 _fill_level_ghosts!(mg::MultigridPoisson, l::PoissonLevel, A) =
-    _fill_poisson_ghosts!(A, l.n, l.g, mg.periodic, l.order, nothing)
+    _fill_poisson_ghosts!(mg.backend, A, l.n, l.g, mg.periodic, l.order, nothing)
 
 # --- cell kernels --------------------------------------------------------------
 
@@ -430,7 +493,7 @@ function _smooth!(mg::MultigridPoisson{T}, l::PoissonLevel{T}, ::Val{A}) where {
     box = (1:cld(l.n[1], 2), lo[2]:hi[2], lo[3]:hi[3])
     for colour in 0:1
         _fill_level_ghosts!(mg, l, l.phi)
-        _mg_launch!(l.threaded, box, _gsrb_cell!, l.phi, l.rhs, lo, hi, l.idx2, d0, l.dcorr,
+        _mg_launch!(mg.backend, l.threaded, box, _gsrb_cell!, l.phi, l.rhs, lo, hi, l.idx2, d0, l.dcorr,
                     colour, Val(A))
     end
     return nothing
@@ -446,16 +509,16 @@ function _vcycle!(mg::MultigridPoisson{T}, li::Int, ::Val{A}) where {T,A}
         _smooth!(mg, l, Val(A))
     end
     _fill_level_ghosts!(mg, l, l.phi)
-    _mg_launch!(l.threaded, interior_ranges(l), _residual_cell!, l.res, l.phi, l.rhs, l.idx2,
+    _mg_launch!(mg.backend, l.threaded, interior_ranges(l), _residual_cell!, l.res, l.phi, l.rhs, l.idx2,
                 Val(A))
     c = mg.levels[li+1]
     w = T(1) / (1 << count(mg.active))
-    _mg_launch!(c.threaded, interior_ranges(c), _restrict_cell!, c.rhs, l.res, c.g, l.g, w,
+    _mg_launch!(mg.backend, c.threaded, interior_ranges(c), _restrict_cell!, c.rhs, l.res, c.g, l.g, w,
                 Val(A))
     fill!(c.phi, zero(T))
     _vcycle!(mg, li + 1, Val(A))
     _fill_level_ghosts!(mg, c, c.phi)
-    _mg_launch!(l.threaded, interior_ranges(l), _prolong_cell!, l.phi, c.phi, l.g, c.g, Val(A))
+    _mg_launch!(mg.backend, l.threaded, interior_ranges(l), _prolong_cell!, l.phi, c.phi, l.g, c.g, Val(A))
     for _ in 1:mg.nu2
         _smooth!(mg, l, Val(A))
     end
@@ -464,14 +527,14 @@ end
 
 function _apply!(mg::MultigridPoisson, l::PoissonLevel, out, x, ::Val{A}) where {A}
     _fill_level_ghosts!(mg, l, x)
-    _mg_launch!(l.threaded, interior_ranges(l), _apply_cell!, out, x, l.idx2, Val(A))
+    _mg_launch!(mg.backend, l.threaded, interior_ranges(l), _apply_cell!, out, x, l.idx2, Val(A))
     return out
 end
 
-function _remove_mean!(A, box, buf, threaded)
+function _remove_mean!(be, A, box, buf, threaded)
     ncell = prod(length, box)
-    mean = _sum(A, box, buf, threaded) / ncell
-    _mg_launch!(threaded, box, _add_const_cell!, A, -mean)
+    mean = _sum(be, A, box, buf, threaded) / ncell
+    _mg_launch!(be, threaded, box, _add_const_cell!, A, -mean)
     return A
 end
 
@@ -482,8 +545,8 @@ function _bottom_solve!(mg::MultigridPoisson{T}, l::PoissonLevel{T}, ::Val{A}) w
     x, b = l.phi, l.rhs
     r, rhat, p, v, s, t = mg.bottom
     singular = _singular(mg)
-    singular && _remove_mean!(b, box, buf, th)
-    bnorm = _maxabs(b, box, buf, th)
+    singular && _remove_mean!(mg.backend, b, box, buf, th)
+    bnorm = _maxabs(mg.backend, b, box, buf, th)
     bnorm > 0 || return nothing
     tol = mg.bottom_reltol * bnorm
     copyto!(r, b)
@@ -493,24 +556,24 @@ function _bottom_solve!(mg::MultigridPoisson{T}, l::PoissonLevel{T}, ::Val{A}) w
     rho, alpha, omega = one(T), one(T), one(T)
     converged = false
     for _ in 1:mg.bottom_maxiter
-        rho1 = _dot(rhat, r, box, buf, th)
+        rho1 = _dot(mg.backend, rhat, r, box, buf, th)
         rho1 == 0 && break
         beta = (rho1 / rho) * (alpha / omega)
-        _mg_launch!(th, box, _bicg_p_cell!, p, r, v, beta, omega)
+        _mg_launch!(mg.backend, th, box, _bicg_p_cell!, p, r, v, beta, omega)
         _apply!(mg, l, v, p, Val(A))
-        alpha = rho1 / _dot(rhat, v, box, buf, th)
-        _mg_launch!(th, box, _xpay_cell!, s, r, -alpha, v)
-        if _maxabs(s, box, buf, th) <= tol
-            _mg_launch!(th, box, _add_scaled_cell!, x, alpha, p)
+        alpha = rho1 / _dot(mg.backend, rhat, v, box, buf, th)
+        _mg_launch!(mg.backend, th, box, _xpay_cell!, s, r, -alpha, v)
+        if _maxabs(mg.backend, s, box, buf, th) <= tol
+            _mg_launch!(mg.backend, th, box, _add_scaled_cell!, x, alpha, p)
             converged = true
             break
         end
         _apply!(mg, l, t, s, Val(A))
-        tt = _dot(t, t, box, buf, th)
-        omega = tt > 0 ? _dot(t, s, box, buf, th) / tt : zero(T)
-        _mg_launch!(th, box, _bicg_x_cell!, x, alpha, p, omega, s)
-        _mg_launch!(th, box, _xpay_cell!, r, s, -omega, t)
-        if _maxabs(r, box, buf, th) <= tol
+        tt = _dot(mg.backend, t, t, box, buf, th)
+        omega = tt > 0 ? _dot(mg.backend, t, s, box, buf, th) / tt : zero(T)
+        _mg_launch!(mg.backend, th, box, _bicg_x_cell!, x, alpha, p, omega, s)
+        _mg_launch!(mg.backend, th, box, _xpay_cell!, r, s, -omega, t)
+        if _maxabs(mg.backend, r, box, buf, th) <= tol
             converged = true
             break
         end
@@ -518,7 +581,7 @@ function _bottom_solve!(mg::MultigridPoisson{T}, l::PoissonLevel{T}, ::Val{A}) w
         rho = rho1
     end
     converged || (mg.bottom_failures += 1)
-    singular && _remove_mean!(x, box, buf, th)
+    singular && _remove_mean!(mg.backend, x, box, buf, th)
     return nothing
 end
 
@@ -541,13 +604,13 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
     box, buf, th = interior_ranges(l1), l1.rowbuf, l1.threaded
     g = l1.g
     singular = _singular(mg)
-    singular && _remove_mean!(mg.rhs, box, buf, th)
+    singular && _remove_mean!(mg.backend, mg.rhs, box, buf, th)
     failures0 = mg.bottom_failures
     res = l1.rhs                          # the residual of the solution is the cycle's rhs
-    _fill_poisson_ghosts!(mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
-    _mg_launch!(th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
-    r0 = _maxabs(res, box, buf, th)
-    target = max(abstol, max(reltol, eps(T)) * max(_maxabs(mg.rhs, box, buf, th), r0))
+    _fill_poisson_ghosts!(mg.backend, mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
+    _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
+    r0 = _maxabs(mg.backend, res, box, buf, th)
+    target = max(abstol, max(reltol, eps(T)) * max(_maxabs(mg.backend, mg.rhs, box, buf, th), r0))
     rnorm, cycles = r0, 0
     while rnorm > target
         isfinite(rnorm) || throw(ErrorException("poisson_solve!: the residual is $rnorm"))
@@ -556,15 +619,15 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
                                  "$r0 only to $rnorm, target $target"))
         fill!(l1.phi, zero(T))
         _vcycle!(mg, 1, Val(A))
-        _mg_launch!(th, box, _add_scaled_cell!, mg.phi, one(T), l1.phi)
-        _fill_poisson_ghosts!(mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
-        _mg_launch!(th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
-        rnorm = _maxabs(res, box, buf, th)
+        _mg_launch!(mg.backend, th, box, _add_scaled_cell!, mg.phi, one(T), l1.phi)
+        _fill_poisson_ghosts!(mg.backend, mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
+        _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
+        rnorm = _maxabs(mg.backend, res, box, buf, th)
         cycles += 1
     end
     if singular
-        _remove_mean!(mg.phi, box, buf, th)
+        _remove_mean!(mg.backend, mg.phi, box, buf, th)
     end
-    _fill_poisson_ghosts!(mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
+    _fill_poisson_ghosts!(mg.backend, mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
     return PoissonStats{T}(cycles, r0, rnorm, target, mg.bottom_failures - failures0)
 end

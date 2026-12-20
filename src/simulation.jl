@@ -1483,10 +1483,13 @@ conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
-faces, the EMFs, the induction update and `divergence_b` included), and
-refuses a simulation with anything else: radiation, a Boris correction, gravity,
-particles, mass scalars, chemistry, user sources or shock flattening. On the
-CPU, the tile of `tile = :auto` is chosen again.
+faces, the EMFs, the induction update and `divergence_b` included), self-gravity
+(the multigrid solver, James's method for isolated boundaries and the kicks, its
+norms and mean the device's own reductions, so that the potential agrees with the
+CPU's to the solver's tolerance rather than to the bit) and a uniform
+`external_gravity`, and refuses a simulation with anything else: radiation, a Boris
+correction, particles, mass scalars, chemistry, user sources or shock flattening.
+On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1498,6 +1501,8 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     # the face-centred field and the MHD scratch move with the gas
     B = has_mhd(sim) ? _field_to(backend, sim.B) : nothing
     mw = has_mhd(sim) ? _workspace_to(backend, sim.mw) : nothing
+    # self-gravity's solver and cache move with the gas
+    gw = sim.gw === nothing ? nothing : _gravity_to(backend, sim.gw)
     mv(A) = to_backend(backend, A)
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
@@ -1507,7 +1512,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
                       sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
-                      sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, sim.gw,
+                      sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, sim.particles, sim.sw, deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
@@ -1520,8 +1525,6 @@ function _check_device(sim::Simulation)
     has_radiation(sim) && no("radiation")
     # MHD runs on a device; its Boris corrections do not yet
     has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
-    sim.gw === nothing || no("self-gravity")
-    sim.external_gravity === nothing || no("an external field")
     has_particles(sim) && no("particles")
     sim.nscalars > 0 && no("mass scalars")
     sim.chemistry === nothing || no("chemistry")
