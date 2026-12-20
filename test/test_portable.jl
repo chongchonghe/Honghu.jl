@@ -122,7 +122,6 @@ end
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
-        "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
         "a tabulated EOS" => () -> Simulation(; n=8, eos=TabulatedEOS()),
@@ -201,6 +200,68 @@ end
             @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
         end
     end
+end
+
+# The Boris corrections on the device path: the inertia of the step (a cell kernel over the
+# ghosts too), the two-inertia solvers, the stage update in the Boris variables and the
+# step's bound (a max, the same in any order), on a low-beta blast where `rho_A > 0` in most
+# cells. A user's source runs only with the backend swapped on the host arrays (`on_backend`
+# refuses `strang_sources`), which checks its Boris kernel too.
+# a uniform push along x, as a user's source
+function _boris_push_x!(sim, t, dt, order)
+    sim.U[Honghu.IMX, :, :, :] .+= dt .* sim.U[Honghu.IRHO, :, :, :]
+    return nothing
+end
+
+@testset "Boris corrections on the KernelAbstractions backend equal CPUThreads" begin
+    P = Honghu.Problems
+    makers = [
+        "outflow blast GlobalBoris HLLD" => () -> _mhd_outflow_blast(; boris=GlobalBoris(0.2)),
+        "outflow blast AdaptiveBoris HLLD PPM" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), reconstruction=PPM()),
+        "outflow blast RempelBoris LLFMHD" => () -> _mhd_outflow_blast(; boris=RempelBoris(0.2), riemann=LLFMHD()),
+        "outflow blast AdaptiveBoris HLLMHD eint" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), riemann=HLLMHD(),
+                                                                         reconstruction=PLM(), reconstruct_eint=true),
+        "orszag-tang 2D AdaptiveBoris" => () -> P.orszag_tang(; n=16, boris=AdaptiveBoris(0.5))[1],
+        "brio-wu 1D AdaptiveBoris" => () -> P.brio_wu(; n=64, boris=AdaptiveBoris(0.5))[1],
+    ]
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    for (name, mk) in makers
+        for be in backends
+            a = mk()
+            b = Honghu.on_backend(mk(), be)
+            for _ in 1:3
+                dt = Honghu.timestep(a)
+                @test Honghu.timestep(b) == dt
+                step!(a, dt)
+                step!(b, dt)
+            end
+            # the correction is at work, and its inertia is the CPU's to the bit
+            @test maximum(a.mw.rhoA) > 0
+            @test Array(b.mw.rhoA) == a.mw.rhoA
+            c = Honghu.on_backend(b, Honghu.CPUThreads())
+            ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            ok || @info "Boris: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
+            @test ok
+            @test nrepaired(b) == nrepaired(a)
+            # and back: the host copy continues the run as the CPU one does
+            step!(a)
+            step!(c)
+            @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3) && c.mw.rhoA == a.mw.rhoA
+        end
+    end
+    # a user's source with a correction, its impulse on (rho + rho_A) u as a cell kernel
+    a, b = _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=_boris_push_x!),
+           _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=_boris_push_x!)
+    b.hw.backend = backends[2]
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        @test Honghu.timestep(b) == dt
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
 end
 
 @testset "ghost faces as cell kernels equal the slab copies" begin

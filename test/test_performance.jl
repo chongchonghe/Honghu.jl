@@ -135,6 +135,7 @@ end
     dtb = timestep(s)
     Honghu.boris_inertia!(s, dtb)
     @test bytes_per_cell(() -> Honghu.boris_inertia!(s, dtb), s) < LIMIT
+    @test bytes_per_cell(() -> timestep(s), s) < LIMIT   # the step's bound, a launch_reduce
     copyto!(s.hw.U0, s.U)
     upd = (0.5, s.hw.U0, 0.5, 1e-4)
     @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT

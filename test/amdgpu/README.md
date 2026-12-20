@@ -25,6 +25,16 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
 with no arguments, as `CLAUDE.md` here asks of every script.
 
+`boris_gpu.jl` runs the Boris corrections of MHD: a low-beta blast (beta = 0.02, v_A = 1,
+`c_B0 = 0.3`, PPM with HLLD, outflow boundaries) at 32^3 for 500 steps on the GPU and on
+the CPU with each of `GlobalBoris`, `AdaptiveBoris` and `RempelBoris`, which must agree to
+`1e-10` of each variable's scale, the face field included; then the throughput of the
+blast with `AdaptiveBoris` and without a correction, at `n^3` (default 256):
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/boris_gpu.jl [n] [steps]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

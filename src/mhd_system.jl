@@ -283,7 +283,7 @@ function _fused_mhd_rhs!(dU, sim, fluxes::NTuple{3,Any}, update)
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
     launch!(hw.backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
-            Val(nhydrovars(sim)), update)
+            Val(nhydrovars(sim)), update, sim.mw.rhoA)
     return nothing
 end
 
@@ -310,8 +310,8 @@ function _mhd_ranges(sim, ::Val{D}) where {D}
 end
 
 # Whether the MHD right-hand side takes the device form, `_fused_mhd_rhs!`: with the
-# sweeps fused, no mass scalars and no Boris inertia (which the stage update reads).
-_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0 && sim.mw.rhoA === nothing
+# sweeps fused and no mass scalars (whose rows the Boris form of its stage does not carry).
+_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0
 
 # The Riemann solves of the sweep along `D` on `faces`, into `flux` and the face arrays
 # `fspd[D]` and `ustar[D]` of the workspace.

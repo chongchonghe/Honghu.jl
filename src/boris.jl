@@ -181,56 +181,63 @@ CFL number, `h` the smallest cell width over the active directions), and stores
 function boris_inertia!(sim, dt)
     g = sim.grid
     T = eltype(g)
-    fill_ghosts!(sim.B, sim.boundaries, g)
+    be = sim.hw.backend
+    fill_ghosts!(sim.B, sim.boundaries, g; backend=be)
     _fill_gas_ghosts!(sim, sim.U, sim.t)
     h = minimum(g.dx[d] for d in 1:3 if g.active[d])
     Sstar = T(BORIS_SAFETY) * sim.cfl * h / T(dt)
-    _boris_inertia!(sim.mw.rhoA, sim.U, sim.B, sim.eos, sim.boris, Sstar, g)
+    # every cell, ghosts included: the sweeps read rho_A at the faces of the ghost rows
+    launch!(be, (1:g.dims[1], 1:g.dims[2], 1:g.dims[3]), _boris_inertia_cell!, sim.mw.rhoA,
+            sim.U, sim.B, sim.eos, sim.boris, Sstar)
     return nothing
 end
 
-function _boris_inertia!(rhoA::Array{T,4}, U::Array{T,4}, B, eos, boris, Sstar::T, g) where {T}
-    ir = 1:g.dims[1]
-    threaded_jk(1:g.dims[2], 1:g.dims[3]) do j, k
-        @inbounds for i in ir
-            rho = U[IRHO, i, j, k]
-            vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
-            v2 = vx * vx + vy * vy + vz * vz
-            b2 = cell_centred_field(B, 1, i, j, k)^2 + cell_centred_field(B, 2, i, j, k)^2 +
-                 cell_centred_field(B, 3, i, j, k)^2
-            p = pressure(eos, rho, U[IEGAS, i, j, k] - rho * v2 / 2 - magnetic_energy(B, i, j, k))
-            c1, c2, c3 = _signal_speeds(B, eos, rho, p, i, j, k)
-            gA = boris_gamma(boris, rho, b2, sqrt(v2), max(c1, c2, c3), Sstar)
-            rhoA[1, i, j, k] = (gA - 1) * rho
-        end
+# The extra inertia of one cell (`boris_inertia!`): a cell kernel, so that every backend,
+# a GPU included, runs the same arithmetic.
+@inline function _boris_inertia_cell!(i, j, k, rhoA::AbstractArray{T,4}, U::AbstractArray{T,4}, B,
+                                      eos, boris, Sstar::T) where {T}
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
+        v2 = vx * vx + vy * vy + vz * vz
+        b2 = cell_centred_field(B, 1, i, j, k)^2 + cell_centred_field(B, 2, i, j, k)^2 +
+             cell_centred_field(B, 3, i, j, k)^2
+        p = pressure(eos, rho, U[IEGAS, i, j, k] - rho * v2 / 2 - magnetic_energy(B, i, j, k))
+        c1, c2, c3 = _signal_speeds(B, eos, rho, p, i, j, k)
+        gA = boris_gamma(boris, rho, b2, sqrt(v2), max(c1, c2, c3), Sstar)
+        rhoA[1, i, j, k] = (gA - 1) * rho
     end
     return nothing
 end
 
 """
-    boris_timestep(prim, eos, grid, cfl, bfield, boris) -> dt
+    boris_timestep(prim, eos, grid, cfl, bfield, boris; backend = CPUThreads()) -> dt
 
 The step of a run with a Boris correction, `C h / max_i S_i(gamma_base,i)` (paper
 Eq. adaptive_timestep): the scalar bound with `w = |u|`, `c_f` the largest ideal fast
 speed over the three directions, `h` the smallest cell width over the active directions,
 and `gamma_base` the floor (global and adaptive) or Rempel's form. It replaces the
 directional sum of [`Honghu.hydro_timestep`](@ref), so that every mode, and the ideal
-reference `GlobalBoris(Inf)`, takes its step by the same rule.
+reference `GlobalBoris(Inf)`, takes its step by the same rule. The maximum is a
+[`launch_reduce`](@ref) on `backend`, the same number on every backend.
 """
-function boris_timestep(prim::AbstractArray{T,4}, eos, g, cfl, bfield, boris) where {T}
+function boris_timestep(prim::AbstractArray{T,4}, eos, g, cfl, bfield, boris;
+                        backend::AbstractBackend=CPUThreads()) where {T}
     h = minimum(g.dx[d] for d in 1:3 if g.active[d])
-    ir = g.lo[1]:g.hi[1]
-    smax = reduce_max_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3], T) do j, k
-        local m = zero(T)
-        @inbounds for i in ir
-            rho = prim[IRHO, i, j, k]
-            v2 = prim[IVX, i, j, k]^2 + prim[IVY, i, j, k]^2 + prim[IVZ, i, j, k]^2
-            b2 = cell_centred_field(bfield, 1, i, j, k)^2 + cell_centred_field(bfield, 2, i, j, k)^2 +
-                 cell_centred_field(bfield, 3, i, j, k)^2
-            c1, c2, c3 = _signal_speeds(bfield, eos, rho, prim[IPRE, i, j, k], i, j, k)
-            m = max(m, boris_signal_speed(sqrt(v2), max(c1, c2, c3), base_gamma(boris, rho, b2)))
-        end
-        m
-    end
+    # a max, which every backend combines to the same number in whatever order
+    smax = launch_reduce(max, zero(T), backend, interior_box(g), _boris_signal_cell, prim, eos,
+                         bfield, boris)
     return T(cfl) * h / smax
+end
+
+# The largest signal speed of one cell at its base `gamma_A` (`boris_timestep`).
+@inline function _boris_signal_cell(i, j, k, prim::AbstractArray{T,4}, eos, bfield, boris) where {T}
+    @inbounds begin
+        rho = prim[IRHO, i, j, k]
+        v2 = prim[IVX, i, j, k]^2 + prim[IVY, i, j, k]^2 + prim[IVZ, i, j, k]^2
+        b2 = cell_centred_field(bfield, 1, i, j, k)^2 + cell_centred_field(bfield, 2, i, j, k)^2 +
+             cell_centred_field(bfield, 3, i, j, k)^2
+        c1, c2, c3 = _signal_speeds(bfield, eos, rho, prim[IPRE, i, j, k], i, j, k)
+        return boris_signal_speed(sqrt(v2), max(c1, c2, c3), base_gamma(boris, rho, b2))
+    end
 end

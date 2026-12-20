@@ -1223,7 +1223,7 @@ function timestep(sim::Simulation{T}) where {T}
         backend = sim.hw.backend
         if has_boris(sim)
             cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B, backend)
-            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris)
+            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris; backend)
         else
             dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
         end
@@ -1362,10 +1362,11 @@ kept.
     order === SourceForward && _builtin_sources!(sim, dt, order)
     if f !== nothing
         rhoA = _kick_inertia(sim)
-        rhoA === nothing || threaded_copyto!(sim.hw.U0, sim.U)   # free outside the advance
+        be = sim.hw.backend
+        rhoA === nothing || _copyto!(be, sim.hw.U0, sim.U)   # free outside the advance
         f(sim, t, dt, order)
         rhoA === nothing ||
-            launch!(CPUThreads(), interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
+            launch!(be, interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
     end
     order === SourceReverse && _builtin_sources!(sim, dt, order)
     # A source can push a cell out of the admissible set, and the radiation coupling
@@ -1483,9 +1484,10 @@ conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
-faces, the EMFs, the induction update and `divergence_b` included), and
-refuses a simulation with anything else: radiation, a Boris correction, gravity,
-particles, mass scalars, chemistry, user sources or shock flattening. On the
+faces, the EMFs, the induction update and `divergence_b` included), with any of
+the Boris corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia
+of the step, the two-inertia solvers and the step's bound), and refuses a
+simulation with anything else: radiation, gravity, particles, mass scalars, chemistry, user sources or shock flattening. On the
 CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
@@ -1518,8 +1520,6 @@ function _check_device(sim::Simulation)
                                    "this simulation has $what"))
     sim.hydro_enabled || no("hydro = false")
     has_radiation(sim) && no("radiation")
-    # MHD runs on a device; its Boris corrections do not yet
-    has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
     sim.gw === nothing || no("self-gravity")
     sim.external_gravity === nothing || no("an external field")
     has_particles(sim) && no("particles")

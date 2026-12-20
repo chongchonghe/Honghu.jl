@@ -360,11 +360,11 @@ end
 # as `_divergence_cell!` overwrites and then subtracts, and the result is stored to `dU`
 # or, with an `update = (a, U0, b, U, c)`, taken into `U = a U0 + b U + c d`.
 @inline function _divergence3_cell!(i, j, k, dU, f1, f2, f3, invdx, a1::Val, a2::Val,
-                                    a3::Val, nv::Val, update)
+                                    a3::Val, nv::Val, update, rhoA=nothing)
     d = _div_along(a1, nothing, f1, (1, 0, 0), invdx[1], nv, i, j, k)
     d = _div_along(a2, d, f2, (0, 1, 0), invdx[2], nv, i, j, k)
     d = _div_along(a3, d, f3, (0, 0, 1), invdx[3], nv, i, j, k)
-    _stage_store!(dU, d, update, nv, i, j, k)
+    _stage_store!(dU, d, update, nv, i, j, k, rhoA)
     return nothing
 end
 
@@ -376,11 +376,38 @@ end
            map((x, p, m) -> x - invdx * (p - m), d, fp, fm)
 end
 
-@inline _stage_store!(dU, d, ::Nothing, nv, i, j, k) = _store_rows!(dU, d, i, j, k)
-@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k)
+@inline _stage_store!(dU, d, ::Nothing, nv, i, j, k, rhoA=nothing) = _store_rows!(dU, d, i, j, k)
+@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k, ::Nothing=nothing)
     a, U0, b, U, c = update
     u0 = _load_rows(U0, nv, i, j, k)
     u1 = _load_rows(U, nv, i, j, k)
     _store_rows!(U, map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
+    return nothing
+end
+
+# The stage with a Boris correction, from the divergence `d` of every direction: the
+# arithmetic of the Boris `_divergence_cell!` (`hydro_system.jl`, which says why each line is
+# so), with `d[n]` in place of its divergence of the last sweep, the same numbers. Loads
+# every entry before it stores any. No mass scalars: `_fuses_mhd_rhs` keeps them on the sweeps.
+@inline function _stage_store!(dU, d::NTuple{5,Any}, update::Tuple, nv, i, j, k,
+                               rhoA::AbstractArray)
+    a, U0, b, U, c = update
+    @inbounds begin
+        rA = rhoA[1, i, j, k]
+        r0, mx0, my0, mz0, E0 = _load_rows(U0, Val(5), i, j, k)
+        r1, mx1, my1, mz1, E1 = _load_rows(U, Val(5), i, j, k)
+        u0, v0, w0 = mx0 / r0, my0 / r0, mz0 / r0
+        u1, v1, w1 = mx1 / r1, my1 / r1, mz1 / r1
+        rho = a * r0 + b * r1 + c * d[IRHO]
+        mx = a * (mx0 + rA * u0) + b * (mx1 + rA * u1) + c * d[IMX]
+        my = a * (my0 + rA * v0) + b * (my1 + rA * v1) + c * d[IMY]
+        mz = a * (mz0 + rA * w0) + b * (mz1 + rA * w1) + c * d[IMZ]
+        E = a * (E0 + rA * (u0 * u0 + v0 * v0 + w0 * w0) / 2) +
+            b * (E1 + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2) + c * d[IEGAS]
+        m = rho + rA
+        u, v, w = mx / m, my / m, mz / m
+        _store_rows!(U, (rho, ifelse(rA > 0, rho * u, mx), ifelse(rA > 0, rho * v, my),
+                         ifelse(rA > 0, rho * w, mz), E - rA * (u * u + v * v + w * w) / 2), i, j, k)
+    end
     return nothing
 end
