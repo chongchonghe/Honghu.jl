@@ -351,4 +351,6 @@ end
     # a function of the wrong length is caught when the simulation is built
     @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> (u..., 0.0)))
     @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> (u[1], u[2], u[3], u[4])))
+    # ... also where inference does not give the length
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt) -> Tuple(collect(u)[1:4])))
 end

@@ -206,11 +206,14 @@ struct CellSource{F}
     f::F
 end
 
-# The rows `f` returns, checked once when the simulation is built, by inference: a
-# kernel cannot report the mismatch.
+# The rows `f` returns, checked once when the simulation is built, by inference, or, where
+# inference does not give the length, by calling it once on a state of ones: a kernel
+# cannot report the mismatch.
 function _check_cell_source(src::CellSource, nvar::Int, ::Type{T}) where {T}
     m = _returned_rows(Base.promote_op(src.f, NTuple{nvar,T}, T, T, T, T, T))
-    m === nothing || m == nvar ||
+    m === nothing && (m = length(src.f(ntuple(_ -> one(T), nvar), zero(T), zero(T), zero(T),
+                                       zero(T), zero(T))))
+    m == nvar ||
         throw(DimensionMismatch("CellSource returns $m components but the state has $nvar"))
     return nothing
 end
@@ -226,7 +229,7 @@ _returned_rows(R) = !(R isa DataType) ? nothing :
     u = _load_rows(U, nv, i, j, k)
     x, y, z = cellcenter(g, i, j, k)
     v = f(u, x, y, z, t, dt)
-    _store_rows!(U, ntuple(n -> T(@inbounds(v[n])), nv), i, j, k)
+    _store_rows!(U, ntuple(n -> T(v[n]), nv), i, j, k)    # checked: a short `v` throws
     return nothing
 end
 

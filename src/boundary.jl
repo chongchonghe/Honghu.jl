@@ -236,7 +236,7 @@ end
 end
 @inline function _held_ghost_cell!(i, j, k, A::AbstractArray{T}, bc, g, t, ::Val{N}) where {T,N}
     s = _held_state(bc, g, i, j, k, t)
-    _store_rows!(A, ntuple(n -> T(@inbounds(s[n])), Val(N)), i, j, k)
+    _store_rows!(A, ntuple(n -> T(s[n]), Val(N)), i, j, k)
     return nothing
 end
 

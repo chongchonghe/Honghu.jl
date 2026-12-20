@@ -93,7 +93,7 @@ for case in ("scalars", "held")
     scheme = join((nameof(typeof(x)) for x in (cpu.reconstruction, cpu.riemann, cpu.integrator)), " ") *
              (case == "scalars" ? " + 2 scalars" : " + 2 scalars, Fixed/FunctionBC/Reflecting, CellSource")
     record!(; test="scalars_bcs", kind="agreement", grid="64^3", scheme, steps=NAGREE,
-            mzcps=nothing, bit_identical=a == b, max_rel_diff=worst)
+            mzcps=nothing, bit_identical=a == b, max_rel_diff=worst, tolerance=RTOL)
     agree = worst <= RTOL
     ok &= agree
 
