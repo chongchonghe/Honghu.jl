@@ -551,14 +551,15 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60, nscalars=0)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
-    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(),
+    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
                      gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
                      particles=(Gravitating(name=:p),))
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
-        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5)
+        X = nscalars == 0 ? nothing : (r2 < 0.02 ? 0.9 : 0.1,)
+        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, X=X)
     end
     rng = Random.Xoshiro(7)
     x = [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
@@ -579,6 +580,8 @@ end
         "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
         "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
+        # the kicks of gas and particles leave the scalar rows to the advection
+        "with a mass scalar" => () -> _particle_blast(; nscalars=1),
     ]
     # The device deposit adds atomically, in an order of its own: the density, and the
     # potential solved for it, agree to round-off, and the solver's tolerance.
