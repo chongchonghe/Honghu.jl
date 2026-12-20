@@ -19,15 +19,17 @@
 # explosion reads the state from before any of them, so the result does not depend on
 # the order of the particles.
 #
-# One path for every backend, in three passes, on the rare steps with an explosion:
-# a kernel gathers the 7^3 block of each exploding star from the state into a small
-# array, the host computes the deposits from that array into the sparse buffer, and a
-# kernel over the buffer's cells applies the limiter, each cell once. Why: the
-# deposit is a few hundred cells of serial, order-free arithmetic per explosion, so
-# staging the blocks on the host costs two copies of a few hundred cells (not of the
-# grid), keeps the deposit's arithmetic, and so its exact conservation, the CPU's on
-# every device, and needs no atomics. A step without an explosion costs one reduction
-# over the particles (`_sn_due`).
+# On a device, in three passes, on the rare steps with an explosion: a kernel gathers
+# the 7^3 block of each exploding star from the state into a small array (heat alone
+# reads no state, so not for `SNThermalOnly`), the host computes the deposits from
+# that array into the sparse buffer, and a kernel over the buffer's cells applies the
+# limiter, each cell once. Why: the deposit is a few hundred cells of serial,
+# order-free arithmetic per explosion, so staging the blocks on the host costs two
+# copies of a few hundred cells (not of the grid), keeps the deposit's arithmetic, and
+# so its exact conservation, the CPU's on every device, and needs no atomics. On the
+# host's backends the same deposit reads the state in place (`_SNBlock`) and the
+# buffer is applied by a loop, with no copies. A step without an explosion costs a
+# loop over the stars on the host, a reduction over them on a device (`_sn_due`).
 #
 # Where Honghu differs from Quokka, on purpose:
 # - The ejecta take the mass fractions of the gas they join (every mass scalar scales
@@ -278,8 +280,11 @@ function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where
     tend = t + dt
     np = length(ps)
     np == 0 && return nothing
-    # a reduction over the particles where they live: on a device, one number to the host
-    nexp = launch_reduce(+, 0, _particle_backend(sim), 1:np, _sn_due, ps.stage, ps.death_time, T(tend))
+    # On the host a loop over the stars; on a device a reduction where they live, one
+    # number to the host. The host's branch makes no call on the abstractly typed
+    # backend, so that a step without an explosion allocates nothing.
+    nexp = _on_host(ps) ? count(p -> _sn_due(p, ps.stage, ps.death_time, T(tend)) == 1, 1:np) :
+           launch_reduce(+, 0, _particle_backend(sim), 1:np, _sn_due, ps.stage, ps.death_time, T(tend))
     nexp == 0 && return nothing
     # floored first: the closing kick may follow an unrepaired last stage, and the
     # deposit reads the specific energy and velocity of every cell in its kernel
@@ -302,20 +307,15 @@ function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where
         end
         out
     end
-    G = _sn_gather(sim, stars)
+    # On a device each composite star's block of the state is gathered; on the host the
+    # deposit reads `sim.U` itself (`_SNBlock`), and heat alone reads no state at all.
+    G = s isa SNThermalOnly || _host_backend(sim.hw.backend) ? nothing : _sn_gather(sim, stars)
     # The buffer holds only the cells the kernels touch, keyed by their linear interior
     # index, so a step with a supernova allocates by the number of explosions, not by
     # the grid.
     buf = Dict{Int,NTuple{NHYDRO,Float64}}()
     sizehint!(buf, length(stars) * (2SN_STENCIL + 1)^3)
-    lost = 0.0
-    elost = 0.0
-    for (q, st) in enumerate(stars)
-        dm, de = _sn_deposit!(buf, s, sim, view(G, :, :, :, :, q), st[1], (st[2], st[3], st[4]),
-                              (st[5], st[6], st[7]))
-        lost += dm
-        elost += de
-    end
+    lost, elost = _sn_deposit_all!(buf, s, sim, stars, G)
     _sn_apply!(sim, buf, s)
     sim.diag.supernovae += length(stars)
     sim.diag.sn_mass_lost += lost
@@ -323,7 +323,46 @@ function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where
     return nothing
 end
 
-# --- the gather: each exploding star's block of the state, on the host ------------------
+# A function barrier: `G` is `nothing` or the gathered blocks, known here by its type.
+function _sn_deposit_all!(buf, s, sim, stars, G)
+    lost = 0.0
+    elost = 0.0
+    for (q, st) in enumerate(stars)
+        xp = (st[2], st[3], st[4])
+        B = G === nothing ? _SNBlock(sim, xp) : view(G, :, :, :, :, q)
+        dm, de = _sn_deposit!(buf, s, sim, B, st[1], xp, (st[5], st[6], st[7]))
+        lost += dm
+        elost += de
+    end
+    return lost, elost
+end
+
+# Whether a backend runs on the host's memory, where the deposit reads and writes
+# `sim.U` in place, with no gather and no copies.
+_host_backend(be) = be isa Union{CPUThreads,CPUSerial}
+
+# The 7^3 block about a star's cell read in place from a host state, indexed as a
+# gathered block `G[v, a, b, c]` is (`_sn_gather`), the same cells read the same way.
+struct _SNBlock{A}
+    U::A
+    c::NTuple{3,Int}
+    per::NTuple{3,Bool}
+    n::NTuple{3,Int}
+    lo::NTuple{3,Int}
+end
+function _SNBlock(sim, xp)
+    c, per = _sn_frame(sim, xp)
+    return _SNBlock(sim.U, c, per, sim.grid.n, sim.grid.lo)
+end
+@inline function Base.getindex(B::_SNBlock, v::Int, a::Int, b::Int, c::Int)
+    o = SN_STENCIL + 1
+    i = B.lo[1] + _sn_read(B.c[1] + a - o, B.n[1], B.per[1])
+    j = B.lo[2] + _sn_read(B.c[2] + b - o, B.n[2], B.per[2])
+    k = B.lo[3] + _sn_read(B.c[3] + c - o, B.n[3], B.per[3])
+    return @inbounds B.U[v, i, j, k]
+end
+
+# --- the gather: each exploding star's block of the state, from a device --------------
 
 # The 7^3 block about the cell of each star in `stars`, `G[v, a, b, c, q]` the variable
 # `v` of the cell at offset `(a, b, c) .- (SN_STENCIL + 1)` from star `q`'s cell, read
@@ -536,6 +575,15 @@ end
 # work-item owns one cell, so the order is free and no add is atomic. The buffer is
 # copied there, a few hundred cells per explosion.
 function _sn_apply!(sim, buf, s::AbstractSNScheme)
+    th = Val(s isa SNThermalOnly)
+    g = sim.grid
+    if _host_backend(sim.hw.backend)
+        # on the host, the buffer is applied in place, with no copies
+        for (key, d) in buf
+            _sn_apply_entry!(key, sim.U, d, sim.B, sim.nscalars, g.lo, g.n, th)
+        end
+        return nothing
+    end
     nk = length(buf)
     K = Vector{Int}(undef, nk)
     D = Matrix{Float64}(undef, NHYDRO, nk)
@@ -546,17 +594,19 @@ function _sn_apply!(sim, buf, s::AbstractSNScheme)
         end
     end
     be = sim.hw.backend
-    launch!(be, 1:nk, _sn_apply_entry!, sim.U, to_backend(be, K), to_backend(be, D), sim.B,
-            sim.nscalars, sim.grid.lo, sim.grid.n, Val(s isa SNThermalOnly))
+    launch!(be, 1:nk, _sn_apply_kernel!, sim.U, to_backend(be, K), to_backend(be, D), sim.B,
+            sim.nscalars, g.lo, g.n, th)
     return nothing
 end
 
-@inline function _sn_apply_entry!(q, U, K, D, bfield, ns, lo::NTuple{3,Int}, n::NTuple{3,Int},
-                                  th::Val)
-    @inbounds begin
-        key = K[q] - 1
-        d = (D[1, q], D[2, q], D[3, q], D[4, q], D[5, q])
-    end
+@inline function _sn_apply_kernel!(q, U, K, D, bfield, ns, lo::NTuple{3,Int}, n::NTuple{3,Int}, th::Val)
+    @inbounds _sn_apply_entry!(K[q], U, (D[1, q], D[2, q], D[3, q], D[4, q], D[5, q]), bfield, ns, lo, n, th)
+    return nothing
+end
+
+# Applies the buffer's entry for the cell of key `key` (`_sn_key`).
+@inline function _sn_apply_entry!(key1, U, d, bfield, ns, lo::NTuple{3,Int}, n::NTuple{3,Int}, th::Val)
+    key = key1 - 1
     i, j, k = lo[1] + key % n[1], lo[2] + (key ÷ n[1]) % n[2], lo[3] + key ÷ (n[1] * n[2])
     _sn_apply_cell!(i, j, k, U, d, bfield, ns, th)
     return nothing
