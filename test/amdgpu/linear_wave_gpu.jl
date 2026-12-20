@@ -10,7 +10,7 @@
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
 # First a 64 x 32 x 32 wave runs 500 steps on the CPU and 500 on the GPU and the states
-# are compared (the script exits non-zero if they differ by more than 1e-12 of each
+# are compared (the script exits non-zero if they differ by more than `TOL`, 1e-12, of each
 # variable's scale; with `--mhd` the face-centred field too, and the same check is made
 # with PPM and HLLD, and on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU block, and
 # 512 x 256 x 256, AthenaK's GPU mesh, run here as one block) is stepped `steps` times
