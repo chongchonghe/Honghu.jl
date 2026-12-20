@@ -39,6 +39,16 @@ tolerances.
 julia --project=test/amdgpu -t 8 test/amdgpu/gravity_gpu.jl [steps]
 ```
 
+`scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
+`1e-10` of each variable's scale, then measures each at `n^3` (default 256): a periodic
+blast with two mass scalars, and the same gas with an inflow held at a constant state
+(`Fixed`), faces held at a state of position and time (`FunctionBC`), outflow and
+reflecting faces, and a user source of one cell (`CellSource`):
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/scalars_bcs_gpu.jl [n] [steps]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no
