@@ -119,27 +119,64 @@ end
     return nothing
 end
 
-# `enforce_floors!` and then `cons2prim!` in one pass, for a state without mass
-# scalars: what a device's right-hand side runs, saving a read of `U`. The primitives
-# come from the floored state, so they are those of the two passes, to the bit.
+# `enforce_floors!`, `enforce_scalar_floors!` and then `cons2prim!` in one pass: what a
+# device's right-hand side runs, saving two reads of `U`. Each cell's numbers are those of
+# the three passes, to the bit, since each pass reads only its own cell. Returns the
+# repairs of the gas and the cells whose scalars were clipped, as the two passes count
+# them; the kernel adds them in one integer, the scalar count in the high 32 bits.
 function _floor_cons2prim!(prim::AbstractArray{T,4}, U::AbstractArray{T,4}, eos::AbstractEOS,
                            g::CartesianGrid{T}, floors::Floors{T}, bfield,
-                           backend::AbstractBackend) where {T}
-    # the kernel stores the five hydro rows of `prim` and floors only those of `U`
-    size(U, 1) == NHYDRO || throw(ArgumentError(
-        "_floor_cons2prim! takes a state without mass scalars ($(size(U, 1)) rows, not $NHYDRO)"))
+                           backend::AbstractBackend, nscalars::Integer=0,
+                           renormalise::Bool=false) where {T}
+    size(U, 1) == NHYDRO + nscalars || throw(ArgumentError(
+        "_floor_cons2prim!: the state has $(size(U, 1)) rows, not $(NHYDRO + nscalars)"))
     n1, n2, n3 = g.dims
     eint_min = internal_energy(eos, floors.rho, floors.pressure)
-    return launch_reduce(+, 0, backend, (1:n1, 1:n2, 1:n3), _floor_prim_cell!, prim, U, eos,
-                         floors, eint_min, bfield)
+    c = launch_reduce(+, Int64(0), backend, (1:n1, 1:n2, 1:n3), _floor_prim_cell!, prim, U, eos,
+                      floors, eint_min, bfield, Val(Int(nscalars)), Val(renormalise))
+    return Int(c & ((Int64(1) << 32) - 1)), Int(c >> 32)
 end
 
 @inline function _floor_prim_cell!(i, j, k, prim, U::AbstractArray{T,4}, eos,
-                                   floors::Floors{T}, eint_min, bfield) where {T}
+                                   floors::Floors{T}, eint_min, bfield, ::Val{NS},
+                                   ::Val{R}) where {T,NS,R}
+    rho_old = @inbounds U[IRHO, i, j, k]
+    x = ntuple(s -> @inbounds(U[scalar_index(s), i, j, k]), Val(NS))
     rho, mx, my, mz, E, reset, fixed = _floored_state(U, i, j, k, eos, floors, eint_min, bfield)
     _store_floored!(U, i, j, k, rho, mx, my, mz, E, reset, fixed, 0)
     _store_prim!(prim, i, j, k, rho, mx, my, mz, E, eos, bfield)
-    return Int(reset) + Int(fixed)
+    clipped = false
+    if NS > 0
+        # the density reset keeps each mass fraction (`_store_floored!`) ...
+        keep = rho_old > 0 && isfinite(rho_old)
+        x = reset ? map(v -> (keep ? v / rho_old : zero(T)) * rho, x) : x
+        # ... the scalar floors clip and renormalise (`_scalar_floor_cell!`) ...
+        clipped = any(v -> !(v >= zero(T)), x)
+        x = map(v -> ifelse(v >= zero(T), v, zero(T)), x)
+        x, scaled = R ? _renormalised(x, rho) : (x, false)
+        # ... and the conversion copies them; `U` is stored only where they changed
+        @inbounds for s in 1:NS
+            prim[scalar_index(s), i, j, k] = x[s]
+        end
+        if reset | clipped | scaled
+            @inbounds for s in 1:NS
+                U[scalar_index(s), i, j, k] = x[s]
+            end
+        end
+    end
+    return Int64(reset) + Int64(fixed) + (Int64(clipped) << 32)
+end
+
+# The scalars of a cell scaled to add up to `rho`, as `_scalar_floor_cell!` does, and
+# whether they were.
+@inline function _renormalised(x::NTuple{N,T}, rho::T) where {N,T}
+    tot = zero(T)
+    for v in x
+        tot += v
+    end
+    tot > zero(T) && rho > zero(T) && tot != rho || return x, false
+    f = rho / tot
+    return map(v -> v * f, x), true
 end
 
 # The total energy of a cell whose internal energy is reset to `emin`. Without a field
@@ -162,7 +199,7 @@ end
 end
 
 """
-    enforce_scalar_floors!(U, grid, nscalars, renormalise = false) -> Int
+    enforce_scalar_floors!(U, grid, nscalars, renormalise = false; backend = CPUThreads()) -> Int
 
 Set every negative or NaN mass-scalar density `rho X_s` to zero, over the whole
 array, ghost cells included, and return the number of cells changed. A scalar is
@@ -188,42 +225,45 @@ fluxes add up to the mass flux by construction; it is not implemented. The
 renormalisation is not a repair and is not counted.
 
 Separate from [`enforce_floors!`](@ref) so that a run without scalars never
-reaches it.
+reaches it. It runs on `backend` as a cell kernel ([`launch_reduce`](@ref)), so a
+simulation on a device floors its scalars there.
 """
 function enforce_scalar_floors!(U::AbstractArray{T,4}, g::CartesianGrid{T},
-                                nscalars::Integer, renormalise::Bool=false) where {T}
+                                nscalars::Integer, renormalise::Bool=false;
+                                backend::AbstractBackend=CPUThreads()) where {T}
     nscalars > 0 || return 0
     n1, n2, n3 = g.dims
-    nbad = Threads.Atomic{Int}(0)
-    threaded_jk(1:n2, 1:n3) do j, k
-        local bad = 0
-        @inbounds for i in 1:n1
-            local changed = false
-            for s in 1:nscalars
-                idx = scalar_index(s)
-                if !(U[idx, i, j, k] >= zero(T))
-                    U[idx, i, j, k] = zero(T)
-                    changed = true
-                end
-            end
-            changed && (bad += 1)
-            if renormalise
-                local tot = zero(T)
-                for s in 1:nscalars
-                    tot += U[scalar_index(s), i, j, k]
-                end
-                local rho = U[IRHO, i, j, k]
-                if tot > zero(T) && rho > zero(T) && tot != rho
-                    local f = rho / tot
-                    for s in 1:nscalars
-                        U[scalar_index(s), i, j, k] *= f
-                    end
-                end
-            end
-        end
-        bad > 0 && Threads.atomic_add!(nbad, bad)
+    # `renormalise` becomes a type here, so that no kernel tests it per cell
+    return launch_reduce(+, 0, backend, (1:n1, 1:n2, 1:n3), _scalar_floor_cell!, U,
+                         Int(nscalars), Val(renormalise))
+end
+
+# One cell of `enforce_scalar_floors!`, returning 1 if a scalar was clipped. Each scalar
+# is read before it is stored, and stored once: the first loop clips in registers and
+# sums the clipped values, the second reads each again, clips it and scales it, so the
+# numbers are those of clipping in place and then scaling.
+@inline function _scalar_floor_cell!(i, j, k, U::AbstractArray{T,4}, nscalars::Int,
+                                     ::Val{R}) where {T,R}
+    changed = false
+    tot = zero(T)
+    @inbounds for s in 1:nscalars
+        v = U[scalar_index(s), i, j, k]
+        ok = v >= zero(T)
+        changed |= !ok
+        tot += ifelse(ok, v, zero(T))
     end
-    return nbad[]
+    rho = @inbounds U[IRHO, i, j, k]
+    scale = R && tot > zero(T) && rho > zero(T) && tot != rho
+    f = scale ? rho / tot : one(T)
+    if changed | scale
+        @inbounds for s in 1:nscalars
+            idx = scalar_index(s)
+            v = U[idx, i, j, k]
+            c = ifelse(v >= zero(T), v, zero(T))
+            U[idx, i, j, k] = scale ? c * f : c
+        end
+    end
+    return Int(changed)
 end
 
 """
@@ -245,17 +285,18 @@ function cons2prim!(prim::A, U::A, eos::AbstractEOS,
                     g::CartesianGrid{T}, nscalars::Integer=0;
                     bfield=nothing, backend::AbstractBackend=CPUThreads()) where {T,A<:AbstractArray{T,4}}
     n1, n2, n3 = g.dims
-    launch!(backend, (1:n1, 1:n2, 1:n3), _cons2prim_cell!, prim, U, eos, Int(nscalars), bfield)
+    launch!(backend, (1:n1, 1:n2, 1:n3), _cons2prim_cell!, prim, U, eos, Val(Int(nscalars)), bfield)
     return prim
 end
 
-@inline function _cons2prim_cell!(i, j, k, prim, U, eos, nscalars::Int, bfield)
+@inline function _cons2prim_cell!(i, j, k, prim, U, eos, ::Val{NS}, bfield) where {NS}
     @inbounds begin
         rho = U[IRHO, i, j, k]
         mx, my, mz, E = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k], U[IEGAS, i, j, k]
+        x = ntuple(s -> @inbounds(U[scalar_index(s), i, j, k]), Val(NS))
         _store_prim!(prim, i, j, k, rho, mx, my, mz, E, eos, bfield)
-        for s in 1:nscalars
-            prim[scalar_index(s), i, j, k] = U[scalar_index(s), i, j, k]
+        for s in 1:NS
+            prim[scalar_index(s), i, j, k] = x[s]
         end
     end
     return nothing
@@ -355,6 +396,28 @@ end
 @inline function _hydro_flux_cell!(i, j, k, flux, qL, qR, prim, eos::AbstractEOS,
                                    solver::AbstractRiemannSolver, ::Val{D}, gam::T,
                                    act1::Bool, act2::Bool) where {D,T}
+    F, _, _, _, _ = _hydro_face_flux(i, j, k, qL, qR, prim, eos, solver, Val(D), gam, act1, act2)
+    _store_face_flux!(flux, F, Val(D), i, j, k)
+    return nothing
+end
+
+@inline function _store_face_flux!(flux, F, ::Val{D}, i, j, k) where {D}
+    @inbounds begin
+        flux[IRHO, i, j, k] = F[1]
+        flux[D + 1, i, j, k] = F[2]
+        flux[_tdir1(Val(D)) + 1, i, j, k] = F[3]
+        flux[_tdir2(Val(D)) + 1, i, j, k] = F[4]
+        flux[IEGAS, i, j, k] = F[5]
+    end
+    return nothing
+end
+
+# The flux of the face `(i, j, k)` in the order `(rho, normal, transverse 1, transverse
+# 2, energy)`, and for each side whether its reconstructed state was taken (`okL`, `okR`)
+# and its density: what the scalar fluxes need as well.
+@inline function _hydro_face_flux(i, j, k, qL, qR, prim, eos::AbstractEOS,
+                                  solver::AbstractRiemannSolver, ::Val{D}, gam::T,
+                                  act1::Bool, act2::Bool) where {D,T}
     e1, e2, e3 = _shift(Val(D))
     s1 = _tshift1(Val(D))
     s2 = _tshift2(Val(D))
@@ -394,12 +457,29 @@ end
         sL = HydroState(rhoL, uL, vL, wL, pL, csL, EL)
         sR = HydroState(rhoR, uR, vR, wR, pR, csR, ER)
         F = riemann_flux(solver, sL, sR, gam, du, dw)
+        return F, okL, okR, rhoL, rhoR
+    end
+end
 
-        flux[IRHO, i, j, k] = F[1]
-        flux[iu, i, j, k] = F[2]
-        flux[iv, i, j, k] = F[3]
-        flux[iw, i, j, k] = F[4]
-        flux[IEGAS, i, j, k] = F[5]
+# The hydrodynamic and the scalar fluxes of the face `(i, j, k)` in one kernel, for a
+# device (`FaceStates`): the scalar fluxes of `_scalar_flux_cell!`, to the bit, with the
+# mass flux and the choice of each side taken from the Riemann solve in registers rather
+# than read back, and only the upwind side's mass fraction reconstructed. The CPU keeps
+# the two kernels, so that the flux kernel has no inner loop and vectorises.
+@inline function _hydro_scalar_flux_cell!(i, j, k, flux, qL, qR, prim, eos::AbstractEOS,
+                                          solver::AbstractRiemannSolver, ::Val{D}, gam::T,
+                                          act1::Bool, act2::Bool, ::Val{NS}) where {D,T,NS}
+    F, okL, okR, rhoL, rhoR = _hydro_face_flux(i, j, k, qL, qR, prim, eos, solver, Val(D),
+                                               gam, act1, act2)
+    _store_face_flux!(flux, F, Val(D), i, j, k)
+    e1, e2, e3 = _shift(Val(D))
+    F1 = F[1]
+    up = F1 >= zero(F1)
+    @inbounds for s in 1:NS
+        idx = scalar_index(s)
+        X = up ? (okL ? qL[idx, i, j, k] : prim[idx, i - e1, j - e2, k - e3]) / rhoL :
+            (okR ? qR[idx, i, j, k] : prim[idx, i, j, k]) / rhoR
+        flux[idx, i, j, k] = F1 * X
     end
     return nothing
 end

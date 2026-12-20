@@ -18,6 +18,34 @@ function _portable_blast(; kw...)
     return sim
 end
 
+# Mass scalars with every held boundary and a user source of one cell: an inflow held
+# at a constant state on the low x face (`Fixed`), a state of position and time on the
+# y faces (`FunctionBC`), outflow on the high x face and reflecting walls along z, and
+# a `CellSource` that kicks the gas along -z and decays the first scalar.
+_held_y(x, y, z, t) = (1.0 + 0.1x, 0.0, 0.2 * (1 + t), 0.0, 1.5 + 0.02 * (1 + t)^2 / (1.0 + 0.1x),
+                       0.3 * (1.0 + 0.1x), 0.7 * (1.0 + 0.1x))
+_kick_decay(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
+                                         u[5] - u[4] * dt + u[1] * dt^2 / 2,
+                                         u[6] * (order == SourceForward ? 1 - dt : 1 - 2dt), u[7])
+# Every face held: a constant inflow on the low x face and a state of position and time
+# on the five others.
+_held_all(x, y, z, t) = (1.0 + 0.1y, 0.1 * (1 + t), 0.0, -0.05z, 1.5 + (0.01 * (1 + t)^2 +
+                         0.0025 * z^2) / (2 * (1.0 + 0.1y)), 0.2, 0.8 * (1.0 + 0.1y))
+function _held_blast(; recon=PLM(), source=CellSource(_kick_decay), n=(12, 10, 8),
+                     riemann=HLLC(), all_held=false)
+    inflow = Fixed((1.0, 0.5, 0.0, 0.0, 1.5 + 0.125, 0.9, 0.1))
+    held = FunctionBC(all_held ? _held_all : _held_y)
+    b = all_held ? Boundaries((inflow, held), (held, held), (held, held)) :
+        Boundaries((inflow, Outflow()), (held, held), (Reflecting(), Reflecting()))
+    sim = Simulation(; n, nscalars=2, boundaries=b, reconstruction=recon, riemann,
+                     strang_sources=source)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2
+        (rho=1.0 + 0.2y, vx=0.2, p=r2 < 0.04 ? 10.0 : 0.6, X=(r2 < 0.04 ? 1.0 : 0.0, 0.5))
+    end
+    return sim
+end
+
 @testset "KernelAbstractions backend equals CPUThreads" begin
     P = Honghu.Problems
     ka = Honghu.KABackend(KernelAbstractions.CPU())
@@ -27,6 +55,7 @@ end
         "kh 2D" => () -> P.kelvin_helmholtz(; n=32)[1],
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         "scalars" => () -> _portable_blast(),
+        "held boundaries, a cell source" => () -> _held_blast(),
         "plm" => () -> P.sedov_blast(; n=16, reconstruction=PLM())[1],
         "flattening" => () -> P.sedov_blast(; n=20, flattening=true)[1],
     ]
@@ -155,7 +184,78 @@ _power_law_blast() =
             @test B == A
         end
     end
+    # held faces, at a time other than zero, with mass scalars
+    sim = _held_blast(; recon=PPM())
+    g = sim.grid
+    A = rand(Honghu.nhydrovars(sim), g.dims...)
+    Honghu.fill_ghosts!(A, sim.boundaries, g, 0.3; momentum_blocks=1)
+    for be in (Honghu.CPUSerial(), Honghu.KABackend(KernelAbstractions.CPU()))
+        B = rand(size(A)...)
+        B[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .=
+            A[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]
+        Honghu.fill_ghosts!(B, sim.boundaries, g, 0.3; momentum_blocks=1, backend=be)
+        @test B == A
+        # a state of the wrong length is reported on the host, before the launch
+        @test_throws DimensionMismatch Honghu.fill_ghosts!(B[1:5, :, :, :], sim.boundaries, g;
+                                                           momentum_blocks=1, backend=be)
+    end
 end
+
+# The scalar floors as a cell kernel: the same numbers as clipping each scalar in place
+# and then scaling the cell to `rho`, which is what the threaded loop it replaced did.
+@testset "scalar floors as a cell kernel" begin
+    sim = Simulation(; n=(9, 7, 5), nscalars=3)
+    g = sim.grid
+    U = randn(size(sim.U)...)
+    U[Honghu.IRHO, :, :, :] .= abs.(U[Honghu.IRHO, :, :, :])
+    U[Honghu.scalar_index(2), 3, 3, 3] = NaN
+    for renormalise in (false, true)
+        ref = copy(U)
+        nref = 0
+        for k in axes(ref, 4), j in axes(ref, 3), i in axes(ref, 2)
+            bad = false
+            for s in 1:3
+                q = Honghu.scalar_index(s)
+                ref[q, i, j, k] >= 0 || (ref[q, i, j, k] = 0.0; bad = true)
+            end
+            nref += bad
+            renormalise || continue
+            tot = 0.0
+            for s in 1:3
+                tot += ref[Honghu.scalar_index(s), i, j, k]
+            end
+            rho = ref[Honghu.IRHO, i, j, k]
+            if tot > 0 && rho > 0 && tot != rho
+                for s in 1:3
+                    ref[Honghu.scalar_index(s), i, j, k] *= rho / tot
+                end
+            end
+        end
+        for be in (Honghu.CPUThreads(), Honghu.CPUSerial(), Honghu.KABackend(KernelAbstractions.CPU()))
+            V = copy(U)
+            @test Honghu.enforce_scalar_floors!(V, g, 3, renormalise; backend=be) == nref
+            @test isequal(V, ref)
+        end
+    end
+    # ... and fused with the gas floors and the conversion, as a device's right-hand side
+    # runs them: cells reset by the density floor, energies floored, scalars clipped
+    U[Honghu.IRHO, 2:3, 2, 2] .= (-1.0, NaN)
+    U[Honghu.IEGAS, :, :, :] .= abs.(U[Honghu.IEGAS, :, :, :]) .- 0.5
+    for renormalise in (false, true), be in (Honghu.CPUThreads(), Honghu.KABackend(KernelAbstractions.CPU()))
+        A, B = copy(U), copy(U)
+        pa, pb = zero(U), zero(U)
+        nh = Honghu.enforce_floors!(A, sim.eos, g, sim.floors, 3)
+        ns = Honghu.enforce_scalar_floors!(A, g, 3, renormalise)
+        Honghu.cons2prim!(pa, A, sim.eos, g, 3)
+        @test Honghu._floor_cons2prim!(pb, B, sim.eos, g, sim.floors, nothing, be, 3, renormalise) == (nh, ns)
+        @test nh > 0 && ns > 0
+        @test isequal(B, A) && isequal(pb, pa)
+    end
+end
+
+struct _HostOnlyBC <: Honghu.BoundaryCondition end
+_array_bc_sim(v) = Simulation(; n=8, boundaries=Boundaries(FunctionBC((x, y, z, t) -> Tuple(v))))
+Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outflow(), g, dir, side, t)
 
 @testset "on_backend runs the whole step on the device path" begin
     P = Honghu.Problems
@@ -175,6 +275,14 @@ end
         "cooling, ExactCooling" => _cooling_blast,
         "cooling, HeunEulerCooling" => _heun_blast,
         "cooling, power law" => _power_law_blast,
+        "mass scalars" => _portable_blast,
+        "held boundaries, a cell source, PLM" => _held_blast,
+        "held boundaries, a cell source, PPM" => () -> _held_blast(; recon=PPM()),
+        "mass scalars, LLF" => () -> _held_blast(; riemann=LLF()),
+        "mass scalars, PCM" => () -> _held_blast(; recon=PCM()),
+        "every face held" => () -> _held_blast(; all_held=true),
+        "held boundaries, 2D" => () -> _held_blast(; n=(12, 10, 1),
+                                               source=CellSource((u, x, y, z, t, dt, order) -> u)),
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -204,11 +312,15 @@ end
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
-        "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
         "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         "a cooling law with a host array" =>
             () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),
+        # a source that loops over the cells on the host, and a boundary with no cell kernel
+        "a function source" => () -> _held_blast(; source=(sim, t, dt, order) -> nothing),
+        "a user boundary" => () -> Simulation(; n=8, boundaries=Boundaries(_HostOnlyBC())),
+        # a function holding an array cannot go to a device
+        "a FunctionBC holding an array" => () -> _array_bc_sim([1.0, 0, 0, 0, 1]),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
@@ -292,7 +404,8 @@ function _mhd_outflow_blast(; kw...)
     sim = Simulation(; n=(10, 9, 8), mhd=true, boundaries=Boundaries(Outflow()), kw...)
     set_initial_conditions!(sim; vector_potential=(x, y, z) -> (0.1sinpi(2y), 0.05cospi(2z), 0.1sinpi(2x))) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2
-        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, by=0.2)
+        X = ntuple(_ -> r2 < 0.04 ? 0.8 : 0.1, sim.nscalars)
+        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, by=0.2, X=X)
     end
     return sim
 end
@@ -318,6 +431,8 @@ end
                                                              reconstruct_eint=true),
         # the cooling leaves the field's energy alone (`magnetic_energy` in the kernel)
         "cooling, CGS" => () -> _cooling_blast(; mhd=true),
+        # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
+        "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
@@ -381,4 +496,66 @@ end
             @test all(d -> B[d] == A[d], 1:3)
         end
     end
+end
+
+_cell_dependent_length(u, x, y, z, t, dt, order) = x > 0.5 ? u : (u[1], u[2], u[3], u[4])
+_throws_on_ones(u, x, y, z, t, dt, order) =
+    u[5] > u[1] ? Tuple(collect(u)) : throw(DomainError(u[5], "no internal energy"))
+
+# A `CellSource` is the function source it stands for: the same arithmetic per cell,
+# called by the simulation instead of looped over by the user.
+function _kick_decay!(sim, t, dt, order)
+    g = sim.grid
+    for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
+        u = ntuple(n -> sim.U[n, i, j, k], 7)
+        x, y, z = Honghu.cellcenter(g, i, j, k)
+        sim.U[:, i, j, k] .= _kick_decay(u, x, y, z, t, dt, order)
+    end
+    return nothing
+end
+
+_heat_by_t(u, x, y, z, t, dt, order) = Base.setindex(u, u[5] + t, 5)
+function _heat_by_t!(sim, t, dt, order)
+    g = sim.grid
+    sim.U[5, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .+= t
+    return nothing
+end
+
+@testset "a CellSource is the function source it stands for" begin
+    a = _held_blast(; source=_kick_decay!)
+    b = _held_blast()
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test a.U == b.U
+    # a function of the wrong length is caught when the simulation is built
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt, order) -> (u..., 0.0)))
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4])))
+    # ... also where inference does not give the length
+    @test_throws DimensionMismatch Simulation(; n=8, strang_sources=CellSource((u, x, y, z, t, dt, order) -> Tuple(collect(u)[1:4])))
+    # a length that depends on the cell (a Union of tuple types) is refused
+    @test_throws ArgumentError Simulation(; n=8, strang_sources=CellSource(_cell_dependent_length))
+    # where inference does not give the length and `f` throws on a state of ones, the
+    # check says so rather than passing the error on
+    err = try
+        Simulation(; n=8, strang_sources=CellSource(_throws_on_ones))
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("could not be checked", err.msg)
+    # the times it is given are the function form's (the step's start before the advance,
+    # its end after it: the trapezoid rule); a source that heats by `t` tells them apart
+    c = _held_blast(; source=CellSource(_heat_by_t))
+    d = _held_blast(; source=_heat_by_t!)
+    times = Float64[]
+    e = _held_blast(; source=(sim, t, dt, order) -> push!(times, t))
+    for s in (c, d, e)
+        s.t = 0.25
+        step!(s, 0.5e-3)
+    end
+    @test c.U == d.U
+    @test times == [0.25, 0.25 + 0.5e-3]
 end

@@ -1,9 +1,9 @@
 # Honghu on an AMD GPU
 
 `sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: 500
-steps against the CPU, which it must agree with to within its tolerance (it exits non-zero
-past `1e-12` of each variable's scale; any script may allow up to `1e-10`, see `CLAUDE.md`
-here), then the device's throughput. Not part of the test suite,
+steps against the CPU, which it must agree with to within its tolerance (`1e-12` of each
+variable's scale here; each script records its own `tolerance`, `1e-10` by default, see
+`CLAUDE.md` here), then the device's throughput. Not part of the test suite,
 which never needs a GPU; `test/test_portable.jl` runs the same device path through
 KernelAbstractions' CPU backend.
 
@@ -46,6 +46,16 @@ without flushing subnormals, as the GPU does not; then the throughput at `n^3`, 
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
+```
+
+`scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
+`1e-10` of each variable's scale, then measures each at `n^3` (default 256): a periodic
+blast with two mass scalars, and the same gas with an inflow held at a constant state
+(`Fixed`), faces held at a state of position and time (`FunctionBC`), outflow and
+reflecting faces, and a user source of one cell (`CellSource`):
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/scalars_bcs_gpu.jl [n] [steps]
 ```
 
 ## ROCm
