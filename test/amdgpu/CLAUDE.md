@@ -19,7 +19,7 @@ and nothing else. Each script must therefore:
 
   Records of the same `test`, `grid` and `scheme` are compared from run to run, so keep
   them stable for the same case.
-- **Run an agreement check first**, on a small grid, and exit non-zero when the GPU
+- **Run an agreement check first**, on a small grid and for 500 steps, and exit non-zero when the GPU
   disagrees with the CPU, or when a long run leaves a state that is not finite. The collector itself fails any record that is not
   bit-identical.
 

@@ -9,7 +9,7 @@
 #
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
-# First a 64 x 32 x 32 wave runs five steps on the CPU and five on the GPU and the states
+# First a 64 x 32 x 32 wave runs 500 steps on the CPU and 500 on the GPU and the states
 # are compared (the script exits non-zero if they differ by more than 1e-12 of each
 # variable's scale; with `--mhd` the face-centred field too, and the same check is made
 # with PPM and HLLD, and on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU block, and
@@ -42,6 +42,9 @@ AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 const MHD = "--mhd" in args
 args = filter(!=("--mhd"), args)
 nsteps = length(args) >= 1 ? parse(Int, args[1]) : 500
+# Steps of each agreement check: long enough that a difference in a branch that is
+# rarely taken shows, or that a round-off difference grows past round-off.
+const NAGREE = 500
 grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:end]] :
         [(128, 128, 128), (512, 256, 256)]
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
@@ -59,11 +62,11 @@ println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(), "   ",
 
 # --- agreement ---------------------------------------------------------------
 # The largest difference of any variable (and with MHD of any field component) over
-# its scale, after five steps on each.
+# its scale, after NAGREE steps on each.
 function agreement(name, mk; scheme=SCHEME)
     cpu = mk()
     dev = Honghu.on_backend(mk(), gpu)
-    for _ in 1:5
+    for _ in 1:NAGREE
         step!(cpu)
         step!(dev)
     end
@@ -79,9 +82,9 @@ function agreement(name, mk; scheme=SCHEME)
         end
         @printf("%s: max |div b| %.2e on the GPU\n", name, maximum(abs, Honghu.divergence_b(dev)))
     end
-    @printf("%s, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
-            name, same, w, dev.t, cpu.t)
-    record!(; test=TEST, kind="agreement", grid=name, scheme, steps=5,
+    @printf("%s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
+            name, NAGREE, same, w, dev.t, cpu.t)
+    record!(; test=TEST, kind="agreement", grid=name, scheme, steps=NAGREE,
             mzcps=nothing, bit_identical=same, max_rel_diff=w)
     return w
 end

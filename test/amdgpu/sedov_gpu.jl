@@ -8,7 +8,7 @@
 #
 # ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
 #
-# First a 64^3 blast runs five steps on the CPU (`CPUThreads`) and five on the GPU
+# First a 64^3 blast runs 500 steps on the CPU (`CPUThreads`) and 500 on the GPU
 # (`on_backend(sim, KABackend(ROCBackend()))`), each taking its own time step, and the
 # states are compared variable by variable, the largest difference over the largest
 # `|value|` of that variable. The cell kernels are the same functions on both, so a
@@ -42,6 +42,7 @@ end
 AMDGPU.functional() || error("AMDGPU is not functional on this machine")
 n = length(args) >= 1 ? parse(Int, args[1]) : 256
 nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
+const NAGREE = 500   # steps of the agreement check, long enough for a late difference to show
 recon = length(args) >= 3 ? getfield(Honghu, Symbol(args[3]))() : PLM()
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
@@ -51,17 +52,17 @@ println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads())
 # --- agreement ---------------------------------------------------------------
 cpu, _ = P.sedov_blast(; n=64, reconstruction=recon)
 dev = Honghu.on_backend(cpu, gpu)
-for _ in 1:5
+for _ in 1:NAGREE
     step!(cpu)
     step!(dev)
 end
 a, b = Array(dev.U), cpu.U
 worst = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
                 for v in axes(b, 1))
-@printf("64^3, 5 steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
+@printf("64^3, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n", NAGREE,
         a == b, worst, dev.t, cpu.t)
 scheme = join((nameof(typeof(x)) for x in (cpu.reconstruction, cpu.riemann, cpu.integrator)), " ")
-record!(; test="sedov", kind="agreement", grid="64^3", scheme, steps=5, mzcps=nothing,
+record!(; test="sedov", kind="agreement", grid="64^3", scheme, steps=NAGREE, mzcps=nothing,
         bit_identical=a == b, max_rel_diff=worst)
 
 # --- throughput --------------------------------------------------------------
