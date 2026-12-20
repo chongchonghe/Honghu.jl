@@ -336,7 +336,9 @@ function _zone_sums!(be::AbstractBackend, sw::SinkWorkspace, nz::Int, np::Int, t
                      args::Tuple) where {F}
     _launch_zones!(be, nz, np, _zone_terms_cell!, (sw.zone, nz, np, t, args))
     m = NZONE_TERMS * np
-    sum!(reshape(sw.sums, 1, m), reshape(sw.zone, nz, m))
+    # reshaped views, not reshaped vectors: on Julia 1.10 an `Array` once reshaped is
+    # marked shared and `_sink_buffers!` could no longer `resize!` it.
+    sum!(reshape(view(sw.sums, 1:m), 1, m), reshape(view(sw.zone, 1:(nz * m)), nz, m))
     return nothing
 end
 
