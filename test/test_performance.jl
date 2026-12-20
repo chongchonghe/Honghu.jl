@@ -407,6 +407,27 @@ using Random
     @test length(s.particles.sink) == 200
 end
 
+@testset "supernovae: a step with one allocates the same on any grid" begin
+    # The buffer holds only the cells the kernel touches, so the cost of an explosion
+    # (the buffer and the flooring pass's tasks, about 61 kB) does not grow with the grid.
+    function snsim(n)
+        C = Honghu.CGS
+        L = n * 4C.parsec
+        sm = Simulation(; n=(n, n, n), xhi=(L, L, L), eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
+                        boundaries=Boundaries(Periodic()), particles=(MassiveStar(),))
+        rho = C.m_u / Honghu._SN_X_H
+        set_initial_conditions!((x, y, z) -> (rho=rho, p=rho * C.k_B * 100 / C.m_u), sm)
+        xc = (n ÷ 2 + 0.5) * 4C.parsec
+        add_particles!(sm, :star; x=xc, y=xc, z=xc, mass=1e4C.M_sun, death_time=0.0)
+        return sm
+    end
+    explode(sm) = () -> (sm.particles.star.stage[1] = SN_PROGENITOR; Honghu.particle_feedback!(sm, 0.0, 1.0))
+    bytes(f) = (f(); minimum(@allocated(f()) for _ in 1:3))
+    small, big = snsim(16), snsim(32)
+    @test bytes(explode(small)) == bytes(explode(big))
+    @test bytes(explode(small)) < 100_000
+end
+
 @testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin
     Random.seed!(5)
     pt = Gravitating(name=:p)

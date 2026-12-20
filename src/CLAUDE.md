@@ -118,6 +118,19 @@ Two properties the tests pin:
 - **The sink buffers (`sim.sw`) are zero between steps** and only the zones are cleared, so no pass but the formation scan touches the whole grid; `test_sinks.jl` checks it. A new sink pass must not leave the `count` sign flipped.
 - **Measure a sink's mass change through `mdot`, not by differencing `mass`:** a step adds as little as 1e-16 of a massive sink, and a floating-point sum of the gas rounds at 1e-14 to 1e-13 relative on a box with a dense peak, by an amount that depends on the order of the additions, which bounds checking changes (the sink tests sum in BigFloat).
 
+### Supernova feedback
+
+`MassiveStar(; scheme)` (`supernova.jl`), Quokka's SN progenitor; `docs/particles.md` §4 is the method and `docs/tests-particles.md` §4 the density scan of He et al. (2026), Sec. 4.4.
+
+- **The constants are Quokka's `SNFeedbackUtils`:** the 4x4x4 weight table to every digit, `stencil_volume = 36 pi`, `n_H = sum(w rho) X_H / m_u` with `X_H = 1/(1 + 0.1 * 3.971)` and `m_u` (not the cooling module's `m_p`), `M_sf` scaled by `(p_term/p_canonical)^2`, the jump of `f` from 0.529 to 1 at `R_M = 1`, and the limiter (`addCompositeBufferToState`). In the EJ regime the paper's text describes a kinetic deposit; the code deposits heat, and Honghu follows the code.
+- **The deposit departs from Quokka's to conserve exactly** (`docs/particles.md` §4.4, each pinned by `test_supernova.jl`): `r_hat` from the kernel's centre, not the star; `v_COM` from the unweighted gas of the 251 cells it is given to, not the weighted sums times `V_K`; each cell's energy includes the kinetic energy of its own reset, with `K_rel` (the COM-frame kinetic energy) spread as heat, so the limiter does not cut the momentum of edge cells; the ejecta capped at `m - M_remnant_min`. For a star at rest at its cell's centre in gas at rest the deposit is Quokka's.
+- **Order independence is the design:** every explosion of a step reads the state from before all of them, and the buffers are summed before the limiter. Do not apply a deposit before computing the next one.
+- **The deposit runs after the closing kick, before the final `enforce_state!`** (`particle_feedback!` in `_step!`; after the sinks in `_step_quokka_order!`), and floors the state first. At the end of the step the next `timestep` sees the hot remnant; before the closing kick, the reverse cooling half-step would cool it over a step sized by the cold gas. The cost is one more Poisson solve on a step with a supernova (the cache sees the ejecta). A step without a supernova is a no-op and allocates nothing; a step with one fills a sparse buffer (a `Dict` of the touched cells, about 61 kB with the flooring pass), the same on any grid (`test_performance.jl`). Never let a closure in the deposit capture a variable its loops reassign (`P`): the boxing cost 1 kB per cell.
+- **Reads wrap across a direction periodic on both faces and clamp across others; writes outside a non-periodic box are dropped** and counted in `sn_mass_lost` (Quokka drops them uncounted).
+- **Mass scalars scale with `rho_new/rho`** (Honghu's choice; Quokka leaves them unless a yield is set).
+- **Refused:** no gas, not 3D, `T != Float64` (CGS momenta overflow `Float32`), the Boris correction (its momentum sources kick `(rho + rho_A) u`).
+- **`sn_remnant` explodes its star in the setup**, because the first step, sized by the cold gas, would delay the explosion by much of the run.
+
 ## Magnetohydrodynamics
 
 `Simulation(mhd = true)` evolves ideal MHD with constrained transport, Quokka's scheme (Kriel et al. 2026, arXiv:2609.10816): `HLLD` (default), `LLFMHD` or `HLLMHD` (benchmarking only), the Q26 EMF and LD04 averaging. `docs/mhd.md` is the Physics page, `docs/tests-mhd.md` its tests, and `agent-chats/20261120-mhd-minimal-plan.md` the plan it was built from.

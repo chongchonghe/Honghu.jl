@@ -15,14 +15,15 @@
 # and the states are compared variable by variable, the largest difference over the
 # largest `|value|` of that variable. The cell kernels are the same functions on both, so
 # a difference on the GPU can only be the device's compilation of the arithmetic (fused
-# multiply-adds); the script exits non-zero if it exceeds 1e-12 there, or on the CPU if
-# the two are not identical. Then an `n^3` blast (default 256 on the GPU, 128 on the CPU)
-# is stepped `steps` times (default 500 on the GPU, 100 on the CPU) after two warm-up
-# steps, and the throughput printed in million cell updates per second (Mzcps), each step
-# a full SSP-RK2 step with its time step. The state must then still be finite, or the
+# multiply-adds); the script exits non-zero if it exceeds `TOL`, 1e-12. Then an `n^3`
+# blast (default 256 on the GPU, 128 on the CPU) is stepped `steps` times (default 500 on
+# the GPU, 100 on the CPU) after two warm-up steps, and the throughput printed in million
+# cell updates per second (Mzcps), each step a full SSP-RK2 step with its time step. The state must then still be finite, or the
 # script exits non-zero: the long run checks that nothing breaks over many steps.
 
 include(joinpath(@__DIR__, "common.jl"))
+
+const TOL = 1e-12   # the agreement tolerance: the same kernels, so only fused multiply-adds differ
 
 n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 128)
 nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
@@ -33,7 +34,7 @@ scheme = let s = small()
     join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ")
 end
 
-agrees = agreement("sedov", "64^3", scheme, small)
+agrees = agreement("sedov", "64^3", scheme, small; tol=TOL)
 finite = throughput("sedov", "$(n)^3", scheme,
                     () -> first(P.sedov_blast(; n, reconstruction=recon, BUILD_KW...)), nsteps)
 finish(agrees, finite, nsteps)

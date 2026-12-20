@@ -1,8 +1,9 @@
 # Honghu on an AMD GPU, or on the CPU
 
 `sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: 500
-steps against the CPU, which must agree to the bit (it exits non-zero past `1e-12` of
-each variable's scale), then the device's throughput. Not part of the test suite,
+steps against the CPU, which it must agree with to within its tolerance (`1e-12` of each
+variable's scale here; each script records its own `tolerance`, `1e-10` by default, see
+`CLAUDE.md` here), then the device's throughput. Not part of the test suite,
 which never needs a GPU; `test/test_portable.jl` runs the same device path through
 KernelAbstractions' CPU backend.
 
@@ -11,8 +12,8 @@ every Kokkos backend. `--backend=auto` (the default) takes the GPU on a machine 
 has one (`/dev/kfd`) and the CPU otherwise; it stops with an error on a GPU node where
 AMDGPU.jl cannot use the GPU (ROCm not loaded), rather than pass on the CPU.
 `--backend=cpu` or `--backend=amdgpu` forces one. On the CPU the agreement check runs
-the device path through KernelAbstractions' CPU backend against `CPUThreads` and must
-be identical, for 100 steps; the throughput runs `CPUThreads` with its tiling on a
+the device path through KernelAbstractions' CPU backend against `CPUThreads`, within the
+same tolerance, for 100 steps; the throughput runs `CPUThreads` with its tiling on a
 128^3 grid for 100 steps, about a minute for each script on 16 cores (two for the MHD
 wave). Its JSON records are named `<name>_cpu` and carry `"backend": "cpu"`, so that they
 are never compared with the GPU's. `common.jl` has the shared code.

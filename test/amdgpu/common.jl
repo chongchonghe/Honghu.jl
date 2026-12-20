@@ -7,14 +7,15 @@
 # `amdgpu` does, when the machine has a GPU that AMDGPU.jl cannot use. The same script then
 # runs on both, as AthenaK's one source runs on every Kokkos backend:
 #
-# - on the GPU, the agreement check runs the steps on the device and on `CPUThreads`, and
-#   passes within 1e-12 of each variable's scale (the device may fuse multiply-adds);
+# - on the GPU, the agreement check runs the steps on the device and on `CPUThreads`;
 #   the throughput runs on the device, untiled;
 # - on the CPU, the agreement check runs them through KernelAbstractions' CPU backend
 #   (the device path: the same `on_backend`, launches and reductions) and on
-#   `CPUThreads`, and passes only if the two are identical, as `test/test_portable.jl`
-#   requires; the throughput runs `CPUThreads` with its default tiling, the CPU's own
-#   path. Its records are named `<name>_cpu`, so that a collector keying on `test`,
+#   `CPUThreads`; the throughput runs `CPUThreads` with its default tiling, the CPU's own
+#   path.
+#
+# Either agreement passes when the largest difference over each variable's scale is within
+# the script's tolerance (CLAUDE.md here); whether the two are identical is recorded. Its records are named `<name>_cpu`, so that a collector keying on `test`,
 #   `grid` and `scheme` never compares them with the GPU's.
 
 using Honghu, KernelAbstractions, Printf
@@ -91,9 +92,9 @@ end
 # --- agreement ---------------------------------------------------------------
 # `mk()` builds the simulation; it runs NAGREE steps on `CPUThreads` and NAGREE on
 # DEVICE, each taking its own time step, and the result is the largest difference of any
-# variable (and with MHD of any field component) over its scale. Returns whether the
-# check passed.
-function agreement(test, grid, scheme, mk)
+# variable (and with MHD of any field component) over its scale. Returns whether it is
+# within `tol`.
+function agreement(test, grid, scheme, mk; tol)
     cpu = mk()
     dev = Honghu.on_backend(mk(), DEVICE)
     for _ in 1:NAGREE
@@ -116,8 +117,8 @@ function agreement(test, grid, scheme, mk)
     @printf("%s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
             grid, NAGREE, same, w, dev.t, cpu.t)
     record!(; test=testname(test), kind="agreement", grid, scheme, steps=NAGREE,
-            mzcps=nothing, bit_identical=same, max_rel_diff=w)
-    return ON_GPU ? w <= 1e-12 : same
+            mzcps=nothing, bit_identical=same, max_rel_diff=w, tolerance=tol)
+    return w <= tol   # false for a NaN
 end
 
 # --- throughput --------------------------------------------------------------

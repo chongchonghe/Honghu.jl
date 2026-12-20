@@ -1,6 +1,6 @@
 # Particles: what a particle type is made of, and what moves them.
 #
-# The user picks particle types (`Gravitating()`, `Sink()`, later stars); each type
+# The user picks particle types (`Gravitating()`, `Sink()`, `MassiveStar()`); each type
 # defines in the source its components, taken from one fixed vocabulary, and its
 # physics, composed of internal modules that declare the components they need. Its
 # storage is a `NamedTuple` of `Vector`s keyed by the component names,
@@ -31,9 +31,10 @@ const PARTICLE_COMPONENTS = (
     Lx=(:real, "angular momentum of the gas accreted, about the particle, along x"),
     Ly=(:real, "angular momentum of the gas accreted, about the particle, along y"),
     Lz=(:real, "angular momentum of the gas accreted, about the particle, along z"),
+    birth_time=(:real, "time the particle was created"),
+    death_time=(:real, "time the star ends its life (explodes, for a supernova progenitor)"),
+    stage=(:int, "stellar evolution stage (`SN_PROGENITOR`, `SN_REMNANT`)"),
     # Later phases add a line each, for example
-    #   birth_time = (:real, "time the particle was created"),
-    #   stage      = (:int, "stellar evolution stage"),
     #   luminosity = (:group, "luminosity in each radiation group"),
 )
 
@@ -119,6 +120,15 @@ type `t`, which may depend on its parameters. None by default: such particles
 only sit where they are put.
 """
 particle_physics(::AbstractParticleType) = ()
+
+"""
+    particle_defaults(T::Type{<:AbstractParticleType}) -> NamedTuple
+
+The values [`add_particles!`](@ref) gives the components of a new particle of type `T`
+that the call leaves out, where zero is not right: `(stage = SN_PROGENITOR,)` for a
+[`MassiveStar`](@ref). Empty by default.
+"""
+particle_defaults(::Type{<:AbstractParticleType}) = NamedTuple()
 
 """
     Gravitating(; name = :gravitating)
@@ -226,8 +236,8 @@ Append particles to the type `name` of `sim`. Every keyword is a component of th
 type, given as one value for all the new particles or a vector with one per
 particle (all vectors of one length). The positions along the active directions
 are required and must lie in the box, faces included; along an inactive direction
-the default is the middle of the box. Any other component left out is zero. A
-keyword that is not a component of the type is an `ArgumentError`.
+the default is the middle of the box. Any other component left out takes the type's
+[`particle_defaults`](@ref), or zero. A keyword that is not a component of the type is an `ArgumentError`.
 """
 function add_particles!(sim, name::Symbol; kwargs...)
     haskey(sim.particles, name) ||
@@ -258,11 +268,13 @@ function add_particles!(sim, name::Symbol; kwargs...)
         end
     end
     n0 = length(ps)
+    defaults = particle_defaults(typeof(ps.type))
     for c in comps
         vec = getproperty(ps, c)
         resize!(vec, n0 + np)
         d = findfirst(==(c), _POSITIONS)
-        default = d !== nothing ? (g.xlo[d] + g.xhi[d]) / 2 : zero(eltype(vec))
+        default = d !== nothing ? (g.xlo[d] + g.xhi[d]) / 2 :
+                  haskey(defaults, c) ? defaults[c] : zero(eltype(vec))
         for i in 1:np
             vec[n0+i] = haskey(kwargs, c) ? convert(eltype(vec), _value(kwargs[c], i)) : default
         end
