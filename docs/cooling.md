@@ -110,7 +110,7 @@ A solver is a subtype of [AbstractCoolingSolver](reference/cooling.qmd#AbstractC
 - The cooling does not limit the time step, so where the cooling time is short against the step, the splitting error of §2.1, not the solver, sets the accuracy.
 - The heating $\Gamma$ is uniform in space and time.
 - [TabulatedEOS](reference/hydro.qmd#TabulatedEOS) does not run with radiation (§1.3).
-- Double precision only, and on the CPU: a device run ([`on_backend`](reference/simulation.qmd#on_backend)) refuses cooling.
+- Double precision only, and on the CPU: a device run ([`on_backend`](reference/simulation.qmd#on_backend)) refuses cooling and [TabulatedEOS](reference/hydro.qmd#TabulatedEOS), whose table a device kernel cannot take.
 
 ## References
 

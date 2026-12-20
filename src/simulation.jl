@@ -1495,6 +1495,9 @@ function _check_device(sim::Simulation)
     sim.chemistry === nothing || no("chemistry")
     sim.strang_sources === nothing || no("user sources (strang_sources)")
     sim.cooling === nothing || no("cooling")
+    # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
+    isbitstype(typeof(sim.eos)) ||
+        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")

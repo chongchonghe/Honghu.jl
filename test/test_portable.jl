@@ -125,6 +125,7 @@ end
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
+        "a tabulated EOS" => () -> Simulation(; n=8, eos=TabulatedEOS()),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end

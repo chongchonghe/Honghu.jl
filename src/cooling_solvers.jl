@@ -177,6 +177,11 @@ end
         xb = d > 0 ? min(xb, m + 1) : max(xb, m, xfloor)
         dedx = ldexp(1.0, unsafe_trunc(Int, m))
         p = (rho2 * r + heat) / (rho * dedx)          # dx/dt at x
+        # The piece ahead evaluates the rate at x from its own cell. At a root on a node
+        # the two cells can disagree in sign by round-off; then the piece ahead does not
+        # point the way the walk goes, and x is the root (its time to the end would be
+        # negative and carry the walk a whole cell past it).
+        p * d > 0 || return rho * fast_pow2(x), seg - 1, true
         q = rho * slope / dedx                        # d(dx/dt)/dx on the piece
         ub = xb - x
         a = q * ub / p

@@ -132,6 +132,20 @@ const YR = Honghu.CGS.year
         @test ok1 && ok2
         @test E1 ≈ E2 rtol = 1e-10
         @test abs(net_heating_rate(COOL_F, COOL_EOS, rho, E2) + 1e-26) < 1e-8 * 1e-26
+        # a root on a table node: the cell below heats, the cell above cools by 2^-79, so
+        # the rate of the cell below evaluated at the node is +1e-14 by round-off. Gas on
+        # the node stays there; before the guard it was carried one table cell down
+        g = COOL_TABLE.grid
+        rho = fast_pow2(g.cmin[1] + 28 * g.dc[1])
+        M = fill(-1.0, g.n...)
+        M[:, 1:100] .= 1.0
+        M[:, 101] .= -2.0^-79
+        fnode = ResampledCooling(g, M, 0.7, false, "a root on node 100")
+        xj = Honghu._node(g, 2, 100)
+        Ej, n, ok = integrate_cooling(ExactCooling(), fnode, COOL_EOS, rho, 0.0, rho * fast_pow2(xj),
+                                      1e45, 1e-3 * rho * COOL_TABLE.lo[2])
+        @test ok
+        @test abs(fast_lg(Ej / rho) - xj) < 1e-12 * g.dc[2]
         # a step is the same as two half steps (the flow property of an exact solution)
         for (rho, T, dt) in ((1e-26, 1e7, 1e7YR), (1e-22, 3e3, 1e4YR), (1e-29, 1e5, 1e8YR))
             Ea = cooled_energy(ExactCooling(), rho, T, dt)[1]
