@@ -41,7 +41,7 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
                  cfl = 0.4)
 ```
 
-`flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka.
+`flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka. It runs on a GPU too (`Honghu.on_backend`), where the Riemann kernel flattens the interface states as it reads them.
 
 ### The initial conditions
 

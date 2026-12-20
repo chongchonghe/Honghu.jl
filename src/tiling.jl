@@ -276,10 +276,10 @@ faces `lo:hi+1` along `D` (as [`face_ranges`](@ref)), and the divergence over
 function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL, qR, fl, dU,
                      prim, recon, eos, solver, ::Val{D}, g, gam, act1, act2, invdx, nvar,
                      nscalars, ow::Val, update, chi=nothing) where {D}
-    if _fuses_faces(backend) && has_tiled_method(recon) && chi === nothing
-        # a device: the Riemann kernel reconstructs as it reads (`FaceStates`)
+    if _fuses_faces(backend) && has_tiled_method(recon)
+        # a device: the Riemann kernel reconstructs, and flattens, as it reads (`FaceStates`)
         _fused_sweep_box!(backend, box, fl, dU, prim, recon, eos, solver, Val(D), gam, act1,
-                          act2, invdx, nvar, nscalars, ow, update)
+                          act2, invdx, nvar, nscalars, ow, update, chi)
         return nothing
     end
     cr = ntuple(d -> d == D ? ((first(box[d]) - 1):(last(box[d]) + 1)) : box[d], Val(3))
@@ -308,9 +308,9 @@ _fuses_faces(::AbstractBackend) = true
 # three-launch sweep, to the bit; `qL` and `qR` are neither written nor read.
 function _fused_sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, fl, dU,
                            prim, recon, eos, solver, ::Val{D}, gam, act1, act2, invdx, nvar,
-                           nscalars, ow::Val, update) where {D}
-    qL = FaceStates{:L}(prim, recon, Val(D))
-    qR = FaceStates{:R}(prim, recon, Val(D))
+                           nscalars, ow::Val, update, chi=nothing) where {D}
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
     fr = ntuple(d -> d == D ? (first(box[d]):(last(box[d]) + 1)) : box[d], Val(3))
     launch!(backend, fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam, act1,
             act2)
@@ -329,14 +329,14 @@ end
 # the sweep on a device does not otherwise use).
 function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
                            g::CartesianGrid{T}, nvar::Int, nscalars::Int, update,
-                           backend::AbstractBackend) where {T}
+                           backend::AbstractBackend, chi=nothing) where {T}
     gam = T(adiabatic_index(eos))
     g.active[1] && _fused_fluxes!(backend, fluxes[1], prim, recon, eos, solver, Val(1), g,
-                                  gam, nscalars)
+                                  gam, nscalars, chi)
     g.active[2] && _fused_fluxes!(backend, fluxes[2], prim, recon, eos, solver, Val(2), g,
-                                  gam, nscalars)
+                                  gam, nscalars, chi)
     g.active[3] && _fused_fluxes!(backend, fluxes[3], prim, recon, eos, solver, Val(3), g,
-                                  gam, nscalars)
+                                  gam, nscalars, chi)
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
     launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
@@ -345,9 +345,9 @@ function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
 end
 
 function _fused_fluxes!(backend, fl, prim, recon, eos, solver, ::Val{D}, g, gam,
-                        nscalars) where {D}
-    qL = FaceStates{:L}(prim, recon, Val(D))
-    qR = FaceStates{:R}(prim, recon, Val(D))
+                        nscalars, chi) where {D}
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
     fr = face_ranges(g, Val(D))
     launch!(_sweep_backend(backend, Val(D)), fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam,
             g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))])
