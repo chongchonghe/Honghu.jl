@@ -320,8 +320,9 @@ end
 # The Boris corrections on the device path: the inertia of the step (a cell kernel over the
 # ghosts too), the two-inertia solvers, the stage update in the Boris variables and the
 # step's bound (a max, the same in any order), on a low-beta blast where `rho_A > 0` in most
-# cells. A user's source runs only with the backend swapped on the host arrays (`on_backend`
-# refuses `strang_sources`), which checks its Boris kernel too.
+# cells. A user's source runs on the device as a `CellSource`, and as a function only with the
+# backend swapped on the host arrays (`on_backend` refuses a function source), which checks
+# its Boris kernel too. With mass scalars the stage update goes through the sweeps.
 # a blast in the x-z plane, the middle direction inactive
 function _boris_xz_blast()
     sim = Simulation(; n=(12, 1, 10), mhd=true, boris=GlobalBoris(0.2), boundaries=Boundaries(Outflow()))
@@ -332,8 +333,9 @@ function _boris_xz_blast()
     return sim
 end
 
-# the same push as a `CellSource`, which `on_backend` takes
-_boris_cell_push(u, x, y, z, t, dt, order) = (u[1], u[2] + dt * u[1], u[3], u[4], u[5])
+# a uniform push along x as a cell source: the momentum and the kinetic energy of rho g dt
+_boris_cell_push(u, x, y, z, t, dt, order) = (u[1], u[2] + u[1] * dt, u[3], u[4],
+                                              u[5] + u[2] * dt + u[1] * dt^2 / 2)
 
 # a uniform push along x, as a user's source
 function _boris_push_x!(sim, t, dt, order)
@@ -353,6 +355,9 @@ end
         "orszag-tang 2D AdaptiveBoris" => () -> P.orszag_tang(; n=16, boris=AdaptiveBoris(0.5))[1],
         "x-z blast GlobalBoris, y inactive" => () -> _boris_xz_blast(),
         "brio-wu 1D AdaptiveBoris" => () -> P.brio_wu(; n=64, boris=AdaptiveBoris(0.5))[1],
+        "outflow blast AdaptiveBoris, two mass scalars" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), nscalars=2),
+        "outflow blast AdaptiveBoris, a CellSource" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2),
+                                                                               strang_sources=CellSource(_boris_cell_push)),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
@@ -392,21 +397,6 @@ end
         step!(b, dt)
     end
     @test a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
-    # ... and as a `CellSource`, through `on_backend`: the source and then its impulse on
-    # (rho + rho_A) u, both cell kernels
-    for be in backends
-        mk() = _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=CellSource(_boris_cell_push))
-        a = mk()
-        b = Honghu.on_backend(mk(), be)
-        for _ in 1:3
-            dt = Honghu.timestep(a)
-            @test Honghu.timestep(b) == dt
-            step!(a, dt)
-            step!(b, dt)
-        end
-        c = Honghu.on_backend(b, Honghu.CPUThreads())
-        @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
-    end
 end
 
 @testset "ghost faces as cell kernels equal the slab copies" begin
