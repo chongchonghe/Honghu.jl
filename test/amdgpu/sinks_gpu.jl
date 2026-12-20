@@ -15,7 +15,7 @@
 # direction and phase (fixed seed), so that it has no symmetry, and so no ties for a
 # sink to break by round-off, and at a pressure of 1, so that the Jeans density at 32^3,
 # 14, is just above the densest clumps: a few form sinks in the first steps, and more
-# form as the sphere contracts, about 25 by step 500 (hydro), all of them accreting.
+# form as the sphere contracts, 24 by step 500 (hydro), all of them accreting.
 # `Sink()` (r_acc = 3, Gaussian kernel, formation from the start).
 #
 # Agreement, each case `NAGREE` steps on the CPU (`CPUThreads`) and on the GPU
