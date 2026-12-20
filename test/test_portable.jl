@@ -29,6 +29,8 @@ end
         "scalars" => () -> _portable_blast(),
         "plm" => () -> P.sedov_blast(; n=16, reconstruction=PLM())[1],
         "flattening" => () -> P.sedov_blast(; n=20, flattening=true)[1],
+        # the fused sweep flattens the scalar rows as the CPU's pass does
+        "scalars flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
     ]
     for (name, mk) in makers
         a, b = mk(), mk()
@@ -56,6 +58,16 @@ function _reflecting_blast(; kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.3)^2 + (y - 0.6)^2 + (z - 0.5)^2
         (rho=1.0 + x, vx=0.3, vy=-0.2, p=r2 < 0.04 ? 10.0 : 0.1)
+    end
+    return sim
+end
+
+# a 2D blast whose shock the flattening acts on, with outflow boundaries
+function _blast_2d()
+    sim = Simulation(; n=(24, 20, 1), boundaries=Boundaries(Outflow()), flattening=true)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.45)^2 + (y - 0.55)^2
+        (rho=1.0 + 0.2y, vx=0.1, p=r2 < 0.03 ? 10.0 : 0.1)
     end
     return sim
 end
@@ -101,6 +113,7 @@ end
         "sedov PPM flattening" => () -> P.sedov_blast(; n=16, flattening=true)[1],
         "sedov PLM flattening" => () -> P.sedov_blast(; n=16, reconstruction=PLM(), flattening=true)[1],
         "reflecting flattening" => () -> _reflecting_blast(; flattening=true),
+        "2D blast flattening" => _blast_2d,
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -116,7 +129,8 @@ end
         ok || @info "on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         @test nrepaired(b) == nrepaired(a)
-        b.hw.chi === nothing || @test b.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1   # flattening acted
+        # flattening acted, and the device kept its fused right-hand side
+        b.hw.chi === nothing || @test b.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 && Honghu._fuses_rhs(b)
         # and back: the host copy continues the run as the CPU one does
         c = Honghu.on_backend(b, Honghu.CPUThreads())
         @test c.U == a.U && c.t == a.t && c.step == a.step
@@ -196,7 +210,8 @@ end
                 step!(b, dt)
             end
             c = Honghu.on_backend(b, Honghu.CPUThreads())
-            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1   # flattening acted
+            # flattening acted, and the device kept its fused right-hand side
+            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 && Honghu._fuses_mhd_rhs(b)
             ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
             ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
             @test ok

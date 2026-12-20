@@ -16,9 +16,12 @@ const FLAT_ZMIN = 0.25
     @inbounds gm1 * (prim[IRHO, i, j, k] * prim[IPRE, i, j, k])
 
 # The coefficient of cell (i, j, k) along the unit step (e1, e2, e3), with `iu` the row of the
-# velocity along it (Miller & Colella 2002, Eqs. 74-77).
+# velocity along it (Miller & Colella 2002, Eqs. 74-77). Outside a converging flow it is 1
+# whatever the jump (Eq. 77), so the test comes first and the rest is computed only where it
+# matters: most cells of a run are not in a shock, and their work is a comparison.
 @inline function _flat_chi_dir(prim, eos, ev::Val, i, j, k, e1, e2, e3, iu, gm1::T) where {T}
     @inbounds begin
+        prim[iu, i + e1, j + e2, k + e3] < prim[iu, i - e1, j - e2, k - e3] || return one(T)
         Pp2 = _flat_pressure(ev, prim, i + 2 * e1, j + 2 * e2, k + 2 * e3, gm1)
         Pp1 = _flat_pressure(ev, prim, i + e1, j + e2, k + e3, gm1)
         P = _flat_pressure(ev, prim, i, j, k, gm1)
@@ -28,44 +31,59 @@ const FLAT_ZMIN = 0.25
         den = abs(Pp2 - Pm2)
         beta = den != 0 ? abs(Pp1 - Pm1) / den : zero(T)
         chi_min = max(zero(T), min(one(T), (T(FLAT_BETA_MAX) - beta) / T(FLAT_BETA_MAX - FLAT_BETA_MIN)))
-        # Z, the strength of the jump (Eq. 76), in a converging flow only (Eq. 77)
+        # Z, the strength of the jump (Eq. 76)
         rho = prim[IRHO, i, j, k]
         Z = abs(Pp1 - Pm1) / (soundspeed(eos, rho, P)^2 * rho)
-        chi = one(T)
-        if prim[iu, i + e1, j + e2, k + e3] < prim[iu, i - e1, j - e2, k - e3]
-            chi = max(chi_min, min(one(T), (T(FLAT_ZMAX) - Z) / T(FLAT_ZMAX - FLAT_ZMIN)))
-        end
-        return chi
+        return max(chi_min, min(one(T), (T(FLAT_ZMAX) - Z) / T(FLAT_ZMAX - FLAT_ZMIN)))
     end
 end
 
-@inline _unit(d) = d == 1 ? (1, 0, 0) : d == 2 ? (0, 1, 0) : (0, 0, 1)
+# The coefficient along D of a cell whose stencil fits in the array; 1 elsewhere (and along an
+# inactive direction). `D` is a type, so that each direction is written out on a device: with
+# a loop over a runtime `d`, the coefficient pass took as long on an MI250X as the Riemann
+# solves of one direction (notes/amdgpu-performance.md).
+@inline function _flat_chi_along(::Val{D}, prim, eos, ev::Val, i, j, k, act, dims, gm1) where {D}
+    e1, e2, e3 = _shift(Val(D))
+    c = D == 1 ? i : D == 2 ? j : k
+    return act[D] && 3 <= c <= dims[D] - 2 ?
+           _flat_chi_dir(prim, eos, ev, i, j, k, e1, e2, e3, D + 1, gm1) : one(gm1)
+end
 
-# The coefficient along every active direction of a cell whose stencil fits in the array; 1 elsewhere
-# (and along an inactive direction).
+# The coefficient along every direction, a kernel for `launch!`.
 @inline function _flat_dir_cell!(i, j, k, chid, prim, eos, ev::Val, act, dims, gm1)
-    idx = (i, j, k)
-    @inbounds for d in 1:3
-        e1, e2, e3 = _unit(d)
-        chid[d, i, j, k] = act[d] && 3 <= idx[d] <= dims[d] - 2 ?
-                           _flat_chi_dir(prim, eos, ev, i, j, k, e1, e2, e3, d + 1, gm1) : one(gm1)
+    c1 = _flat_chi_along(Val(1), prim, eos, ev, i, j, k, act, dims, gm1)
+    c2 = _flat_chi_along(Val(2), prim, eos, ev, i, j, k, act, dims, gm1)
+    c3 = _flat_chi_along(Val(3), prim, eos, ev, i, j, k, act, dims, gm1)
+    @inbounds begin
+        chid[1, i, j, k] = c1
+        chid[2, i, j, k] = c2
+        chid[3, i, j, k] = c3
     end
     return nothing
+end
+
+# The smallest of `c` and the coefficients along D of the cell and its two neighbours along D,
+# when D is active.
+@inline function _flat_min_along(::Val{D}, c, chid, i, j, k, act, dims) where {D}
+    act[D] || return c
+    e1, e2, e3 = _shift(Val(D))
+    m = D == 1 ? i : D == 2 ? j : k
+    @inbounds begin
+        c = min(c, chid[D, i, j, k])
+        m > 1 && (c = min(c, chid[D, i - e1, j - e2, k - e3]))
+        m < dims[D] && (c = min(c, chid[D, i + e1, j + e2, k + e3]))
+    end
+    return c
 end
 
 # The coefficient of the cell: the smallest of its own and its two neighbours' along each active
 # direction (Miller & Colella 2002, Eq. 78; Quokka's FlattenShocks).
 @inline function _flat_min_cell!(i, j, k, chi, chid, act, dims)
-    idx = (i, j, k)
     c = one(eltype(chi))
-    @inbounds for d in 1:3
-        act[d] || continue
-        e1, e2, e3 = _unit(d)
-        c = min(c, chid[d, i, j, k])
-        idx[d] > 1 && (c = min(c, chid[d, i - e1, j - e2, k - e3]))
-        idx[d] < dims[d] && (c = min(c, chid[d, i + e1, j + e2, k + e3]))
-    end
-    chi[i, j, k] = c
+    c = _flat_min_along(Val(1), c, chid, i, j, k, act, dims)
+    c = _flat_min_along(Val(2), c, chid, i, j, k, act, dims)
+    c = _flat_min_along(Val(3), c, chid, i, j, k, act, dims)
+    @inbounds chi[i, j, k] = c
     return nothing
 end
 
@@ -98,12 +116,16 @@ end
         c < one(c) || return nothing
         for n in 1:_count(nvar)
             m = prim[n, i, j, k]
-            qR[n, i, j, k] = c * qR[n, i, j, k] + (one(c) - c) * m
-            qL[n, i + e1, j + e2, k + e3] = c * qL[n, i + e1, j + e2, k + e3] + (one(c) - c) * m
+            qR[n, i, j, k] = _flat_mix(c, qR[n, i, j, k], m)
+            qL[n, i + e1, j + e2, k + e3] = _flat_mix(c, qL[n, i + e1, j + e2, k + e3], m)
         end
     end
     return nothing
 end
+
+# An edge `e` moved toward the cell's mean `m` by `c` (Miller & Colella 2002, Eqs. 70a-b): the
+# one formula of `_flatten_cell!` and `_flat_edge`, so that the two give the same bits.
+@inline _flat_mix(c, e, m) = c * e + (one(c) - c) * m
 
 # The same flattening of one edge `e` of cell (i, j, k), for an interface state computed when
 # read (`FaceStates`): the arithmetic of `_flatten_cell!`, which leaves the edge as it is at
@@ -112,7 +134,7 @@ end
 @inline function _flat_edge(chi::AbstractArray, e, q, n, i, j, k)
     @inbounds c = chi[i, j, k]
     c < one(c) || return e
-    @inbounds return c * e + (one(c) - c) * q[n, i, j, k]
+    @inbounds return _flat_mix(c, e, q[n, i, j, k])
 end
 
 # After the reconstruction of the cells `box` along D: nothing without flattening.
