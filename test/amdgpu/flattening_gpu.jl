@@ -80,7 +80,7 @@ function agreement(name, mk; suffix="")
     @printf("%s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e, flattening acted %s\n",
             name, NAGREE, same, w, dev.t, cpu.t, acted)
     record!(; test=TEST, kind="agreement", grid=name, scheme=scheme_of(cpu) * suffix, steps=NAGREE,
-            mzcps=nothing, bit_identical=same, max_rel_diff=w)
+            mzcps=nothing, bit_identical=same, max_rel_diff=w, tolerance=TOL)
     return w
 end
 
