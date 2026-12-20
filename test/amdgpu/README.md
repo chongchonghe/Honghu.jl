@@ -1,8 +1,9 @@
 # Honghu on an AMD GPU
 
 `sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: 500
-steps against the CPU, which must agree to the bit (it exits non-zero past `1e-12` of
-each variable's scale), then the device's throughput. Not part of the test suite,
+steps against the CPU, which it must agree with to within its tolerance (it exits non-zero
+past `1e-12` of each variable's scale; any script may allow up to `1e-10`, see `CLAUDE.md`
+here), then the device's throughput. Not part of the test suite,
 which never needs a GPU; `test/test_portable.jl` runs the same device path through
 KernelAbstractions' CPU backend.
 
