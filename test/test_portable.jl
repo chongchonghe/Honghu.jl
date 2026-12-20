@@ -294,29 +294,40 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "held boundaries, 2D" => () -> _held_blast(; n=(12, 10, 1),
                                                source=CellSource((u, x, y, z, t, dt, order) -> u)),
     ]
+    # The power law's `^` is POCL's on KernelAbstractions' CPU backend, not Julia's: `x^0.5`
+    # differs from Julia's in the last bit for about 1.7% of arguments. This setup happens
+    # to agree to the bit today, but nothing holds it there, and Heun-Euler's accept test
+    # can turn a last-bit difference into another substep sequence. So that case is compared
+    # to 1e-8 of each variable's scale (far above round-off, far below the pair's reltol of
+    # 1e-4), and its substep counts are not compared. Every other case is the CPU's to the bit.
+    near(x, y) = all(v -> maximum(abs, view(x, v, :, :, :) .- view(y, v, :, :, :)) <=
+                          1e-8 * maximum(abs, view(y, v, :, :, :)), axes(y, 1))
     for (name, mk) in makers, be in backends
+        exact = name != "cooling, power law"
+        same(x, y) = exact ? x == y : near(x, y)
         a = mk()
         b = Honghu.on_backend(mk(), be)
         @test b.hw.backend === be
         for _ in 1:3
             dt = Honghu.timestep(a)
-            @test Honghu.timestep(b) == dt
+            @test exact ? Honghu.timestep(b) == dt : isapprox(Honghu.timestep(b), dt; rtol=1e-8)
             step!(a, dt)
             step!(b, dt)
         end
-        ok = a.U == b.U
+        ok = same(b.U, a.U)
         ok || @info "on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         @test nrepaired(b) == nrepaired(a)
         # the cooling's work, reduced on the device
-        @test (b.diag.cool_cells, b.diag.cool_steps, b.diag.cool_max, b.diag.cool_failures) ==
-              (a.diag.cool_cells, a.diag.cool_steps, a.diag.cool_max, a.diag.cool_failures)
+        @test (b.diag.cool_cells, b.diag.cool_failures) == (a.diag.cool_cells, a.diag.cool_failures)
+        @test !exact || (b.diag.cool_steps, b.diag.cool_max) == (a.diag.cool_steps, a.diag.cool_max)
         # and back: the host copy continues the run as the CPU one does
         c = Honghu.on_backend(b, Honghu.CPUThreads())
-        @test c.U == a.U && c.t == a.t && c.step == a.step
-        step!(a)
-        step!(c)
-        @test c.U == a.U
+        @test c.U == b.U && c.t == b.t && c.step == a.step && same(c.U, a.U)
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(c, dt)
+        @test same(c.U, a.U)
     end
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     for (what, mk) in [

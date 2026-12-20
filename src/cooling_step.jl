@@ -49,9 +49,8 @@ end
     return _cool_pack(n, !ok, false)
 end
 
-# The work in the low 30 bits, held at 2^30 - 1 (a billion substeps in one cell, far past
-# any `max_steps` a run can afford), the failure and the repair in bits 31 and 30.
-const _COOL_NMAX = (1 << 30) - 1
+# The work in the low 30 bits (at most `_COOL_NMAX`, which the solvers' constructors
+# enforce on `max_steps` and `max_segments`), the failure and the repair in bits 31 and 30.
 @inline _cool_pack(n, failed::Bool, repaired::Bool) =
     UInt32(min(n, _COOL_NMAX)) | (UInt32(failed) << 31) | (UInt32(repaired) << 30)
 @inline function _cool_unpack(x::UInt32)
