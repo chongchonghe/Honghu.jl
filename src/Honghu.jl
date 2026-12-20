@@ -147,6 +147,7 @@ include("particles.jl")           # particle types, components and physics modul
 include("gravity.jl")             # self-gravity: the potential of the gas and its kick
 include("particle_mesh.jl")       # ... and of the particles: CIC deposit and kick
 include("sinks.jl")              # sink particles: accretion and formation
+include("supernova.jl")          # supernova feedback from massive star particles
 include("simulation.jl")
 include("output.jl")
 include("plotting.jl")
@@ -169,6 +170,8 @@ export LevermoreClosure, EddingtonClosure
 export SelfGravity, gravitational_potential
 export AbstractParticleType, Gravitating, Sink, ParticleSet, PARTICLE_COMPONENTS, particle_components
 export add_particles!, remove_particles!, particle_totals
+export MassiveStar, SNThermalOnly, SNThermalOrThermalMomentum, AbstractSNScheme, SN_PROGENITOR, SN_REMNANT
+export radial_momentum, sn_momentum_fraction, particle_defaults
 
 # multigroup radiation
 export RadiationGroups, ngroups, planck_integral, planck_fractions

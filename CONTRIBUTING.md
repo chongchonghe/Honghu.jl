@@ -39,9 +39,10 @@ On the maintainer's own pull requests, `/ship` in Claude Code reviews the change
 ```bash
 test/pre-pr.sh               # everything below that runs on your computer
 test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the docs build
+test/pre-pr.sh --no-docs     # all but the docs build, on a machine without Quarto
 ```
 
-`test/pre-pr.sh` runs every check that runs reliably on your own computer, at the same time where they can be: the lint of the workflows and shell scripts, the suite on every Julia version of CI, the suite with bounds checking on (which only this script runs; see "Other checks"), and then the documentation build. It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). The pull request template asks whether it passed on the commit you push. CI then repeats the suite on x86 Linux, where Honghu takes code paths (AVX-512) that other CPUs do not, and builds the site it deploys.
+`test/pre-pr.sh` runs every check that runs reliably on your own computer, at the same time where they can be: the lint of the workflows and shell scripts, the suite on every Julia version of CI, the suite with bounds checking on (which only this script runs; see "Other checks"), and then the documentation build. It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/); on a machine without Quarto, `--no-docs` runs the rest, and the docs build is then run with `--docs-only` on a machine that has it. The pull request template asks whether it passed on the commit you push. CI then repeats the suite on x86 Linux, where Honghu takes code paths (AVX-512) that other CPUs do not, and builds the site it deploys.
 
 ## Running the tests
 
