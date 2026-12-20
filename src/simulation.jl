@@ -1501,8 +1501,11 @@ CPU's to the solver's tolerance rather than to the bit) and a uniform
 `external_gravity`, and gravitating particles (`Gravitating`: their vectors move to
 the device, and the drift, kicks, boundaries, time step and cloud-in-cell deposit run
 there, the deposit by atomic adds, so to round-off rather than to the bit; the copy's
-particles are its own, not `sim`'s), and refuses a simulation with anything else:
-`hydro = false`, radiation, a Boris correction, sinks, supernova feedback, mass
+particles are its own, not `sim`'s), and supernova feedback ([`MassiveStar`](@ref): a
+kernel gathers each exploding star's block of cells, the host computes the deposit
+from it, and a kernel over the touched cells applies it, so the deposit is the CPU's to
+the bit), and refuses a simulation with anything else:
+`hydro = false`, radiation, a Boris correction, sinks, mass
 scalars, chemistry, user sources (`strang_sources`), a cooling law or an equation of
 state that holds arrays and cannot move them, a reconstruction
 without a cell kernel, or a boundary other than `Periodic`, `Outflow` or `Reflecting`.

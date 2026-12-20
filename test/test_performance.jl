@@ -450,6 +450,9 @@ end
     small, big = snsim(16), snsim(32)
     @test bytes(explode(small)) == bytes(explode(big))
     @test bytes(explode(small)) < 100_000
+    # the remnant's radial momentum as a device reduction, here on the CPU's threads
+    c = Honghu.Problems.sn_center(big)
+    @test bytes_per_cell(() -> Honghu._radial_momentum_device(big, c), big) < 8.0
 end
 
 @testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin

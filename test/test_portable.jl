@@ -586,6 +586,108 @@ end
     ka = backends[1]
     sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
     @test_throws r"sink accretion" Honghu.on_backend(sink, ka)
-    star = Simulation(n=(8, 8, 8), particles=(MassiveStar(),))
-    @test_throws r"supernova feedback" Honghu.on_backend(star, ka)
+end
+
+# Supernova feedback: a 16^3 periodic box of 4 pc cells, uniform or lumpy gas moving at
+# `u`, and stars near the middle with their death times in the first step.
+function _sn_box(; scheme=SNThermalOrThermalMomentum(), boundaries=Boundaries(Periodic()), mhd=false,
+                 u=(2e6, 0.0, -1e6), lumpy=true, xstar=(8.99, 8.5, 8.2))
+    pc, msun = Honghu.CGS.parsec, Honghu.CGS.M_sun
+    L = 64pc
+    sim = Simulation(; n=(16, 16, 16), xhi=(L, L, L), eos=IdealGas(gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3)),
+                     boundaries, mhd, riemann=mhd ? HLLD() : HLLC(), particles=(MassiveStar(; scheme),))
+    rho0 = Honghu.CGS.m_u / Honghu._SN_X_H
+    p0 = rho0 * Honghu.CGS.k_B * 100 / Honghu.CGS.m_u
+    rho(x, y) = lumpy ? rho0 * (1 + 0.5 * sin(5e-19 * x) * cos(7e-19 * y + 1)) : rho0
+    if mhd
+        set_initial_conditions!((x, y, z) -> (rho=rho(x, y), vx=u[1], vy=u[2], vz=u[3], p=p0, bx=1e-6), sim)
+    else
+        set_initial_conditions!((x, y, z) -> (rho=rho(x, y), vx=u[1], vy=u[2], vz=u[3], p=p0), sim)
+    end
+    # the second star's kernel overlaps no other's, so that each explosion conserves
+    add_particles!(sim, :star; x=[xstar[1], 5.5, 2.1] .* 4pc, y=[xstar[2], 1.5, 8.0] .* 4pc,
+                   z=[xstar[3], 13.5, 8.0] .* 4pc, mass=[20, 30, 5] .* msun, vx=[1e7, 1e6, 0.0],
+                   vy=[-3e6, 0.0, 0.0], vz=[2e6, 0.0, 0.0], death_time=[0.5, 0.5, 1e30])
+    return sim
+end
+
+@testset "supernova feedback on the device path" begin
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    vol(s) = Honghu.cellvolume(s.grid)
+    tot(s) = map(v -> sum(@view(s.U[v, Honghu.interior_box(s.grid)...])) * vol(s), 1:5)
+    makers = [
+        "composite" => () -> _sn_box(),
+        "composite, no smoothing" => () -> _sn_box(; scheme=SNThermalOrThermalMomentum(smooth_velocity=false)),
+        "thermal only" => () -> _sn_box(; scheme=SNThermalOnly()),
+        "outflow, near a face" => () -> _sn_box(; boundaries=Boundaries(Outflow()), xstar=(0.5, 8.5, 8.5)),
+        "periodic, across a face" => () -> _sn_box(; xstar=(15.6, 8.5, 0.3)),
+        "MHD" => () -> _sn_box(; mhd=true),
+    ]
+    for (name, mk) in makers, be in backends
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        T0 = tot(a)
+        # the deposit alone: the host's arithmetic on the gathered blocks, and the
+        # limiter as a kernel over the buffer's cells, so the same to the bit
+        Honghu.particle_feedback!(a, 0.0, 1.0)
+        Honghu.particle_feedback!(b, 0.0, 1.0)
+        @test b.U == a.U
+        @test b.diag.supernovae == a.diag.supernovae == 2
+        @test (b.diag.sn_mass_lost, b.diag.sn_energy_lost) == (a.diag.sn_mass_lost, a.diag.sn_energy_lost)
+        @test all(c -> getproperty(b.particles.star, c) == getproperty(a.particles.star, c),
+                  (:mass, :stage, :death_time))
+        # test_supernova.jl's invariants on the device form: the mass and energy of
+        # two explosions, counted where they fall outside an outflow face
+        Mej = 20 * Honghu.CGS.M_sun
+        T1 = tot(b)
+        @test T1[1] - T0[1] + b.diag.sn_mass_lost ≈ Mej rtol = 1e-10
+        name == "outflow, near a face" && @test b.diag.sn_mass_lost > 0
+        # heat alone adds E_sn and the ejecta's kinetic energy as they are
+        name == "thermal only" &&
+            @test T1[5] - T0[5] ≈ 2e51 + 10 * Honghu.CGS.M_sun * (1e14 + 9e12 + 4e12 + 1e12) / 2 rtol = 1e-10
+        # and the ejecta's momentum: the radial momenta cancel (1e-12 of P_snr, as there)
+        if name != "outflow, near a face"
+            pej = 10 * Honghu.CGS.M_sun .* (1e7 + 1e6, -3e6, 2e6)
+            for d in 1:3
+                @test T1[1+d] - T0[1+d] ≈ pej[d] atol = 1e-12 * 2.8e5 * Honghu.CGS.M_sun * 1e5
+            end
+        end
+        @test nrepaired(b) == 0
+        # a step on, and a step with nothing to explode allocates nothing on the host side
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+        @test b.U == a.U
+        # and back: the host copy continues the run as the CPU one does, and explodes the
+        # third star as the CPU does
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        for s in (a, c)
+            s.particles.star.death_time[3] = 0.0
+            step!(s, dt)
+        end
+        @test c.U == a.U && c.diag.supernovae == a.diag.supernovae == 3
+    end
+    # the target's case, small: a supernova remnant with cooling, shock flattening and
+    # self-gravity, its star gravitating. The solver's reductions are the device's, so
+    # the state agrees to the solver's tolerance.
+    P = Honghu.Problems
+    mk() = P.sn_remnant(; n=16, L=64 * Honghu.CGS.parsec, gravitating=true,
+                        gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0))[1]
+    a = mk()
+    b = Honghu.on_backend(mk(), backends[2])
+    @test radial_momentum(b, P.sn_center(b)) == radial_momentum(a, P.sn_center(a))
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test _close(a.U, b.U)
+    pa = radial_momentum(a, P.sn_center(a))
+    @test isapprox(radial_momentum(b, P.sn_center(b)), pa; rtol=1e-10)
+    # the device's form of it, a reduction (KA's CPU backend keeps host arrays, so
+    # `radial_momentum` itself takes the host's loop): the same sum in another order
+    @test isapprox(Honghu._radial_momentum_device(b, P.sn_center(b)), radial_momentum(b, P.sn_center(b));
+                   rtol=1e-12)
 end

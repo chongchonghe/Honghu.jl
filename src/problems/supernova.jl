@@ -51,7 +51,8 @@ sn_terminal_momentum(n_H) = 2.8e5 * Honghu.CGS.M_sun * 1e5 * n_H^(-0.17)
 
 """
     sn_remnant(; n_H = 1.0, scheme = SNThermalOrThermalMomentum(), n = 64,
-               L = 256 pc, table = read_cooling_table(), tmax = nothing, kwargs...) -> (sim, tmax)
+               L = 256 pc, table = read_cooling_table(), tmax = nothing,
+               gravitating = false, kwargs...) -> (sim, tmax)
 
 A single supernova in a uniform medium with radiative cooling, He et al. (2026),
 Sec. 4.4, after Kim & Ostriker (2017): a periodic box of side `L` (256 pc, so `n = 64`
@@ -63,7 +64,9 @@ box's centre, with `death_time = 0`. It explodes by `scheme` in the setup, at
 `t = 0`, as a step ending just after `t = 0` would make it. Cooling and heating are
 those of the resampled table ([`ResampledCooling`](@ref), integrated by
 [`ExactCooling`](@ref)), the temperature the table's ([`TabulatedEOS`](@ref)).
-PPM with shock flattening, HLLC, SSP-RK2, Courant number 0.3.
+PPM with shock flattening, HLLC, SSP-RK2, Courant number 0.3. With
+`gravitating = true` the star gravitates (`MassiveStar(; gravitating = true)`), which
+needs a `gravity = SelfGravity(; G = Honghu.CGS.G_grav)` among the keywords.
 
 `tmax` defaults to five shell-formation times ([`shell_formation`](@ref)), after which
 the radial momentum ([`radial_momentum`](@ref) about the star) has saturated.
@@ -71,7 +74,7 @@ the radial momentum ([`radial_momentum`](@ref) about the star) has saturated.
 """
 function sn_remnant(; n_H=1.0, scheme::Honghu.AbstractSNScheme=SNThermalOrThermalMomentum(), n=64,
                     L=256 * Honghu.CGS.parsec, table=read_cooling_table(), tmax=nothing,
-                    cfl=0.3, kwargs...)
+                    cfl=0.3, gravitating::Bool=false, kwargs...)
     CGS = Honghu.CGS
     nn = n isa Integer ? (n, n, n) : Tuple(n)
     h = L / 2
@@ -79,7 +82,7 @@ function sn_remnant(; n_H=1.0, scheme::Honghu.AbstractSNScheme=SNThermalOrTherma
                      cooling=Cooling(ResampledCooling(table)), boundaries=Boundaries(Periodic()),
                      reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), flattening=true,
                      cfl, floors=Floors(rho=1e-30, pressure=1e-20),
-                     particles=(MassiveStar(; scheme),), kwargs...)
+                     particles=(MassiveStar(; scheme, gravitating),), kwargs...)
     rho = n_H * CGS.m_u / Honghu._SN_X_H
     p = rho * CGS.k_B * sn_ambient_temperature(n_H) / CGS.m_u
     set_initial_conditions!((x, y, z) -> (rho=rho, p=p), sim)
@@ -96,6 +99,11 @@ end
 """
     sn_center(sim) -> NTuple{3}
 
-Where the star of [`sn_remnant`](@ref) exploded: the centre of its remnant.
+Where the star of [`sn_remnant`](@ref) exploded: the centre of its remnant. The star's
+position is copied to the host, so that it also reads a simulation on a device.
 """
-sn_center(sim) = (sim.particles.star.x[1], sim.particles.star.y[1], sim.particles.star.z[1])
+function sn_center(sim)
+    st = sim.particles.star
+    return (first(Honghu._host_array(st.x)), first(Honghu._host_array(st.y)),
+            first(Honghu._host_array(st.z)))
+end
