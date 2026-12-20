@@ -591,6 +591,8 @@ end
         end
         @test length(b.particles.p) == length(a.particles.p)
         @test b.diag.particles_lost == a.diag.particles_lost
+        @test isapprox(b.diag.particle_mass_lost, a.diag.particle_mass_lost; rtol=1e-12)
+        @test all(isapprox.(b.diag.particle_momentum_lost, a.diag.particle_momentum_lost; rtol=1e-12, atol=1e-15))
         @test b.diag.gravity_solves == a.diag.gravity_solves
         ok = _close(a.U, b.U) && pclose(a.particles.p, b.particles.p)
         ok || @info "particles: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)

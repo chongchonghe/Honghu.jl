@@ -75,7 +75,7 @@ end
 end
 
 # Whether particle `p` has moved or changed its mass since the deposit `dep` records.
-@inline function _particle_changed(p, _, _, x, y, z, mass, dep, off::Int)
+@inline function _particle_changed(p, x, y, z, mass, dep, off::Int)
     q = off + 4(p - 1)
     @inbounds return !(isequal(x[p], dep[q+1]) & isequal(y[p], dep[q+2]) &
                        isequal(z[p], dep[q+3]) & isequal(mass[p], dep[q+4]))
@@ -131,7 +131,7 @@ function _particles_changed(pm::ParticleMesh, sim)
     changed, _ = _foldtypes(values(sim.particles), (false, 0)) do (c, off), ps
         (c || !_deposits(ps)) && return (c, off)
         np = length(ps)
-        c = launch_reduce(|, false, be, (1:np, 1:1, 1:1), _particle_changed, ps.x, ps.y, ps.z,
+        c = launch_reduce(|, false, be, 1:np, _particle_changed, ps.x, ps.y, ps.z,
                           ps.mass, dep, off)
         return (c, off + 4np)
     end
@@ -150,9 +150,15 @@ end
 # A[dst] += A[src], A[src] = 0 over the plane of index `src` along `D`, the whole extent
 # of the other two directions (ghosts included, so that corners follow).
 function _fold_plane!(be, A::AbstractArray{T,3}, ::Val{D}, src::Int, dst::Int) where {T,D}
-    launch!(be, _plane_box(size(A), D, src), _fold_cell!, A, Val(D), dst - src)
+    launch!(_mesh_plane_backend(be), _plane_box(size(A), D, src), _fold_cell!, A, Val(D), dst - src)
     return nothing
 end
+
+# A plane is one task on the host (a threaded launch over a plane costs more in tasks
+# than its work) and the device's own workgroup there (`_plane_backend`), where a 3D
+# workgroup box would leave most of it idle.
+_mesh_plane_backend(::_HostBackend) = CPUSerial()
+_mesh_plane_backend(b::AbstractBackend) = _plane_backend(b)
 
 _plane_box(s, D, src) = ntuple(d -> d == D ? (src:src) : (1:s[d]), 3)
 @inline _shift(::Val{1}, s) = (s, 0, 0)
@@ -187,6 +193,7 @@ end
 # The ghost layer of `acc` along `d`: a copy of the interior cell its deposit folds onto,
 # plane `src` copied onto plane `dst`.
 function _copy_plane!(be, A::AbstractArray{T,4}, d::Int, src::Int, dst::Int) where {T}
+    be = _mesh_plane_backend(be)
     box = _plane_box(size(A)[2:4], d, dst)
     if d == 1
         launch!(be, box, _copy_acc_cell!, A, Val(1), src - dst)
