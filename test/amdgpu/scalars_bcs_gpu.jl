@@ -60,15 +60,16 @@ held_y(x, y, z, t) = (1.0 + 0.1x, 0.0, 0.2 * (1 + t), 0.0, 1.5 + 0.02 * (1 + t)^
 kick_decay(u, x, y, z, t, dt) = (u[1], u[2], u[3], u[4] - u[1] * dt,
                                  u[5] - u[4] * dt + u[1] * dt^2 / 2, u[6] * (1 - dt), u[7])
 
-function make(case, m)
+function make(case, m; flush_subnormals=true)
     if case == "scalars"
-        sim = Simulation(; n=(m, m, m), nscalars=2, boundaries=Boundaries(Periodic()), tile=nothing)
+        sim = Simulation(; n=(m, m, m), nscalars=2, boundaries=Boundaries(Periodic()), tile=nothing,
+                         flush_subnormals)
     else
         inflow = Fixed((1.0, 0.5, 0.0, 0.0, 1.5 + 0.125, 0.9, 0.1))
         b = Boundaries((inflow, Outflow()), (FunctionBC(held_y), FunctionBC(held_y)),
                        (Reflecting(), Reflecting()))
         sim = Simulation(; n=(m, m, m), nscalars=2, boundaries=b, tile=nothing,
-                         strang_sources=CellSource(kick_decay))
+                         strang_sources=CellSource(kick_decay), flush_subnormals)
     end
     set_initial_conditions!(blast, sim)
     return sim
@@ -78,9 +79,11 @@ ok = true
 for case in ("scalars", "held")
     global ok
     # --- agreement -----------------------------------------------------------
-    cpu = make(case, 64)
+    # the CPU keeps its subnormals for the comparison, as the device does: flushed to
+    # zero (the default) they differ from the device's in momenta of order 1e-160
+    cpu = make(case, 64; flush_subnormals=false)
     dev = Honghu.on_backend(cpu, gpu)
-    cpu = make(case, 64)
+    cpu = make(case, 64; flush_subnormals=false)
     for _ in 1:NAGREE
         step!(cpu)
         step!(dev)
