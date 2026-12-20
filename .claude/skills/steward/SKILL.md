@@ -31,7 +31,7 @@ Post one when the revision has settled: fixes pushed, comments answered, CI fini
 ## 🤖 Readiness: `<short sha>` — READY FOR HUMAN REVIEW | CHANGES REQUESTED
 
 - [ ] Code agrees with the changed docs pages
-- [ ] Code agrees with the description, or every disagreement is listed below
+- [ ] Code agrees with the description
 - [ ] Own review done on `<short sha>` (`REVIEW.md`)
 - [ ] Tests can fail, and their tolerances are justified
 - [ ] Every review comment fixed or answered with evidence
