@@ -1530,7 +1530,8 @@ function _check_device(sim::Simulation)
     sim.cooling === nothing || no("cooling")
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
-        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays and has no `_map_tables` method to move them")
+        no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
+           "it is not isbits once its tables are moved (`_map_tables`)")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")

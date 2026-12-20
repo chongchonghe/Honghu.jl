@@ -80,6 +80,33 @@ function _tabulated_blast(; mhd=false, kw...)
     return sim
 end
 
+# An EOS that a device kernel cannot take: a gamma-law gas whose gamma sits in a host
+# array, with no `_map_tables` method to move it.
+struct _HostOnlyEOS <: Honghu.AbstractEOS
+    gamma::Vector{Float64}
+end
+Honghu.pressure(e::_HostOnlyEOS, rho, eint) = (e.gamma[1] - 1) * eint
+Honghu.internal_energy(e::_HostOnlyEOS, rho, p) = p / (e.gamma[1] - 1)
+Honghu.soundspeed(e::_HostOnlyEOS, rho, p) = sqrt(e.gamma[1] * p / rho)
+Honghu.adiabatic_index(e::_HostOnlyEOS) = e.gamma[1]
+# One that moves its table but keeps a host field, a `String`, as a table's `source`.
+struct _NamedTableEOS{M} <: Honghu.AbstractEOS
+    lgT::M
+    source::String
+end
+Honghu._map_tables(f, e::_NamedTableEOS) = _NamedTableEOS(f(e.lgT), e.source)
+
+# The table read inside a kernel: the temperature of the cell and the energy it inverts to.
+@inline function _table_lookup_cell!(i, j, k, Tout, eout, rho, e, eos)
+    @inbounds begin
+        r = rho[i, j, k]
+        T = Honghu.temperature(eos, r, r * e[i, j, k])
+        Tout[i, j, k] = T
+        eout[i, j, k] = Honghu.eint_from_temperature(eos, r, T)
+    end
+    return nothing
+end
+
 @testset "ghost cells as cell kernels equal the slab copies" begin
     # A face with more ghost cells than interior cells wraps more than once: the slab
     # copies then read ghost cells filled by an earlier copy, which a kernel filling the
@@ -147,6 +174,7 @@ end
         "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "mass scalars" => _portable_blast,
         "flattening" => () -> P.sedov_blast(; n=8, flattening=true)[1],
+        "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
     ]
         @test_throws ArgumentError Honghu.on_backend(mk(), ka)
     end
@@ -154,13 +182,11 @@ end
 
 # The device form of a table-holding struct: `on_backend` moves the table and brings it
 # back as a host `Array`, and the extension's `Adapt.adapt_structure` converts the table
-# with the struct, as a GPU's kernel launch does to a `ROCArray`. An EOS that holds an
-# array and has no `_map_tables` method is refused by name.
+# with the struct, as a GPU's kernel launch does to a device array. A kernel launched
+# through `launch!` reads the moved table as the host reads its own. A struct that is not
+# isbits once its tables are moved is not `_device_ready`.
 struct _ViewAdaptor end
 KernelAbstractions.Adapt.adapt_storage(::_ViewAdaptor, A::Array) = view(A, :, :)
-struct _HostOnlyEOS <: Honghu.AbstractEOS
-    table::Vector{Float64}
-end
 
 @testset "a tabulated EOS has a device form" begin
     eos = _TABLE_EOS
@@ -168,6 +194,7 @@ end
     @test a isa TabulatedEOS && a.lgT isa SubArray && a.lgT == eos.lgT && a.grid == eos.grid
     @test Honghu.temperature(a, 1e-24, 1e-12) == Honghu.temperature(eos, 1e-24, 1e-12)
     @test Honghu.eint_from_temperature(a, 1e-24, 1e4) == Honghu.eint_from_temperature(eos, 1e-24, 1e4)
+    @test KernelAbstractions.Adapt.adapt(_ViewAdaptor(), IdealGas()) === IdealGas()
     sim = _tabulated_blast()
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     b = Honghu.on_backend(sim, ka)
@@ -176,6 +203,20 @@ end
     @test c.eos.lgT isa Matrix{Float64} && c.eos.lgT == eos.lgT
     @test Honghu._device_ready(eos) && Honghu._device_ready(IdealGas())
     @test !Honghu._device_ready(_HostOnlyEOS([1.0]))
+    @test !Honghu._device_ready(_NamedTableEOS(eos.lgT, "cooling table"))
+
+    # densities and specific energies across the table and beyond its edges on both axes
+    rho = [10.0^(-36 + 18 * (i - 1) / 11) for i in 1:12, j in 1:10, k in 1:3]
+    e = [10.0^(8 + 10 * (j - 1) / 9) * (1 + 0.1k) for i in 1:12, j in 1:10, k in 1:3]
+    Tref = [Honghu.temperature(eos, rho[I], rho[I] * e[I]) for I in CartesianIndices(rho)]
+    eref = [Honghu.eint_from_temperature(eos, rho[I], Tref[I]) for I in CartesianIndices(rho)]
+    for be in (ka, Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2)))
+        mv(A) = Honghu.to_backend(be, A)
+        T, E = mv(zero(rho)), mv(zero(rho))
+        Honghu.launch!(be, (1:12, 1:10, 1:3), _table_lookup_cell!, T, E, mv(rho), mv(e),
+                       Honghu._tables_to(be, eos))
+        @test Array(T) == Tref && Array(E) == eref
+    end
 end
 
 # Ideal MHD on the device path: the sweeps with their face arrays, the EMFs, the induction
