@@ -121,7 +121,7 @@ A solver is a subtype of [AbstractCoolingSolver](reference/cooling.qmd#AbstractC
 - The cooling does not limit the time step, so where the cooling time is short against the step, the splitting error of §2.1, not the solver, sets the accuracy.
 - The heating $\Gamma$ is uniform in space and time.
 - [TabulatedEOS](reference/hydro.qmd#TabulatedEOS) does not run with radiation (§1.3).
-- Double precision only. A device run ([`on_backend`](reference/simulation.qmd#on_backend)) takes the cooling and [TabulatedEOS](reference/hydro.qmd#TabulatedEOS), whose tables move to the device with them: `cooling_step!` is a cell kernel there, with either solver, and its work counts are a device reduction. After 500 steps of a supernova remnant on an AMD MI250X the state is the CPU's to the bit with either solver, and within 1.3e-12 of each variable's scale with a magnetic field (`test/amdgpu/cooling_gpu.jl`); the device's own `log1p`, `expm1` and `^` may differ from the CPU's in the last bit, so round-off is what the check allows.
+- Double precision only. A device run ([`on_backend`](reference/simulation.qmd#on_backend)) takes the cooling and [TabulatedEOS](reference/hydro.qmd#TabulatedEOS), whose tables move to the device with them: `cooling_step!` is a cell kernel there, with either solver, and its work counts are a device reduction. After 500 steps of a supernova remnant on an AMD MI250X the state is the CPU's to the bit with either solver on the table, and within 1.3e-12 of each variable's scale with a power law (5.0e-13) or a magnetic field (`test/amdgpu/cooling_gpu.jl`); the device's own `log1p`, `expm1` and `^` may differ from the CPU's in the last bit, so round-off is what the check allows.
 
 ## References
 

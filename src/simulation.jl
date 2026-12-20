@@ -1480,7 +1480,10 @@ sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
+host but the floor count, the time step and the cooling's work counts. With
+`IdealGas` and no cooling the state is the CPU's to the bit; with `TabulatedEOS`
+or cooling it agrees to round-off, the device's `log1p`, `expm1` and `^` being
+its own. It covers the hydrodynamics (PCM, PLM
 or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
 MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
 faces, the EMFs, the induction update and `divergence_b` included), with
