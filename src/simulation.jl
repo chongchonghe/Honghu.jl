@@ -1591,10 +1591,11 @@ given as a [`CellSource`](@ref)), ideal MHD with constrained transport (`HLLD`,
 isolated boundaries and the kicks, its norms and mean the device's own reductions,
 so that the potential agrees with the CPU's to the solver's tolerance rather than
 to the bit) and a uniform `external_gravity`, and refuses a simulation with
-anything else: radiation, a Boris correction, particles, chemistry, shock
-flattening, a user source given as a function of the simulation, a boundary
-condition of the user's own, or a `FunctionBC` or `CellSource` whose function is
-not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
+anything else: radiation, a Boris correction, particles, chemistry, cooling, an
+equation of state that holds arrays (`TabulatedEOS`), shock flattening, a
+reconstruction without a cell kernel, a user source given as a function of the
+simulation, a boundary condition of the user's own, or a `FunctionBC` or
+`CellSource` whose function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
