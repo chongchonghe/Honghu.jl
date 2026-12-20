@@ -21,10 +21,11 @@
 # law (`PowerLawCooling`, `HeunEulerCooling`) with an ideal gas, PLM; and at 32x24x16 the
 # remnant with a magnetic field (PLM, HLLD). The states (and the face field) are compared
 # variable by variable, the largest difference over the largest `|value|` of that
-# variable, and the cooling's work counts must match; the script exits non-zero past
-# `TOL`. Then the remnant at `n^3` (default 256) is stepped `steps` times (default 500) on
-# the GPU after two warm-up steps, the throughput printed in Mcell-updates per second
-# (the state must still be finite), and `cooling_step!` alone timed over 100 calls.
+# variable; the script exits non-zero past `TOL`. The largest relative difference of one
+# cell's internal energy, and whether the cooling's work counts match, are reported too.
+# Then the remnant at `n^3` (default 256) is stepped `steps` times (default 500) on the
+# GPU after two warm-up steps, the throughput printed in Mcell-updates per second (the
+# state must still be finite), and `cooling_step!` alone timed over 100 calls.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
@@ -48,9 +49,11 @@ n = length(args) >= 1 ? parse(Int, args[1]) : 256
 nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
 const NAGREE = 500
 # The agreement asked of the device: the cell kernels are the CPU's, but the device's
-# `log1p`, `expm1` and `^` (in `ExactCooling` and the power law) are its own library's,
-# which may differ from Julia's in the last bit, and 500 steps of a shock may grow that
-# round-off; 1e-10 of each variable's scale is the project's margin.
+# `log1p` (in `ExactCooling`) and `^` (in the power law) are its own library's, which
+# differ from Julia's in the last bit for some arguments. `ExactCooling` turns that into
+# round-off; `HeunEulerCooling` can turn it into a different substep sequence, a
+# difference of the pair's own error, small for the smooth power law here. 500 steps of
+# a shock may grow either; 1e-10 of each variable's scale is the project's margin.
 const TOL = 1e-10
 const TEST = "cooling"
 gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
@@ -108,14 +111,19 @@ function agreement(grid, mk)
             same &= host.B[d] == cpu.B[d]
         end
     end
+    # what the cooling acts on, cell by cell: the largest relative difference of the
+    # internal energy, which a variable's scale would hide in the cold gas
+    ea, eb = first(field(host, :internal_energy)), first(field(cpu, :internal_energy))
+    we = maximum(abs.(ea .- eb) ./ abs.(eb))
     # the work of a solver that walks a table can differ by a piece where round-off moves
     # an energy across a node; reported, and judged only through the state
     work = coolwork(dev) == coolwork(cpu)
     scheme = schemename(cpu)
-    @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, cooling work equal %s (%s vs %s), t = %.6e vs %.6e\n",
-            grid, scheme, NAGREE, same, w, work, coolwork(dev), coolwork(cpu), dev.t, cpu.t)
+    @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, eint per cell %.2e, cooling work equal %s (%s vs %s), t = %.6e vs %.6e\n",
+            grid, scheme, NAGREE, same, w, we, work, coolwork(dev), coolwork(cpu), dev.t, cpu.t)
     record!(; test=TEST, kind="agreement", grid, scheme, steps=NAGREE, mzcps=nothing,
-            bit_identical=same, max_rel_diff=w, tolerance=TOL, cooling_work_equal=work)
+            bit_identical=same, max_rel_diff=w, tolerance=TOL, cooling_work_equal=work,
+            max_rel_diff_eint_cell=we)
     return isfinite(w) ? w : Inf
 end
 

@@ -25,8 +25,8 @@ The gas stays uniform and at rest, so the hydrodynamics only sets the step, and 
 | Run                                | Steps | $L_1$ error against Grackle | $L_1$ error against Quokka | $T(10^{17}\,{\rm s})$ (K) | Solver work per cell (mean / max) |
 |:-----------------------------------|------:|----------------------------:|---------------------------:|--------------------------:|----------------------------------:|
 | Quokka (3D, MHD)                   |   577 |                      0.0145 |                            |               9252.843466 |                                   |
-| Honghu, `HeunEulerCooling` (hydro) |   162 |                      0.0115 |         $3.5\times10^{-5}$ |               9253.109469 |                        4.39 / 324 |
-| Honghu, `HeunEulerCooling` (MHD)   |   527 |                      0.0158 |         $1.0\times10^{-4}$ |               9252.843466 |                        1.57 / 243 |
+| Honghu, `HeunEulerCooling` (hydro) |   162 |                      0.0115 |         $3.5\times10^{-5}$ |               9252.945822 |                        4.52 / 334 |
+| Honghu, `HeunEulerCooling` (MHD)   |   527 |                      0.0158 |         $1.0\times10^{-4}$ |               9252.843466 |                        1.56 / 226 |
 | Honghu, `ExactCooling` (hydro)     |   162 |                      0.0115 |         $3.5\times10^{-5}$ |               9252.843466 |                         1.27 / 48 |
 | Honghu, `ExactCooling` (MHD)       |   527 |                      0.0158 |         $1.0\times10^{-4}$ |               9252.843466 |                         1.08 / 37 |
 
@@ -38,8 +38,8 @@ One half step of the table's cooling, without extra heating, in 480 cells: densi
 
 | Solver                                                    | Max relative error | Mean work | Max work | Failures | Time per cell (Apple M5 Max, 1 CPU core) |
 |:----------------------------------------------------------|-------------------:|----------:|---------:|---------:|-----------------------------------------:|
-| `HeunEulerCooling()` (Quokka's tolerances)                | $6.3\times10^{-3}$ |     214.7 |     2000 |       28 |                                  20.5 µs |
-| `HeunEulerCooling(reltol = 1e-8, abstol_fraction = 1e-8)` | $1.2\times10^{-6}$ |   14747.8 |   160187 |        0 |                                  1292 µs |
+| `HeunEulerCooling()` (Quokka's tolerances)                | $6.4\times10^{-3}$ |     214.5 |     2000 |       28 |                                  20.5 µs |
+| `HeunEulerCooling(reltol = 1e-8, abstol_fraction = 1e-8)` | $1.6\times10^{-7}$ |   14741.3 |   159726 |        0 |                                  1292 µs |
 | `ExactCooling()`                                          |                  0 |      19.9 |      195 |        0 |                                   0.6 µs |
 
 The Heun-Euler pair with tight tolerances converges to the exact solver's energy (to $5\times10^{-9}$ at a tolerance of $10^{-10}$, in the unit tests), which shows that the exact solver integrates the interpolated rate exactly. With Quokka's tolerances the pair's error reaches $6\times10^{-3}$, set by the absolute tolerance near the floor, and at the long steps 28 cells exhaust the 2000 substeps; Quokka would then redo the hydrodynamic step. The exact solver has no failures and costs 30 times less. That is why it is the default for a table.
