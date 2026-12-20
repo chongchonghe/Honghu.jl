@@ -353,6 +353,22 @@ function _launch_particles!(r::UnitRange{Int}, f::F, args::Vararg{Any,N}) where 
     return nothing
 end
 
+"""
+    launch_reduce(op, init, backend, range::UnitRange{Int}, f, args...)
+
+The particle form of [`launch_reduce`](@ref): the `op`-reduction of `f(p, args...)`
+over the particles `p` of `range`. On the CPU one loop in particle order (the
+reductions over particles are short); on a device one work-item per particle.
+"""
+function launch_reduce(op::O, init::V, ::Union{CPUThreads,CPUSerial}, r::UnitRange{Int}, f::F,
+                       args::Vararg{Any,N}) where {O,V,F,N}
+    m = init
+    for p in r
+        m = op(m, f(p, args...))
+    end
+    return m
+end
+
 # Particles per task of a threaded particle launch: below two chunks the launch runs
 # on the calling thread, where a task would cost more than the work.
 const PARTICLE_CHUNK = 1024

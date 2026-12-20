@@ -54,6 +54,24 @@ function Honghu.launch!(b::KABackend{<:KA.Backend}, r::UnitRange{Int}, f::F,
     return nothing
 end
 
+# The particle form of the reduction: every work-item writes its particle's value, and
+# the device's own `reduce` combines them.
+@kernel function _particle_reduce_kernel!(out, f, offset, args)
+    p = @index(Global, Linear)
+    @inbounds out[p] = f(p + offset, args...)
+end
+
+function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend}, r::UnitRange{Int},
+                              f::F, args::Vararg{Any,N}) where {O,V,F,N}
+    isempty(r) && return init
+    out = KA.allocate(b.backend, V, length(r))
+    _particle_reduce_kernel!(b.backend, PARTICLE_WORKGROUP)(out, f, first(r) - 1, args;
+                                                           ndrange=length(r))
+    m = reduce(op, out; init)
+    KA.unsafe_free!(out)
+    return m
+end
+
 # Work-items per workgroup of a particle launch: a wavefront on AMD (64) and two warps
 # on NVIDIA; the launches are a few thousand particles at most.
 const PARTICLE_WORKGROUP = 64
