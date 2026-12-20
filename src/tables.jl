@@ -138,18 +138,22 @@ end
 # A struct that reads a table in a cell kernel (`TabulatedEOS`, a cooling law) holds the
 # isbits `FastLogGrid` and the table's matrices, parametrised by their array type, never
 # the `FastLogTable` itself, whose names and attributes are for the host. Every other field
-# must be isbits too: a `String` (a table's `source`) is not, so the struct drops it or
-# keeps it as a type parameter or an isbits value. Its device form is the same struct with
-# device arrays: `_map_tables(f, x)` rebuilds `x` with `f` applied to each of its arrays,
-# and is all such a struct defines. `on_backend` moves it with `_tables_to` (`f =
-# to_backend`, and `Array` on the way back). The KernelAbstractions extension gives every
-# `AbstractEOS`, `AbstractCoolingFunction` and `Cooling` an `Adapt.adapt_structure` that is
-# `_map_tables` with `f = adapt`, which turns a device array (a `ROCArray`, a `CuArray`)
-# into the isbits form a kernel takes. `_device_ready` checks the result, so a struct whose
-# `_map_tables` leaves a host field behind is refused before any kernel sees it.
+# must be isbits in a kernel too: a struct with a host-only field (a `String` naming the
+# table's `source`) defines `_kernel_form(x)`, a copy without it (the field set to
+# `nothing`, say), which kernels receive. `_map_tables(f, x)` rebuilds `x` with `f` applied
+# to each of its arrays. `on_backend` moves the struct with `_tables_to` (`f = to_backend`,
+# and `Array` on the way back), keeping its host fields. The KernelAbstractions extension
+# gives every `AbstractEOS`, `AbstractCoolingFunction` and `Cooling` an
+# `Adapt.adapt_structure` that is `_map_tables(adapt, _kernel_form(x))`, which turns a
+# device array (a `ROCArray`, a `CuArray`) into the isbits form a kernel takes.
+# `_device_ready` checks that result, so a struct that would reach a kernel with a host
+# field is refused before any kernel sees it.
 
 # `x` with `f` applied to every array it holds; `x` itself for a struct with none.
 _map_tables(f, x) = x
+
+# `x` as a kernel receives it: without the fields that serve only the host.
+_kernel_form(x) = x
 
 # An isbits array of `A`'s element type and dimension, holding nothing: what a device
 # array becomes in a kernel, as far as `isbitstype` can tell.
@@ -157,9 +161,9 @@ struct _IsbitsArray{T,N} <: AbstractArray{T,N} end
 Base.size(::_IsbitsArray{T,N}) where {T,N} = ntuple(_ -> 0, Val(N))
 _isbits_array(A::AbstractArray{T,N}) where {T,N} = _IsbitsArray{T,N}()
 
-# Whether `x` can be the argument of a device kernel: isbits once every array it moves
-# with `_map_tables` is a device array's isbits form.
-_device_ready(x) = isbitstype(typeof(_map_tables(_isbits_array, x)))
+# Whether `x` can be the argument of a device kernel: its kernel form isbits once every
+# array it moves with `_map_tables` is a device array's isbits form.
+_device_ready(x) = isbitstype(typeof(_map_tables(_isbits_array, _kernel_form(x))))
 
 # `x` with its arrays where `backend` runs.
 _tables_to(backend, x) = _map_tables(A -> to_backend(backend, A), x)

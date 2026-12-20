@@ -95,6 +95,13 @@ struct _NamedTableEOS{M} <: Honghu.AbstractEOS
     source::String
 end
 Honghu._map_tables(f, e::_NamedTableEOS) = _NamedTableEOS(f(e.lgT), e.source)
+# One that keeps such a field on the host and hands kernels a form without it.
+struct _SourcedEOS{M,S} <: Honghu.AbstractEOS
+    lgT::M
+    source::S
+end
+Honghu._map_tables(f, e::_SourcedEOS) = _SourcedEOS(f(e.lgT), e.source)
+Honghu._kernel_form(e::_SourcedEOS) = _SourcedEOS(e.lgT, nothing)
 
 # The table read inside a kernel: the temperature of the cell and the energy it inverts to.
 @inline function _table_lookup_cell!(i, j, k, Tout, eout, rho, e, eos)
@@ -204,6 +211,11 @@ KernelAbstractions.Adapt.adapt_storage(::_ViewAdaptor, A::Array) = view(A, :, :)
     @test Honghu._device_ready(eos) && Honghu._device_ready(IdealGas())
     @test !Honghu._device_ready(_HostOnlyEOS([1.0]))
     @test !Honghu._device_ready(_NamedTableEOS(eos.lgT, "cooling table"))
+    s = _SourcedEOS(eos.lgT, "cooling table")
+    @test Honghu._device_ready(s)
+    @test Honghu._tables_to(ka, s).source == "cooling table"      # the host keeps it
+    k = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), s)           # a kernel does not
+    @test k.source === nothing && k.lgT isa SubArray && isbitstype(typeof(Honghu._map_tables(Honghu._isbits_array, k)))
 
     # densities and specific energies across the table and beyond its edges on both axes
     rho = [10.0^(-36 + 18 * (i - 1) / 11) for i in 1:12, j in 1:10, k in 1:3]
