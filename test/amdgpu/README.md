@@ -39,6 +39,20 @@ tolerances.
 julia --project=test/amdgpu -t 8 test/amdgpu/gravity_gpu.jl [steps]
 ```
 
+`particles_gpu.jl` runs gravitating particles in a self-gravitating gas: Quokka's
+spherical collapse at 32^3 with 1000 `Gravitating` particles in the sphere and eight fast
+ones near the faces, in a periodic box (multigrid) and with outflow faces (James's
+method, particles leaving the box), 100 particles added at step 250, 500 steps each
+against the CPU; then the throughput of the periodic collapse at 128^3 with 0, 1000 and
+100000 particles. The device deposits the particles' mass by atomic adds, in an order of
+its own, so the agreement runs solve to `reltol = 1e-10` and must agree, gas and
+particles, to `1e-10`. On one MI250X GCD (ROCm 6.4.1) the gas agrees to 5e-15 and the
+particles to 4e-16 of their scales, with the same number of solves.
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

@@ -11,15 +11,15 @@
 #
 # Agreement, each case 500 steps on the CPU (`CPUThreads`) and on the GPU
 # (`on_backend(sim, KABackend(ROCBackend()))`), each taking its own time step: Quokka's
-# spherical collapse at 64^3 with 1000 `Gravitating` particles inside the sphere, a
+# spherical collapse at 32^3 with 1000 `Gravitating` particles inside the sphere, a
 # fifth of the gas's mass, moving at random, and eight fast ones near the walls. Then
 # 100 more particles are added on both at step 250. The cases differ in the boundaries:
 #
 #   - `periodic`: the multigrid, particles wrapping across the faces;
-#   - `reflecting`: Quokka's reflecting walls, isolated gravity by James's method,
-#     particles mirrored at the walls;
-#   - `outflow`: the same with outflow faces, where particles leave and are removed
-#     (the device detects it, the host compacts the particles).
+#   - `outflow`: isolated gravity by James's method, and outflow faces, where the eight
+#     fast particles leave and are removed (the device detects it, the host compacts the
+#     particles). Reflecting walls, which `test/test_portable.jl` covers, would add seven
+#     minutes of CPU time for no kernel of their own.
 #
 # The device deposits the particles' mass with atomic adds, in an order of its own, and
 # the multigrid's norms are its own reductions: the potentials agree to the solver's
@@ -31,7 +31,9 @@
 # Then the throughput: the periodic collapse at 128^3 with 0, 1000 and 100000 particles
 # and the default tolerances, `steps` steps each (default 500) after two warm-up steps,
 # in Mcell-updates per second (interior cells times steps over the wall time); the
-# difference is what the particles cost. The state must then still be finite.
+# differences come mostly from the V-cycles a cold-started solve takes for each density
+# (printed), the particles' own passes costing about 1 ms of a 21 ms step. The state must
+# then still be finite.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf, Random
 
@@ -98,8 +100,8 @@ reldiff(a, b) = (s = maximum(abs, b); s == 0 ? maximum(abs, a) : maximum(abs, a 
 
 ok = true
 # --- agreement ---------------------------------------------------------------
-for (name, bc) in (("periodic", Periodic()), ("reflecting", Reflecting()), ("outflow", Outflow()))
-    cpu = cluster(64, bc; flush_subnormals=false)
+for (name, bc) in (("periodic", Periodic()), ("outflow", Outflow()))
+    cpu = cluster(32, bc; flush_subnormals=false)
     dev = Honghu.on_backend(cpu, gpu)
     tc = tg = 0.0
     for step in 1:NAGREE
@@ -118,11 +120,11 @@ for (name, bc) in (("periodic", Periodic()), ("reflecting", Reflecting()), ("out
                                   for c in (:x, :y, :z, :vx, :vy, :vz, :mass)) : Inf
     bit = a == b && same_count &&
           all(c -> Array(getproperty(pa, c)) == getproperty(pb, c), (:x, :y, :z, :vx, :vy, :vz, :mass))
-    @printf("%-10s 64^3, %d steps, %d particles (%d lost): identical %s, max diff / scale gas %.2e particles %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, GPU %.1f s\n",
+    @printf("%-10s 32^3, %d steps, %d particles (%d lost): identical %s, max diff / scale gas %.2e particles %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, GPU %.1f s\n",
             name, NAGREE, length(pb), cpu.diag.particles_lost, bit, worst, pworst, dev.t, cpu.t,
             dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, tg)
     same_count || println("PARTICLE COUNTS DIFFER: GPU $(length(pa)), CPU $(length(pb))")
-    record!(; test="particles", kind="agreement", grid="64^3", scheme="$name 1000 particles " * schemeof(cpu),
+    record!(; test="particles", kind="agreement", grid="32^3", scheme="$name 1000 particles " * schemeof(cpu),
             steps=NAGREE, mzcps=nothing, bit_identical=bit, max_rel_diff=max(worst, pworst), tolerance=TOL)
     global ok &= isfinite(worst) && isfinite(pworst) && max(worst, pworst) <= TOL
 end
@@ -138,6 +140,7 @@ for np in (0, 1000, 100_000)
     step!(dev)
     step!(dev)
     AMDGPU.synchronize()
+    s0, c0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
     t = @elapsed begin
         for _ in 1:nsteps
             step!(dev)
@@ -146,8 +149,10 @@ for np in (0, 1000, 100_000)
     end
     finite = isfinite(dev.t) && all(isfinite, dev.U) &&
              all(c -> all(isfinite, getproperty(dev.particles.gravitating, c)), (:x, :y, :z, :vx, :vy, :vz))
-    @printf("%-8s %d^3, %6d particles, %d steps: %.4f s per step, %.1f Mcell-updates/s, finite %s, t = %.6e\n",
-            "periodic", n, np, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, finite, dev.t)
+    solves, cycles = dev.diag.gravity_solves - s0, dev.diag.gravity_cycles - c0
+    @printf("%-8s %d^3, %6d particles, %d steps: %.4f s per step, %.1f Mcell-updates/s, %d solves, %.2f cycles per solve, finite %s, t = %.6e\n",
+            "periodic", n, np, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, solves, cycles / max(solves, 1),
+            finite, dev.t)
     record!(; test="particles", kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
             mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, finite)
     finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS ($np particles)")
