@@ -29,7 +29,8 @@ with no arguments, as `CLAUDE.md` here asks of every script.
 `tabulated_eos_gpu.jl` runs a blast in CGS units with the cooling table's temperature
 (`TabulatedEOS`), whose table `on_backend` moves to the device: three agreement cases (PLM
 with HLLC and PPM with LLF at 64^3, MHD with the internal energy reconstructed at
-32x24x16), then the throughput at `n^3`:
+32x24x16, against a CPU that keeps subnormal numbers as the GPU does), and a kernel that reads
+the table itself (`temperature`, `eint_from_temperature`), then the throughput at `n^3`:
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps]

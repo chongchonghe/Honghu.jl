@@ -190,11 +190,10 @@ function Cooling(f::AbstractCoolingFunction; solver::AbstractCoolingSolver=defau
     return Cooling(f, solver, Float64(temperature_floor), Float64(heating_rate))
 end
 
-# Its law with its tables where a kernel reads them (`_map_tables`, `tables.jl`). A cooling
-# can run on a device when its law and its solver can be kernel arguments.
+# Its law with its tables where a kernel reads them, and as a kernel receives it
+# (`_map_tables`, `_kernel_form`, `tables.jl`).
 _map_tables(g, c::Cooling) = Cooling(_map_tables(g, c.f), c.solver, c.temperature_floor, c.heating_rate)
 _kernel_form(c::Cooling) = Cooling(_kernel_form(c.f), c.solver, c.temperature_floor, c.heating_rate)
-_device_ready(c::Cooling) = _device_ready(_kernel_form(c.f)) && _device_ready(c.solver)
 
 function Base.show(io::IO, c::Cooling)
     print(io, "Cooling(", c.f, ", ", c.solver, ", T_floor = ", c.temperature_floor, " K")
