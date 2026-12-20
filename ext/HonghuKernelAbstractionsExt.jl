@@ -22,6 +22,12 @@ Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
 Adapt.adapt_structure(to, B::Honghu.MagneticField) =
     Honghu.MagneticField(map(A -> Adapt.adapt(to, A), B.b), B.o)
 
+# An equation of state or a cooling law goes to the device in its kernel form, with the
+# arrays of its tables as device arrays (`_kernel_form`, `_map_tables`, `src/tables.jl`);
+# one with no table is itself.
+Adapt.adapt_structure(to, x::Union{Honghu.AbstractEOS,Honghu.AbstractCoolingFunction,Honghu.Cooling}) =
+    Honghu._map_tables(A -> Adapt.adapt(to, A), Honghu._kernel_form(x))
+
 # The work-item `I` of an `ndrange` the size of the box is the cell
 # `I .+ offset`, with `offset = first.(box) .- 1`.
 @kernel function _cell_kernel!(f, offset, args)

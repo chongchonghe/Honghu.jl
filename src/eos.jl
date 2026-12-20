@@ -143,9 +143,9 @@ one search over the nodes and one division, not an iteration. A temperature belo
 cell, because `T(e)` has kinks at the nodes; it is not constant
 ([`has_constant_heat_capacity`](@ref)), so a simulation with radiation refuses this EOS.
 """
-struct TabulatedEOS{T<:AbstractFloat} <: AbstractEOS
+struct TabulatedEOS{T<:AbstractFloat,M<:AbstractMatrix{T}} <: AbstractEOS
     grid::FastLogGrid{T}
-    lgT::Matrix{T}           # fast_lg of the temperature, (n_rho, n_e)
+    lgT::M                   # fast_lg of the temperature, (n_rho, n_e); a device array on a GPU
     gamma::T
     elo::T                   # the energy axis, physical (erg g^-1)
     ehi::T
@@ -156,6 +156,9 @@ function TabulatedEOS(table::FastLogTable=read_cooling_table(); gamma::Real=5 / 
     return TabulatedEOS(table.grid, _inverse_fast_pow2.(table["temperature"]), Float64(gamma),
                         table.lo[2], table.hi[2])
 end
+
+# Its table where a kernel reads it (`_map_tables`, `tables.jl`).
+_map_tables(f, eos::TabulatedEOS) = TabulatedEOS(eos.grid, f(eos.lgT), eos.gamma, eos.elo, eos.ehi)
 
 @inline pressure(eos::TabulatedEOS, rho, eint) = (eos.gamma - 1) * eint
 @inline internal_energy(eos::TabulatedEOS, rho, p) = p / (eos.gamma - 1)

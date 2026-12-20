@@ -1590,10 +1590,10 @@ given as a [`CellSource`](@ref)), ideal MHD with constrained transport (`HLLD`,
 `divergence_b` included), self-gravity (the multigrid solver, James's method for
 isolated boundaries and the kicks, its norms and mean the device's own reductions,
 so that the potential agrees with the CPU's to the solver's tolerance rather than
-to the bit) and a uniform `external_gravity`, and refuses a simulation with
-anything else: radiation, a Boris correction, particles, chemistry, cooling, an
-equation of state that holds arrays (`TabulatedEOS`), shock flattening, a
-reconstruction without a cell kernel, a user source given as a function of the
+to the bit) and a uniform `external_gravity`, with `IdealGas` or
+[`TabulatedEOS`](@ref), whose table moves with the state, and refuses a simulation with
+anything else: radiation, a Boris correction, particles, chemistry, cooling, shock
+flattening, a reconstruction without a cell kernel, a user source given as a function of the
 simulation, a boundary condition of the user's own, or a `FunctionBC` or
 `CellSource` whose function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
 """
@@ -1613,7 +1613,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
                          hw.chi, hw.chid)
-    return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
+    return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
                       sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
@@ -1640,9 +1640,10 @@ function _check_device(sim::Simulation)
     src isa CellSource && !isbits(src) &&
         no("a CellSource whose function is not isbits, which a device kernel cannot take")
     sim.cooling === nothing || no("cooling")
-    # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
-    isbitstype(typeof(sim.eos)) ||
-        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
+    # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
+    _device_ready(sim.eos) ||
+        no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
+           "it is not isbits once its tables are moved (`_map_tables`)")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
