@@ -26,6 +26,17 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
 with no arguments, as `CLAUDE.md` here asks of every script.
 
+`flattening_gpu.jl` does the same with shock flattening (`flattening = true`): 500 steps
+against the CPU of the 64^3 Sedov blast with PPM and with PLM, and of an MHD blast with
+outflow boundaries (PPM of the specific internal energy, HLLD) and of a blast with two mass
+scalars, then the throughput of an
+`n^3` Sedov blast with PPM and flattening (default 256), the case of
+`sedov_gpu.jl 256 500 PPM` with flattening on:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/flattening_gpu.jl [n] [steps]
+```
+
 `tabulated_eos_gpu.jl` runs a blast in CGS units with the cooling table's temperature
 (`TabulatedEOS`), whose table `on_backend` moves to the device: three agreement cases (PLM
 with HLLC and PPM with LLF at 64^3, MHD with the internal energy reconstructed at
