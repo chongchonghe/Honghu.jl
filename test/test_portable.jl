@@ -240,7 +240,8 @@ function _mhd_outflow_blast(; kw...)
     sim = Simulation(; n=(10, 9, 8), mhd=true, boundaries=Boundaries(Outflow()), kw...)
     set_initial_conditions!(sim; vector_potential=(x, y, z) -> (0.1sinpi(2y), 0.05cospi(2z), 0.1sinpi(2x))) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2
-        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, by=0.2)
+        X = ntuple(_ -> r2 < 0.04 ? 0.8 : 0.1, sim.nscalars)
+        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, by=0.2, X=X)
     end
     return sim
 end
@@ -262,6 +263,8 @@ end
                                                              reconstruction=PLM(), amplitude=0.1)[1],
         "outflow blast 3D" => _mhd_outflow_blast,
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+        # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
+        "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
     ]
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
