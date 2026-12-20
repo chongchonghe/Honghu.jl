@@ -141,8 +141,15 @@ end
     end
     sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
     set_initial_conditions!((x, y, z) -> (rho=1.0 + x, p=1.0), sim)
+    Honghu.update_potential!(sim)                     # a good potential, cached as solved
+    @test sim.gw.solved
     sim.U[Honghu.IRHO, sim.grid.lo...] = NaN
     @test_throws ErrorException Honghu.update_potential!(sim)
+    # the failed solve leaves no potential behind to be read as current: every read
+    # solves again, and throws again, rather than returning the last good potential
+    @test !sim.gw.solved
+    @test_throws ErrorException Honghu.update_potential!(sim)
+    @test_throws ErrorException gravitational_potential(sim)
 end
 
 # --- isolated boundaries -----------------------------------------------------------

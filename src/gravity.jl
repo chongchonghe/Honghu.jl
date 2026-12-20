@@ -354,6 +354,11 @@ function _solve_potential!(gw::GravityWorkspace{T}, U::AbstractArray{T,4}, n) wh
     rhs = poisson_rhs(s)
     box = interior_ranges(s)
     fourpiG = 4 * T(pi) * p.G
+    # The cache is invalid from here until the solve returns: the kernel below writes the
+    # new density into it, and a solve that throws (a non-finite residual) must not leave
+    # `solved` set over that density, or the next read would take the old potential as
+    # current (a NaN density compares `isequal` to itself).
+    gw.solved = false
     # the right-hand side, and the density it is built from for the cache
     launch!(be, box, _gravity_rhs_cell!, rhs, gw.rho_solved, U, _rhop(gw.pm), gw.offset,
             _ghosts(n), fourpiG)
