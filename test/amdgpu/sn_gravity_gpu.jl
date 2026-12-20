@@ -154,6 +154,7 @@ GC.gc()
 step!(dev)
 step!(dev)
 sync()
+solves0 = dev.diag.gravity_solves
 t = @elapsed begin
     for _ in 1:nsteps
         step!(dev)
@@ -161,8 +162,9 @@ t = @elapsed begin
     sync()
 end
 finite = isfinite(dev.t) && all(isfinite, dev.U)
-@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
-        n, scheme, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nrepaired(dev), finite, dev.t)
+@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, %.2f solves per step, floors %d, finite %s, t = %.6e\n",
+        n, scheme, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, (dev.diag.gravity_solves - solves0) / nsteps,
+        nrepaired(dev), finite, dev.t)
 
 # Where a step's time goes: `_step!`'s passes, called one by one as it calls them.
 const PASSES = (:hydro, :cooling, :gravity, :particles, :feedback, :rest)
@@ -188,8 +190,10 @@ function timed_steps!(s, k)
     return Dict(p => v / k for (p, v) in tm)
 end
 k = 20
-ttot = @elapsed (step!(dev); sync())              # one more, untimed by pass
+timed_steps!(dev, 2)                              # compiles the timing loop itself
+s0 = dev.diag.gravity_solves
 tm = timed_steps!(dev, k)
+solves = dev.diag.gravity_solves - s0
 total = sum(values(tm))
 # the hydro without flattening, on the same state
 h = 128PC
@@ -200,6 +204,11 @@ noflat = Simulation(; n=(n, n, n), xlo=(-h, -h, -h), xhi=(h, h, h), eos=Tabulate
 noflat = Honghu.on_backend(noflat, gpu)
 # the interiors: without flattening the ghost layers are thinner
 view(noflat.U, :, Honghu.interior_box(noflat.grid)...) .= view(dev.U, :, Honghu.interior_box(dev.grid)...)
+for _ in 1:2                                      # warm-up: compiles its kernels
+    Honghu.advance_hydro!(noflat, eltype(noflat.U)(timestep(noflat)))
+end
+view(noflat.U, :, Honghu.interior_box(noflat.grid)...) .= view(dev.U, :, Honghu.interior_box(dev.grid)...)
+sync()
 th = 0.0
 for _ in 1:k
     dt = eltype(noflat.U)(timestep(noflat))
@@ -209,6 +218,9 @@ th /= k
 noflat = nothing
 # the particles' deposit and kick alone, inside the gravity pass
 pm = dev.gw.pm
+Honghu.deposit_particles!(pm, dev)
+Honghu.kick_particles!(pm, dev, dev.dt / 2)
+sync()
 tdep = @elapsed (for _ in 1:k; Honghu.deposit_particles!(pm, dev); end; sync())
 tkick = @elapsed (for _ in 1:k; Honghu.kick_particles!(pm, dev, dev.dt / 2); end; sync())
 # one explosion on the device: a star at the centre, due now
@@ -217,7 +229,8 @@ Honghu.particle_feedback!(dev, dev.t, dev.dt)      # compiles nothing new, but w
 add_particles!(dev, :star; x=0.0, y=0.0, z=0.0, mass=20CGS.M_sun, death_time=dev.t)
 texp = @elapsed (Honghu.particle_feedback!(dev, dev.t, dev.dt); sync())
 finite &= all(isfinite, dev.U)
-@printf("  per step, by pass (%d steps, %.4f s per step timed whole, %.4f s summed):\n", k, t / nsteps, total)
+@printf("  per step, by pass (%d steps, %d gravity solves, %.4f s per step timed whole, %.4f s summed):\n",
+        k, solves, t / nsteps, total)
 for p in PASSES
     @printf("    %-10s %.5f s  %5.1f%%\n", p, tm[p], 100 * tm[p] / total)
 end
