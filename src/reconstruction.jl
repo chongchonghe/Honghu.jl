@@ -160,13 +160,15 @@ end
 end
 
 """
-    FaceStates{S}(q, reconstruction, Val(D))
+    FaceStates{S}(q, reconstruction, Val(D), chi = nothing)
 
 The interface states of a sweep along `D` as a Riemann kernel reads them, computed
 when read instead of loaded: `FaceStates{:L}` at face `(i, j, k)` is the high edge of
 cell `(i, j, k) - e_D`, what `qL[n, i, j, k]` holds after [`reconstruct!`](@ref), and
 `FaceStates{:R}` the low edge of cell `(i, j, k)`, what `qR` holds. The arithmetic
 is that of `_reconstruct_cell!`, row by row, so the fluxes are the same to the bit.
+With the shock-flattening coefficients `chi` of each cell, the edge read is then moved
+toward the cell's mean as `_flatten_cell!` moves it (`_flat_edge`), to the bit too.
 
 It is how a device runs the sweep (`_sweep_box!`): the reconstruction pass writes
 `qL` and `qR` to memory and the Riemann pass reads them back, twenty numbers per
@@ -174,20 +176,23 @@ cell, and on a GPU, where the sweep waits on memory, not arithmetic, recomputing
 each edge twice is cheaper. A CPU keeps the pass, whose scratch stays in cache.
 Like [`TileArray`](@ref), only scalar `getindex` is defined.
 """
-struct FaceStates{S,Q,R<:AbstractReconstruction,D}
+struct FaceStates{S,Q,R<:AbstractReconstruction,D,C}
     q::Q
     recon::R
+    chi::C
 end
-FaceStates{S}(q::Q, recon::R, ::Val{D}) where {S,Q,R,D} = FaceStates{S,Q,R,D}(q, recon)
+FaceStates{S}(q::Q, recon::R, ::Val{D}, chi::C=nothing) where {S,Q,R,D,C} =
+    FaceStates{S,Q,R,D,C}(q, recon, chi)
 
 Base.@propagate_inbounds function Base.getindex(F::FaceStates{:L,Q,R,D}, n::Int, i::Int,
                                                 j::Int, k::Int) where {Q,R,D}
     d1, d2, d3 = _shift(Val(D))
-    return last(_edges(F.recon, F.q, Val(D), n, i - d1, j - d2, k - d3))
+    return _flat_edge(F.chi, last(_edges(F.recon, F.q, Val(D), n, i - d1, j - d2, k - d3)),
+                      F.q, n, i - d1, j - d2, k - d3)
 end
 Base.@propagate_inbounds Base.getindex(F::FaceStates{:R,Q,R,D}, n::Int, i::Int, j::Int,
                                        k::Int) where {Q,R,D} =
-    first(_edges(F.recon, F.q, Val(D), n, i, j, k))
+    _flat_edge(F.chi, first(_edges(F.recon, F.q, Val(D), n, i, j, k)), F.q, n, i, j, k)
 
 """
     ppm_edges(qmm, qm, qc, qp, qpp) -> (a_minus, a_plus)

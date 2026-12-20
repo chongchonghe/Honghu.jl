@@ -13,10 +13,10 @@ const KA = KernelAbstractions
 # form; reached through it so that Honghu does not depend on Adapt itself.
 const Adapt = KA.Adapt
 
-# A `FaceStates` holds the primitive array it reconstructs from, which goes to the
-# device as the kernel's other arrays do.
+# A `FaceStates` holds the primitive array it reconstructs from, and the coefficients of
+# shock flattening (or `nothing`), which go to the device as the kernel's other arrays do.
 Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
-    Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D))
+    Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D), Adapt.adapt(to, F.chi))
 
 # The face-centred field of MHD goes to the device as its three arrays.
 Adapt.adapt_structure(to, B::Honghu.MagneticField) =
