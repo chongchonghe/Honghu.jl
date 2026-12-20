@@ -154,7 +154,7 @@ GC.gc()
 step!(dev)
 step!(dev)
 sync()
-solves0 = dev.diag.gravity_solves
+solves0, cycles0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
 t = @elapsed begin
     for _ in 1:nsteps
         step!(dev)
@@ -162,9 +162,10 @@ t = @elapsed begin
     sync()
 end
 finite = isfinite(dev.t) && all(isfinite, dev.U)
-@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, %.2f solves per step, floors %d, finite %s, t = %.6e\n",
-        n, scheme, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, (dev.diag.gravity_solves - solves0) / nsteps,
-        nrepaired(dev), finite, dev.t)
+nsolve = dev.diag.gravity_solves - solves0
+@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, %.2f solves per step, %.2f V-cycles per solve, floors %d, finite %s, t = %.6e\n",
+        n, scheme, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nsolve / nsteps,
+        (dev.diag.gravity_cycles - cycles0) / max(nsolve, 1), nrepaired(dev), finite, dev.t)
 
 # Where a step's time goes: `_step!`'s passes, called one by one as it calls them.
 const PASSES = (:hydro, :cooling, :gravity, :particles, :feedback, :rest)
@@ -191,9 +192,10 @@ function timed_steps!(s, k)
 end
 k = 20
 timed_steps!(dev, 2)                              # compiles the timing loop itself
-s0 = dev.diag.gravity_solves
+s0, c0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
 tm = timed_steps!(dev, k)
 solves = dev.diag.gravity_solves - s0
+cycles = dev.diag.gravity_cycles - c0
 total = sum(values(tm))
 # the hydro without flattening, on the same state
 h = 128PC
@@ -229,8 +231,8 @@ Honghu.particle_feedback!(dev, dev.t, dev.dt)      # compiles nothing new, but w
 add_particles!(dev, :star; x=0.0, y=0.0, z=0.0, mass=20CGS.M_sun, death_time=dev.t)
 texp = @elapsed (Honghu.particle_feedback!(dev, dev.t, dev.dt); sync())
 finite &= all(isfinite, dev.U)
-@printf("  per step, by pass (%d steps, %d gravity solves, %.4f s per step timed whole, %.4f s summed):\n",
-        k, solves, t / nsteps, total)
+@printf("  per step, by pass (%d steps, %d gravity solves of %.2f V-cycles, %.4f s per step timed whole, %.4f s summed):\n",
+        k, solves, cycles / max(solves, 1), t / nsteps, total)
 for p in PASSES
     @printf("    %-10s %.5f s  %5.1f%%\n", p, tm[p], 100 * tm[p] / total)
 end
