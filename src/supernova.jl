@@ -6,7 +6,7 @@
 # Why this scheme: at 4 pc it keeps the remnant's final momentum within 25% of the
 # terminal momentum from n_H = 0.1 to 100 cm^-3, where heat alone falls to 2-3% of it
 # from 25 cm^-3 up (docs/tests-particles.md, the density scan); it needs no parameter
-# beyond the fits of Kim & Ostriker (2015), and it is exact in mass and energy.
+# beyond the fits of Kim & Ostriker (2015), and it is exact in mass, momentum and energy.
 #
 # A massive star particle explodes at the end of the step in which its `death_time`
 # falls. Its ejecta, energy and (for the composite scheme) momentum go into a buffer
@@ -249,15 +249,22 @@ function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where
     # floored first: the closing kick may follow an unrepaired last stage, and the
     # deposit reads the specific energy and velocity of every cell in its kernel
     enforce_state!(sim)
-    g = sim.grid
-    buf = zeros(T, NHYDRO, g.n...)
     s = m.scheme
+    # The buffer holds only the cells the kernels touch, keyed by their linear interior
+    # index, so a step with a supernova allocates by the number of explosions, not by
+    # the grid.
+    buf = Dict{Int,NTuple{NHYDRO,Float64}}()
+    sizehint!(buf, nexp * (2SN_STENCIL + 1)^3)
     lost = 0.0
     for p in 1:length(ps)
         (ps.stage[p] == SN_PROGENITOR && tend > ps.death_time[p]) || continue
+        # The ejecta are M_ej, or what the star holds above M_remnant_min if that is
+        # less, so that the gas gains exactly the mass the star loses.
+        m_ej = clamp(Float64(ps.mass[p]) - s.M_remnant_min, 0.0, s.M_ej)
         ps.stage[p] = SN_REMNANT
-        ps.mass[p] = max(T(s.M_remnant_min), ps.mass[p] - T(s.M_ej))
-        lost += _sn_deposit!(buf, s, sim, (ps.x[p], ps.y[p], ps.z[p]), (ps.vx[p], ps.vy[p], ps.vz[p]))
+        ps.mass[p] -= T(m_ej)
+        lost += _sn_deposit!(buf, s, sim, m_ej, (ps.x[p], ps.y[p], ps.z[p]),
+                             (Float64(ps.vx[p]), Float64(ps.vy[p]), Float64(ps.vz[p])))
     end
     _sn_apply!(sim, buf, s)
     sim.diag.supernovae += nexp
@@ -276,6 +283,14 @@ end
 @inline _sn_read(m, n, periodic) = periodic ? mod(m, n) : clamp(m, 0, n - 1)
 @inline _sn_write(m, n, periodic) = periodic ? mod(m, n) : (0 <= m < n ? m : -1)
 
+# The key of interior cell (i, j, k), 0-based, in the buffer.
+@inline _sn_key(i, j, k, n) = 1 + i + n[1] * (j + n[2] * k)
+
+@inline function _sn_add!(buf, key, d::NTuple{NHYDRO,Float64})
+    buf[key] = get(buf, key, ntuple(_ -> 0.0, Val(NHYDRO))) .+ d
+    return nothing
+end
+
 function _sn_frame(sim, xp)
     g = sim.grid
     c = ntuple(d -> _sn_cell(xp[d], g.xlo[d], g.dx[d], g.n[d]), 3)
@@ -288,28 +303,25 @@ end
 
 # Thermal only: mass, the ejecta's momentum and E_sn plus their kinetic energy, by the
 # kernel's weights. Returns the mass deposited outside the box.
-function _sn_deposit!(buf::Array{T,4}, s::SNThermalOnly, sim, xp, vp) where {T}
+function _sn_deposit!(buf, s::SNThermalOnly, sim, m_ej, xp, vp)
     g = sim.grid
     c, per = _sn_frame(sim, xp)
-    invvol = 1 / cellvolume(g)
-    ek = s.M_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
+    vol = Float64(cellvolume(g))
+    ek = m_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
     lost = 0.0
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
-        f = _sn_weight(ic, jc, kc) * invvol
+        w = _sn_weight(ic, jc, kc)
+        w > 0 || continue
+        fw = w / vol
         i = _sn_write(c[1] + ic, g.n[1], per[1])
         j = _sn_write(c[2] + jc, g.n[2], per[2])
         k = _sn_write(c[3] + kc, g.n[3], per[3])
         if i < 0 || j < 0 || k < 0
-            lost += s.M_ej * f / invvol
+            lost += m_ej * w
             continue
         end
-        @inbounds begin
-            buf[1, i+1, j+1, k+1] += T(s.M_ej * f)
-            buf[2, i+1, j+1, k+1] += T(s.M_ej * vp[1] * f)
-            buf[3, i+1, j+1, k+1] += T(s.M_ej * vp[2] * f)
-            buf[4, i+1, j+1, k+1] += T(s.M_ej * vp[3] * f)
-            buf[5, i+1, j+1, k+1] += T((s.E_sn + ek) * f)
-        end
+        _sn_add!(buf, _sn_key(i, j, k, g.n),
+                 (m_ej * fw, m_ej * vp[1] * fw, m_ej * vp[2] * fw, m_ej * vp[3] * fw, (s.E_sn + ek) * fw))
     end
     return lost
 end
@@ -331,62 +343,89 @@ function sn_momentum_fraction(s::SNThermalOrThermalMomentum, M_snr, n_H)
     return f, RM
 end
 
-# The composite scheme (Quokka's `depositThermalKineticMomentumSNR`).
-function _sn_deposit!(buf::Array{T,4}, s::SNThermalOrThermalMomentum, sim, xp, vp) where {T}
+# The composite scheme. Three departures from Quokka's `depositThermalKineticMomentumSNR`,
+# all for exact conservation (the third is explained at `K_rel` below): the radial direction is taken from the kernel's centre
+# (the centre of the star's cell), about which the weights are symmetric, so the radial
+# momenta cancel for a star anywhere in its cell; and the centre-of-mass velocity is
+# that of the gas in the cells it is given to (every cell of nonzero weight), so the
+# reset adds exactly the ejecta's momentum. Quokka takes the direction from the star
+# and the velocity from the weighted sums times V_K = 113 cells, where 251 are reset;
+# a star half a cell off its centre then gives the gas a net momentum of 0.16 P_snr, and
+# a runaway star at 100 km/s adds 2.2 times its ejecta's momentum.
+function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, m_ej, xp, vp)
     g = sim.grid
     U = sim.U
     lo = g.lo
     c, per = _sn_frame(sim, xp)
-    vol = cellvolume(g)
-    invvol = 1 / vol
-    # The kernel-weighted mean density and momentum density of the gas.
+    vol = Float64(cellvolume(g))
+    # The kernel-weighted mean density, which sets n_H and the remnant's mass, and the
+    # mass and momentum of the gas in the cells the velocity reset acts on.
     rho_avg = 0.0
+    M_set = 0.0
+    K_set = 0.0
     P = (0.0, 0.0, 0.0)
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
         w = _sn_weight(ic, jc, kc)
+        w > 0 || continue
         i = lo[1] + _sn_read(c[1] + ic, g.n[1], per[1])
         j = lo[2] + _sn_read(c[2] + jc, g.n[2], per[2])
         k = lo[3] + _sn_read(c[3] + kc, g.n[3], per[3])
+        @inbounds rho_avg += w * U[1, i, j, k]
+        # a cell outside a non-periodic box is read (clamped) but not reset
+        (_sn_write(c[1] + ic, g.n[1], per[1]) < 0 || _sn_write(c[2] + jc, g.n[2], per[2]) < 0 ||
+         _sn_write(c[3] + kc, g.n[3], per[3]) < 0) && continue
         @inbounds begin
-            rho_avg += w * U[1, i, j, k]
-            P = (P[1] + w * U[2, i, j, k], P[2] + w * U[3, i, j, k], P[3] + w * U[4, i, j, k])
+            M_set += U[1, i, j, k]
+            K_set += (U[2, i, j, k]^2 + U[3, i, j, k]^2 + U[4, i, j, k]^2) / (2U[1, i, j, k])
+            P = (P[1] + U[2, i, j, k], P[2] + U[3, i, j, k], P[3] + U[4, i, j, k])
         end
     end
     n_H = rho_avg * s.X_H / CGS.m_u
-    M_gas = rho_avg * SN_STENCIL_VOLUME * vol
-    M_snr = M_gas + s.M_ej
+    M_snr = rho_avg * SN_STENCIL_VOLUME * vol + m_ej
     f, _ = sn_momentum_fraction(s, M_snr, n_H)
     p_snr = s.p_term * n_H^s.p_exponent
-    vcom = ntuple(d -> (P[d] * SN_STENCIL_VOLUME * vol + s.M_ej * vp[d]) / M_snr, 3)
-    ek = s.M_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
+    # written out: a closure here would capture `P`, which the loop above reassigns, and box it
+    Mtot = M_set * vol + m_ej
+    vcom = ((P[1] * vol + m_ej * vp[1]) / Mtot, (P[2] * vol + m_ej * vp[2]) / Mtot,
+            (P[3] * vol + m_ej * vp[3]) / Mtot)
+    ek = m_ej * (vp[1]^2 + vp[2]^2 + vp[3]^2) / 2
+    # With the smoothing, each cell is given the kinetic energy of its own reset, and
+    # the kinetic energy of gas and ejecta in their centre-of-mass frame, which the
+    # reset releases, joins E_sn as heat spread by the weights: the total added is still
+    # E_sn plus the ejecta's kinetic energy, and no cell's reset is starved of energy,
+    # which would let the limiter scale its momentum and lose momentum.
+    K_rel = s.smooth_velocity ? max(ek + K_set * vol - Mtot * (vcom[1]^2 + vcom[2]^2 + vcom[3]^2) / 2, 0.0) :
+            ek
     lost = 0.0
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
-        fw = _sn_weight(ic, jc, kc) * invvol
-        # from the star to the centre of the cell, unwrapped across a periodic face
-        dx = g.xlo[1] + (c[1] + ic + 0.5) * g.dx[1] - xp[1]
-        dy = g.xlo[2] + (c[2] + jc + 0.5) * g.dx[2] - xp[2]
-        dz = g.xlo[3] + (c[3] + kc + 0.5) * g.dx[3] - xp[3]
+        w = _sn_weight(ic, jc, kc)
+        w > 0 || continue
+        fw = w / vol
+        # from the kernel's centre to the centre of the cell
+        dx, dy, dz = ic * g.dx[1], jc * g.dx[2], kc * g.dx[3]
         r = sqrt(dx^2 + dy^2 + dz^2)
         invr = r > 0 ? 1 / r : 0.0
         pm = f * p_snr * fw * invr
         prad = (pm * dx, pm * dy, pm * dz)
-        drho = s.M_ej * fw
+        drho = m_ej * fw
         ir = lo[1] + _sn_read(c[1] + ic, g.n[1], per[1])
         jr = lo[2] + _sn_read(c[2] + jc, g.n[2], per[2])
         kr = lo[3] + _sn_read(c[3] + kc, g.n[3], per[3])
         rho = Float64(U[1, ir, jr, kr])
         p = (Float64(U[2, ir, jr, kr]), Float64(U[3, ir, jr, kr]), Float64(U[4, ir, jr, kr]))
         if s.smooth_velocity
-            cross = vcom[1] * prad[1] + vcom[2] * prad[2] + vcom[3] * prad[3]
             rnew = rho + drho
+            # the work of the radial momentum against the bulk motion, and the kinetic
+            # energy of the reset to v_COM
+            cross = vcom[1] * prad[1] + vcom[2] * prad[2] + vcom[3] * prad[3] +
+                    rnew * (vcom[1]^2 + vcom[2]^2 + vcom[3]^2) / 2 - (p[1]^2 + p[2]^2 + p[3]^2) / (2rho)
             dp = (rnew * vcom[1] - p[1] + prad[1], rnew * vcom[2] - p[2] + prad[2],
                   rnew * vcom[3] - p[3] + prad[3])
         else
             cross = (p[1] * prad[1] + p[2] * prad[2] + p[3] * prad[3]) / rho
-            dp = (prad[1] + s.M_ej * vp[1] * fw, prad[2] + s.M_ej * vp[2] * fw,
-                  prad[3] + s.M_ej * vp[3] * fw)
+            dp = (prad[1] + m_ej * vp[1] * fw, prad[2] + m_ej * vp[2] * fw, prad[3] + m_ej * vp[3] * fw)
         end
-        de = (s.E_sn + ek) * fw + cross
+        de = (s.E_sn + K_rel) * fw + cross
         i = _sn_write(c[1] + ic, g.n[1], per[1])
         j = _sn_write(c[2] + jc, g.n[2], per[2])
         k = _sn_write(c[3] + kc, g.n[3], per[3])
@@ -394,23 +433,22 @@ function _sn_deposit!(buf::Array{T,4}, s::SNThermalOrThermalMomentum, sim, xp, v
             lost += drho * vol
             continue
         end
-        @inbounds begin
-            buf[1, i+1, j+1, k+1] += T(drho)
-            buf[2, i+1, j+1, k+1] += T(dp[1])
-            buf[3, i+1, j+1, k+1] += T(dp[2])
-            buf[4, i+1, j+1, k+1] += T(dp[3])
-            buf[5, i+1, j+1, k+1] += T(de)
-        end
+        _sn_add!(buf, _sn_key(i, j, k, g.n), (drho, dp[1], dp[2], dp[3], de))
     end
     return lost
 end
 
 # --- the buffer onto the state: the limiters ------------------------------------------
 
-function _sn_apply!(sim, buf::Array{T,4}, s::AbstractSNScheme) where {T}
+# Every buffered cell once, serially: a few hundred cells per explosion.
+function _sn_apply!(sim, buf, s::AbstractSNScheme)
     g = sim.grid
-    launch!(CPUThreads(), interior_box(g), _sn_apply_cell!, sim.U, buf, sim.B, g.lo, sim.nscalars,
-            Val(s isa SNThermalOnly))
+    n = g.n
+    for (key, d) in buf
+        q = key - 1
+        i, j, k = g.lo[1] + q % n[1], g.lo[2] + (q ÷ n[1]) % n[2], g.lo[3] + q ÷ (n[1] * n[2])
+        _sn_apply_cell!(i, j, k, sim.U, d, sim.B, sim.nscalars, Val(s isa SNThermalOnly))
+    end
     return nothing
 end
 
@@ -422,17 +460,13 @@ end
     end
 end
 
-@inline function _sn_apply_cell!(i, j, k, U::AbstractArray{T,4}, buf, bfield, lo, ns,
+@inline function _sn_apply_cell!(i, j, k, U::AbstractArray{T,4}, d, bfield, ns,
                                  ::Val{thermal}) where {T,thermal}
-    ib, jb, kb = i - lo[1] + 1, j - lo[2] + 1, k - lo[3] + 1
-    @inbounds drho = buf[1, ib, jb, kb]
-    drho == 0 && return nothing
+    drho, d1, d2, d3, dE = T(d[1]), T(d[2]), T(d[3]), T(d[4]), T(d[5])
     @inbounds begin
         rho = U[1, i, j, k]
         p1, p2, p3 = U[2, i, j, k], U[3, i, j, k], U[4, i, j, k]
         E = U[5, i, j, k]
-        d1, d2, d3 = buf[2, ib, jb, kb], buf[3, ib, jb, kb], buf[4, ib, jb, kb]
-        dE = buf[5, ib, jb, kb]
     end
     rnew = rho + drho
     if thermal

@@ -79,11 +79,19 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
         simq.particles.star.death_time[1] = 0.5
         Honghu._step_quokka_order!(simq, 1.0)
         @test simq.diag.supernovae == 1 && simq.particles.star.stage[1] == SN_REMNANT
-        # the remnant keeps at least M_remnant_min
-        sim2 = sn_box()
-        sim2.particles.star.mass[1] = 5 * SN_MSUN
-        explode!(sim2)
-        @test sim2.particles.star.mass[1] == 1.4 * SN_MSUN
+        # a star lighter than M_ej + M_remnant_min gives up what it holds above
+        # M_remnant_min, so gas plus star keep their mass; a massless one gives no mass
+        for (m, sch) in ((5.0, SNThermalOrThermalMomentum()), (5.0, SNThermalOnly()),
+                         (0.0, SNThermalOrThermalMomentum()), (0.0, SNThermalOnly()))
+            sim2 = sn_box(; scheme=sch)
+            sim2.particles.star.mass[1] = m * SN_MSUN
+            m0, E0 = interior_sum(sim2, 1), interior_sum(sim2, 5)
+            explode!(sim2)
+            @test sim2.particles.star.mass[1] ≈ min(m, 1.4) * SN_MSUN rtol = 1e-15
+            @test interior_sum(sim2, 1) - m0 ≈ max(m - 1.4, 0.0) * SN_MSUN rtol = 1e-10 atol = 1e-12 * SN_MSUN
+            @test interior_sum(sim2, 5) - E0 ≈ 1e51 rtol = 1e-10
+            @test nrepaired(sim2) == 0
+        end
     end
 
     @testset "thermal only: mass, momentum and energy" begin
@@ -121,6 +129,36 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
             w0 = Honghu._sn_weight(0, 0, 0)
             @test radial_momentum(sim, c) ≈ (1 - w0) * f * 2.8e5 * SN_MSUN * 1e5 * n_H^-0.17 rtol = 1e-12 atol = 1e30
             @test nrepaired(sim) == 0
+        end
+    end
+
+    @testset "a star anywhere in its cell, and a moving star: momentum conserved" begin
+        # The radial momenta point from the kernel's centre, so they cancel wherever the
+        # star sits in its cell; and the velocity reset adds exactly the ejecta's momentum.
+        # Round-off: sums of 251 terms, measured below 1e-14 of the scale; 1e-12 is the bound.
+        Mej = 10 * SN_MSUN
+        Pscale(n_H) = 2.8e5 * SN_MSUN * 1e5 * n_H^-0.17
+        corner = ntuple(d -> (8 + 0.99) * 4SN_PC, 3)    # near the high corner of the cell
+        for n_H in (1.0, 10.0), smooth in (true, false)
+            sim = sn_box(; n_H, xstar=corner, scheme=SNThermalOrThermalMomentum(smooth_velocity=smooth))
+            p0 = ntuple(d -> interior_sum(sim, 1 + d), 3)
+            E0 = interior_sum(sim, 5)
+            explode!(sim)
+            @test all(abs(interior_sum(sim, 1 + d) - p0[d]) < 1e-12 * Pscale(n_H) for d in 1:3)
+            @test interior_sum(sim, 5) - E0 ≈ 1e51 rtol = 1e-12
+            @test nrepaired(sim) == 0
+        end
+        # a runaway star, through gas at rest and through lumpy moving gas
+        vs = (1e7, -3e6, 2e6)
+        lumpy(x, y, z) = 1e-24 * (1 + 0.5 * sin(5e-19 * x) * cos(7e-19 * y + 1))
+        for sch in (SNThermalOrThermalMomentum(), SNThermalOrThermalMomentum(smooth_velocity=false),
+                    SNThermalOnly()), (rho, u) in ((nothing, (0.0, 0.0, 0.0)), (lumpy, (2e6, 0.0, -1e6)))
+            sim = sn_box(; scheme=sch, rho, u, vstar=vs, xstar=corner)
+            p0 = ntuple(d -> interior_sum(sim, 1 + d), 3)
+            explode!(sim)
+            for d in 1:3
+                @test interior_sum(sim, 1 + d) - p0[d] ≈ Mej * vs[d] atol = 1e-12 * Pscale(1.0)
+            end
         end
     end
 
