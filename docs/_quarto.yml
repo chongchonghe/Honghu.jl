@@ -19,6 +19,7 @@ project:
     - gravity.md
     - particles.md
     - photochemistry.md
+    - cooling.md
     - verification.md
     - tests-hydrodynamics.md
     - tests-radiation.md
@@ -26,6 +27,7 @@ project:
     - tests-gravity.md
     - tests-particles.md
     - tests-photochemistry.md
+    - tests-cooling.md
     - performance.md
     - documentation.md
 
@@ -70,6 +72,7 @@ website:
         - gravity.md
         - particles.md
         - photochemistry.md
+        - cooling.md
     - id: tests
       title: Test problems
       contents:
@@ -87,6 +90,8 @@ website:
           text: Particles
         - href: tests-photochemistry.md
           text: Photochemistry
+        - href: tests-cooling.md
+          text: Cooling
     - id: reference
       title: Reference
       contents:
@@ -102,6 +107,7 @@ website:
             - reference/rsla.qmd
             - reference/coupling.qmd
             - reference/chemistry.qmd
+            - reference/cooling.qmd
             - reference/output.qmd
             - reference/problems.qmd
             - reference/utilities.qmd

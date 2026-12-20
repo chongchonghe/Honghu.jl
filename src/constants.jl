@@ -15,6 +15,8 @@ const c_light = 2.99792458e10
 const k_B = 1.380649e-16
 "Atomic mass unit [g]"
 const m_u = 1.66053907e-24
+"Proton mass [g]"
+const m_p = 1.67262192595e-24
 "Hydrogen mass [g]"
 const m_H = 1.6735575e-24
 "Planck constant [erg s]"

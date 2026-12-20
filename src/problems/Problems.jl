@@ -58,6 +58,7 @@ include("mhd.jl")
 include("linear_wave.jl")
 include("boris.jl")
 include("gravity.jl")
+include("cooling.jl")
 include("hydrostatic.jl")
 include("particles.jl")
 include("dtype_front.jl")     # uses the source kernels of stromgren.jl
@@ -77,6 +78,7 @@ export jeans_wave, jeans_amplitude, spherical_collapse
 export isothermal_atmosphere, atmosphere_errors, bonnor_ebert, bonnor_ebert_measures
 export binary_orbit, binary_state, oscillation_in_sphere, oscillation_omega2
 export sink_overlap, sink_bondi_hoyle, sink_formation, bondi_hoyle_rate
+export resampled_cooling, cooling_reference, power_law_cooling, power_law_cooling_exact
 export rad_dust_reference, sod_exact, diffusion_exact, radhydro_shock_exact, interpolate_to
 
 end # module Problems

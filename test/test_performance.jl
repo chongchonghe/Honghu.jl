@@ -299,6 +299,17 @@ end
     @test bytes_per_cell(() -> Honghu.chemistry_step!(sim, 1e10, 0.0), sim) < 2048.0
 end
 
+@testset "cooling step does not allocate per cell" begin
+    # the table lookups, the exact inversion of the floor temperature and both solvers
+    # run in registers; hot gas cools over many pieces or substeps per cell
+    for solver in (ExactCooling(), HeunEulerCooling())
+        s, _ = P.resampled_cooling(n=(16, 16, 16), solver=solver)
+        @test bytes_per_cell(() -> Honghu.cooling_step!(s, 1e15), s) < 8.0
+    end
+    s, _ = P.power_law_cooling(n=(16, 16, 16))
+    @test bytes_per_cell(() -> Honghu.cooling_step!(s, 1e10), s) < 8.0
+end
+
 @testset "multigrid Poisson solve does not allocate per cell" begin
     # Serially a whole solve allocates nothing that scales with anything: every level,
     # the bottom solver's vectors and the reduction buffers are built with the solver.
