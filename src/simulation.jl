@@ -1585,7 +1585,8 @@ or PPM; HLLC or LLF; `Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or
 [`FunctionBC`](@ref) boundaries; mass scalars; a user source given as a
 [`CellSource`](@ref)) and ideal MHD with constrained transport (`HLLD`, `LLFMHD` or
 `HLLMHD`; the field's ghost faces, the EMFs, the induction update and `divergence_b`
-included), with any of the Boris corrections (`GlobalBoris`, `AdaptiveBoris`,
+included), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the
+state, and with any of the Boris corrections (`GlobalBoris`, `AdaptiveBoris`,
 `RempelBoris`: the inertia of the step, the two-inertia solvers and the step's
 bound), and refuses a simulation with anything else: radiation, gravity, particles,
 chemistry, shock flattening, a user source given as a function of the simulation, a
@@ -1606,7 +1607,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
                          hw.chi, hw.chid)
-    return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
+    return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
                       sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
@@ -1633,9 +1634,10 @@ function _check_device(sim::Simulation)
     src isa CellSource && !isbits(src) &&
         no("a CellSource whose function is not isbits, which a device kernel cannot take")
     sim.cooling === nothing || no("cooling")
-    # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
-    isbitstype(typeof(sim.eos)) ||
-        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
+    # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
+    _device_ready(sim.eos) ||
+        no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
+           "it is not isbits once its tables are moved (`_map_tables`)")
     sim.hw.chi === nothing || no("shock flattening")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
