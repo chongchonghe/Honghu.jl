@@ -1019,10 +1019,9 @@ function figure_gravity_collapse()
          "gravity_collapse.png")
 end
 
-# Warm and cold starts on the same sequence of densities: V-cycles and wall time per
-# solve, on the Jeans wave (periodic) and the collapse (isolated), 64^3.
-# What `reltol` buys: the solver's share of the error, the difference from a solve to
-# 1e-10 (1e-9 in 1D), near round-off, as a percentage of the truncation error,
+# What `reltol` buys: the solver's share of the error, the L1 norm of the difference
+# between the answer and a solve to 1e-10 (1e-9 in 1D), near round-off, as a percentage
+# of the truncation error,
 # the converged answer's error against the exact one. The isolated uniform sphere
 # (James's method, cold) under two stopping rules, the source-relative one Honghu uses
 # and AMReX's reltol max(|rhs|, r0), emulated by giving each solve that target as
@@ -1077,11 +1076,15 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
         gex(r) = r < R ? r / 3 : R^3 / (3r^2)
         ref = mk(); james!(ref, 1e-10, false)
         _, gref = _gravity_errors(ref, (n, n, n), (h, h, h), coord, pex, gex)
+        # g of an answer by central differences, interior cells
+        gvec(p) = [((p[i+1, j, k] - p[i-1, j, k]) / 2h, (p[i, j+1, k] - p[i, j-1, k]) / 2h,
+                    (p[i, j, k+1] - p[i, j, k-1]) / 2h) for i in 2:n+1, j in 2:n+1, k in 2:n+1]
+        Gref = gvec(ref.phi)
         for amrex in (true, false)
             row = map(tols) do tol
                 ob = mk(); c = james!(ob, tol, amrex)
-                _, eg = _gravity_errors(ob, (n, n, n), (h, h, h), coord, pex, gex)
-                @sprintf("%.1f%% (%d)", 100 * (eg - gref) / gref, c)
+                d = sum(splat(hypot), map((a, b) -> a .- b, gvec(ob.phi), Gref)) / n^3
+                @sprintf("%.1f%% (%d)", 100 * d / gref, c)
             end
             @printf("    %3d^3 %-16s %s\n", n, amrex ? "AMReX's rule" : "source-relative", join(row, "   "))
         end
@@ -1106,6 +1109,8 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
     end
 end
 
+# Warm and cold starts on the same sequence of densities: V-cycles and wall time per
+# solve, on the Jeans wave (periodic) and the collapse (isolated), 64^3.
 function table_gravity_warm_start(nsteps=40)
     function measure(mk)
         sim = mk(true)

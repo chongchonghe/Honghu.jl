@@ -45,7 +45,7 @@ AMReX's rule, which Quokka uses, takes `reltol` times the larger of `|f|` and th
 initial residual, which with isolated boundaries grows as the grid is refined, and
 the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver's
 share of the error at or below 10% of the truncation error on an isolated sphere
-(0.1% at `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
+(at most 0.2% up to `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
 does (`docs/tests-gravity.md`, "Cost of a solve"). `maxorder` is the polynomial order of the ghost cells on faces with
 `phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which
