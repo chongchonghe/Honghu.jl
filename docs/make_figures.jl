@@ -1021,6 +1021,91 @@ end
 
 # Warm and cold starts on the same sequence of densities: V-cycles and wall time per
 # solve, on the Jeans wave (periodic) and the collapse (isolated), 64^3.
+# What `reltol` buys: the solver's share of the error, the difference from a solve to
+# 1e-10 (1e-9 in 1D), near round-off, as a percentage of the truncation error,
+# the converged answer's error against the exact one. The isolated uniform sphere
+# (James's method, cold) under two stopping rules, the source-relative one Honghu uses
+# and AMReX's reltol max(|rhs|, r0), emulated by giving each solve that target as
+# abstol; and the 1D Jeans wave (kJ/k = 1/2, half a period, warm) under Honghu's.
+function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
+    R = 0.3
+    function frac(x, y, z, h; ns=16)
+        r = sqrt((x - 0.5)^2 + (y - 0.5)^2 + (z - 0.5)^2)
+        r < R - 0.87h && return 1.0
+        r > R + 0.87h && return 0.0
+        c = 0
+        for a in 1:ns, b in 1:ns, q in 1:ns
+            c += (x + ((a - 0.5) / ns - 0.5) * h - 0.5)^2 + (y + ((b - 0.5) / ns - 0.5) * h - 0.5)^2 +
+                 (z + ((q - 0.5) / ns - 0.5) * h - 0.5)^2 < R^2
+        end
+        return c / ns^3
+    end
+    # one Dirichlet solve to `tol` by the rule: AMReX's target from a zero-cycle call's r0
+    function rsolve!(mg, tol, amrex)
+        amrex || return Honghu.poisson_solve!(mg; reltol=tol).cycles
+        r0 = Honghu.poisson_solve!(mg; reltol=0.0, abstol=floatmax(Float64)).res0
+        f = maximum(abs, view(mg.rhs, Honghu.interior_ranges(mg)...))
+        return Honghu.poisson_solve!(mg; reltol=0.0, abstol=tol * max(f, r0)).cycles
+    end
+    function james!(ob, tol, amrex)
+        c = rsolve!(ob.inner, tol, amrex)
+        nb = Honghu._compute_moments!(ob)
+        Honghu._compute_node_potential!(ob, nb)
+        Honghu._interpolate_potential!(ob)
+        Honghu._mg_launch!(Honghu._backend(ob), true, Honghu.interior_ranges(ob.inner),
+                           Honghu._shifted_in_cell!, ob.outer.rhs, ob.inner.rhs, ob.ngrow)
+        c += rsolve!(ob.outer, tol, amrex)
+        Honghu._mg_launch!(Honghu._backend(ob), true, map(r -> 1:r, size(ob.phi)),
+                           Honghu._shifted_out_cell!, ob.phi, ob.outer.phi, ob.ngrow)
+        return c
+    end
+    println("  isolated uniform sphere, cold: solver share of the L1 error of |g|, % of truncation (V-cycles)")
+    for n in (32, 64, 128)
+        h = 1 / n
+        function mk()
+            ob = Honghu.OpenBoundaryPoisson((n, n, n), (h, h, h))
+            rhs = Honghu.poisson_rhs(ob)
+            Threads.@threads for k in 1:n
+                for j in 1:n, i in 1:n
+                    rhs[i+1, j+1, k+1] = frac((i - 0.5)h, (j - 0.5)h, (k - 0.5)h, h)
+                end
+            end
+            ob
+        end
+        coord(i, j, k) = sqrt(((i - 0.5)h - 0.5)^2 + ((j - 0.5)h - 0.5)^2 + ((k - 0.5)h - 0.5)^2)
+        pex(r) = r < R ? r^2 / 6 - R^2 / 2 : -R^3 / (3r)
+        gex(r) = r < R ? r / 3 : R^3 / (3r^2)
+        ref = mk(); james!(ref, 1e-10, false)
+        _, gref = _gravity_errors(ref, (n, n, n), (h, h, h), coord, pex, gex)
+        for amrex in (true, false)
+            row = map(tols) do tol
+                ob = mk(); c = james!(ob, tol, amrex)
+                _, eg = _gravity_errors(ob, (n, n, n), (h, h, h), coord, pex, gex)
+                @sprintf("%.1f%% (%d)", 100 * (eg - gref) / gref, c)
+            end
+            @printf("    %3d^3 %-16s %s\n", n, amrex ? "AMReX's rule" : "source-relative", join(row, "   "))
+        end
+    end
+    println("  Jeans wave 1D, warm: solver share of the amplitude error, % of truncation (V-cycles per solve)")
+    G = (0.5 * 2pi)^2 / (4pi)
+    for n in (32, 128)
+        function run(tol)
+            sim, tmax = P.jeans_wave(; n, kJ_over_k=0.5, gravity=SelfGravity(; G, reltol=tol, abstol=0.0))
+            while sim.t < tmax * (1 - 1e-12)
+                step!(sim, min(timestep(sim), tmax - sim.t))
+            end
+            m, l = P.jeans_amplitude(sim; kJ_over_k=0.5)
+            return m, l, sim.diag.gravity_cycles / sim.diag.gravity_solves
+        end
+        mref, l, _ = run(1e-9)
+        row = map(tols) do tol
+            m, _, cps = run(tol)
+            @sprintf("%.1f%% (%.1f)", 100abs(m - mref) / abs(mref - l), cps)
+        end
+        @printf("    n = %3d %s\n", n, join(row, "   "))
+    end
+end
+
 function table_gravity_warm_start(nsteps=40)
     function measure(mk)
         sim = mk(true)
@@ -1573,12 +1658,13 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
 end
 (want("boris") || "boris_sources" in ARGS) && table_boris_sources()
 (want("boris") || "boris_radiation" in ARGS) && table_boris_radiation()
-# `gravity` makes all three and the warm-start table, `gravity_<name>` one of them
+# `gravity` makes all three, the warm-start and the reltol tables, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
+gwant("reltol") && table_gravity_reltol()
 # `hydrostatic` makes both, `hydrostatic_<name>` one
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
 hwant("atmosphere") && figure_hydrostatic_atmosphere()

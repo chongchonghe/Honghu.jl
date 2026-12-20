@@ -192,14 +192,29 @@ The sphere stays: at $64^3$ the central density has fallen by 3.4% and the radiu
 
 ## 6. Cost of a solve
 
-The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (Apple M5 Max):
+The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix):
 
 | | warm: V-cycles | ms per solve | cold: V-cycles | ms per solve |
 |:---|---:|---:|---:|---:|
-| Jeans wave, periodic | 4.4 | 10.6 | 6.0 | 14.0 |
-| spherical collapse, isolated | 0.3 | 7.1 | 11.0 | 47.4 |
+| Jeans wave, periodic | 4.4 | 16.6 | 6.0 | 30.0 |
+| spherical collapse, isolated | 0.2 | 12.0 | 15.0 | 99.3 |
 
 A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
+
+What the tolerance buys: the solver's share of the error, the difference between a solve to `reltol` and one to $10^{-10}$ ($10^{-9}$ in 1D, near round-off), as a percentage of the truncation error, the error of that converged answer against the exact one; V-cycles in brackets, `abstol = 0`. The isolated uniform sphere of [§1](#analytic-potentials), solved from zero, under the stopping rule Honghu uses, relative to the source, and under AMReX's, relative to the larger of the source and the initial residual; and the Jeans wave of [§2](#jeans-wave) in 1D ($k_J/k = 1/2$, half a period, warm):
+
+| | rule | `reltol = 1e-4` | `1e-5` (default) | `1e-6` |
+|:---|:---|---:|---:|---:|
+| sphere $32^3$ | AMReX | 8.5% (9) | 1.5% (11) | 0.0% (14) |
+| | source-relative | 0.3% (11) | 0.0% (13) | 0.0% (16) |
+| sphere $64^3$ | AMReX | 125.3% (9) | 19.1% (11) | 0.5% (14) |
+| | source-relative | 0.5% (12) | 0.1% (14) | 0.0% (16) |
+| sphere $128^3$ | AMReX | 655.7% (9) | 127.6% (11) | 3.0% (14) |
+| | source-relative | 0.5% (13) | 0.1% (15) | 0.0% (17) |
+| Jeans wave, $n = 32$ | source-relative | 1.9% (5.0) | 0.4% (6.4) | 0.0% (7.9) |
+| Jeans wave, $n = 128$ | source-relative | 68.4% (4.9) | 9.0% (6.6) | 0.8% (8.4) |
+
+Under AMReX's rule the sphere's solver error grows with the resolution: the second solve of James's method has boundary values, and a cold start's residual carries them over $\Delta x^2$, 52, 274 and 1313 times the source at $32^3$, $64^3$ and $128^3$, so the target loosens as the grid is refined. Relative to the source the error stays below 1% of the truncation error at `reltol = 1e-5`, for two to four more V-cycles. A periodic box has no boundary values, and a warm start a residual below the source, so there the two rules are the same. The default `reltol = 1e-5` is the loosest of these that keeps the solver's share at or below 10% of the truncation error on both problems at both resolutions.
 
 ## 7. What the unit tests check
 

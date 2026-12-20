@@ -38,9 +38,15 @@ the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
 
 The solve stops when the max-norm residual is below
 `max(abstol * |min f|, reltol * |f|)`, `f = 4 pi G rho` (minus its mean on a
-periodic box), Quokka's defaults and AMReX's rule. Quokka scales `abstol` by the
-minimum of `4 pi G rho` on a periodic box too, which there lets a small density
-perturbation go unresolved; Honghu scales it by the right-hand side it solves. `maxorder` is the polynomial order of the ghost cells on faces with
+periodic box), with Quokka's defaults. Quokka scales `abstol` by the minimum of
+`4 pi G rho` on a periodic box too, which there lets a small density
+perturbation go unresolved; Honghu scales it by the right-hand side it solves.
+AMReX's rule, which Quokka uses, takes `reltol` times the larger of `|f|` and the
+initial residual, which with isolated boundaries grows as the grid is refined, and
+the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver's
+share of the error at or below 10% of the truncation error on an isolated sphere
+(0.1% at `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
+does (`docs/tests-gravity.md`, "Cost of a solve"). `maxorder` is the polynomial order of the ghost cells on faces with
 `phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which
 makes a run restarted from a checkpoint repeat an uninterrupted one to the bit

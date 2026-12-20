@@ -623,8 +623,11 @@ end
     poisson_solve!(mg; reltol = 1e-5, abstol = 0) -> PoissonStats
 
 Solve `L phi = rhs` for `mg.phi`, starting from what `mg.phi` holds, by V-cycles
-until the max-norm residual is at most `max(abstol, reltol * max(|rhs|, |r0|))`,
-`r0` the initial residual: the stopping rule of AMReX's MLMG. Throws if 200 cycles
+until the max-norm residual is at most `max(abstol, reltol * |rhs|)`, relative to
+the source (to the initial residual `r0` only when the source is zero). AMReX's MLMG
+takes `max(|rhs|, |r0|)` instead; with boundary values a cold start's `r0` grows as the
+grid is refined, and so did the solver's error (`docs/tests-gravity.md`). Throws
+if 200 cycles
 do not get there or the residual is not finite. On return the ghost cells of
 `mg.phi` hold the boundary condition, so a central difference at a boundary cell
 needs no further fill.
@@ -644,7 +647,14 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
     _fill_poisson_ghosts!(mg.backend, mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
     _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
     r0 = _maxabs(mg.backend, res, box, buf, th)
-    target = max(abstol, max(reltol, eps(T)) * max(_maxabs(mg.backend, mg.rhs, box, buf, th), r0))
+    # The target is relative to the source, not to max(|rhs|, r0) as AMReX's MLMG has it:
+    # with Dirichlet values on the boundary (James's outer solve) a cold start's residual
+    # carries them over dx^2, 52, 274 and 1313 times the source at 32^3, 64^3 and 128^3 on
+    # a uniform sphere, and a target scaled by it let the solver's error in g grow with
+    # the grid, to 128% of the truncation error at 128^3 (docs/tests-gravity.md). Only a
+    # problem with no source at all, the boundary values alone, falls back to r0.
+    fnorm = _maxabs(mg.backend, mg.rhs, box, buf, th)
+    target = max(abstol, max(reltol, eps(T)) * (fnorm > 0 ? fnorm : r0))
     # a NaN compares false, so `rnorm > target` would end the loop on a NaN right-hand side
     # and return its NaN potential as solved
     (isfinite(r0) && isfinite(target)) ||
