@@ -1,7 +1,8 @@
 # HLLD solver for the time-weighted Boris system, between two cells of different extra
 # inertia. The Julia counterpart of Quokka's src/hydro/HLLD_boris.hpp (branch
 # chong/adaptive-boris), line for line, without the internal-energy and passive-scalar
-# components, which this code does not carry through the solver.
+# components, which this code does not carry through the solver, and with the Alfven speeds
+# written so that they bracket S_M exactly (`_hlldb_star`).
 #
 # The conserved variables are rho, (rho + rhoA) u, e + rhoA u^2/2 and B; the fluxes are
 # those of ideal MHD. The derivation follows Miyoshi & Kusano (2005), MK5, with these
@@ -48,8 +49,18 @@
     # speed when B is along the normal and v_A > c_s. With S_M outside the fan rho* < 0 and the
     # radicand can be negative: Quokka's sqrt then gives NaN, and the caller falls back to HLL
     # because rho* < 0, which the clamp at zero leaves unchanged.
-    S_alf = ((2 * rho + rhoA) * S_M + sign * sqrt(max(zero(T), (rhoA * S_M)^2 + 4 * (rho + rhoA) * bx_sq))) /
-            (2 * (rho + rhoA))
+    # Written as S_M plus an offset whose sign is that of `sign` by construction, not as
+    # Quokka's ((2 rho + rhoA) S_M + sign q) / (2 (rho + rhoA)): with Bx = 0 one root is S_M
+    # itself, which that form can round to an ulp outside [S_alf_L, S_alf_R], and the
+    # `ordered` test then drops the face from HLLD to HLL, an O(1) jump of the flux for an
+    # ulp of input (a 2e-2 change of the state after one step of a self-gravitating blast).
+    # Each branch takes the form of q -/+ a without cancellation.
+    a = rhoA * S_M
+    m2 = 2 * (rho + rhoA)
+    q = sqrt(max(zero(T), a * a + 2 * m2 * bx_sq))
+    dS = sign > 0 ? (a > 0 ? 2 * bx_sq / (q + a) : (q - a) / m2) :
+         (a < 0 ? -2 * bx_sq / (q - a) : -(q + a) / m2)
+    S_alf = S_M + dS
     S_alf = sign < 0 ? max(S_alf, S) : min(S_alf, S)
     K = rho * (S_alf - S_M) + rhoA * S_alf
     return (; rho, v, w, by, bz, EB=EB_star, S_alf, K)

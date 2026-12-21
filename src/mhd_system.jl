@@ -248,9 +248,9 @@ function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update) where {D}
     cells, faces = _mhd_ranges(sim, Val(D))
     be = hw.backend
     if _fuses_mhd_faces(sim)
-        # a device: the Riemann kernel reconstructs as it reads (`FaceStates`), as the
-        # hydrodynamic sweep does there (`_fused_sweep_box!`)
-        qL, qR = FaceStates{:L}(hw.prim, recon, Val(D)), FaceStates{:R}(hw.prim, recon, Val(D))
+        # a device: the Riemann kernel reconstructs, and flattens the gas, as it reads
+        # (`FaceStates`), as the hydrodynamic sweep does there (`_fused_sweep_box!`)
+        qL, qR = FaceStates{:L}(hw.prim, recon, Val(D), hw.chi), FaceStates{:R}(hw.prim, recon, Val(D), hw.chi)
         bL, bR = FaceStates{:L}(mw.bcc, recon, Val(D)), FaceStates{:R}(mw.bcc, recon, Val(D))
     else
         qL, qR, bL, bR = hw.qL, hw.qR, mw.bL, mw.bR
@@ -283,13 +283,13 @@ function _fused_mhd_rhs!(dU, sim, fluxes::NTuple{3,Any}, update)
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
     launch!(hw.backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
-            Val(nhydrovars(sim)), update)
+            Val(nhydrovars(sim)), update, sim.mw.rhoA)
     return nothing
 end
 
 function _fused_mhd_fluxes!(fl, sim, ::Val{D}) where {D}
     hw, mw, recon = sim.hw, sim.mw, sim.reconstruction
-    qL, qR = FaceStates{:L}(hw.prim, recon, Val(D)), FaceStates{:R}(hw.prim, recon, Val(D))
+    qL, qR = FaceStates{:L}(hw.prim, recon, Val(D), hw.chi), FaceStates{:R}(hw.prim, recon, Val(D), hw.chi)
     bL, bR = FaceStates{:L}(mw.bcc, recon, Val(D)), FaceStates{:R}(mw.bcc, recon, Val(D))
     _mhd_fluxes!(_sweep_backend(hw.backend, Val(D)), last(_mhd_ranges(sim, Val(D))), fl, qL,
                  qR, bL, bR, sim, Val(D))
@@ -310,8 +310,11 @@ function _mhd_ranges(sim, ::Val{D}) where {D}
 end
 
 # Whether the MHD right-hand side takes the device form, `_fused_mhd_rhs!`: with the
-# sweeps fused, no mass scalars and no Boris inertia (which the stage update reads).
-_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0 && sim.mw.rhoA === nothing
+# sweeps fused and no mass scalars, for two reasons: `_fused_mhd_fluxes!` computes no
+# scalar fluxes (so even ideal MHD cannot fuse with scalars), and the Boris form of its
+# stage (`_stage_store!` with `rhoA`) does not carry the scalar rows. Lift the guard only
+# when both carry them.
+_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0
 
 # The Riemann solves of the sweep along `D` on `faces`, into `flux` and the face arrays
 # `fspd[D]` and `ustar[D]` of the workspace.
@@ -325,9 +328,9 @@ function _mhd_fluxes!(be::AbstractBackend, faces, flux, qL, qR, bL, bR, sim, ::V
     return nothing
 end
 
-# Whether the MHD sweep reconstructs inside its Riemann kernel: off the CPU's own
-# backends, without shock flattening (which rewrites the interface states in a pass).
-_fuses_mhd_faces(sim) = _fuses_faces(sim.hw.backend) && sim.hw.chi === nothing
+# Whether the MHD sweep reconstructs (and flattens) inside its Riemann kernel: off the
+# CPU's own backends.
+_fuses_mhd_faces(sim) = _fuses_faces(sim.hw.backend)
 
 # --- the EMF ---------------------------------------------------------------------------
 

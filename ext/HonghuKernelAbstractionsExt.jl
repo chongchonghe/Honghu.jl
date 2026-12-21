@@ -13,10 +13,10 @@ const KA = KernelAbstractions
 # form; reached through it so that Honghu does not depend on Adapt itself.
 const Adapt = KA.Adapt
 
-# A `FaceStates` holds the primitive array it reconstructs from, which goes to the
-# device as the kernel's other arrays do.
+# A `FaceStates` holds the primitive array it reconstructs from, and the coefficients of
+# shock flattening (or `nothing`), which go to the device as the kernel's other arrays do.
 Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
-    Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D))
+    Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D), Adapt.adapt(to, F.chi))
 
 # The face-centred field of MHD goes to the device as its three arrays.
 Adapt.adapt_structure(to, B::Honghu.MagneticField) =
@@ -124,6 +124,20 @@ function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend},
     out = KA.allocate(b.backend, V, nd)
     _kernel(_reduce_kernel!, b)(out, f, offset, args; ndrange=nd)
     r = reduce(op, out; init)
+    KA.unsafe_free!(out)
+    return r
+end
+
+# The same with a buffer of the kernel's own compact type `R`, reduced through `g`.
+function Honghu.launch_mapreduce(g::G, op::O, init, ::Type{R}, b::KABackend{<:KA.Backend},
+                                 box::NTuple{3,UnitRange{Int}}, f::F,
+                                 args::Vararg{Any,N}) where {G,O,R,F,N}
+    any(isempty, box) && return init
+    nd = (length(box[1]), length(box[2]), length(box[3]))
+    offset = (first(box[1]) - 1, first(box[2]) - 1, first(box[3]) - 1)
+    out = KA.allocate(b.backend, R, nd)
+    _kernel(_reduce_kernel!, b)(out, f, offset, args; ndrange=nd)
+    r = mapreduce(g, op, out; init)
     KA.unsafe_free!(out)
     return r
 end

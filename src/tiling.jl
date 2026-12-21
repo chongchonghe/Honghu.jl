@@ -276,10 +276,10 @@ faces `lo:hi+1` along `D` (as [`face_ranges`](@ref)), and the divergence over
 function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL, qR, fl, dU,
                      prim, recon, eos, solver, ::Val{D}, g, gam, act1, act2, invdx, nvar,
                      nscalars, ow::Val, update, chi=nothing) where {D}
-    if _fuses_faces(backend) && has_tiled_method(recon) && chi === nothing
-        # a device: the Riemann kernel reconstructs as it reads (`FaceStates`)
+    if _fuses_faces(backend) && has_tiled_method(recon)
+        # a device: the Riemann kernel reconstructs, and flattens, as it reads (`FaceStates`)
         _fused_sweep_box!(backend, box, fl, dU, prim, recon, eos, solver, Val(D), gam, act1,
-                          act2, invdx, nvar, nscalars, ow, update)
+                          act2, invdx, nvar, nscalars, ow, update, chi)
         return nothing
     end
     cr = ntuple(d -> d == D ? ((first(box[d]) - 1):(last(box[d]) + 1)) : box[d], Val(3))
@@ -308,9 +308,9 @@ _fuses_faces(::AbstractBackend) = true
 # three-launch sweep, to the bit; `qL` and `qR` are neither written nor read.
 function _fused_sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, fl, dU,
                            prim, recon, eos, solver, ::Val{D}, gam, act1, act2, invdx, nvar,
-                           nscalars, ow::Val, update) where {D}
-    qL = FaceStates{:L}(prim, recon, Val(D))
-    qR = FaceStates{:R}(prim, recon, Val(D))
+                           nscalars, ow::Val, update, chi=nothing) where {D}
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
     fr = ntuple(d -> d == D ? (first(box[d]):(last(box[d]) + 1)) : box[d], Val(3))
     _launch_face_fluxes!(backend, fr, fl, qL, qR, prim, eos, solver, Val(D), gam, act1, act2,
                          nscalars)
@@ -342,14 +342,14 @@ end
 # the sweep on a device does not otherwise use).
 function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
                            g::CartesianGrid{T}, nvar::Int, nscalars::Int, update,
-                           backend::AbstractBackend) where {T}
+                           backend::AbstractBackend, chi=nothing) where {T}
     gam = T(adiabatic_index(eos))
     g.active[1] && _fused_fluxes!(backend, fluxes[1], prim, recon, eos, solver, Val(1), g,
-                                  gam, nscalars)
+                                  gam, nscalars, chi)
     g.active[2] && _fused_fluxes!(backend, fluxes[2], prim, recon, eos, solver, Val(2), g,
-                                  gam, nscalars)
+                                  gam, nscalars, chi)
     g.active[3] && _fused_fluxes!(backend, fluxes[3], prim, recon, eos, solver, Val(3), g,
-                                  gam, nscalars)
+                                  gam, nscalars, chi)
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
     launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
@@ -358,9 +358,9 @@ function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
 end
 
 function _fused_fluxes!(backend, fl, prim, recon, eos, solver, ::Val{D}, g, gam,
-                        nscalars) where {D}
-    qL = FaceStates{:L}(prim, recon, Val(D))
-    qR = FaceStates{:R}(prim, recon, Val(D))
+                        nscalars, chi) where {D}
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
     fr = face_ranges(g, Val(D))
     _launch_face_fluxes!(_sweep_backend(backend, Val(D)), fr, fl, qL, qR, prim, eos, solver,
                          Val(D), gam, g.active[_tdir1(Val(D))], g.active[_tdir2(Val(D))], nscalars)
@@ -372,11 +372,11 @@ end
 # as `_divergence_cell!` overwrites and then subtracts, and the result is stored to `dU`
 # or, with an `update = (a, U0, b, U, c)`, taken into `U = a U0 + b U + c d`.
 @inline function _divergence3_cell!(i, j, k, dU, f1, f2, f3, invdx, a1::Val, a2::Val,
-                                    a3::Val, nv::Val, update)
+                                    a3::Val, nv::Val, update, rhoA=nothing)
     d = _div_along(a1, nothing, f1, (1, 0, 0), invdx[1], nv, i, j, k)
     d = _div_along(a2, d, f2, (0, 1, 0), invdx[2], nv, i, j, k)
     d = _div_along(a3, d, f3, (0, 0, 1), invdx[3], nv, i, j, k)
-    _stage_store!(dU, d, update, nv, i, j, k)
+    _stage_store!(dU, d, update, nv, i, j, k, rhoA)
     return nothing
 end
 
@@ -388,11 +388,38 @@ end
            map((x, p, m) -> x - invdx * (p - m), d, fp, fm)
 end
 
-@inline _stage_store!(dU, d, ::Nothing, nv, i, j, k) = _store_rows!(dU, d, i, j, k)
-@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k)
+@inline _stage_store!(dU, d, ::Nothing, nv, i, j, k, rhoA=nothing) = _store_rows!(dU, d, i, j, k)
+@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k, ::Nothing=nothing)
     a, U0, b, U, c = update
     u0 = _load_rows(U0, nv, i, j, k)
     u1 = _load_rows(U, nv, i, j, k)
     _store_rows!(U, map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
+    return nothing
+end
+
+# The stage with a Boris correction, from the divergence `d` of every direction: the
+# arithmetic of the Boris `_divergence_cell!` (`hydro_system.jl`, which says why each line is
+# so), with `d[n]` in place of its divergence of the last sweep, the same numbers. Loads
+# every entry before it stores any. No mass scalars: `_fuses_mhd_rhs` keeps them on the sweeps.
+@inline function _stage_store!(dU, d::NTuple{5,Any}, update::Tuple, nv, i, j, k,
+                               rhoA::AbstractArray)
+    a, U0, b, U, c = update
+    @inbounds begin
+        rA = rhoA[1, i, j, k]
+        r0, mx0, my0, mz0, E0 = _load_rows(U0, Val(5), i, j, k)
+        r1, mx1, my1, mz1, E1 = _load_rows(U, Val(5), i, j, k)
+        u0, v0, w0 = mx0 / r0, my0 / r0, mz0 / r0
+        u1, v1, w1 = mx1 / r1, my1 / r1, mz1 / r1
+        rho = a * r0 + b * r1 + c * d[IRHO]
+        mx = a * (mx0 + rA * u0) + b * (mx1 + rA * u1) + c * d[IMX]
+        my = a * (my0 + rA * v0) + b * (my1 + rA * v1) + c * d[IMY]
+        mz = a * (mz0 + rA * w0) + b * (mz1 + rA * w1) + c * d[IMZ]
+        E = a * (E0 + rA * (u0 * u0 + v0 * v0 + w0 * w0) / 2) +
+            b * (E1 + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2) + c * d[IEGAS]
+        m = rho + rA
+        u, v, w = mx / m, my / m, mz / m
+        _store_rows!(U, (rho, ifelse(rA > 0, rho * u, mx), ifelse(rA > 0, rho * v, my),
+                         ifelse(rA > 0, rho * w, mz), E - rA * (u * u + v * v + w * w) / 2), i, j, k)
+    end
     return nothing
 end

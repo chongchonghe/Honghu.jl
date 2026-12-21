@@ -26,11 +26,23 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
 with no arguments, as `CLAUDE.md` here asks of every script.
 
+`boris_gpu.jl` runs the Boris corrections of MHD: a low-beta blast (beta = 0.02, v_A = 1,
+`c_B0 = 0.3`, PPM with HLLD, outflow boundaries) at 32^3 for 500 steps on the GPU and on
+the CPU with each of `GlobalBoris`, `AdaptiveBoris` and `RempelBoris`, which must agree to
+`1e-10` of each variable's scale, the face field included; then the throughput of the
+blast with `AdaptiveBoris` and without a correction, at `n^3` (default 256):
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/boris_gpu.jl [n] [steps]
+```
+
 `gravity_gpu.jl` runs self-gravity and a uniform external field: Quokka's spherical
 collapse at 64^3 in a periodic box (multigrid), with its reflecting walls (isolated,
 James's method) and periodic along x between walls, a clump with isolated boundaries at
 128^2 and on 256 cells, and the Sedov blast in a uniform field, 500 steps each against the CPU, then the
-throughput of a 256^3 Jeans wave and a 128^3 collapse. The multigrid's norms and the
+throughput of a 256^3 Jeans wave, a 128^3 collapse and a 256^3 Sedov blast with self-gravity,
+each again with `gravity = nothing` as its baseline, ending with a table of the two rates,
+gravity's share of the step and the V-cycles per solve. The multigrid's norms and the
 mean of a periodic right-hand side are the device's own reductions, so the potential
 agrees with the CPU's to the solver's tolerance, not to the bit: the agreement runs solve
 to `reltol = 1e-10` and must agree to `1e-10`; the throughput runs use the default
@@ -55,6 +67,17 @@ the order of the atomic adds), with the same number of solves.
 julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps]
 ```
 
+`flattening_gpu.jl` does the same with shock flattening (`flattening = true`): 500 steps
+against the CPU of the 64^3 Sedov blast with PPM and with PLM, and of an MHD blast with
+outflow boundaries (PPM of the specific internal energy, HLLD) and of a blast with two mass
+scalars, then the throughput of an
+`n^3` Sedov blast with PPM and flattening (default 256), the case of
+`sedov_gpu.jl 256 500 PPM` with flattening on:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/flattening_gpu.jl [n] [steps]
+```
+
 `tabulated_eos_gpu.jl` runs a blast in CGS units with the cooling table's temperature
 (`TabulatedEOS`), whose table `on_backend` moves to the device: three agreement cases (PLM
 with HLLC and PPM with LLF at 64^3, MHD with the internal energy reconstructed at
@@ -63,6 +86,18 @@ the table itself (`temperature`, `eint_from_temperature`), then the throughput a
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps]
+```
+
+`cooling_gpu.jl` runs a supernova remnant cooling in a uniform medium (`sn_remnant` without
+its star: 1e51 erg of thermal energy in a sphere at n_H = 1 cm^-3, CGS, PPM with HLLC,
+`TabulatedEOS`), with `cooling_step!` a cell kernel and the cooling table on the device:
+four agreement cases (`ExactCooling` at 64^3, `HeunEulerCooling` with a uniform heating
+and a power law with an ideal gas at 32^3, MHD at 32x24x16), with the CPU reference run
+without flushing subnormals, as the GPU does not; then the throughput at `n^3`, with and
+without cooling (it prints the cooling's share of a step), and `cooling_step!` alone:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
 ```
 
 `scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to

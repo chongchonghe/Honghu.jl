@@ -292,6 +292,22 @@ function launch_reduce(op::O, init::V, ::CPUSerial, box::NTuple{3,UnitRange{Int}
     return m
 end
 
+# The `op`-reduction, from `init`, of `g(f(i, j, k, args...))` over every cell of `box`,
+# where `f` returns an `R` per cell. On the CPU it is `launch_reduce` of the composition;
+# a device stores one `R` per cell and reduces `g` of them with its own `mapreduce`, so a
+# compact `R` (one integer packing several counts) keeps that buffer, and the memory
+# traffic of the reduction, small. `op` must be exactly associative and commutative, as
+# for `launch_reduce`.
+launch_mapreduce(g::G, op::O, init, ::Type{R}, b::AbstractBackend, box::NTuple{3,UnitRange{Int}},
+                 f::F, args::Vararg{Any,N}) where {G,O,R,F,N} =
+    launch_reduce(op, init, b, box, _Composed(g, f), args...)
+
+struct _Composed{G,F}
+    g::G
+    f::F
+end
+@inline (c::_Composed)(i, j, k, args::Vararg{Any,N}) where {N} = c.g(c.f(i, j, k, args...))
+
 function launch_reduce(op, init, b::KABackend, box::NTuple{3,UnitRange{Int}}, f, args...)
     error("KABackend($(b.backend)) needs KernelAbstractions: `using KernelAbstractions` " *
           "(and the package of the device, such as AMDGPU) loads the extension that runs it")
