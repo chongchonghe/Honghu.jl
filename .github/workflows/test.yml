@@ -194,11 +194,20 @@ jobs:
       # cache per Julia version, and superseded ones do not crowd main's out of the
       # repository's 10 GB. A cache restored from main is not on this ref and stays. A fork's
       # pull request has no `actions: write`, and its stale cache ages out after 7 days.
+      # Only once the new cache is listed on this ref: actions/cache/save only warns when a
+      # save fails, and deleting then would leave the ref, main included, with no cache.
       - name: Delete the cache this one replaces
         if: steps.key.outputs.save == 'true' && steps.restore.outputs.cache-matched-key != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.key.outputs.key }}
           MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
         run: |
+          keys=$(gh cache list --key "$KEY" --ref "$GITHUB_REF" --repo "$GITHUB_REPOSITORY" \
+              --json key --jq '.[].key') || keys=
+          if ! grep -qxF "$KEY" <<<"$keys"; then
+              echo "The new cache $KEY is not listed on $GITHUB_REF: $MATCHED is kept."
+              exit 0
+          fi
           gh cache delete "$MATCHED" --ref "$GITHUB_REF" --repo "$GITHUB_REPOSITORY" ||
               echo "No cache $MATCHED on $GITHUB_REF that this job may delete."
