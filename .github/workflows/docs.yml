@@ -27,22 +27,31 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # The Julia depot is cached as in test.yml, whose head explains the target and the key.
+    env:
+      JULIA_CPU_TARGET: haswell
+      DEPOT: |
+        ~/.julia/artifacts
+        ~/.julia/compiled
+        ~/.julia/logs
+        ~/.julia/packages
+        ~/.julia/registries
+        ~/.julia/scratchspaces
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        id: julia
         with:
           version: '1.13'
-      # One cache per runner CPU model: precompiled packages are valid only on the CPU that
-      # built them (see test.yml).
-      - name: Runner CPU
-        id: cpu
-        run: |
-          echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
-      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+      - name: Restore the Julia depot
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
+          path: ${{ env.DEPOT }}
+          key: julia-depot;workflow=${{ github.workflow }};julia=${{ steps.julia.outputs.julia-version }};target=${{ env.JULIA_CPU_TARGET }};
+          restore-keys: julia-depot;workflow=${{ github.workflow }};julia=${{ steps.julia.outputs.julia-version }};target=${{ env.JULIA_CPU_TARGET }};
       # Pinned to the version the site is built and checked with locally;
       # Quarto's link handling and llms-txt have changed between releases.
       - uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b # v2.2.0
@@ -51,6 +60,27 @@ jobs:
       # the steps of test/ci.sh --docs, which reads the Julia version above
       - name: Install the dependencies and build the site
         run: test/ci.sh --in-place --docs-only
+      - name: Did the installed packages change?
+        id: key
+        env:
+          PREFIX: ${{ steps.restore.outputs.cache-primary-key }}
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          key=$PREFIX$(sha256sum < Manifest.toml | cut -c1-16)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          if [[ $key == "$MATCHED" ]]; then
+              echo "The depot restored has this manifest: nothing to save."
+          else
+              echo "Restored: ${MATCHED:-nothing}. Saving: $key."
+              julia -e 'using Pkg; Pkg.gc()'
+              echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the Julia depot
+        if: steps.key.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPOT }}
+          key: ${{ steps.key.outputs.key }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs/_site
