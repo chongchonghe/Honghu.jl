@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# (A comment to measure the CI cache on a pull request; this pull request is not merged.)
 # Run what GitHub CI runs, here or on GitHub: the test suite on every Julia version of
 # the matrix in .github/workflows/test.yml, and the documentation build of
 # .github/workflows/docs.yml. Both workflows call this script with --in-place, so the
