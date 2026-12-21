@@ -157,6 +157,7 @@ end
     dtb = timestep(s)
     Honghu.boris_inertia!(s, dtb)
     @test bytes_per_cell(() -> Honghu.boris_inertia!(s, dtb), s) < LIMIT
+    @test bytes_per_cell(() -> timestep(s), s) < LIMIT   # the step's bound, a launch_reduce
     copyto!(s.hw.U0, s.U)
     upd = (0.5, s.hw.U0, 0.5, 1e-4)
     @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT
@@ -385,6 +386,21 @@ end
     for (a, b) in (((16, 16, 16), (32, 32, 32)), ((64, 64, 1), (128, 128, 1)))
         @test solve_bytes(b) < 2 * solve_bytes(a)
     end
+end
+
+@testset "isolated Poisson: the boundary kernels do not allocate per cell" begin
+    # James's step between the two solves: the block moments, the node potentials and
+    # their interpolation, each a cell kernel per face (threaded, so a cost per launch).
+    n = 32
+    ob = Honghu.OpenBoundaryPoisson((n, n, n), ntuple(_ -> 1.0 / n, 3))
+    ir, jr, kr = Honghu.interior_ranges(ob)
+    Honghu.poisson_rhs(ob)[ir, jr, kr] .= [exp(-40((i / n - 0.5)^2 + (j / n - 0.5)^2 + (k / n - 0.5)^2))
+                                           for i in ir, j in jr, k in kr]
+    Honghu.poisson_solve!(ob)
+    boundary!() = (nb = Honghu._compute_moments!(ob); Honghu._compute_node_potential!(ob, nb);
+                   Honghu._interpolate_potential!(ob))
+    boundary!()
+    @test minimum(@allocated(boundary!()) for _ in 1:3) / n^3 < 8.0
 end
 
 @testset "self-gravity: the kick and a step do not allocate per cell" begin
