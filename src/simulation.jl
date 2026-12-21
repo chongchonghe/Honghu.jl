@@ -1323,7 +1323,7 @@ function timestep(sim::Simulation{T}) where {T}
         backend = sim.hw.backend
         if has_boris(sim)
             cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B, backend)
-            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris)
+            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris; backend)
         else
             dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
         end
@@ -1595,8 +1595,10 @@ multigrid solver, James's method for isolated boundaries and the kicks, its norm
 and mean the device's own reductions, so that the potential agrees with the CPU's
 to the solver's tolerance rather than to the bit) and a uniform `external_gravity`,
 with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state, and
-refuses a simulation with anything else: radiation, a Boris correction, particles,
-chemistry, cooling, a reconstruction without a cell kernel, a user source given as a
+with any of the Boris corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`:
+the inertia of the step, the two-inertia solvers and the step's bound), and refuses
+a simulation with anything else: radiation,
+particles, chemistry, cooling, a reconstruction without a cell kernel, a user source given as a
 function of the simulation, a boundary condition of the user's own, or a
 `FunctionBC` or `CellSource` whose function is not `isbits`. On the CPU, the tile of
 `tile = :auto` is chosen again.
@@ -1629,11 +1631,9 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, ideal MHD and gravity alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction) and gravity alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
-    # MHD runs on a device; its Boris corrections do not yet
-    has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
     has_particles(sim) && no("particles")
     sim.chemistry === nothing || no("chemistry")
     # a user source runs in a cell kernel only as a `CellSource`

@@ -250,6 +250,21 @@ struct _HostOnlyBC <: Honghu.BoundaryCondition end
 _array_bc_sim(v) = Simulation(; n=8, boundaries=Boundaries(FunctionBC((x, y, z, t) -> Tuple(v))))
 Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outflow(), g, dir, side, t)
 
+# Self-gravity in a periodic magnetised box with an AdaptiveBoris correction at work (v_A
+# about 0.7 in the ambient gas, above c_B0 = 0.2). Its z-faces have Bz = 0, where one
+# Alfven root of the two-inertia HLLD is S_M itself: the case that once rounded a face from
+# HLLD to HLL and moved the state by 2e-2 for an ulp of difference in the kick.
+function _boris_gravity_blast()
+    sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
+                     boundaries=Boundaries(Periodic()),
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0))
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
+        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
+    end
+    return sim
+end
+
 @testset "on_backend runs the whole step on the device path" begin
     P = Honghu.Problems
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
@@ -307,7 +322,6 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
-        "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         # a source that loops over the cells on the host, and a boundary with no cell kernel
         "a function source" => () -> _held_blast(; source=(sim, t, dt, order) -> nothing),
@@ -447,6 +461,97 @@ end
     end
 end
 
+# The Boris corrections on the device path: the inertia of the step (a cell kernel over the
+# ghosts too), the two-inertia solvers, the stage update in the Boris variables and the
+# step's bound (a max, the same in any order), on a low-beta blast where `rho_A > 0` in most
+# cells. A user's source runs on the device as a `CellSource`, and as a function only with the
+# backend swapped on the host arrays (`on_backend` refuses a function source), which checks
+# its Boris kernel too. With mass scalars the stage update goes through the sweeps.
+# a blast in the x-z plane, the middle direction inactive
+function _boris_xz_blast()
+    sim = Simulation(; n=(12, 1, 10), mhd=true, boris=GlobalBoris(0.2), boundaries=Boundaries(Outflow()))
+    set_initial_conditions!(sim; vector_potential=(x, y, z) -> (0.0, 0.1sinpi(2x) * cospi(2z), 0.0)) do x, y, z
+        r2 = (x - 0.4)^2 + (z - 0.6)^2
+        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, bz=0.2)
+    end
+    return sim
+end
+
+# a uniform push along x as a cell source: the momentum and the kinetic energy of rho g dt
+_boris_cell_push(u, x, y, z, t, dt, order) = (u[1], u[2] + u[1] * dt, u[3], u[4],
+                                              u[5] + u[2] * dt + u[1] * dt^2 / 2)
+
+# a uniform push along x, as a user's source
+function _boris_push_x!(sim, t, dt, order)
+    sim.U[Honghu.IMX, :, :, :] .+= dt .* sim.U[Honghu.IRHO, :, :, :]
+    return nothing
+end
+
+@testset "Boris corrections on the KernelAbstractions backend equal CPUThreads" begin
+    P = Honghu.Problems
+    makers = [
+        "outflow blast GlobalBoris HLLD" => () -> _mhd_outflow_blast(; boris=GlobalBoris(0.2)),
+        "outflow blast AdaptiveBoris HLLD PPM" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), reconstruction=PPM()),
+        "outflow blast RempelBoris LLFMHD" => () -> _mhd_outflow_blast(; boris=RempelBoris(0.2), riemann=LLFMHD()),
+        "outflow blast AdaptiveBoris HLLMHD eint" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), riemann=HLLMHD(),
+                                                                         reconstruction=PLM(), reconstruct_eint=true),
+        "outflow blast AdaptiveBoris SSPRK3" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), integrator=SSPRK3()),
+        "orszag-tang 2D AdaptiveBoris" => () -> P.orszag_tang(; n=16, boris=AdaptiveBoris(0.5))[1],
+        "x-z blast GlobalBoris, y inactive" => () -> _boris_xz_blast(),
+        "brio-wu 1D AdaptiveBoris" => () -> P.brio_wu(; n=64, boris=AdaptiveBoris(0.5))[1],
+        "outflow blast AdaptiveBoris, two mass scalars" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), nscalars=2),
+        "outflow blast AdaptiveBoris, a CellSource" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2),
+                                                                               strang_sources=CellSource(_boris_cell_push)),
+        # shock flattening with a correction, as the paper's light-corona runs use it
+        "outflow blast AdaptiveBoris, flattening" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), flattening=true,
+                                                                              reconstruct_eint=true),
+        # a uniform field's kick on (rho + rho_A) u as a cell kernel (no reduction: to the bit)
+        "outflow blast AdaptiveBoris, an external field" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2),
+                                                                                     external_gravity=(0.0, -0.5, 0.2)),
+        # CGS: v_A = 2e6 cm/s in the ambient gas, above c_B0, so the table's EOS meets rho_A > 0
+        "tabulated EOS, CGS, AdaptiveBoris" => () -> _tabulated_blast(; mhd=true, boris=AdaptiveBoris(3e5),
+                                                                      reconstruction=PLM()),
+    ]
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    for (name, mk) in makers
+        for be in backends
+            a = mk()
+            b = Honghu.on_backend(mk(), be)
+            for _ in 1:3
+                dt = Honghu.timestep(a)
+                @test Honghu.timestep(b) == dt
+                step!(a, dt)
+                step!(b, dt)
+            end
+            # the correction is at work, and its inertia is the CPU's to the bit
+            @test maximum(a.mw.rhoA) > 0
+            @test Array(b.mw.rhoA) == a.mw.rhoA
+            c = Honghu.on_backend(b, Honghu.CPUThreads())
+            ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            ok || @info "Boris: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
+            @test ok
+            @test nrepaired(b) == nrepaired(a)
+            # and back: the host copy continues the run as the CPU one does
+            step!(a)
+            step!(c)
+            @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3) && c.mw.rhoA == a.mw.rhoA
+        end
+    end
+    # a user's source with a correction, its impulse on (rho + rho_A) u as a cell kernel
+    a, b = _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=_boris_push_x!),
+           _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=_boris_push_x!)
+    b.hw.backend = backends[2]
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        @test Honghu.timestep(b) == dt
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
+end
+
 @testset "ghost faces as cell kernels equal the slab copies" begin
     # More ghost faces than cells (a periodic box two cells wide, PPM's four ghosts)
     # wraps more than once; outflow integrates the normal faces outward.
@@ -514,6 +619,8 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         "self and external, scalars" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5), nscalars=2),
         "external alone, scalars" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5),
                                                            nscalars=2),
+        # the kicks of (rho + rho_A) u with the potential of a device's solve
+        "self-gravity, MHD with AdaptiveBoris" => _boris_gravity_blast,
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -529,6 +636,7 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         # the device's cache sees the same density changes as the CPU's: one solve each
         exact || @test b.diag.gravity_solves == a.diag.gravity_solves
         ok = exact ? a.U == b.U : _close(a.U, b.U)
+        Honghu.has_mhd(a) && (ok &= all(d -> _close(a.B[d], Array(b.B[d])), 1:3))
         ok || @info "gravity: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         if !exact
