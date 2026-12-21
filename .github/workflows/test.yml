@@ -109,6 +109,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write # to delete the cache a new one replaces
     strategy:
       fail-fast: false
       matrix:
@@ -187,3 +190,15 @@ jobs:
         with:
           path: ${{ env.DEPOT }}
           key: ${{ steps.key.outputs.key }}
+      # The cache this one replaces, when it was this branch's own: a branch then keeps one
+      # cache per Julia version, and superseded ones do not crowd main's out of the
+      # repository's 10 GB. A cache restored from main is not on this ref and stays. A fork's
+      # pull request has no `actions: write`, and its stale cache ages out after 7 days.
+      - name: Delete the cache this one replaces
+        if: steps.key.outputs.save == 'true' && steps.restore.outputs.cache-matched-key != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          gh cache delete "$MATCHED" --ref "$GITHUB_REF" --repo "$GITHUB_REPOSITORY" ||
+              echo "No cache $MATCHED on $GITHUB_REF that this job may delete."
