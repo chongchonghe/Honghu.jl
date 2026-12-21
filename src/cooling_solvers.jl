@@ -8,6 +8,10 @@
 #
 # Both integrate dE/dt = R(E) + heat at fixed density. `docs/cooling.md` §2.3 compares them.
 
+# The most work one cell may report: `cooling_step!` packs it in 30 bits (`_cool_pack`), so
+# the solvers refuse a `max_steps` or `max_segments` above it rather than let it saturate.
+const _COOL_NMAX = (1 << 30) - 1
+
 """
     HeunEulerCooling(; reltol = 1e-4, abstol_fraction = 0.01, max_steps = 2000)
 
@@ -17,7 +21,8 @@ forward Euler step estimates the error, and a substep is accepted if that error 
 `reltol E + abstol`, `abstol = abstol_fraction` times the energy of the temperature floor.
 The first substep is a tenth of the cooling time, the next is scaled by the error to the
 power `-1/2` (at most by 20, less after a rejection), and a cell that needs more than
-`max_steps` substeps keeps the energy reached and counts as a failure. The defaults are
+`max_steps` substeps keeps the energy reached and counts as a failure (`max_steps` is at
+most 2^30 - 1, what the work count of a cell holds). The defaults are
 Quokka's. Two guards are Honghu's: a cooling substep that ends at or below the energy of
 the temperature floor ends the integration there (the solution is monotone, so it would
 not come back), and an error estimate that is not finite (a rate that diverges in the
@@ -37,6 +42,8 @@ end
 function HeunEulerCooling(; reltol::Real=1e-4, abstol_fraction::Real=0.01, max_steps::Integer=2000)
     reltol > 0 && abstol_fraction > 0 && max_steps > 0 ||
         throw(ArgumentError("HeunEulerCooling needs positive reltol, abstol_fraction and max_steps"))
+    max_steps <= _COOL_NMAX ||
+        throw(ArgumentError("max_steps must be at most $_COOL_NMAX (2^30 - 1, what a cell's work count holds), got $max_steps"))
     return HeunEulerCooling(Float64(reltol), Float64(abstol_fraction), Int(max_steps))
 end
 
@@ -60,8 +67,11 @@ Base.show(io::IO, s::HeunEulerCooling) =
             k2 = h * rhs(y + k1)
             ynew = y + (k1 + k2) / 2              # Heun; its difference from Euler is the error
             epsilon = abs((k2 - k1) / 2) / (reltol * y + abstol)
-            # Inf^(-1/2) is 0, which would freeze the substep at h = 0 for good
-            eta = isfinite(epsilon) ? epsilon^(-1 / 2) : eta_min_multiple
+            # Inf^(-1/2) is 0, which would freeze the substep at h = 0 for good. Quokka's
+            # epsilon^(-1/2) as 1/sqrt: both correctly rounded on every device, where `^`
+            # is a library's and differs in the last bit from one compilation to another,
+            # which the accept-reject test turns into a different substep sequence.
+            eta = isfinite(epsilon) ? inv(sqrt(epsilon)) : eta_min_multiple
             if epsilon < 1
                 # cooled to the floor: the solution is monotone and would stay below it
                 ynew < y && ynew <= Efloor && return Efloor, i, true
@@ -100,8 +110,8 @@ sign inside a piece, the energy approaches the root and never crosses it, and th
 stops there. Cooling stops at the energy of the temperature floor.
 
 The work is the number of pieces crossed, a few per cell in most steps and at most the
-nodes and octaves between the start and the end. `max_segments` bounds it, for a gas
-heated without limit beyond the table.
+nodes and octaves between the start and the end. `max_segments` (at most 2^30 - 1) bounds
+it, for a gas heated without limit beyond the table.
 """
 struct ExactCooling <: AbstractCoolingSolver
     max_segments::Int
@@ -109,6 +119,8 @@ end
 
 function ExactCooling(; max_segments::Integer=10_000)
     max_segments > 0 || throw(ArgumentError("max_segments must be positive"))
+    max_segments <= _COOL_NMAX ||
+        throw(ArgumentError("max_segments must be at most $_COOL_NMAX (2^30 - 1, what a cell's work count holds), got $max_segments"))
     return ExactCooling(Int(max_segments))
 end
 

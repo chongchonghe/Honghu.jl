@@ -93,7 +93,7 @@ the CPU's to the solver's tolerance, not to the bit, and the cycle count may dif
 Built for self-gravity ([`SelfGravity`](@ref)); it knows no physics.
 """
 mutable struct MultigridPoisson{T<:AbstractFloat,A<:AbstractArray{T,3},M<:AbstractMatrix{T},
-                                B<:AbstractBackend}
+                                B<:AbstractBackend,H}
     const n::NTuple{3,Int}
     const dx::NTuple{3,T}
     const active::NTuple{3,Bool}
@@ -111,6 +111,7 @@ mutable struct MultigridPoisson{T<:AbstractFloat,A<:AbstractArray{T,3},M<:Abstra
     const bottom_reltol::T
     const bottom_maxiter::Int
     const backend::B                    # where the cell kernels run
+    const host_bottom::H                # on a device, the bottom level's solver on the host
     bottom_failures::Int
 end
 
@@ -168,7 +169,26 @@ function MultigridPoisson(n, dx; periodic, maxorder::Integer=3, threaded::Bool=t
     MultigridPoisson(nn, dxT, active, per, Int(maxorder), _ghosted_zeros(T, nn, g),
                      _ghosted_zeros(T, nn, g), bval, levels, bottom, threaded, Int(nu1),
                      Int(nu2), Int(max_cycles), T(bottom_reltol), Int(bottom_maxiter),
-                     CPUThreads(), 0)
+                     CPUThreads(), nothing, 0)
+end
+
+# On a device the bottom solve runs on the host, on a solver of the bottom level alone
+# (`_bottom_solve!`): BiCGStab on a few hundred cells is all reductions, each a sync of
+# the device (79 a V-cycle on the 9^3 bottom of a 288^3 grid, 4 ms of its 16 ms), while
+# a copy each way and the CPU's own solve cost a fraction of that. The host solve is the
+# CPU's code on the CPU's arrays, so it gives the CPU's bits.
+# A large bottom (over `POISSON_THREAD_CELLS`) is threaded, as the level itself is.
+function _host_bottom(mg::MultigridPoisson{T}) where {T}
+    bot = last(mg.levels)
+    hl = PoissonLevel{T,Array{T,3}}(bot.n, bot.g, bot.idx2, bot.order, bot.dcorr,
+                                    _ghosted_zeros(T, bot.n, bot.g), _ghosted_zeros(T, bot.n, bot.g),
+                                    _ghosted_zeros(T, bot.n, bot.g), zeros(T, bot.n[2] * bot.n[3]),
+                                    bot.threaded)
+    bval = ntuple(_ -> (zeros(T, 0, 0), zeros(T, 0, 0)), 3)   # the bottom solves a correction
+    return MultigridPoisson(bot.n, mg.dx, mg.active, mg.periodic, mg.maxorder, hl.phi, hl.rhs,
+                            bval, [hl], ntuple(_ -> _ghosted_zeros(T, bot.n, bot.g), 6), bot.threaded,
+                            mg.nu1, mg.nu2, mg.max_cycles, mg.bottom_reltol, mg.bottom_maxiter,
+                            CPUThreads(), nothing, 0)
 end
 
 # The solver with its arrays where `backend` runs (`on_backend`), the state of its
@@ -178,9 +198,16 @@ function _poisson_to(backend::AbstractBackend, mg::MultigridPoisson)
     levels = [PoissonLevel(l.n, l.g, l.idx2, l.order, l.dcorr, mv(l.phi), mv(l.rhs), mv(l.res),
                            copy(l.rowbuf), l.threaded) for l in mg.levels]
     return MultigridPoisson(mg.n, mg.dx, mg.active, mg.periodic, mg.maxorder, mv(mg.phi),
-                            mv(mg.rhs), map(p -> map(mv, p), mg.bval), levels, map(mv, mg.bottom),
+                            mv(mg.rhs), map(p -> map(mv, p), mg.bval), levels,
+                            # BiCGStab's scratch, fresh; empty on a device, which solves its
+                            # bottom on the host
+                            backend isa _HostBackend ?
+                                ntuple(_ -> _ghosted_zeros(eltype(mg.phi), last(mg.levels).n,
+                                                           last(mg.levels).g), 6) :
+                                ntuple(_ -> mv(zeros(eltype(mg.phi), 0, 0, 0)), 6),
                             mg.threaded, mg.nu1, mg.nu2, mg.max_cycles, mg.bottom_reltol,
-                            mg.bottom_maxiter, backend, mg.bottom_failures)
+                            mg.bottom_maxiter, backend,
+                            backend isa _HostBackend ? nothing : _host_bottom(mg), mg.bottom_failures)
 end
 
 # The two directions other than `d`, in increasing order.
@@ -502,7 +529,7 @@ end
 function _vcycle!(mg::MultigridPoisson{T}, li::Int, ::Val{A}) where {T,A}
     l = mg.levels[li]
     if li == length(mg.levels)
-        _bottom_solve!(mg, l, Val(A))
+        _bottom!(mg, mg.host_bottom, l, Val(A))
         return nothing
     end
     for _ in 1:mg.nu1
@@ -536,6 +563,20 @@ function _remove_mean!(be, A, box, buf, threaded)
     mean = _sum(be, A, box, buf, threaded) / ncell
     _mg_launch!(be, threaded, box, _add_const_cell!, A, -mean)
     return A
+end
+
+# The bottom solve where the solver runs, or on its host copy: the right-hand side
+# over, the solution back (from zero, as on the device).
+_bottom!(mg, ::Nothing, l, ::Val{A}) where {A} = _bottom_solve!(mg, l, Val(A))
+function _bottom!(mg, hb::MultigridPoisson, l, ::Val{A}) where {A}
+    hl = hb.levels[1]
+    copyto!(hl.rhs, l.rhs)
+    fill!(hl.phi, zero(eltype(hl.phi)))
+    f0 = hb.bottom_failures
+    _bottom_solve!(hb, hl, Val(A))
+    mg.bottom_failures += hb.bottom_failures - f0
+    copyto!(l.phi, hl.phi)
+    return nothing
 end
 
 # BiCGStab for `L x = b` on the bottom level, homogeneous boundaries, from x = 0, to
@@ -589,9 +630,13 @@ end
     poisson_solve!(mg; reltol = 1e-5, abstol = 0) -> PoissonStats
 
 Solve `L phi = rhs` for `mg.phi`, starting from what `mg.phi` holds, by V-cycles
-until the max-norm residual is at most `max(abstol, reltol * max(|rhs|, |r0|))`,
-`r0` the initial residual: the stopping rule of AMReX's MLMG. Throws if 200 cycles
-do not get there or the residual is not finite. On return the ghost cells of
+until the max-norm residual is at most `max(abstol, reltol * |rhs|)`, relative to
+the source (to the initial residual `r0` only when the source is zero), and never
+below the round-off of the residual, `8 eps |phi| 2 sum(1/dx^2)` (`|phi|` at the start
+and after the first cycle). AMReX's MLMG takes
+`reltol * max(|rhs|, |r0|)` instead; with boundary values a cold start's `r0` grows as
+the grid is refined, and so did the solver's error (`docs/tests-gravity.md`). Throws
+if `mg.max_cycles` cycles do not get there or the residual is not finite. On return the ghost cells of
 `mg.phi` hold the boundary condition, so a central difference at a boundary cell
 needs no further fill.
 """
@@ -610,7 +655,19 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
     _fill_poisson_ghosts!(mg.backend, mg.phi, mg.n, g, mg.periodic, l1.order, mg.bval)
     _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
     r0 = _maxabs(mg.backend, res, box, buf, th)
-    target = max(abstol, max(reltol, eps(T)) * max(_maxabs(mg.backend, mg.rhs, box, buf, th), r0))
+    # The target is relative to the source, not to max(|rhs|, r0) as AMReX's MLMG has it:
+    # with Dirichlet values on the boundary (James's outer solve) a cold start's residual
+    # carries them over dx^2, 52, 274 and 1313 times the source at 32^3, 64^3 and 128^3 on
+    # a uniform sphere, and a target scaled by it let the solver's error in g grow with
+    # the grid, to 158% of the truncation error at 128^3 (docs/tests-gravity.md). Only a
+    # problem with no source at all, the boundary values alone, falls back to r0.
+    # The residual cannot go below its own round-off, which with boundary values scales
+    # with |phi| / dx^2 and not with the source (a 128^3 sphere stalls at 1.1e-12 |f|);
+    # so the target never asks for less, from phi at the start and after the first cycle.
+    fnorm = _maxabs(mg.backend, mg.rhs, box, buf, th)
+    base = max(abstol, max(reltol, eps(T)) * (fnorm > 0 ? fnorm : r0))
+    rscale = 8 * eps(T) * 2 * (l1.idx2[1] + l1.idx2[2] + l1.idx2[3])
+    target = max(base, rscale * _maxabs(mg.backend, mg.phi, box, buf, th))
     # a NaN compares false, so `rnorm > target` would end the loop on a NaN right-hand side
     # and return its NaN potential as solved
     (isfinite(r0) && isfinite(target)) ||
@@ -628,6 +685,9 @@ function _poisson_solve!(mg::MultigridPoisson{T}, reltol::T, abstol::T, ::Val{A}
         _mg_launch!(mg.backend, th, box, _residual_cell!, res, mg.phi, mg.rhs, l1.idx2, Val(A))
         rnorm = _maxabs(mg.backend, res, box, buf, th)
         cycles += 1
+        # a cold start's phi is near its final size after one cycle
+        cycles == 1 && rnorm > base &&
+            (target = max(base, rscale * _maxabs(mg.backend, mg.phi, box, buf, th)))
         isfinite(rnorm) || throw(ErrorException("poisson_solve!: the residual is $rnorm"))
     end
     if singular

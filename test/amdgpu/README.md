@@ -26,6 +26,16 @@ julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs
 with no arguments, as `CLAUDE.md` here asks of every script.
 
+`boris_gpu.jl` runs the Boris corrections of MHD: a low-beta blast (beta = 0.02, v_A = 1,
+`c_B0 = 0.3`, PPM with HLLD, outflow boundaries) at 32^3 for 500 steps on the GPU and on
+the CPU with each of `GlobalBoris`, `AdaptiveBoris` and `RempelBoris`, which must agree to
+`1e-10` of each variable's scale, the face field included; then the throughput of the
+blast with `AdaptiveBoris` and without a correction, at `n^3` (default 256):
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/boris_gpu.jl [n] [steps]
+```
+
 `gravity_gpu.jl` runs self-gravity and a uniform external field: Quokka's spherical
 collapse at 64^3 in a periodic box (multigrid), with its reflecting walls (isolated,
 James's method) and periodic along x between walls, a clump with isolated boundaries at
@@ -76,6 +86,18 @@ the table itself (`temperature`, `eint_from_temperature`), then the throughput a
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps]
+```
+
+`cooling_gpu.jl` runs a supernova remnant cooling in a uniform medium (`sn_remnant` without
+its star: 1e51 erg of thermal energy in a sphere at n_H = 1 cm^-3, CGS, PPM with HLLC,
+`TabulatedEOS`), with `cooling_step!` a cell kernel and the cooling table on the device:
+four agreement cases (`ExactCooling` at 64^3, `HeunEulerCooling` with a uniform heating
+and a power law with an ideal gas at 32^3, MHD at 32x24x16), with the CPU reference run
+without flushing subnormals, as the GPU does not; then the throughput at `n^3`, with and
+without cooling (it prints the cooling's share of a step), and `cooling_step!` alone:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
 ```
 
 `scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
