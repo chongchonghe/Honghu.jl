@@ -150,14 +150,20 @@ end
         (l.rho > 0 && r.rho > 0) && (ordered &= l.S_alf <= S_M <= r.S_alf)
     end
     @test ordered
-    # and so the flux is continuous at Bx = 0: an ulp of input moves it by round-off
+    # and so the flux is continuous at Bx = 0: an ulp of input moves it by round-off. Over
+    # the 200 floats around u = 0.21 the flux moves by at most 5e-15; with Quokka's form of
+    # the root some of them fall to HLL and it jumps by 0.8.
     sL = bstate(1.3, 0.21, -0.4, 0.0, 0.9, 0.3, 0.0, 0.0)
     sR = bstate(0.8, -0.15, 0.2, 0.0, 0.6, -0.2, 0.0, 0.0)
     F, _, _ = Honghu.mhd_flux(HLLD(), sL, sR, gam, 0.0, 0.0, 2.0, 3.0)
-    for k in 1:200
-        u = 0.21 + 1e-3 * (k - 100) * eps()
+    u = 0.21
+    for _ in 1:100
+        u = prevfloat(u)
+    end
+    for _ in 1:200
         G, _, _ = Honghu.mhd_flux(HLLD(), bstate(1.3, u, -0.4, 0.0, 0.9, 0.3, 0.0, 0.0), sR, gam, 0.0, 0.0, 2.0, 3.0)
         @test all(isapprox.(Tuple(G), Tuple(F); rtol=1e-12, atol=1e-14))
+        u = nextfloat(u)
     end
 end
 
@@ -703,10 +709,13 @@ end
     # Self-gravity with a correction is continuous in the state: an ulp of density in one
     # cell moves the state by round-off after a step, as without the correction. Before the
     # Alfven speeds of the two-inertia HLLD bracketed S_M exactly, the kick's round-off sent
-    # z-faces (Bz = 0) between HLLD and HLL and moved the state by 2e-2.
+    # z-faces (Bz = 0) between HLLD and HLL and moved the state by 2e-2. The solve goes to
+    # round-off (reltol is floored there), so that a V-cycle more or less in one run cannot
+    # move the potential by the solver's tolerance; measured: 2.9e-16 of max|U|, 6e-3 with
+    # Quokka's form of the root.
     function bgrav()
         sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
-                         boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0))
+                         boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, reltol=1e-14, abstol=0.0))
         set_initial_conditions!(sim) do x, y, z
             r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
             (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
