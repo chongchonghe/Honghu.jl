@@ -7,11 +7,12 @@ Honghu is a radiation-magnetohydrodynamics code: it solves equations, and a pass
 They become the squash commit on `main`, so a false statement in them is a defect. Check that they are true of the code at the head commit:
 
 - the methods, functions, files and defaults they name;
-- every number (an error, a measured order, a timing, a count of tests), which must come from a test, a script or a figure in the repository, or from a run the body names;
 - every test they name, and what it is said to check;
 - every decision they state (a method chosen, an alternative rejected);
 - each checklist item marked `[x]` or `[N/A]`;
-- a change to results, defaults or the interface has an entry in `next-release.md`.
+- a change to results, defaults or the interface is stated in the body and has an entry in `next-release.md`.
+
+The body links the tests and figures that carry the evidence; a number, commit hash or test count copied into it goes stale at the next push. Suggest removing it, as a minor note.
 
 ## Docs pages
 

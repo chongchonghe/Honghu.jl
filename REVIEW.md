@@ -16,8 +16,8 @@ Honghu solves equations. A green suite proves that the code does what its tests 
 
 - **A test must be able to fail.** For each new test, name the bug it would catch; a test that passes with the change reverted, or with the new term set to zero, checks nothing about the change.
 - **Tolerances need a reason:** round-off for an exact invariant, a measured error with a margin, or an order of accuracy measured from two or more resolutions. A tolerance loosened in the same pull request is a finding until it is explained.
-- **Numbers in the body or the docs must come from a run** of the code at the reviewed commit (`docs/make_figures.jl` for the docs), not from an expectation.
+- **Numbers in the docs must come from a run** of the code at the reviewed commit (`docs/make_figures.jl`), not from an expectation. The body links the tests and figures rather than copying their numbers; a number, hash or count left in it is not a finding: ask for its removal (`CLAUDE.md`, "Branches and worktrees").
 
 ## Report
 
-For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
+Open the report with the full commit hash reviewed and the level; on a pull request, post it as a comment, not in the body. For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
