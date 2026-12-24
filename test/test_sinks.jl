@@ -220,7 +220,7 @@ end
     flags = map((Honghu.CPUThreads(), Honghu.CPUSerial())) do be
         n = Honghu.launch_reduce(+, 0, be, Honghu.interior_box(g), Honghu._sink_candidate_cell,
                                  sim.sw.flag, sim.sw.count, sim.U, sim.B, sim.eos, g, P._Q_G,
-                                 g.dx[1], 3, sim.sw.periodic)
+                                 g.dx[1], 3, sim.sw.periodic, sim.floors.rho)
         (n, copy(sim.sw.flag))
     end
     @test flags[1] == flags[2]
@@ -264,7 +264,8 @@ end
     flags = map((U, S)) do A
         n = Honghu.launch_reduce(+, 0, Honghu.CPUSerial(), Honghu.interior_box(g),
                                  Honghu._sink_candidate_cell, sim.sw.flag, sim.sw.count, A,
-                                 sim.B, sim.eos, g, P._Q_G, g.dx[1], 3, sim.sw.periodic)
+                                 sim.B, sim.eos, g, P._Q_G, g.dx[1], 3, sim.sw.periodic,
+                                 sim.floors.rho)
         (n, copy(sim.sw.flag))
     end
     @test flags[1] == flags[2] && flags[1][1] == 1

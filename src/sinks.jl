@@ -777,17 +777,21 @@ end
 # --- formation -------------------------------------------------------------------------
 
 # Quokka's `checkSinkCreation`, one cell: denser than the Jeans density, in no zone,
-# and the densest of the cells within `s` cells (ties allowed). Flags the cell and
-# returns whether it did.
+# and the densest of the cells within `s` cells (ties allowed); and, Honghu's, with mass
+# above the density it would keep (`_formation_keep`), so that gas at the density floor
+# flags nothing: on a device every flagged cell is copied to the host. Flags the cell
+# and returns whether it did.
 @inline function _sink_candidate_cell(i, j, k, flag, count, U::AbstractArray{T,4}, B, eos,
                                       g::CartesianGrid{T}, G::T, dxmax::T, s::Int,
-                                      periodic::NTuple{3,Bool}) where {T}
+                                      periodic::NTuple{3,Bool}, rho_floor::T) where {T}
     ii, jj, kk = i - g.ng[1], j - g.ng[2], k - g.ng[3]
     @inbounds flag[ii, jj, kk] = false
     @inbounds count[ii, jj, kk] == 0 || return false
     cs, P, emag = _cell_thermo(U, B, eos, i, j, k)
     @inbounds rho = U[IRHO, i, j, k]
-    rho > _jeans_density(cs, emag, rho, dxmax, G) || return false
+    rho_J = _jeans_density(cs, emag, rho, dxmax, G)
+    rho > rho_J || return false
+    rho > _keep_density(rho_J, rho_floor) || return false
     for c in -s:s, b in -s:s, a in -s:s
         (a == 0 && b == 0 && c == 0) && continue
         a * a + b * b + c * c <= s * s || continue
@@ -832,11 +836,15 @@ end
                                  rho_floor::T) where {T}
     cs, P, emag = _cell_thermo(U, B, eos, i, j, k)
     @inbounds rho = U[IRHO, i, j, k]
-    rho_keep = max(_jeans_density(cs, emag, rho, dxmax, G), rho_floor)
+    return rho, _keep_density(_jeans_density(cs, emag, rho, dxmax, G), rho_floor), emag
+end
+
+@inline function _keep_density(rho_J::T, rho_floor::T) where {T}
+    rho_keep = max(rho_J, rho_floor)
     while !(rho_keep > rho_floor)
         rho_keep = nextfloat(rho_keep)
     end
-    return rho, rho_keep, emag
+    return rho_keep
 end
 
 # Candidate `c`, the flagged cell of linear index `cand[c]`, its flag cleared: whether it
@@ -907,7 +915,7 @@ function _form_sinks!(be, ps::ParticleSet{T}, f::SinkFormation, sim) where {T}
     rho_floor = T(sim.floors.rho)
     dxmax = max(g.dx[1], g.dx[2], g.dx[3])
     nflag = launch_reduce(+, 0, be, interior_box(g), _sink_candidate_cell, sw.flag, sw.count,
-                          sim.U, sim.B, sim.eos, g, G, dxmax, f.r_acc, sw.periodic)
+                          sim.U, sim.B, sim.eos, g, G, dxmax, f.r_acc, sw.periodic, rho_floor)
     nflag == 0 && return 0
     # `vec` marks `sw.flag` shared on Julia 1.10, which is harmless: it is never resized
     cand = findall(vec(sw.flag))                  # in cell order, where the flags are
@@ -918,7 +926,7 @@ function _form_sinks!(be, ps::ParticleSet{T}, f::SinkFormation, sim) where {T}
     hout, hcand = _host_array(out), _host_array(cand)
     sel = Int[]
     for c in 1:nc
-        hout[1, c] > 0 || continue                # no mass above both to give
+        hout[1, c] > 0 || continue                # no mass to give (round-off)
         cell = _interior_cell(hcand[c], g.n)
         any(s -> _in_zone(cell, _interior_cell(hcand[s], g.n), g, f.r_acc, f.uniform,
                           sw.periodic), sel) && continue

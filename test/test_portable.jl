@@ -1150,8 +1150,9 @@ end
     end
 end
 
-# Cold gas at the density floor, every cell of it a candidate that has no mass above
-# what it would keep (rho <= rho_keep), with two peaks that form two sinks in one step,
+# Cold gas at the density floor, Jeans unstable and tied with its neighbours but with no
+# mass above what it would keep (rho <= rho_keep), so the scan flags none of it (on a
+# device a flag costs a copy to the host); two peaks that form two sinks in one step,
 # and a sink in warm gas whose zone wraps the periodic faces at a corner of the box.
 function _sink_formation_portable()
     sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(Periodic()),
@@ -1180,6 +1181,11 @@ end
             Honghu.sink_step!(b, 1e-2)
         end
         @test a.diag.sinks_formed == b.diag.sinks_formed == 2
+        # the scan of the floor gas flags only the peaks
+        @test Honghu.launch_reduce(+, 0, be, Honghu.interior_box(b.grid), Honghu._sink_candidate_cell,
+                                   b.sw.flag, b.sw.count, b.U, b.B, b.eos, b.grid, 1.0,
+                                   maximum(b.grid.dx), 3, b.sw.periodic, b.floors.rho) == 0
+        b.sw.flag .= false
         @test length(b.particles.sink) == 3
         @test isapprox(b.diag.mass_accreted, a.diag.mass_accreted; rtol=1e-10)
         @test a.diag.mass_accreted > 0
