@@ -1,16 +1,18 @@
 #!/usr/bin/env julia
 #
-# Gravitating particles in a self-gravitating gas on an AMD GPU: whole steps on the
-# device against the CPU, then the device's throughput with and without particles. Not
-# part of the test suite:
+# Gravitating particles in a self-gravitating gas on an AMD GPU, or on the CPU: whole
+# steps on the device path against `CPUThreads`, then the throughput with and without
+# particles. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
 #
-# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
+# (`common.jl` says what each backend compares).
 #
-# Agreement, the same steps on the CPU (`CPUThreads`) and on the GPU
-# (`on_backend(sim, KABackend(ROCBackend()))`), each taking its own time step: Quokka's
+# Agreement, the same steps on `CPUThreads` and on the device, each taking its own time
+# step: Quokka's
 # spherical collapse at 32^3 with 1000 `Gravitating` particles inside the sphere, a
 # fifth of the gas's mass, moving at random, and eight fast ones near the walls, moving
 # out. Halfway, 100 more particles are added on both, and every tenth particle is removed
@@ -19,7 +21,7 @@
 # changed, and a deposit redone for nothing would, by the order of its atomic adds, miss
 # the density cache and cost a solve. The cases differ in the boundaries:
 #
-#   - `periodic`, 500 steps: the multigrid, particles wrapping across the faces;
+#   - `periodic`, NAGREE steps (500 on the GPU, 100 on the CPU): the multigrid, particles wrapping across the faces;
 #   - `outflow`, 100 steps: isolated gravity by James's method, and outflow faces, where
 #     the eight fast particles, started 0.001 from the faces, leave within about 20 steps
 #     and are removed on the device. 100 steps, not 500: James's method on the CPU
@@ -28,9 +30,10 @@
 #     walls, which `test/test_portable.jl` covers, would add minutes for no kernel of
 #     their own.
 #
-# Before stepping, the script checks that the device simulation's particle vectors and
-# particle mesh (`pm.rhop`, `pm.deposited`) are device arrays, not host ones that a
-# kernel on the CPU backend would also accept.
+# Before stepping, the script checks on the GPU that the device simulation's particle
+# vectors and particle mesh (`pm.rhop`, `pm.deposited`) are device arrays, not host ones
+# that a kernel on the CPU backend would also accept. On the CPU there is no such check:
+# KernelAbstractions' CPU backend holds them in host `Array`s by design.
 #
 # The device deposits the particles' mass with atomic adds, in an order of its own, and
 # the multigrid's norms are its own reductions: the potentials agree to the solver's
@@ -39,39 +42,20 @@
 # must agree to 1e-10 of each variable's scale. The CPU keeps subnormals
 # (`flush_subnormals = false`), as the device does.
 #
-# Then the throughput: the periodic collapse at 128^3 with 0, 1000 and 100000 particles
-# and the default tolerances, `steps` steps each (default 500) after two warm-up steps,
+# Then the throughput: the periodic collapse at 128^3 (64^3 on the CPU) with 0, 1000 and
+# 100000 particles and the default tolerances, `steps` steps each (default 500 on the GPU,
+# 100 on the CPU) after two warm-up steps,
 # in Mcell-updates per second (interior cells times steps over the wall time); the
 # differences come mostly from the V-cycles a cold-started solve takes for each density
 # (printed), the particles' own passes costing about 1 ms of a 21 ms step. The state must
 # then still be finite.
 
-using Honghu, AMDGPU, KernelAbstractions, Printf, Random
+include(joinpath(@__DIR__, "common.jl"))
+using Random
 
-jsonarg = findfirst(startswith("--json="), ARGS)
-jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
-args = [a for a in ARGS if !startswith(a, "--json=")]
-records = String[]
-jsonval(x::Nothing) = "null"
-jsonval(x::Bool) = string(x)
-jsonval(x::Integer) = string(x)
-jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
-jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-function record!(; kw...)
-    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
-    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
-    return nothing
-end
-
-AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-nsteps = length(args) >= 1 ? parse(Int, args[1]) : 500
-const NAGREE = 500
+nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 500 : 100)
 const TOL = 1e-10
-gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
-
-println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(),
-        "   ROCm: ", get(ENV, "ROCM_VERSION", "?"))
 
 # `np` particles uniform in the sphere of radius 0.45, of total mass a fifth of the gas's
 # sphere (10 x 4/3 pi 0.5^3), at random velocities of 0.5, and eight fast ones near the
@@ -106,7 +90,6 @@ function cluster(n, bc; np=1000, tight=true, kw...)
 end
 
 schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
-reldiff(a, b) = (s = maximum(abs, b); s == 0 ? maximum(abs, a) : maximum(abs, a .- b) / s)
 
 ok = true
 # --- agreement ---------------------------------------------------------------
@@ -114,65 +97,61 @@ function cluster_at(n, bc, e; kw...)
     sim = cluster(n, bc; np=0, kw...)
     return add_cluster!(sim, 1000; e)
 end
-for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59), ("outflow", Outflow(), 100, 0.599))
-    cpu = cluster_at(32, bc, e; flush_subnormals=false)
-    dev = Honghu.on_backend(cpu, gpu)
-    pd = dev.particles.gravitating
-    ondev = all(c -> !(getproperty(pd, c) isa Array), Honghu.components(pd)) &&
-            !(dev.gw.pm.rhop isa Array) && !(dev.gw.pm.deposited isa Array)
-    ondev || println("THE DEVICE SIMULATION HOLDS HOST ARRAYS ($name)")
-    global ok &= ondev
-    tc = tg = 0.0
-    for step in 1:nst
-        tc += @elapsed step!(cpu)
-        tg += @elapsed (step!(dev); AMDGPU.synchronize())
-        if step == nst ÷ 2
-            add_cluster!(cpu, 100; seed=2, fast=false)
-            add_cluster!(dev, 100; seed=2, fast=false)
-            for s in (cpu, dev)
-                ps = s.particles.gravitating
-                remove_particles!(ps, [i % 10 != 0 for i in 1:length(ps)])   # keep nine in ten
-            end
+const PCOMPS = (:x, :y, :z, :vx, :vy, :vz, :mass)
+# halfway, 100 more particles on both, and every tenth removed
+function edit_halfway(nst)
+    return (step, cpu, dev) -> begin
+        step == nst ÷ 2 || return
+        add_cluster!(cpu, 100; seed=2, fast=false)
+        add_cluster!(dev, 100; seed=2, fast=false)
+        for s in (cpu, dev)
+            ps = s.particles.gravitating
+            remove_particles!(ps, [i % 10 != 0 for i in 1:length(ps)])   # keep nine in ten
         end
     end
-    a, b = Array(dev.U), cpu.U
-    worst = maximum(reldiff(a[v, :, :, :], b[v, :, :, :]) for v in axes(b, 1))
-    pa, pb = dev.particles.gravitating, cpu.particles.gravitating
+end
+for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59),
+                           ("outflow", Outflow(), 100, 0.599))
+    mk = () -> cluster_at(32, bc, e; flush_subnormals=false)
+    if ON_GPU
+        dev = Honghu.on_backend(mk(), DEVICE)
+        pd = dev.particles.gravitating
+        ondev = all(c -> !(getproperty(pd, c) isa Array), Honghu.components(pd)) &&
+                !(dev.gw.pm.rhop isa Array) && !(dev.gw.pm.deposited isa Array)
+        ondev || println("THE DEVICE SIMULATION HOLDS HOST ARRAYS ($name)")
+        global ok &= ondev
+        dev = nothing
+    end
+    cpu, dev, tc, tg = run_pair(mk; nsteps=nst, after=edit_halfway(nst))
+    host = host_sim(dev)
+    worst, gas_same = state_diff(host, cpu)
+    pa, pb = host.particles.gravitating, cpu.particles.gravitating
     same_count = length(pa) == length(pb)
-    pworst = same_count ? maximum(reldiff(Array(getproperty(pa, c)), getproperty(pb, c))
-                                  for c in (:x, :y, :z, :vx, :vy, :vz, :mass)) : Inf
-    bit = a == b && same_count &&
-          all(c -> Array(getproperty(pa, c)) == getproperty(pb, c), (:x, :y, :z, :vx, :vy, :vz, :mass))
-    @printf("%-10s 32^3, %d steps, %d particles (%d lost): identical %s, max diff / scale gas %.2e particles %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, GPU %.1f s\n",
+    pworst = same_count ? maximum(reldiff(getproperty(pa, c), getproperty(pb, c)) for c in PCOMPS) : Inf
+    bit = gas_same && same_count && all(c -> getproperty(pa, c) == getproperty(pb, c), PCOMPS)
+    @printf("%-10s 32^3, %d steps, %d particles (%d lost): identical %s, max diff / scale gas %.2e particles %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, %s %.1f s\n",
             name, nst, length(pb), cpu.diag.particles_lost, bit, worst, pworst, dev.t, cpu.t,
-            dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, tg)
-    same_count || println("PARTICLE COUNTS DIFFER: GPU $(length(pa)), CPU $(length(pb))")
+            dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, DEVICE_LABEL, tg)
+    same_count || println("PARTICLE COUNTS DIFFER: DEVICE $(length(pa)), CPU $(length(pb))")
+    # the device path redeposits only when a particle has changed, on any backend: a
+    # deposit redone for nothing would miss the density cache and cost a solve
     same_solves = dev.diag.gravity_solves == cpu.diag.gravity_solves
-    same_solves || println("POISSON SOLVES DIFFER: GPU $(dev.diag.gravity_solves), CPU $(cpu.diag.gravity_solves)")
+    same_solves || println("POISSON SOLVES DIFFER: DEVICE $(dev.diag.gravity_solves), CPU $(cpu.diag.gravity_solves)")
     global ok &= same_solves
-    record!(; test="particles", kind="agreement", grid="32^3", scheme="$name 1000 particles " * schemeof(cpu),
-            steps=nst, mzcps=nothing, bit_identical=bit, max_rel_diff=max(worst, pworst), tolerance=TOL)
-    global ok &= isfinite(worst) && isfinite(pworst) && max(worst, pworst) <= TOL
+    global ok &= record_agreement!("particles", "32^3", "$name 1000 particles " * schemeof(cpu), nst, bit,
+                                   max(worst, pworst), TOL)
 end
 
 # --- throughput --------------------------------------------------------------
-n = 128
+n = ON_GPU ? 128 : 64
 for np in (0, 1000, 100_000)
-    sim = cluster(n, Periodic(); np, tight=false)
-    dev = Honghu.on_backend(sim, gpu)
-    scheme = "periodic $np particles " * schemeof(sim)
-    sim = nothing
-    GC.gc()
+    dev = device_sim(() -> cluster(n, Periodic(); np, tight=false))
+    scheme = "periodic $np particles " * schemeof(dev)
     step!(dev)
     step!(dev)
-    AMDGPU.synchronize()
+    synchronize()
     s0, c0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
-    t = @elapsed begin
-        for _ in 1:nsteps
-            step!(dev)
-        end
-        AMDGPU.synchronize()
-    end
+    t = timed_steps!(dev, nsteps; warmup=0)
     finite = isfinite(dev.t) && all(isfinite, dev.U) &&
              all(c -> all(isfinite, getproperty(dev.particles.gravitating, c)), (:x, :y, :z, :vx, :vy, :vz))
     solves, cycles = dev.diag.gravity_solves - s0, dev.diag.gravity_cycles - c0
@@ -183,6 +162,8 @@ for np in (0, 1000, 100_000)
             mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, finite)
     finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS ($np particles)")
     global ok &= finite
+    dev = nothing
+    GC.gc()
 end
-println(ok ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU OR A RUN IS NOT FINITE")
+println(ok ? "$DEVICE_LABEL AGREES WITH CPU" : "$DEVICE_LABEL DIFFERS FROM CPU OR A RUN IS NOT FINITE")
 exit(ok ? 0 : 1)

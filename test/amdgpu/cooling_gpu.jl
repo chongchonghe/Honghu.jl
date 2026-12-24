@@ -1,13 +1,15 @@
 #!/usr/bin/env julia
 #
-# Radiative cooling on an AMD GPU: a supernova remnant cooling in a uniform medium, whole
-# steps on the device against the CPU, then the device's throughput. Not part of the test
-# suite:
+# Radiative cooling on an AMD GPU, or on the CPU: a supernova remnant cooling in a uniform
+# medium, whole steps on the device path against `CPUThreads`, then the throughput. Not
+# part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
 #
-# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
+# (`common.jl` says what each backend compares).
 #
 # The remnant is `sn_remnant`'s without its star: a periodic box 256 pc across of gas at
 # n_H = 1 cm^-3 at its equilibrium temperature, with 1e51 erg of thermal energy in a sphere
@@ -15,41 +17,24 @@
 # (`ResampledCooling`, integrated by `ExactCooling`) with the table's temperature
 # (`TabulatedEOS`); PPM, HLLC, SSP-RK2, Courant number 0.3, but without shock flattening.
 # `on_backend` moves both tables to the device, and `cooling_step!` runs as a cell kernel
-# there, its work counted by a device reduction. Four cases run 500 steps on the CPU
-# (`CPUThreads`) and 500 on the GPU, each taking its own time step: the remnant at 64^3;
-# at 32^3 the same integrated by `HeunEulerCooling` with a uniform heating; at 32^3 a power
-# law (`PowerLawCooling`, `HeunEulerCooling`) with an ideal gas, PLM; and at 32x24x16 the
-# remnant with a magnetic field (PLM, HLLD). The states (and the face field) are compared
+# there, its work counted by a device reduction. Four cases run NAGREE steps (500 on the
+# GPU, 100 on the CPU) on `CPUThreads` and as many on the device, each taking its own time
+# step: the remnant at 64^3; at 32^3 the same integrated by `HeunEulerCooling` with a
+# uniform heating; at 32^3 a power law (`PowerLawCooling`, `HeunEulerCooling`) with an
+# ideal gas, PLM; and at 32x24x16 the remnant with a magnetic field (PLM, HLLD). The states (and the face field) are compared
 # variable by variable, the largest difference over the largest `|value|` of that
 # variable; the script exits non-zero past `TOL`. The largest relative difference of one
 # cell's internal energy, and whether the cooling's work counts match, are reported too.
-# Then the remnant at `n^3` (default 256) is stepped `steps` times (default 500) on the
-# GPU after two warm-up steps, the throughput printed in Mcell-updates per second (the
-# state must still be finite), and `cooling_step!` alone timed over 100 calls; then the
-# same remnant without cooling, so the two throughput records give the cooling's share of
-# a step on the device.
+# Then the remnant at `n^3` (default 256 on the GPU, 128 on the CPU) is stepped `steps`
+# times (default 500 on the GPU, 100 on the CPU) after two warm-up steps, the throughput
+# printed in Mcell-updates per second (the state must still be finite), and
+# `cooling_step!` alone timed over 100 calls; then the same remnant without cooling, so
+# the two throughput records give the cooling's share of a step.
 
-using Honghu, AMDGPU, KernelAbstractions, Printf
+include(joinpath(@__DIR__, "common.jl"))
 
-jsonarg = findfirst(startswith("--json="), ARGS)
-jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
-args = [a for a in ARGS if !startswith(a, "--json=")]
-records = String[]
-jsonval(x::Nothing) = "null"
-jsonval(x::Bool) = string(x)
-jsonval(x::Integer) = string(x)
-jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
-jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-function record!(; kw...)
-    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
-    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
-    return nothing
-end
-
-AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-n = length(args) >= 1 ? parse(Int, args[1]) : 256
-nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
-const NAGREE = 500
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 128)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
 # The agreement asked of the device: the cell kernels are the CPU's, but the device's
 # `log1p` (in `ExactCooling`) and `^` (in the power law) are its own library's, which
 # differ from Julia's in the last bit for some arguments. `ExactCooling` turns that into
@@ -58,12 +43,9 @@ const NAGREE = 500
 # a shock may grow either; 1e-10 of each variable's scale is the project's margin.
 const TOL = 1e-10
 const TEST = "cooling"
-gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 const TABLE = read_cooling_table()   # the cooling table that comes with Honghu
 const EOS = TabulatedEOS(TABLE)
 const LAW = ResampledCooling(TABLE)
-
-println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads())
 
 # `sn_remnant` without its star: its thermal energy put in by hand.
 function remnant(nn; mhd=false, eos=EOS, cooling=Cooling(LAW), kw...)
@@ -95,24 +77,10 @@ schemename(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s
 coolwork(s) = (s.diag.cool_cells, s.diag.cool_steps, s.diag.cool_max, s.diag.cool_failures)
 
 # --- agreement ---------------------------------------------------------------
-function agreement(grid, mk)
-    cpu = mk()
-    dev = Honghu.on_backend(mk(), gpu)
-    for _ in 1:NAGREE
-        step!(cpu)
-        step!(dev)
-    end
-    host = Honghu.on_backend(dev, Honghu.CPUThreads())
-    a, b = host.U, cpu.U
-    w = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
-                for v in axes(b, 1))
-    same = a == b
-    if Honghu.has_mhd(cpu)
-        for d in 1:3
-            w = max(w, maximum(abs, host.B[d] .- cpu.B[d]) / max(maximum(abs, cpu.B[d]), floatmin()))
-            same &= host.B[d] == cpu.B[d]
-        end
-    end
+function cooling_agreement(grid, mk)
+    cpu, dev, _, _ = run_pair(mk)
+    host = host_sim(dev)
+    w, same = state_diff(host, cpu)
     # what the cooling acts on, cell by cell: the largest relative difference of the
     # internal energy, which a variable's scale would hide in the cold gas
     ea, eb = first(field(host, :internal_energy)), first(field(cpu, :internal_energy))
@@ -123,43 +91,29 @@ function agreement(grid, mk)
     scheme = schemename(cpu)
     @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, eint per cell %.2e, cooling work equal %s (%s vs %s), t = %.6e vs %.6e\n",
             grid, scheme, NAGREE, same, w, we, work, coolwork(dev), coolwork(cpu), dev.t, cpu.t)
-    record!(; test=TEST, kind="agreement", grid, scheme, steps=NAGREE, mzcps=nothing,
-            bit_identical=same, max_rel_diff=w, tolerance=TOL, cooling_work_equal=work,
-            max_rel_diff_eint_cell=we)
     # the run passes on both measures: the state against its scale, and each cell's energy
-    worst = max(w, we)
-    return isfinite(worst) ? worst : Inf
+    return record_agreement!(TEST, grid, scheme, NAGREE, same, w, TOL; cooling_work_equal=work,
+                             max_rel_diff_eint_cell=we) && we <= TOL
 end
 
 const IDEAL = IdealGas(; gamma=5 / 3, cv=cv_from_mu(1.0, 5 / 3))
-worst = max(agreement("64^3", () -> remnant(64)),
-            agreement("32^3", () -> remnant(32; cooling=Cooling(LAW; solver=HeunEulerCooling(),
+agrees = all((cooling_agreement("64^3", () -> remnant(64)),
+             cooling_agreement("32^3", () -> remnant(32; cooling=Cooling(LAW; solver=HeunEulerCooling(),
                                                                 heating_rate=1e-26))),
-            agreement("32^3", () -> remnant(32; eos=IDEAL, reconstruction=PLM(),
+             cooling_agreement("32^3", () -> remnant(32; eos=IDEAL, reconstruction=PLM(),
                                             cooling=Cooling(PowerLawCooling(; Lambda0=1e-22, T0=1e6,
                                                                             alpha=0.5)))),
-            agreement("32x24x16", () -> remnant((32, 24, 16); mhd=true, reconstruction=PLM(),
-                                                riemann=HLLD())))
+             cooling_agreement("32x24x16", () -> remnant((32, 24, 16); mhd=true, reconstruction=PLM(),
+                                                         riemann=HLLD()))))
 
 # --- throughput --------------------------------------------------------------
 # The remnant at n^3 with its cooling, then the same remnant without it, so the cost of the
 # cooling on the device is read off two records of the same grid and scheme. Each run takes
 # its own time steps; the throughput is per cell update, so the two need not step alike.
-function throughput(; cooling)
-    sim = remnant(n; tile=nothing, cooling)
-    scheme = cooling === nothing ? schemename_nocool(sim) : schemename(sim)
-    dev = Honghu.on_backend(sim, gpu)
-    sim = nothing
-    GC.gc()
-    step!(dev)
-    step!(dev)
-    AMDGPU.synchronize()
-    t = @elapsed begin
-        for _ in 1:nsteps
-            step!(dev)
-        end
-        AMDGPU.synchronize()
-    end
+function cooling_throughput(; cooling)
+    dev = device_sim(() -> remnant(n; BUILD_KW..., cooling))
+    scheme = cooling === nothing ? schemename_nocool(dev) : schemename(dev)
+    t = timed_steps!(dev, nsteps)
     finite = isfinite(dev.t) && all(isfinite, dev.U)
     mzcps = n^3 * nsteps / t / 1e6
     @printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
@@ -171,12 +125,12 @@ function throughput(; cooling)
         # `cooling_step!` alone, over half the last step, as `step!` calls it
         ncool = 100
         cooling_step!(dev, dev.dt / 2)
-        AMDGPU.synchronize()
+        synchronize()
         tc = @elapsed begin
             for _ in 1:ncool
                 cooling_step!(dev, dev.dt / 2)
             end
-            AMDGPU.synchronize()
+            synchronize()
         end
         tc /= ncool
         finite &= all(isfinite, dev.U)
@@ -184,17 +138,16 @@ function throughput(; cooling)
     end
     record!(; test=TEST, kind="throughput", grid="$(n)^3", scheme, steps=nsteps, mzcps,
             s_per_step=t / nsteps, floors=nrepaired(dev), finite, cooling_s_per_call=tc)
+    dev = nothing
+    GC.gc()
     return (; mzcps, s_per_step=t / nsteps, finite)
 end
 
 schemename_nocool(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ") *
                        " no cooling"
 
-with = throughput(; cooling=Cooling(LAW))
-without = throughput(; cooling=nothing)
-finite = with.finite && without.finite
+with = cooling_throughput(; cooling=Cooling(LAW))
+without = cooling_throughput(; cooling=nothing)
 @printf("cooling costs %.1f%% of a step at %d^3: %.1f Mcell-updates/s with it, %.1f without\n",
         100 * (1 - with.mzcps / without.mzcps), n, with.mzcps, without.mzcps)
-println(worst <= TOL ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
-finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
-exit(worst <= TOL && finite ? 0 : 1)
+finish(agrees, with.finite && without.finite, nsteps)

@@ -1,20 +1,22 @@
 # test/amdgpu
 
-Scripts that run Honghu on an AMD GPU against the CPU and measure its throughput. A tool outside the repository runs every `*_gpu.jl` here unattended, with no argument but `--json=PATH`, and reads the records it writes, so a new GPU test is one new script here. `README.md` says how to run them by hand.
+Scripts that run Honghu on an AMD GPU against the CPU and measure its throughput, and run the same checks on the CPU when there is no GPU (`--backend=auto|cpu|amdgpu`). A tool outside the repository runs every `*_gpu.jl` here unattended, with no argument but `--json=PATH`, and reads the records it writes, so a new GPU test is one new script here. `README.md` says how to run them by hand.
 
-Start a new script from `sedov_gpu.jl`, whose `record!` writes the JSON with only the packages of `test/amdgpu/Project.toml`. Each script must:
+Start a new script from `sedov_gpu.jl`: it `include`s `common.jl`, which reads the arguments, picks the backend and writes the JSON with only the packages of `test/amdgpu/Project.toml`. Each script must:
 
 - **Be named `<name>_gpu.jl`** and run with no positional arguments. Its defaults are the standard case, sized to finish in minutes on one MI250X GCD: all the scripts share a budget of under an hour.
-- **Run an agreement check first,** on a small grid for 500 steps, then a long throughput run. Exit non-zero when `max_rel_diff` exceeds `tolerance`, or when the long run leaves a state that is not finite. The collector fails the same records.
-- **Take `--json=PATH`** anywhere among its arguments and write a JSON array of records there, rewritten after each record, so that a crash keeps what came before.
+- **Run on both backends.** Take its positional arguments from `ARGS_POS`, size its defaults by `ON_GPU` (on the CPU, a case that finishes in minutes on 16 cores), and build what it times with `BUILD_KW...`. On the GPU the agreement check runs `DEVICE` (the GPU) against `CPUThreads`; on the CPU it runs `DEVICE` (KernelAbstractions' CPU backend, the device path) against `CPUThreads`, and the throughput runs `CPUThreads` with its tiling. A check that cannot apply on the CPU, such as that the device simulation holds device arrays, runs only `if ON_GPU`, with the reason in a comment.
+- **Run an agreement check first,** on a small grid for `NAGREE` steps (500 on the GPU), then a long throughput run. Use `common.jl`'s `agreement`, or `run_pair`, `state_diff` and `record_agreement!` for a case of its own. Exit non-zero when `max_rel_diff` exceeds `tolerance`, or when the long run leaves a state that is not finite. The collector fails the same records.
+- **Keep subnormals on both sides of a comparison** (`flush_subnormals = false`) wherever a run makes them: a GPU does not flush them, and a CPU that does differs from it by round-off far below any tolerance, which hides real differences.
+- **Take `--json=PATH`** anywhere among its arguments and write a JSON array of records there through `record!`, rewritten after each record, so that a crash keeps what came before.
 
-A record has `test` (the script's `<name>`), `kind`, `grid` and `scheme`. Records with the same `test`, `grid` and `scheme` are compared from run to run, so keep these stable for the same case. By `kind` it also has:
+A record has `test` (the script's `<name>`, `<name>_cpu` on the CPU, so that the two backends never share a series), `kind`, `grid`, `scheme` and `backend` (`"amdgpu"` or `"cpu"`). Records with the same `test`, `grid` and `scheme` are compared from run to run, so keep these stable for the same case. By `kind` it also has:
 
 | `kind` | Field | Meaning |
 |:---|:---|:---|
-| `"agreement"`, the same steps on the GPU and the CPU | `bit_identical` | `a == b` of the states; reported, not required (`src/CLAUDE.md`, "On a device") |
+| `"agreement"`, the same steps on the device and the CPU | `bit_identical` | `a == b` of the states; reported, not required (`src/CLAUDE.md`, "On a device") |
 | | `max_rel_diff` | the largest difference over each variable's scale, `null` if not finite |
 | | `tolerance` | the largest `max_rel_diff` accepted: `1e-10`, unless the case states a reason for another |
 | `"throughput"` | `mzcps` | million cell updates per second |
-| | `steps` | 500 by default |
+| | `steps` | 500 by default on the GPU |
 | | `finite` | whether the final state is finite |
