@@ -87,16 +87,20 @@ Write the interior state as a VTK image-data file (cell data), the fields of
 without the `.vti` extension; the file name actually written is returned.
 
 `precision = Float32` writes the fields in single precision, half the size of a
-`Float64` file; the default writes them in the simulation's own precision, so a
-`Float64` file holds the state to the bit. Single precision rounds each value
-once, to a relative error of 6e-8, within its normal range, 1.2e-38 to 3.4e38 in
-magnitude; outside it (an energy density in cgs units can be) a value loses
-digits down to 1.4e-45 and becomes 0 below that, or `Inf` above 3.4e38.
+`Float64` file; the default writes them in the simulation's own precision, with
+no further rounding. Single precision rounds each value once, to a relative error
+of 6e-8, within its normal range, 1.2e-38 to 3.4e38 in magnitude; outside it (an
+energy density in cgs units can be) a value loses digits down to 1.4e-45 and
+becomes 0 below that, or `Inf` above 3.4e38. In either precision these are derived
+fields, not the state itself, which [`save_checkpoint`](@ref) writes.
 
 The file carries the simulation time and step as field data: `TimeValue`, which
 ParaView reads as the time of the file, and `TIME` and `CYCLE`, which VisIt
 reads. A numbered series such as `data_00000.vti`, `data_00001.vti`, ... is
-then a time series in simulation time, not in file number.
+then a time series in simulation time, not in file number. ParaView may show only
+one of the files of a series that have the same time, so give files that are not a
+time series, such as the end states of a parameter study, names that do not differ
+by a number alone.
 """
 function write_vtk(sim::Simulation{T}, path::AbstractString;
                    precision::Type{P}=T) where {T,P<:Union{Float32,Float64}}

@@ -204,6 +204,16 @@ end
         @test fd32["TimeValue"] == sim.t
         @test filesize(f32) < 0.6 * filesize(f)
 
+        # a Float32 simulation is written in Float32 by default, and exactly as Float64 on request
+        ssim = Simulation(n=(6, 5, 1), T=Float32, eos=IdealGas(gamma=5.0f0 / 3, cv=1.0f0))
+        set_initial_conditions!((x, y, z) -> (rho=1.0f0 + 0.3f0 * x, p=0.1f0 + 0.2f0 * y, vx=0.2f0 * x), ssim)
+        sdef, _, _ = read_vti(write_vtk(ssim, joinpath(dir, "single")))
+        s64, _, _ = read_vti(write_vtk(ssim, joinpath(dir, "single64"); precision=Float64))
+        for (name, _, data) in Honghu.output_fields(ssim)
+            @test eltype(sdef[name]) == Float32 && sdef[name] == data
+            @test eltype(s64[name]) == Float64 && s64[name] == data
+        end
+
         # with radiation, the radiation fields appear as well
         rsim, _ = P.radiation_diffusion(nx=16)
         rcells, _, _ = read_vti(write_vtk(rsim, joinpath(dir, "rad")))
