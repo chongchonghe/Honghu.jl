@@ -768,7 +768,7 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60, nscalars=0, kw...)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=200, nscalars=0, kw...)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
     sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
                      gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
@@ -783,7 +783,7 @@ end
 
 # `np` particles in a box of side `L`: masses up to `0.05M`, speeds of order `V`, and four
 # fast ones a thousandth of the box from the x and y faces, moving out.
-function _add_blast_particles!(sim; np=60, L=1.0, M=1.0, V=1.0)
+function _add_blast_particles!(sim; np=200, L=1.0, M=1.0, V=1.0)
     rng = Random.Xoshiro(7)
     x = L .* [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
     y = L .* [rand(rng, np - 4); 0.5; 0.5; 0.999; 0.001]
@@ -813,7 +813,11 @@ end
         "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
         "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
-        # the kicks of gas and particles leave the scalar rows to the advection
+        # More particles than a workgroup holds (`PARTICLE_WORKGROUP = 64`), so that the
+        # KernelAbstractions CPU backend runs several groups and their atomic adds
+        # interleave; 1000 makes a deposit redone for nothing miss the density cache.
+        "periodic, 1000 particles" => () -> _particle_blast(; np=1000),
+        # the scalar rows ride through the device step with the particles' kicks
         "with a mass scalar" => () -> _particle_blast(; nscalars=1),
         # with every other part of the step that runs on a device
         "a CellSource" => () -> _particle_blast(; nscalars=2, strang_sources=CellSource(_kick_decay)),
@@ -828,8 +832,11 @@ end
                        (:x, :y, :z, :vx, :vy, :vz, :mass))
     for (name, mk) in makers, be in backends
         a = mk()
-        b = Honghu.on_backend(mk(), be)
-        @test b.particles.p !== a.particles.p
+        b0 = mk()
+        b = Honghu.on_backend(b0, be)
+        # the copy's particles are its own, on a device and on the CPU alike
+        @test b.particles.p.x !== b0.particles.p.x
+        @test Honghu.on_backend(b0, Honghu.CPUThreads()).particles.p.x !== b0.particles.p.x
         for _ in 1:4
             dt = Honghu.timestep(a)
             @test isapprox(Honghu.timestep(b), dt; rtol=1e-10)
@@ -863,11 +870,23 @@ end
         @test _close(a.U, c.U) && pclose(a.particles.p, c.particles.p)
     end
     # a step that leaves the particles where they were keeps the potential
-    b = Honghu.on_backend(_particle_blast(), backends[1])
+    b = Honghu.on_backend(_particle_blast(; np=1000), backends[1])
     step!(b, 1e-3)
     n = b.diag.gravity_solves
     Honghu.update_potential!(b)
     @test b.diag.gravity_solves == n
+    # The deposit is kept while no particle changes, whatever the mesh holds, and replaced
+    # once one does: a cell of the mesh set off by 1e-6 stays off, then is deposited again
+    # (to round-off: the atomic adds of a new deposit land in an order of their own).
+    pm = b.gw.pm
+    c = argmax(pm.rhop)
+    v0 = pm.rhop[c]
+    pm.rhop[c] = v0 * (1 + 1e-6)
+    Honghu._deposit_if_moved!(pm, b)
+    @test pm.rhop[c] == v0 * (1 + 1e-6)
+    b.particles.p.x[1] += 1e-3
+    Honghu._deposit_if_moved!(pm, b)
+    @test isapprox(pm.rhop[c], v0; rtol=1e-12)
     # what has no device kernel yet is refused by name
     ka = backends[1]
     sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
