@@ -229,10 +229,14 @@ end
 
 # --- checkpoints -------------------------------------------------------------
 
+# Format 5 adds, after the MHD flag, a flag for turbulence driving and with it the
+# driver's state (`_write_turbulence`), so that a driven run restarts with its random
+# sequence and amplitude and repeats an uninterrupted one to the bit.
+const _CHECKPOINT_MAGIC = b"HONGHU\x00\x05"
 # Format 4 appends the particles: the number of sets, and per set its name, its type, its
 # particle count and its components (name, kind, values per particle) followed by
 # their values. Formats 1 to 3 hold no particles.
-const _CHECKPOINT_MAGIC = b"HONGHU\x00\x04"
+const _CHECKPOINT_MAGIC_V4 = b"HONGHU\x00\x04"
 # Format 3 adds a flag for the magnetic field after the row counts, and after `R`
 # the three face-centred arrays of `sim.B`, ghost faces included, so that an MHD
 # run restarts with its field and a file with a field is not read into a
@@ -258,15 +262,16 @@ the state is the cell-centred `U` and the face-centred field `sim.B`, ghost
 faces included. The file extension `.honghu` is added unless the path already
 ends in `.honghu`, or in `.h3d`, the extension from the package's old name: a
 script that saves to and loads from a fixed `.h3d` path keeps working. The file
-is written in the current format either way, format 4:
+is written in the current format either way, format 5:
 
 | bytes | content |
 |:---|:---|
-| 8 | the magic `HONGHU\x00\x04` |
+| 8 | the magic `HONGHU\x00\x05` |
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
 | 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
+| 8, ... | turbulence driving (`Int64` flag), and with it the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
@@ -287,6 +292,7 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
         write(f, Int64(has_radiation(sim) ? 1 : 0))
         write(f, Int64(size(sim.U, 1)), Int64(size(sim.R, 1)))
         write(f, Int64(has_mhd(sim) ? 1 : 0))
+        _write_turbulence(f, sim.turbulence)
         write(f, sim.U)
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
@@ -311,13 +317,43 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
     return fn
 end
 
+_write_turbulence(f, ::Nothing) = write(f, Int64(0))
+function _write_turbulence(f, d::TurbulenceDriver)
+    write(f, Int64(1), Int64(length(d.ou)), Int64(d.step), Int64(d.seed))
+    write(f, collect(d.amplitude), collect(d.bias), d.ou)
+    return nothing
+end
+
+# The driver's state from a format-5 file, as a function that sets it, so that it is
+# set only once every check has passed.
+function _read_turbulence(f, sim)
+    has = read(f, Int64) == 1
+    d = sim.turbulence
+    has == (d !== nothing) ||
+        error(has ? "checkpoint holds turbulence driving, the simulation has none" :
+              "checkpoint holds no turbulence driving, the simulation has it")
+    has || return () -> nothing
+    nou, step, seed = Int(read(f, Int64)), Int(read(f, Int64)), Int(read(f, Int64))
+    nou == length(d.ou) ||
+        error("checkpoint turbulence driving has $nou OU phases, the simulation's $(length(d.ou))")
+    amp, bias, ou = read!(f, zeros(3)), read!(f, zeros(3)), read!(f, zeros(nou))
+    return function ()
+        copyto!(d.ou, ou)
+        d.step, d.seed = step, seed
+        d.amplitude, d.bias = Tuple(amp), Tuple(bias)
+        _decompose!(d)
+        d.valid = false   # the pattern is evaluated again, to the bit, at the next call
+        return nothing
+    end
+end
+
 _write_name(f, s::Symbol) = (b = codeunits(String(s)); write(f, Int64(length(b))); write(f, b))
 _read_name(f) = Symbol(String(read(f, Int(read(f, Int64)))))
 _kind_code(c::Symbol) = (k = PARTICLE_COMPONENTS[c][1]; k === :real ? 0 : k === :int ? 1 : 2)
 _values_per_particle(::Vector{T}) where {T} = 1
 _values_per_particle(::Vector{SVec{N,T}}) where {N,T} = N
 
-# The particle header of a format-4 file, checked against the simulation's types,
+# The particle header of a format-4 or 5 file, checked against the simulation's types,
 # skipping the values: returns the particle count of each type, or throws.
 function _read_particle_header(f, sim)
     nt = Int(read(f, Int64))
@@ -348,7 +384,7 @@ function _read_particle_header(f, sim)
     return counts
 end
 
-# Read the particles of a format-4 file, whose header `_read_particle_header` has
+# Read the particles of a format-4 or 5 file, whose header `_read_particle_header` has
 # already checked: each component resized to its count and read.
 function _read_particles!(f, sim, counts)
     read(f, Int64)
@@ -383,13 +419,16 @@ load only into a simulation without MHD and with `nscalars == 0`. With a Boris c
 extra inertia is not stored, so `field(sim, :gamma_A)` is NaN until the next step. With particles
 the types must match by name and by components, in order; a checkpoint of format
 1 to 3 holds no particles, so it loads only into a simulation without particle
-types.
+types. With turbulence driving the driver's state is restored (its random sequence,
+pattern number, amplitude and bias), so the restarted run repeats an uninterrupted one
+to the bit; a checkpoint of format 1 to 4 holds none, so it loads only into a
+simulation without driving.
 """
 function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     g = sim.grid
     open(path, "r") do f
         magic = read(f, length(_CHECKPOINT_MAGIC))
-        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2,
+        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2,
                   _CHECKPOINT_MAGIC_V1, _CHECKPOINT_MAGIC_HYDRO3D) ||
             error("$path is not a Honghu checkpoint")
         read(f, Int64) == sizeof(T) || error("checkpoint precision does not match the simulation")
@@ -407,7 +446,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         hasrad = read(f, Int64) == 1
         hasrad == has_radiation(sim) ||
             error("checkpoint radiation setting does not match the simulation")
-        if magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2)
+        if magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2)
             nu, nr = read(f, Int64), read(f, Int64)
             nu == size(sim.U, 1) ||
                 error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
@@ -417,13 +456,22 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
             sim.nscalars == 0 ||
                 error("checkpoint has no variable counts (format 1), so it cannot be read into a simulation with $(sim.nscalars) mass scalars")
         end
-        hasmhd = magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3) && read(f, Int64) == 1
+        hasmhd = magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4, _CHECKPOINT_MAGIC_V3) &&
+                 read(f, Int64) == 1
         hasmhd == has_mhd(sim) ||
             error(hasmhd ? "checkpoint holds a magnetic field, the simulation has mhd = false" :
                   "checkpoint holds no magnetic field, the simulation has mhd = true")
+        if magic == _CHECKPOINT_MAGIC
+            set_turbulence! = _read_turbulence(f, sim)
+        else
+            sim.turbulence === nothing ||
+                error("checkpoint of format $(Int(magic[end])) holds no turbulence driving, " *
+                      "and the simulation has it")
+            set_turbulence! = () -> nothing
+        end
         # The particle header follows the grid data: check it before reading anything.
         counts = Int[]
-        if magic == _CHECKPOINT_MAGIC
+        if magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4)
             start = position(f)
             skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
                     (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
@@ -440,7 +488,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
                 read!(f, sim.B.b[d])
             end
         end
-        magic == _CHECKPOINT_MAGIC && _read_particles!(f, sim, counts)
+        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4) && _read_particles!(f, sim, counts)
+        set_turbulence!()
         sim.t, sim.dt, sim.step = t, dt, step
     end
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so

@@ -148,14 +148,52 @@ The wave moves along $-\hat{\mathbf k}$ at $a$, and after one period the exact s
 
 Both schemes converge at close to second order, the order of SSPRK2, with no floor repairs: 1.88 and 1.83 between the two finest grids. PLM with LLF gets there more slowly (1.49 from $n = 16$ to 32), and its error at $n = 128$ is 1.8 times that of the default, whose PPM and HLLC are both less dissipative than PLM with the van Leer limiter and LLF.
 
-## 6. What the unit tests check
+## 6. Driven turbulence
+
+Quokka's driven-turbulence test: gas at rest in a periodic box, stirred by [turbulence driving](hydrodynamics.md#turbulence-driving), whose velocity dispersion must settle at the target. It checks the forcing pattern against TurbGen, Quokka's generator, and the momentum the forcing gives the gas.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, ideal gas with $\gamma = 1.001$ (Quokka's gas is isothermal; the heat of the dissipated turbulence raises the sound speed by at most 0.1%), turbulence driving |
+| Domain | $[0, 1]^3$, $32^3$ cells |
+| Initial condition | $\rho = 1$, $\mathbf v = 0$, $p = 1/\gamma$, so that the sound speed is 1 |
+| Boundary conditions | periodic |
+| Source | `TurbulentDriving`: target dispersion $\sigma_v = 0.2$ (Mach 0.2), paraboloid spectrum between $k = 2$ and 3 (in $2\pi/L$, 96 modes), $k_\mathrm{driv} = 2$, solenoidal weight 0.5, amplitude factor starting at 0.2 and adjusted from the volume-weighted dispersion, 10 patterns per turnover, seed 140281: Quokka's `inputs/Turbulence.toml` |
+| Evolution | $t = 0$ to $4\,t_\mathrm{turb} = 10$, $t_\mathrm{turb} = L/(k_\mathrm{driv}\sigma_v)$ |
+| Reference | the target, within Quokka's tolerance of 7.5%; TurbGen's pattern, from `TurbGen.h` compiled on its own |
+| Run | [`turbulent_box`](reference/problems.qmd#turbulent_box)`(n = 32)` |
+
+![The volume-weighted velocity dispersion against time, in turnover times, with the target and Quokka's tolerance.](figures/turbulence_vdisp.png)
+
+The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1915, 4.3% below the target and inside Quokka's 7.5%, after 2952 steps with no floor repair.
+
+The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean but its momentum does not, where the density correlates with it. The table runs the box for four turnover times at Mach 0.2 with the natural mix, and at Mach 2 with compressive driving, with and without `remove_mean_flow`, and gives the mean velocity of the gas, its momentum over its mass, against the dispersion:
+
+| driving | `remove_mean_flow` | dispersion at $4\,t_\mathrm{turb}$ | mean gas velocity / dispersion | floor repairs |
+|:---|:---|---:|---:|---:|
+| Mach 0.2, natural mix | `false` (Quokka's default) | 0.192 | $3.7\times10^{-3}$ | 0 |
+| Mach 0.2, natural mix | `true` (Honghu's default) | 0.191 | $1.2\times10^{-16}$ | 0 |
+| Mach 2, compressive | `false` (Quokka's default) | 2.207 | $9.2\times10^{-2}$ | 0 |
+| Mach 2, compressive | `true` (Honghu's default) | 2.166 | $7.8\times10^{-16}$ | 0 |
+
+In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, which passes Quokka's warning threshold of 10% within the next turnover. Removing it leaves round-off, and changes the dispersion by 2% or less.
+
+The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.56 ms with the field kept, 23.7 ms when it evaluates the mode sum, as Quokka's does in every call; a step takes 41.7 ms. Two calls per step that each sum the modes would cost more than the step. On one GCD of an AMD MI250X at $256^3$, a pattern evaluation takes 20 ms and a source call 6 ms, a sum over the cells and the kick, each a pass over the grid as long as a gravity kick; the driving takes 23% of a hydrodynamic step there, 273.5 million cell updates per second against 356.0 without it.
+
+## 7. What the unit tests check
 
 The unit tests check:
 
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
 - second-order convergence of the 3D linear sound wave of section 5 with the default scheme, from $n = 16$ to 32, without floor repairs;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
-- conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$.
+- conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$;
+- the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, to $10^{-14}$ of the field (measured $8\times10^{-16}$);
+- the projection of each mode: normal to $\mathbf k$ with solenoidal weight 1 and parallel to it with weight 0, to round-off;
+- the stationary variance of the Ornstein-Uhlenbeck process, to 3% over 400 patterns (measured 0.4%);
+- the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box, with hydrodynamics, MHD and the adaptive Boris correction, changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;
+- a run restarted from a checkpoint repeats an uninterrupted one to the bit, the random sequence included, and the $16^3$ box settles within Quokka's 7.5% of the target;
+- on the device path (KernelAbstractions' CPU backend) the driven box agrees with the CPU to round-off after 30 steps and the same patterns.
 
 ## References
 

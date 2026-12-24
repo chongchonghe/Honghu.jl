@@ -5,7 +5,7 @@
         f = save_checkpoint(sim, joinpath(dir, "chk"))
         @test isfile(f)
         @test endswith(f, ".honghu")
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        @test read(f)[1:8] == b"HONGHU\x00\x05"
 
         sim2, _ = P.sod_shock_tube(nx=64)
         load_checkpoint!(sim2, f)
@@ -39,7 +39,7 @@ end
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         v2 = joinpath(dir, "v2.honghu")
-        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[121:end]))
+        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[129:end]))
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, v2)
         @test sim2.U == sim.U
@@ -48,13 +48,14 @@ end
 end
 
 @testset "format-3 checkpoints still load" begin
-    # format 3 is format 4 without the particle block, here its count of types
+    # format 3 is format 4 without the particle block, here its count of types, and
+    # format 4 is format 5 without the turbulence flag (bytes 121 to 128)
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         v3 = joinpath(dir, "v3.honghu")
-        write(v3, vcat(b"HONGHU\x00\x03", raw[9:end-8]))
+        write(v3, vcat(b"HONGHU\x00\x03", raw[9:120], raw[129:end-8]))
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, v3)
         @test sim2.U == sim.U
@@ -115,7 +116,7 @@ end
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         old = joinpath(dir, "chk.h3d")
-        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[121:end]))
+        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[129:end]))
 
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, old)
@@ -132,7 +133,7 @@ end
         # works: the path is kept as given, and the file is in the new format
         f = save_checkpoint(sim, joinpath(dir, "run.h3d"))
         @test f == joinpath(dir, "run.h3d")
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        @test read(f)[1:8] == b"HONGHU\x00\x05"
         sim3, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim3, joinpath(dir, "run.h3d"))
         @test sim3.U == sim.U

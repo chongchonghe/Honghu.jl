@@ -356,9 +356,10 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     no floor raises (the gas floors act only with `hydro = true`).
   - `source = nothing` : callable `source(x, y, z, t)` returning a *radiation*
     energy source density (energy per volume per time), applied inside the
-    implicit coupling. For anything else -- driving, a non-uniform
-    external field -- use `strang_sources`; the gas's own gravity is `gravity`, a
-    uniform field `external_gravity`, and radiative cooling `cooling`.
+    implicit coupling. For anything else -- a non-uniform external field --
+    use `strang_sources`; the gas's own gravity is `gravity`, a uniform field
+    `external_gravity`, radiative cooling `cooling`, and turbulence driving
+    `turbulence`.
   - `strang_sources = nothing` : callable `f(sim, t, dt, order)` applied at
     `dt/2` before the advance and `dt/2` after it, mutating `sim.U` and `sim.R`
     in place. See [`SourceOrder`](@ref). Or a [`CellSource`](@ref), a function of
@@ -369,6 +370,12 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     (before them on the way out, after them on the way back). Needs `hydro = true`
     and `T = Float64`, and is refused with `chemistry`, whose network carries its own
     heating and cooling.
+  - `turbulence = nothing` : a [`TurbulentDriving`](@ref) to stir the gas with a
+    stochastic acceleration field towards a velocity dispersion, for half a step
+    before the advance and half after it, after the `cooling` on the way out and
+    before it on the way back (Quokka's order). Needs `hydro = true`, and the active
+    directions to be the leading ones. Its state is `sim.turbulence`, a
+    [`TurbulenceDriver`](@ref).
   - `gravity = nothing` : a [`SelfGravity`](@ref) to add the gas's own gravity:
     the potential of `lap phi = 4 pi G rho`, solved on this grid with boundaries
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
@@ -487,7 +494,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CO,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,SW,
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CO,TU,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,SW,
                           A<:AbstractArray{T,4},HW<:HydroWorkspace{T,A}}
     const grid::CartesianGrid{T}
     const eos::E
@@ -501,6 +508,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const source::SRC
     const strang_sources::SS
     const cooling::CO
+    const turbulence::TU
     const chemistry::CH
     const floors::Floors{T}
     const cfl::T
@@ -535,6 +543,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     source=nothing,
                     strang_sources=nothing,
                     cooling=nothing,
+                    turbulence=nothing,
                     floors::Floors=Floors(),
                     reconstruction::AbstractReconstruction=PPM(),
                     radiation_reconstruction::AbstractReconstruction=reconstruction,
@@ -568,6 +577,10 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     nscalars >= 0 || throw(ArgumentError("nscalars must be non-negative, got $nscalars"))
     chemistry === nothing || _check_chemistry(chemistry, radiation, eos, nscalars, T)
     cooling === nothing || _check_cooling(cooling, hydro, chemistry, T)
+    turbulence === nothing || turbulence isa TurbulentDriving ||
+        throw(ArgumentError("`turbulence` must be a TurbulentDriving, got $(typeof(turbulence))"))
+    turbulence === nothing || hydro ||
+        throw(ArgumentError("turbulence driving acts on the gas: it needs hydro = true"))
     radiation === nothing || has_constant_heat_capacity(eos) ||
         throw(ArgumentError("$(nameof(typeof(eos))) does not run with radiation: the matter-radiation " *
                             "coupling assumes a heat capacity independent of the temperature " *
@@ -637,7 +650,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                           particles=any(_deposits, values(psets)))
     Simulation(grid, eos, radiation, reconstruction, radiation_reconstruction,
                riemann, integrator, boundaries,
-               radiation_boundaries, source, strang_sources, cooling, chemistry, fl, T(cfl),
+               radiation_boundaries, source, strang_sources, cooling,
+               turbulence === nothing ? nothing : TurbulenceDriver(turbulence, grid), chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
                HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
 end
@@ -1445,8 +1459,9 @@ Simulation(n = (64, 64, 1), strang_sources = gravity!)
 
 The built-in operator-split sources run in the same two calls, around the user's:
 before them with `SourceForward` and after them with `SourceReverse`, as Quokka's
-`addStrangSplitSourcesWithBuiltin` orders them. The only one is the `cooling`
-([`cooling_step!`](@ref)). Self-gravity ([`SelfGravity`](@ref)) and a uniform
+`addStrangSplitSourcesWithBuiltin` orders them: the `cooling`
+([`cooling_step!`](@ref)) and then the `turbulence` ([`turbulence_step!`](@ref)),
+reversed on the way back. Self-gravity ([`SelfGravity`](@ref)) and a uniform
 `external_gravity` are not among them: their kicks come before the forward call and
 after the reverse one.
 
@@ -1459,7 +1474,7 @@ kept.
 @inline function apply_strang_sources!(sim::Simulation{T}, t::T, dt::T,
                                        order::SourceOrder) where {T}
     f = sim.strang_sources
-    order === SourceForward && _builtin_sources!(sim, dt, order)
+    order === SourceForward && _builtin_sources!(sim, t, dt, order)
     if f !== nothing
         rhoA = _kick_inertia(sim)
         backend = sim.hw.backend
@@ -1468,7 +1483,7 @@ kept.
         rhoA === nothing ||
             launch!(backend, interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
     end
-    order === SourceReverse && _builtin_sources!(sim, dt, order)
+    order === SourceReverse && _builtin_sources!(sim, t, dt, order)
     # A source can push a cell out of the admissible set, and the radiation coupling
     # reads `U` before any right-hand side would floor it.
     (f !== nothing || _has_builtin_sources(sim)) && enforce_state!(sim)
@@ -1480,10 +1495,20 @@ end
 # out, after them on the way back. A new built-in source is a field of `Simulation`, a
 # method of `_builtin_source!` for its type (and one for `nothing`), and a call here, in
 # reverse order for `SourceReverse` so that the step stays a palindrome.
-@inline _builtin_source!(::Nothing, sim, dt) = nothing
-@inline _builtin_source!(::Cooling, sim, dt) = (cooling_step!(sim, dt); nothing)
-@inline _builtin_sources!(sim, dt, ::SourceOrder) = _builtin_source!(sim.cooling, sim, dt)
-@inline _has_builtin_sources(sim) = sim.cooling !== nothing
+@inline _builtin_source!(::Nothing, sim, t, dt) = nothing
+@inline _builtin_source!(::Cooling, sim, t, dt) = (cooling_step!(sim, dt); nothing)
+@inline _builtin_source!(::TurbulenceDriver, sim, t, dt) = (turbulence_step!(sim, t, dt); nothing)
+@inline function _builtin_sources!(sim, t, dt, order::SourceOrder)
+    if order === SourceForward
+        _builtin_source!(sim.cooling, sim, t, dt)
+        _builtin_source!(sim.turbulence, sim, t, dt)
+    else
+        _builtin_source!(sim.turbulence, sim, t, dt)
+        _builtin_source!(sim.cooling, sim, t, dt)
+    end
+    return nothing
+end
+@inline _has_builtin_sources(sim) = sim.cooling !== nothing || sim.turbulence !== nothing
 
 # A user's source with a Boris correction: the source acted on the physical state, as on
 # ideal MHD; its momentum change is an impulse, and it goes to m_B = (rho + rho_A) u as a
@@ -1636,7 +1661,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      _tables_to(backend, sim.cooling), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      _tables_to(backend, sim.cooling), _turbulence_to(backend, sim.turbulence, g), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, sim.sw, deepcopy(sim.diag),
@@ -1645,7 +1670,7 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling and supernova feedback alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling, turbulence driving and supernova feedback alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
     for ps in values(sim.particles), m in _physics(ps)

@@ -432,6 +432,22 @@ maximum(gas_temperature(sim))                            # K
 
 [`PowerLawCooling`](reference/cooling.qmd#PowerLawCooling) is an analytic law, and a law of your own is a type with two methods ([Radiative cooling](cooling.md#a-cooling-law-of-your-own)). Another of Quokka's resampled tables (`extern/cooling/*_resampled*.h5`) is read as it is, after `using HDF5`: `read_cooling_table(path)`, with `group` for a group other than `tab1`.
 
+## Drive turbulence
+
+`turbulence = TurbulentDriving(velocity_dispersion = sigma)` stirs the gas with a stochastic acceleration field, Fourier modes between `wavenumbers = (k_min, k_max)` (in units of $2\pi/L$) whose amplitudes follow an Ornstein-Uhlenbeck process with the turnover time $L/(2\sigma)$, and adjusts its amplitude until the volume-weighted velocity dispersion reaches `sigma` ([Hydrodynamics](hydrodynamics.md#turbulence-driving)). Use it in a periodic box. A box at Mach 2 with compressive driving, run for three turnover times:
+
+```julia
+using Honghu
+drive = TurbulentDriving(velocity_dispersion = 2.0, wavenumbers = (1, 3), solenoidal_weight = 0.0)
+sim = Simulation(n = (32, 32, 32), eos = IdealGas(gamma = 1.001), turbulence = drive,
+                 boundaries = Boundaries(Periodic()))
+set_initial_conditions!((x, y, z) -> (rho = 1.0, p = 1 / 1.001), sim)   # sound speed 1
+run!(sim; tmax = 3 * sim.turbulence.t_turb)
+sqrt(sum(abs2, velocity_dispersion(sim)))      # near 2
+```
+
+`solenoidal_weight` is 1 for divergence-free driving, 0 for curl-free and 0.5, the default, for the natural mix. `spectrum` is `:paraboloid` (the default), `:band` or `:power_law`; `updates_per_turnover` sets how often the pattern changes; `stop_time` ends the driving; `dispersion_weighting = :mass` adjusts the amplitude to the mass-weighted dispersion instead. To drive with a fixed amplitude, pass `auto_amplitude = false` and set `amplitude`. With the same `seed` and parameters the forcing pattern is the one Quokka's TurbGen makes, so `seed`, `wavenumbers`, `driving_wavenumber`, `solenoidal_weight`, `spectrum` and `updates_per_turnover` translate Quokka's `turbulence.random_seed`, `k_min`/`k_max`, `k_driv`, `sol_weight`, `spect_form` and `nsteps_per_t_turb`; Quokka's `remove_mean_flow` is off by default and Honghu's on. The driving runs on a GPU too, and its state is in checkpoints, so a restart continues the same random sequence. `Honghu.Problems.turbulent_box` is Quokka's test box.
+
 ## Add a source term
 
 There are two hooks. `source = f(x, y, z, t)` is a radiation energy source, in energy per volume per time, such as the luminosity of a star spread over some cells. It is part of the implicit coupling, so a stiff emission stays stable:

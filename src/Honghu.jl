@@ -148,6 +148,7 @@ include("gravity.jl")             # self-gravity: the potential of the gas and i
 include("particle_mesh.jl")       # ... and of the particles: CIC deposit and kick
 include("sinks.jl")              # sink particles: accretion and formation
 include("supernova.jl")          # supernova feedback from massive star particles
+include("turbulence.jl")         # turbulence driving: OU-driven Fourier modes (TurbGen)
 include("simulation.jl")
 include("output.jl")
 include("plotting.jl")
@@ -186,6 +187,7 @@ export FastLogTable, read_table, read_cooling_table, fast_lg, fast_pow2
 export Cooling, AbstractCoolingFunction, ResampledCooling, PowerLawCooling
 export net_heating_rate, hydrogen_mass_fraction
 export AbstractCoolingSolver, ExactCooling, HeunEulerCooling, cooling_step!
+export TurbulentDriving, TurbulenceDriver, turbulence_step!, velocity_dispersion
 export AbstractChatLimiter, ConstantChat, StabilityBound, OpticalDepthFit, per_group, flux_form
 export AbstractJacobianSolve, DenseSolve, ArrowheadSolve
 

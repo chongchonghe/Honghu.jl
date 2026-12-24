@@ -1631,6 +1631,61 @@ function table_cooling_power_law()
     end
 end
 
+# --- Turbulence driving: the driven box, the mean flow, the cost of the cached pattern --------
+
+# A driven box run to `tmax`, recording the volume-weighted dispersion and the gas's mean
+# velocity (its momentum over its mass) after every step.
+function _turb_run(; n=32, kw...)
+    sim, _ = P.turbulent_box(; n, kw...)
+    tmax = 4 * sim.turbulence.t_turb
+    ts, vs, ms = Float64[], Float64[], Float64[]
+    box = Honghu.interior_box(sim.grid)
+    run!(sim; tmax, verbose=false, callback=s -> begin
+        push!(ts, s.t / s.turbulence.t_turb)
+        push!(vs, sqrt(sum(abs2, velocity_dispersion(s))))
+        M = sum(@view s.U[Honghu.IRHO, box...])
+        push!(ms, sqrt(sum(abs2, sum(@view s.U[d, box...]) / M for d in (Honghu.IMX, Honghu.IMY, Honghu.IMZ))))
+        true
+    end)
+    return sim, ts, vs, ms
+end
+
+function figure_turbulence()
+    # Quokka's test (inputs/Turbulence.toml) at 32^3: Mach 0.2, the natural mix
+    sim, ts, vs, _ = _turb_run()
+    p = plot(ts, vs; label="Honghu, 32^3", xlabel="t / t_turb", ylabel="velocity dispersion",
+             title="Driven turbulence, target 0.2", lw=1.5, legend=:bottomright)
+    hline!(p, [0.2]; ls=:dash, color=:black, label="target")
+    hspan!(p, [0.2 * 0.925, 0.2 * 1.075]; color=:gray, alpha=0.15, label="Quokka's tolerance, 7.5%")
+    save(p, "turbulence_vdisp.png")
+    @printf("  Mach 0.2, 32^3: dispersion %.4f at t = 4 t_turb (%.1f%% from the target), %d steps, %d repairs\n",
+            vs[end], 100 * abs(vs[end] / 0.2 - 1), sim.step, nrepaired(sim))
+    # the mean flow the density-weighted forcing injects, removed or not, in weakly and
+    # strongly compressible turbulence
+    println("  | driving | remove_mean_flow | dispersion at 4 t_turb | mean gas velocity / dispersion | repairs |")
+    for (label, kw) in (("Mach 0.2, natural mix", (;)),
+                        ("Mach 2, compressive", (velocity_dispersion=2.0, solenoidal_weight=0.0)))
+        for rm in (false, true)
+            s, _, v, m = _turb_run(; remove_mean_flow=rm, kw...)
+            @printf("  | %s | %s | %.3f | %.1e | %d |\n", label, rm, v[end], m[end] / v[end], nrepaired(s))
+        end
+    end
+    # the cost of a source call: the cached pattern against the mode sum evaluated every
+    # call, as Quokka does, and a whole step
+    s, _ = P.turbulent_box(n=64)
+    step!(s)
+    d = s.turbulence
+    cached() = turbulence_step!(s, s.t, 1e-6)
+    fresh() = (d.valid = false; turbulence_step!(s, s.t, 1e-6))
+    whole() = step!(s, 1e-6)
+    t = map((cached, fresh, whole)) do f
+        f()
+        minimum(@elapsed(f()) for _ in 1:5)
+    end
+    @printf("  64^3, %d modes, %d threads: a source call %.2f ms with the cached pattern, %.1f ms evaluating it (Quokka's way); a step %.1f ms\n",
+            length(d.modes), Threads.nthreads(), 1e3t[1], 1e3t[2], 1e3t[3])
+end
+
 want(name) = isempty(ARGS) || name in ARGS
 
 println("writing figures to $OUT")
@@ -1686,4 +1741,5 @@ cwant("isochoric") && figure_cooling_isochoric()
 cwant("solvers") && table_cooling_solvers()
 cwant("power_law") && table_cooling_power_law()
 want("sn_remnant") && figure_sn_remnant()
+want("turbulence") && figure_turbulence()
 println("done")
