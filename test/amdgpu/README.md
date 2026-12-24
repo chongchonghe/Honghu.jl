@@ -56,12 +56,13 @@ julia --project=test/amdgpu -t 8 test/amdgpu/gravity_gpu.jl [steps]
 spherical collapse at 32^3 with 1000 `Gravitating` particles in the sphere and eight fast
 ones near the faces, in a periodic box (multigrid, 500 steps) and with outflow faces
 (James's method, the fast particles leaving the box, 100 steps), 100 particles added
-halfway, against the CPU; then the throughput of the periodic collapse at 128^3 with 0, 1000 and
+and every tenth removed halfway, against the CPU; then the throughput of the periodic collapse at 128^3 with 0, 1000 and
 100000 particles. The device deposits the particles' mass by atomic adds, in an order of
 its own, so the agreement runs solve to `reltol = 1e-10` and must agree, gas and
-particles, to `1e-10`. On one MI250X GCD (ROCm 6.4.1) the gas agrees to between 5e-15 and
-2e-13 of its scale and the particles to 2e-15 (the last bits change from run to run with
-the order of the atomic adds), with the same number of solves.
+particles, to `1e-10`, with the same number of Poisson solves. On one MI250X GCD (ROCm
+6.4.1) the gas agrees to between 2e-15 and 3e-13 of its scale and the particles to 2e-15
+(the last bits change from run to run with the order of the atomic adds), with the same
+number of solves.
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps]
