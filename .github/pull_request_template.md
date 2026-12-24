@@ -16,10 +16,10 @@
 
 ## Checks
 
-<!-- Keep every item. Mark it [x] when done, [N/A] when it does not apply, or leave it [ ] when it was not done. Explain under an item, as a second-level bullet, only why an item is unticked or why [N/A] when that is not obvious; a test's name where it helps. No hashes or counts: a report with its commit hash goes in a comment. Add an item for any other check that ran (a GPU run, say). `CONTRIBUTING.md` says what a change is expected to include. -->
+<!-- Keep every item. Mark it [x] when done, [N/A] when it does not apply, or leave it [ ] when it was not done. Explain under an item, as a second-level bullet, only why an item is unticked or why [N/A] when that is not obvious; a test's name where it helps. No hashes or counts: a report with its commit hash goes in a comment. Open the pull request with the two report items unticked, and tick each when its comment is posted. Add an item for any other check that ran (a GPU run, say). `CONTRIBUTING.md` says what a change is expected to include. -->
 
-- [ ] `test/pre-pr.sh` passed (`--docs-only` for documentation alone), report posted as a comment, with its commit, once the pull request is open
-- [ ] `/code-review` run, real findings fixed, report posted as a comment, with its commit and level, once the pull request is open
+- [ ] `test/pre-pr.sh` passed (`--docs-only` for documentation alone), report comment posted, with its commit
+- [ ] `/code-review` run, real findings fixed, report comment posted, with its commit and level
 - [ ] Bug fix or physics change: a test that fails without it
 - [ ] Physics or algorithm change: `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together
 - [ ] Results, defaults or interface change: stated above, and an entry in `next-release.md` with how to get the old behaviour back

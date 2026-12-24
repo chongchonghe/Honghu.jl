@@ -12,7 +12,7 @@ They become the squash commit on `main`, so a false statement in them is a defec
 - each checklist item marked `[x]` or `[N/A]`;
 - a change to results, defaults or the interface is stated in the body and has an entry in `next-release.md`.
 
-The body links the tests and figures that carry the evidence; a number, a hash of the branch's own commits or a test count copied into it goes stale at the next push. Suggest removing it, as a minor note.
+The body links the tests and figures that carry the evidence; a number, a hash of the branch's own commits or a test count copied into it goes stale at the next push. Suggest removing it, as a minor note, whether or not it is current: the test or figure it came from is what is checked.
 
 ## Docs pages
 
