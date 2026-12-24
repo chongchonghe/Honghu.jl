@@ -1,0 +1,42 @@
+# Quokka's side of the supernova-remnant benchmark
+
+`testSNRemnant.cpp` is Honghu's `sn_remnant` written as a Quokka problem, for the
+benchmark "A supernova remnant against Quokka" in `docs/performance.md`: one supernova
+of $10^{51}$ erg at $n_{\rm H} = 1$ cm$^{-3}$ in a periodic box of 256 pc, cooled by the
+resampled table with the tabulated EOS, hydrodynamics only, PPM with shock flattening,
+HLLC, SSP-RK2, Courant number 0.3. It is Quokka's `src/problems/SN/testSN.cpp` without
+the magnetic field, the passive scalar, the second star and the boosted second run, with
+one star of 20 $M_\odot$ at the centre of the cell just above the box's centre, as
+`sn_remnant` places it. After every step it reduces the radial momentum of the gas about
+the star on the device, and at the end prints its largest value over the terminal
+momentum.
+
+Build it on Setonix from a Quokka checkout (measured with Quokka `ee7e2ed80`, ROCm 6.4.1),
+in a CPU job:
+
+```bash
+cp -r test/amdgpu/quokka_SNRemnant $QUOKKA/src/problems/SNRemnant   # CMakeLists of problems globs it
+rm $QUOKKA/src/problems/SNRemnant/{README.md,SNRemnant.toml}
+cp test/amdgpu/quokka_SNRemnant/SNRemnant.toml $QUOKKA/inputs/
+source ~/rc/qk.rc                                                    # PrgEnv-cray, rocm/6.4.1, hdf5
+cd $QUOKKA && mkdir -p build/hip && cd build/hip
+cmake -S ../.. -B . -DCMAKE_BUILD_TYPE=Release -DQUOKKA_PYTHON=OFF -DAMReX_GPU_BACKEND=HIP \
+      -DAMReX_AMD_ARCH=gfx90a -DAMReX_SPACEDIM=3 -DHDF5_ROOT="$PAWSEY_HDF5_HOME" -G Ninja
+ninja SNRemnant
+```
+
+and run it on one GCD from a directory one level below the checkout, where the input's
+`../extern/cooling/...` resolves:
+
+```bash
+cd $QUOKKA/tests
+srun -n1 ../build/hip/src/problems/SNRemnant/SNRemnant ../inputs/SNRemnant.toml      # 64^3 to 5 t_sf
+# the throughput at n^3: 20 and 220 steps, and the 200 steps between them
+for N in 20 220; do
+  srun -n1 ../build/hip/src/problems/SNRemnant/SNRemnant ../inputs/SNRemnant.toml \
+       amr.n_cell="256 256 256" amr.max_grid_size=128 max_timesteps=$N | grep -E "SNRemnant:|elapsed"
+done
+```
+
+Each run prints `elapsed time`, the wall time of `evolve()`, and a line `SNRemnant:` with
+the steps, the final time and the largest radial momentum.

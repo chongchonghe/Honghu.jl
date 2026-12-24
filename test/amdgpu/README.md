@@ -172,6 +172,17 @@ julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps]
 julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal
 ```
 
+`sn_remnant_quokka.jl` is Honghu's side of the benchmark against Quokka in
+`docs/performance.md` ("A supernova remnant against Quokka"): `sn_remnant` at 64^3 to
+five shell-formation times, and the throughput at 64^3, 128^3 and 256^3. It compares with
+another code, not with the CPU, so it is not named `*_gpu.jl` and the collector skips it.
+`quokka_SNRemnant/` holds Quokka's side, the same problem as a Quokka problem, and its
+README says how to build and run it:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl [steps] [n ...]
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

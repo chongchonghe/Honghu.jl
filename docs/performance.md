@@ -1,6 +1,6 @@
 # Performance
 
-The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, and its memory.
+The speed of Honghu against Athena++, AthenaK and Quokka, the cost of one step per cell and per kernel, its scaling with threads, and its memory.
 
 ## Speed against Athena++
 
@@ -143,6 +143,31 @@ println(512 * 256 * 256 * 20 / t / 1e6, " Mcell-updates/s")
 ```
 
 With `mhd = true, riemann = LLFMHD()` in `linear_wave` the same lines run the MHD wave. `test/amdgpu/linear_wave_gpu.jl` (with `--mhd` for MHD) checks the device against the CPU and measures it; `test/amdgpu/README.md` says how to set up ROCm for AMDGPU.jl.
+
+## A supernova remnant against Quokka
+
+The test [Supernova remnants in a uniform medium](tests-particles.md#supernova-remnants-in-a-uniform-medium) at $n_{\rm H} = 1$ cm$^{-3}$ was run on one GCD of an AMD MI250X (Setonix, Pawsey; ROCm 6.4.1) by Honghu (AMDGPU.jl, Julia 1.13.4) and by Quokka (commit `ee7e2ed80`, HIP), on 2026-12-25. The problem is one supernova of $10^{51}$ erg with the composite scheme ([`SNThermalOrThermalMomentum`](reference/particles.qmd#SNThermalOrThermalMomentum)), in a periodic box of 256 pc, cooled by the resampled table, with the table's temperature. Both codes run hydrodynamics with PPM, shock flattening, HLLC and SSP-RK2 at a Courant number of 0.3. Quokka runs the problem as `SNRemnant`, which is its `testSN.cpp` without the magnetic field, the passive scalar, the second star and the boosted second run, with Honghu's star and ambient state (`test/amdgpu/quokka_SNRemnant/`). Each code reduces the radial momentum about the star on the device after every step of the run to $5\,t_{\rm sf}$.
+
+| Run | Code | steps | wall time (s) | Mzcps | $p_{r,\max}/P_{\rm snr}$ |
+|:--|:--|--:|--:|--:|--:|
+| $64^3$ (4 pc) to $5\,t_{\rm sf}$ | Quokka | 70 | 0.47 | 38.7 | 0.874 |
+| | Honghu | 143 | 0.31 | 122.5 | 0.884 |
+| $64^3$, 200 steps | Quokka | | | 39.7 | |
+| | Honghu | | | 128.7 | |
+| $128^3$, 200 steps | Quokka | | | 83.5 | |
+| | Honghu | | | 229.4 | |
+| $256^3$, 200 steps | Quokka | | | 91.9 | |
+| | Honghu | | | 263.2 | |
+
+A Honghu step costs about a third of a Quokka step at every size: 3.2 times as many cell updates per second at $64^3$, 2.7 at $128^3$ and 2.9 at $256^3$. Neither code fills the GPU at $64^3$. Honghu reaches $5\,t_{\rm sf}$ in two thirds of Quokka's time although it takes twice the steps, because its time step is the smaller ([Speed against AthenaK](#speed-against-athenak): a sum over directions where Quokka takes $\Delta x/(|\mathbf v| + c)$). The largest radial momenta differ by 1.1%; Honghu's GPU run gives $p_{r,\max} = 4.920014\times10^{43}$ g cm s$^{-1}$, as the same script does on the CPU (`--backend=cpu`), to the seven digits printed. Honghu's deposit departs from Quokka's to conserve mass, momentum and energy exactly ([Particles §4.4](particles.md#the-composite-scheme)), Quokka adds artificial viscosity (coefficient 0.1, as `testSN.cpp` sets it) and reconstructs the internal energy, and its star explodes at the end of its first step, at $10^{10}$ s (0.14% of the run), where Honghu's explodes in the setup.
+
+Each wall time is measured from the explosion to the end, with the device synchronised. The throughput rows time 200 steps. Honghu times them after two warm-up steps. Quokka's time is the difference of the wall times of `evolve()` over 220 and over 20 steps, which removes its setup; its grid is one box at $64^3$ and boxes of $128^3$ above (`amr.max_grid_size = 128`). At $256^3$ one box gives 92.2 Mzcps, and a second run with boxes of $128^3$ gave the same 91.9; boxes of $64^3$ slow the $128^3$ grid to 70.9. Quokka's step limit lets the step grow by at most a factor of 1.1 per step. Its run therefore starts at `initial_dt = 1e10` s: from `initial_dt = 1e9` s it takes 93 steps and 0.62 s, and from $10^3$ s 238 steps and 1.63 s, to a $p_{r,\max}$ within 0.1%. Quokka's `SNRemnant` also reduces the radial momentum after every step of its throughput runs, where Honghu's does not.
+
+To run Honghu's side, on a GPU node set up as in [On a GPU](#on-a-gpu); `test/amdgpu/quokka_SNRemnant/README.md` builds and runs Quokka's:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl            # 200 steps at 64^3, 128^3, 256^3
+```
 
 ## Memory
 
