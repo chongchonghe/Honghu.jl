@@ -1,30 +1,41 @@
 # Honghu on an AMD GPU, or on the CPU
 
-`sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: 500
-steps against the CPU, which it must agree with to within its tolerance (`1e-12` of each
-variable's scale here; each script records its own `tolerance`, `1e-10` by default, see
-`CLAUDE.md` here), then the device's throughput. Not part of the test suite,
-which never needs a GPU; `test/test_portable.jl` runs the same device path through
-KernelAbstractions' CPU backend.
+Each `*_gpu.jl` script here runs whole steps on a device against the CPU, which it must
+agree with to within its tolerance (`1e-10` of each variable's scale unless the script
+states a reason for another, see `CLAUDE.md` here), then measures the throughput. None is
+part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
+device path through KernelAbstractions' CPU backend.
 
-`sedov_gpu.jl`, `linear_wave_gpu.jl` and `linear_wave_mhd_gpu.jl`, which share
-`common.jl`, run on the CPU as well, unchanged, as AthenaK's one source runs on every
-Kokkos backend; the other scripts here need an AMD GPU. `--backend=auto` (the default)
-takes the GPU in a job given one (`SLURM_JOB_GPUS`, `ROCR_VISIBLE_DEVICES` or
-`HIP_VISIBLE_DEVICES`) or on a machine that has one (`/dev/kfd`), and the CPU otherwise;
-it stops with an error on a GPU node where AMDGPU.jl cannot use the GPU (ROCm not
-loaded), rather than pass on the CPU.
-`--backend=cpu` or `--backend=amdgpu` forces one. On the CPU the agreement check runs
-the device path through KernelAbstractions' CPU backend against `CPUThreads`, within the
-same tolerance, for 100 steps; the throughput runs `CPUThreads` with its tiling on a
-128^3 grid for 100 steps, about a minute for each script on 16 cores (two for the MHD
-wave). Its JSON records are named `<name>_cpu` and carry `"backend": "cpu"`, so that they
-are never compared with the GPU's. `common.jl` has the shared code.
+Every script runs unchanged on an AMD GPU and on the CPU, as AthenaK's one source runs on
+every Kokkos backend, chosen by `--backend`:
+
+- `--backend=auto` (the default) takes the GPU in a job given one (`SLURM_JOB_GPUS`,
+  `ROCR_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES`) or on a machine that has one
+  (`/dev/kfd`), and the CPU otherwise. On a GPU node where AMDGPU.jl cannot use the GPU
+  (ROCm not loaded) it stops with an error, rather than pass on the CPU.
+- `--backend=amdgpu` runs on the GPU, the case the defaults of each script describe
+  below: the agreement check runs the device against `CPUThreads`, the throughput runs
+  on the device.
+- `--backend=cpu` runs on the CPU, each in a few minutes on 16 cores: the agreement check
+  runs the device path through KernelAbstractions' CPU backend against `CPUThreads`, on
+  the same cases and within the same tolerance but for fewer steps (100 by default), and
+  the throughput runs `CPUThreads` with its tiling on a smaller grid (the script's header
+  gives its sizes). Checks that only mean something on a GPU, such as that the device
+  simulation holds device arrays, are skipped. Its JSON records are named `<name>_cpu`,
+  so that they are never compared with the GPU's.
+
+Each takes `--json=PATH` too, and writes its results there; every record carries
+`backend` (`"amdgpu"` or `"cpu"`). `common.jl` has the code the scripts share.
 
 ```bash
 julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
-julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu]
+julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu] [--json=PATH]
+julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # on the CPU
 ```
+
+`sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
+each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
+throughput at `n^3` (default 256).
 
 `linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
 (PLM with the van Leer limiter, LLF, SSP-RK2), the GPU rows of the AthenaK table in
@@ -35,7 +46,7 @@ face-centred field against the CPU's as well, on two more cases: PPM with HLLD, 
 blast with outflow boundaries, whose ghost faces are integrated outward:
 
 ```bash
-julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...] [--backend=auto|cpu|amdgpu]
+julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...]
 ```
 
 `linear_wave_mhd_gpu.jl` is `linear_wave_gpu.jl --mhd`, so that the MHD wave too runs

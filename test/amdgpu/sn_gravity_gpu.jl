@@ -1,21 +1,23 @@
 #!/usr/bin/env julia
 #
-# The project's target on an AMD GPU: a supernova remnant (`sn_remnant`: `TabulatedEOS`,
+# The project's target on an AMD GPU, or on the CPU: a supernova remnant (`sn_remnant`: `TabulatedEOS`,
 # `ResampledCooling` integrated by `ExactCooling`, PPM with shock flattening, HLLC, SSP-RK2)
-# with self-gravity added and its stars gravitating, whole steps on the device against
-# the CPU, then the device's throughput and where a step's time goes. Not part of the
+# with self-gravity added and its stars gravitating, whole steps on the device path
+# against `CPUThreads`, then the throughput and where a step's time goes. Not part of the
 # test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps] [--json=PATH]
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal [--backend=auto|cpu|amdgpu] [--json=PATH]
 #
-# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
+# (`common.jl` says what each backend compares).
 #
 # Agreement: the remnant at n_H = 1 cm^-3 on a periodic box of 128 pc at 32^3 (4 pc
 # cells, as at 64^3 on 256 pc), its star exploding in the setup on the host, then 500
-# steps on the CPU (`CPUThreads`, keeping subnormals as the device does) and on the GPU,
-# each taking its own time step. Two more stars, one moving at 100 km/s, are added on both
+# steps (on the CPU too, to keep both explosions) on `CPUThreads` (keeping subnormals as
+# the device does) and on the device, each taking its own time step. Two more stars, one moving at 100 km/s, are added on both
 # at steps 100 and 300 with death times half a step ahead, so that each explodes in the
 # next step on the device: its 7^3 block gathered by a kernel, the deposit computed on the
 # host, the limiter a kernel over the touched cells. The multigrid's norms and the mean of
@@ -23,7 +25,12 @@
 # atomic deposit, so the runs solve to `reltol = 1e-10, abstol = 0` and the gas and the
 # stars must agree to 1e-10 of each variable's scale.
 #
-# Throughput: the remnant at `n^3` (default 256, 256 pc), `steps` steps (default 500)
+# On the GPU the script first checks that the stars' components are device arrays; on the
+# CPU there is no such check, KernelAbstractions' CPU backend holding them in host
+# `Array`s by design.
+#
+# Throughput: the remnant at `n^3` (default 256 on the GPU, 64 on the CPU, on 256 pc),
+# `steps` steps (default 500 on the GPU, 100 on the CPU)
 # after two warm-up steps, in Mcell-updates per second, the state then finite. Then where
 # a step's time goes: 20 whole steps, and each pass of `step!` in a loop of 20 calls of
 # its own with one synchronise at the end (hydro, cooling, the particles' drift, the
@@ -33,43 +40,25 @@
 # deposit and kick alone, and one explosion on the device.
 #
 # `--terminal` instead runs the 64^3 remnant on 256 pc to `tmax` (five shell-formation
-# times) on the GPU and then on the CPU, each solved to `reltol = 1e-10, abstol = 0`,
+# times) on the device and then on `CPUThreads`, each solved to `reltol = 1e-10, abstol = 0`,
 # records the largest radial momentum over the terminal momentum (`radial_momentum`,
 # `sn_terminal_momentum`) of each, and passes when the two agree to 1e-10.
 
-using Honghu, AMDGPU, KernelAbstractions, Printf
+include(joinpath(@__DIR__, "common.jl"))
 
-jsonarg = findfirst(startswith("--json="), ARGS)
-jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
-terminal = "--terminal" in ARGS
-args = [a for a in ARGS if !startswith(a, "--")]
-records = String[]
-jsonval(x::Nothing) = "null"
-jsonval(x::Bool) = string(x)
-jsonval(x::Integer) = string(x)
-jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
-jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-function record!(; kw...)
-    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
-    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
-    return nothing
-end
-
-# the CPU's run to tmax needs no device
-AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-n = length(args) >= 1 ? parse(Int, args[1]) : 256
-nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
-const NAGREE = 500
+const terminal = "--terminal" in ARGS_POS
+args = filter(!=("--terminal"), ARGS_POS)
+n = length(args) >= 1 ? parse(Int, args[1]) : (ON_GPU ? 256 : 64)
+nsteps = length(args) >= 2 ? parse(Int, args[2]) : (ON_GPU ? 500 : 100)
+# the agreement's steps, on both backends: past the second added star (step 300), so that
+# both explosions on the device path are compared
+const nagree = 500
 const TOL = 1e-10
 const TEST = "sn_gravity"
 const CGS = Honghu.CGS
 const PC = CGS.parsec
 const TABLE = read_cooling_table()
-gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
 P = Honghu.Problems
-
-println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(),
-        "   ROCm: ", get(ENV, "ROCM_VERSION", "?"))
 
 # The target: `sn_remnant` at 4 pc with self-gravity and a gravitating star.
 function target(nc; L=nc * 4PC, tight=true, kw...)
@@ -78,8 +67,6 @@ function target(nc; L=nc * 4PC, tight=true, kw...)
 end
 schemeof(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ") *
               " flattening SelfGravity MassiveStar"
-reldiff(a, b) = (s = maximum(abs, b); s == 0 ? maximum(abs, a) : maximum(abs, a .- b) / s)
-host(v) = Honghu._host_array(v)
 
 # A star of 15 M_sun at `where` (fractions of the box), moving at `v` along x, dying at `tdeath`.
 function add_star!(sim, where, v, tdeath)
@@ -89,7 +76,7 @@ function add_star!(sim, where, v, tdeath)
                    vx=v, death_time=tdeath)
 end
 
-# --- the remnant to tmax, on the GPU and on the CPU ----------------------------------------
+# --- the remnant to tmax, on the device and on the CPU ---------------------------------
 function remnant_pmax(onto)
     sim, tmax = P.sn_remnant(; n=64, table=TABLE, gravity=SelfGravity(G=CGS.G_grav, reltol=1e-10, abstol=0.0),
                              gravitating=true, flush_subnormals=false)
@@ -105,7 +92,7 @@ end
 if terminal
     pterm = P.sn_terminal_momentum(1.0)
     res = Dict{String,Float64}()
-    for (name, onto) in (("gpu", gpu), ("cpu", nothing))
+    for (name, onto) in ((ON_GPU ? "gpu" : "kacpu", DEVICE), ("cpu", nothing))
         rs, pmax, t = remnant_pmax(onto)
         @printf("terminal %s: 64^3, %d steps to t = %.6e s, max p_r = %.10e g cm/s = %.6f p_term, %.1f s, supernovae %d, finite %s\n",
                 name, rs.step, rs.t, pmax, pmax / pterm, t, rs.diag.supernovae, all(isfinite, rs.U))
@@ -115,57 +102,56 @@ if terminal
     end
     # the pass criterion: the largest radial momentum the same on both, to the tolerance
     # of the agreement test
-    rel = abs(res["gpu"] - res["cpu"]) / abs(res["cpu"])
+    rel = abs(res[ON_GPU ? "gpu" : "kacpu"] - res["cpu"]) / abs(res["cpu"])
     pass = isfinite(rel) && rel <= TOL
-    @printf("terminal: |dP/P| = %.2e (tolerance %.0e): %s\n", rel, TOL, pass ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
+    @printf("terminal: |dP/P| = %.2e (tolerance %.0e): %s\n", rel, TOL,
+            pass ? "$DEVICE_LABEL AGREES WITH CPU" : "$DEVICE_LABEL DIFFERS FROM CPU")
     exit(pass ? 0 : 1)
 end
 
 ok = true
 # --- agreement ---------------------------------------------------------------
-cpu = target(32; flush_subnormals=false)[1]
-dev = Honghu.on_backend(cpu, gpu)
-# the stars live on the device, every component of them
-all(c -> getproperty(dev.particles.star, c) isa ROCArray, Honghu.components(dev.particles.star)) ||
-    error("the stars' components are not device arrays")
-tc = tg = 0.0
-for step in 1:NAGREE
-    # two more stars, exploding in the next step on both (death half a step ahead of
-    # each one's own clock, so that round-off in the time steps cannot split them)
-    step == 100 && for s in (cpu, dev)
+mk = () -> target(32; flush_subnormals=false)[1]
+if ON_GPU
+    # the stars live on the device, every component of them
+    let dev = Honghu.on_backend(mk(), DEVICE)
+        all(c -> getproperty(dev.particles.star, c) isa Main.AMDGPU.ROCArray, Honghu.components(dev.particles.star)) ||
+            error("the stars' components are not device arrays")
+    end
+end
+# two more stars, exploding in the next step on both (death half a step ahead of each
+# one's own clock, so that round-off in the time steps cannot split them), added before
+# steps 100 and 300
+function add_stars(step, cpu, dev)
+    step == 99 && for s in (cpu, dev)
         add_star!(s, (0.30, 0.55, 0.62), 0.0, s.t + s.dt / 2)
     end
-    step == 300 && for s in (cpu, dev)
+    step == 299 && for s in (cpu, dev)
         add_star!(s, (0.70, 0.35, 0.40), 1e7, s.t + s.dt / 2)
     end
-    global tc += @elapsed step!(cpu)
-    global tg += @elapsed (step!(dev); AMDGPU.synchronize())
 end
-a, b = Array(dev.U), cpu.U
-worst = maximum(reldiff(a[v, :, :, :], b[v, :, :, :]) for v in axes(b, 1))
-pa, pb = dev.particles.star, cpu.particles.star
+cpu, dev, tc, tg = run_pair(mk; nsteps=nagree, after=add_stars)
+host = host_sim(dev)
+worst, gas_same = state_diff(host, cpu)
+pa, pb = host.particles.star, cpu.particles.star
 pc = (:x, :y, :z, :vx, :vy, :vz, :mass, :stage)
-pworst = maximum(reldiff(host(getproperty(pa, c)), getproperty(pb, c)) for c in pc)
-bit = a == b && all(c -> host(getproperty(pa, c)) == getproperty(pb, c), pc)
-@printf("32^3, %d steps, supernovae %d vs %d: identical %s, max diff / scale gas %.2e stars %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, GPU %.1f s\n",
-        NAGREE, dev.diag.supernovae, cpu.diag.supernovae, bit, worst, pworst, dev.t, cpu.t,
-        dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, tg)
+pworst = maximum(reldiff(getproperty(pa, c), getproperty(pb, c)) for c in pc)
+bit = gas_same && all(c -> getproperty(pa, c) == getproperty(pb, c), pc)
+@printf("32^3, %d steps, supernovae %d vs %d: identical %s, max diff / scale gas %.2e stars %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, %s %.1f s\n",
+        nagree, dev.diag.supernovae, cpu.diag.supernovae, bit, worst, pworst, dev.t, cpu.t,
+        dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, DEVICE_LABEL, tg)
 same_sn = dev.diag.supernovae == cpu.diag.supernovae == 3
 same_sn || println("SUPERNOVA COUNTS DIFFER OR ARE NOT 3")
 worst = max(worst, pworst)
-record!(; test=TEST, kind="agreement", grid="32^3", scheme=schemeof(cpu), steps=NAGREE, mzcps=nothing,
-        bit_identical=bit, max_rel_diff=worst, tolerance=TOL, supernovae=dev.diag.supernovae)
-ok &= isfinite(worst) && worst <= TOL && same_sn
-cpu = dev = nothing
+ok &= record_agreement!(TEST, "32^3", schemeof(cpu), nagree, bit, worst, TOL;
+                        supernovae=dev.diag.supernovae) && same_sn
+cpu = dev = host = nothing
 GC.gc()
 
 # --- throughput --------------------------------------------------------------
-sync() = AMDGPU.synchronize()
-sim = target(n; L=256PC, tight=false, tile=nothing)[1]
-dev = Honghu.on_backend(sim, gpu)
-scheme = schemeof(sim)
-sim = nothing
-GC.gc()
+sync() = synchronize()
+dev = device_sim(() -> target(n; L=256PC, tight=false, BUILD_KW...)[1])
+scheme = schemeof(dev)
 step!(dev)
 step!(dev)
 sync()
@@ -222,11 +208,12 @@ tkicks = looped(() -> Honghu.apply_gravity!(dev, dtk / 2), k)   # no solve: the 
 const PASSES = (:hydro, :cooling, :gravity, :particles, :feedback, :rest)
 # the hydro without flattening, on the same state
 h = 128PC
-noflat = Simulation(; n=(n, n, n), xlo=(-h, -h, -h), xhi=(h, h, h), eos=TabulatedEOS(TABLE),
-                    cooling=Cooling(ResampledCooling(TABLE)), boundaries=Boundaries(Periodic()),
-                    reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), cfl=0.3,
-                    floors=Floors(rho=1e-30, pressure=1e-20), tile=nothing)
-noflat = Honghu.on_backend(noflat, gpu)
+noflat = device_sim() do
+    Simulation(; n=(n, n, n), xlo=(-h, -h, -h), xhi=(h, h, h), eos=TabulatedEOS(TABLE),
+               cooling=Cooling(ResampledCooling(TABLE)), boundaries=Boundaries(Periodic()),
+               reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), cfl=0.3,
+               floors=Floors(rho=1e-30, pressure=1e-20), BUILD_KW...)
+end
 # the interiors: without flattening the ghost layers are thinner
 view(noflat.U, :, Honghu.interior_box(noflat.grid)...) .= view(dev.U, :, Honghu.interior_box(dev.grid)...)
 for _ in 1:2                                      # warm-up: compiles its kernels
@@ -265,5 +252,5 @@ record!(; test=TEST, kind="throughput", grid="$(n)^3", scheme, steps=nsteps, mzc
         rest_s=tm[:rest], explosion_s=texp)
 finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
 ok &= finite
-println(ok ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU OR A RUN IS NOT FINITE")
+println(ok ? "$DEVICE_LABEL AGREES WITH CPU" : "$DEVICE_LABEL DIFFERS FROM CPU OR A RUN IS NOT FINITE")
 exit(ok ? 0 : 1)

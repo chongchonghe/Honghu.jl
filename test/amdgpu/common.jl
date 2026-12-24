@@ -1,7 +1,6 @@
-# What the scripts of `test/amdgpu` that also run on the CPU share: the choice of backend,
-# the JSON records, the agreement check and the throughput loop. A script `include`s it
-# first, then reads its positional arguments from `ARGS_POS` and sizes its default case by
-# `ON_GPU`.
+# What the scripts of `test/amdgpu` share: the choice of backend, the JSON records, the
+# agreement check and the throughput loop. A script `include`s it first, then reads its
+# positional arguments from `ARGS_POS` and sizes its default case by `ON_GPU`.
 #
 # `--backend=auto|cpu|amdgpu` (default `auto`) picks where the step runs. `auto` takes the
 # AMD GPU on a machine that has one and the CPU otherwise, and stops with an error, as
@@ -69,14 +68,15 @@ const BUILD_KW = ON_GPU ? (; tile=nothing) : (;)
 # Steps of the agreement check: on the GPU long enough that a difference in a branch
 # rarely taken shows, or that round-off grows past round-off; on the CPU, where the two
 # run the same arithmetic, any difference shows at once, and the device path through
-# KernelAbstractions' CPU backend is slow.
+# KernelAbstractions' CPU backend is slow. A script with a costly case takes fewer.
 const NAGREE = ON_GPU ? 500 : 100
 
 testname(name) = ON_GPU ? name : name * "_cpu"
 synchronize() = ON_GPU ? KernelAbstractions.synchronize(DEVICE.backend) : nothing
 
 println(ON_GPU ? "device: $(Main.AMDGPU.device())" : "device: CPU",
-        "   threads: ", Threads.nthreads(), "   backend: ", ON_GPU ? "amdgpu" : "cpu")
+        "   threads: ", Threads.nthreads(), "   backend: ", ON_GPU ? "amdgpu" : "cpu",
+        ON_GPU ? "   ROCm: " * get(ENV, "ROCM_VERSION", "?") : "")
 
 # --- JSON records ------------------------------------------------------------
 # Each result also goes to JSONPATH as a JSON array of records, rewritten after each
@@ -87,75 +87,122 @@ jsonval(x::Bool) = string(x)
 jsonval(x::Integer) = string(x)
 jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
 jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-function record!(; kw...)
-    kw = (; kw..., backend=ON_GPU ? "amdgpu" : "cpu")
+# `test` is the script's name; on the CPU it becomes `<name>_cpu`.
+function record!(; test, kw...)
+    kw = (; test=testname(test), kw..., backend=ON_GPU ? "amdgpu" : "cpu")
     push!(RECORDS, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in pairs(kw)), ", ") * "}")
     JSONPATH === nothing || write(JSONPATH, "[\n  " * join(RECORDS, ",\n  ") * "\n]\n")
     return nothing
 end
 
 # --- agreement ---------------------------------------------------------------
-# `mk()` builds the simulation; it runs NAGREE steps on `CPUThreads` and NAGREE on
-# DEVICE, each taking its own time step, and the result is the largest difference of any
-# variable (and with MHD of any field component) over its scale. Returns whether it is
-# within `tol`.
-function agreement(test, grid, scheme, mk; tol)
-    cpu = mk()
-    dev = Honghu.on_backend(mk(), DEVICE)
-    for _ in 1:NAGREE
-        step!(cpu)
-        step!(dev)
-    end
-    host = Honghu.on_backend(dev, Honghu.CPUThreads())
+# The largest difference of `a` from `b` over the scale of `b`; a quantity that is zero
+# everywhere (a momentum across a 1D or 2D run) has no scale, and its difference is then
+# taken as it is.
+function reldiff(a, b)
+    d, sc = maximum(abs, a .- b; init=0.0), maximum(abs, b; init=0.0)
+    return sc > 0 ? d / sc : d
+end
+
+# A simulation's state on the host, whichever backend it is on.
+host_sim(sim) = Honghu.on_backend(sim, Honghu.CPUThreads())
+
+# The largest `reldiff` of any variable of the host copy `host` of a device simulation from
+# `cpu`'s (and with MHD of any face-field component), and whether the two are identical.
+function state_diff(host, cpu)
     a, b = host.U, cpu.U
-    w = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
-                for v in axes(b, 1))
+    w = maximum(reldiff(view(a, v, :, :, :), view(b, v, :, :, :)) for v in axes(b, 1))
     same = a == b
     if Honghu.has_mhd(cpu)
         for d in 1:3
-            w = max(w, maximum(abs, host.B[d] .- cpu.B[d]) / max(maximum(abs, cpu.B[d]), eps()))
+            w = max(w, reldiff(host.B[d], cpu.B[d]))
             same &= host.B[d] == cpu.B[d]
         end
+    end
+    return w, same
+end
+
+# `mk()` is built twice: one copy steps on `CPUThreads`, the other is moved to DEVICE and
+# steps there, each taking its own time step, `nsteps` steps. `after(step, cpu, dev)`, if
+# given, runs after each step, on both. Returns the two and the time each took.
+function run_pair(mk; nsteps=NAGREE, after=nothing)
+    cpu = mk()
+    dev = Honghu.on_backend(mk(), DEVICE)
+    tc = tg = 0.0
+    for s in 1:nsteps
+        tc += @elapsed step!(cpu)
+        tg += @elapsed (step!(dev); synchronize())
+        after === nothing || after(s, cpu, dev)
+    end
+    return cpu, dev, tc, tg
+end
+
+# Writes an agreement record and returns whether it passes: `w` within `tol` (a NaN fails).
+function record_agreement!(test, grid, scheme, steps, same, w, tol; fields...)
+    record!(; test, kind="agreement", grid, scheme, steps, mzcps=nothing, bit_identical=same,
+            max_rel_diff=w, tolerance=tol, fields...)
+    return w <= tol
+end
+
+# `run_pair` and `state_diff` of `mk()`, printed and recorded. `note(cpu, dev, host)`, if
+# given, returns a string printed after the result. Returns whether it is within `tol`.
+function agreement(test, grid, scheme, mk; tol, nsteps=NAGREE, note=nothing)
+    cpu, dev, _, _ = run_pair(mk; nsteps)
+    host = host_sim(dev)
+    w, same = state_diff(host, cpu)
+    if Honghu.has_mhd(cpu)
         @printf("%s: max |div b| %.2e on the %s\n", grid, maximum(abs, Honghu.divergence_b(dev)),
                 DEVICE_LABEL)
     end
-    @printf("%s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e\n",
-            grid, NAGREE, same, w, dev.t, cpu.t)
-    record!(; test=testname(test), kind="agreement", grid, scheme, steps=NAGREE,
-            mzcps=nothing, bit_identical=same, max_rel_diff=w, tolerance=tol)
-    return w <= tol   # false for a NaN
+    @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, t = %.6e vs %.6e%s\n",
+            grid, scheme, nsteps, same, w, dev.t, cpu.t, note === nothing ? "" : ", " * note(cpu, dev, host))
+    return record_agreement!(test, grid, scheme, nsteps, same, w, tol)
 end
 
 # --- throughput --------------------------------------------------------------
-# `mk()` builds the simulation (with BUILD_KW); it is moved to the GPU, or stays on the
-# CPU, stepped twice to warm up and then `nsteps` times, timed. Returns whether the state
-# is still finite.
-function throughput(test, grid, scheme, mk, nsteps)
+# The simulation a throughput run steps: `mk()` moved to the GPU, its host copy freed
+# before the device steps (a one-GCD job has an eighth of the node's memory), or `mk()`
+# itself on the CPU.
+function device_sim(mk)
     sim = mk()
-    if ON_GPU
-        dev = Honghu.on_backend(sim, DEVICE)
-        sim = nothing
-        GC.gc()
-    else
-        dev = sim
+    ON_GPU || return sim
+    dev = Honghu.on_backend(sim, DEVICE)
+    sim = nothing
+    GC.gc()
+    return dev
+end
+
+# `warmup` steps (compiling the kernels), then `nsteps` steps timed; returns the time.
+function timed_steps!(dev, nsteps; warmup=2)
+    for _ in 1:warmup
+        step!(dev)
     end
-    ncells = prod(dev.grid.n)
-    step!(dev)
-    step!(dev)
     synchronize()
-    t = @elapsed begin
+    return @elapsed begin
         for _ in 1:nsteps
             step!(dev)
         end
         synchronize()
     end
-    # reduced where the state lives: no copy to the host
-    finite = isfinite(dev.t) && all(isfinite, dev.U) &&
-             (!Honghu.has_mhd(dev) || all(d -> all(isfinite, dev.B[d]), 1:3))
+end
+
+# Whether the state (and with MHD the field) is finite, reduced where it lives: no copy to
+# the host.
+finite_state(dev) = isfinite(dev.t) && all(isfinite, dev.U) &&
+                    (!Honghu.has_mhd(dev) || all(d -> all(isfinite, dev.B[d]), 1:3))
+
+# `mk()` builds the simulation (with BUILD_KW); it is moved to the GPU, or stays on the
+# CPU, stepped twice to warm up and then `nsteps` times, timed. Returns whether the state
+# is still finite.
+function throughput(test, grid, scheme, mk, nsteps)
+    dev = device_sim(mk)
+    ncells = prod(dev.grid.n)
+    t = timed_steps!(dev, nsteps)
+    finite = finite_state(dev)
     mzcps = ncells * nsteps / t / 1e6
     @printf("%s %s, %d steps: %.4f s per step, %.1f Mzcps, floors %d, finite %s, t = %.6e\n",
             grid, scheme, nsteps, t / nsteps, mzcps, nrepaired(dev), finite, dev.t)
-    record!(; test=testname(test), kind="throughput", grid, scheme, steps=nsteps, mzcps,
+    record!(; test, kind="throughput", grid, scheme, steps=nsteps, mzcps,
             s_per_step=t / nsteps, floors=nrepaired(dev), finite)
     dev = nothing
     GC.gc()
