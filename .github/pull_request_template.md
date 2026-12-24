@@ -1,4 +1,4 @@
-<!-- The title and this body become the squash commit on `main`, so write only what stays true at every head (`CLAUDE.md`, "Branches and worktrees"): what changed and why, which results, defaults or interface change, and links to the tests and figures that carry the evidence. No numbers that a test or figure holds, no test counts, no commit hashes, no history of checks: those go in comments. Match the length to the change: a doc tweak gets one or two sentences. Delete the Details section when the summary is enough; never write "None". -->
+<!-- The title and this body become the squash commit on `main`, so write only what stays true at every head (`CLAUDE.md`, "Branches and worktrees"): what changed and why, which results, defaults or interface change, and links to the tests and figures that carry the evidence. No numbers that a test or figure holds, no test counts, no hashes of this branch's commits, no history of checks: those go in comments. Match the length to the change: a doc tweak gets one or two sentences. Delete the Details section when the summary is enough; never write "None". -->
 
 <!-- Summary, one or two sentences: what changes and why, and which results, defaults or interface change, if any, with how to get the old behaviour back. "Closes #n" if it closes an issue. -->
 
@@ -18,8 +18,8 @@
 
 <!-- Keep every item. Mark it [x] when done, [N/A] when it does not apply, or leave it [ ] when it was not done. Explain under an item, as a second-level bullet, only why an item is unticked or why [N/A] when that is not obvious; a test's name where it helps. No hashes or counts: a report with its commit hash goes in a comment. Add an item for any other check that ran (a GPU run, say). `CONTRIBUTING.md` says what a change is expected to include. -->
 
-- [ ] `test/pre-pr.sh` passed (`--docs-only` for documentation alone), reported in a comment with its commit
-- [ ] `/code-review` run, real findings fixed, reported in a comment with its commit and level
+- [ ] `test/pre-pr.sh` passed (`--docs-only` for documentation alone), report posted as a comment, with its commit, once the pull request is open
+- [ ] `/code-review` run, real findings fixed, report posted as a comment, with its commit and level, once the pull request is open
 - [ ] Bug fix or physics change: a test that fails without it
 - [ ] Physics or algorithm change: `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together
 - [ ] Results, defaults or interface change: stated above, and an entry in `next-release.md` with how to get the old behaviour back
