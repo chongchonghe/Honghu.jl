@@ -38,7 +38,7 @@
 # no sinks to start with and with 1000 sinks placed in the sphere (mass 1e-4 each, at
 # rest), `steps` steps each (default 500) after two warm-up steps, in Mcell-updates per
 # second, with the Poisson solves and their V-cycles (with particles the solver starts
-# cold, `warm_start = :auto`, so a solve takes about 11 V-cycles with isolated
+# cold, `warm_start = :auto`, so a solve takes 13 to 15 V-cycles with isolated
 # boundaries: the step's cost is mostly gravity's), and the time of the sinks' own step
 # alone (`sink_step!` with the run's time step, 20 times). The state must then still be
 # finite.

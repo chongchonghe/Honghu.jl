@@ -109,9 +109,9 @@ faces), each 100 steps against the CPU; then the throughput of the collapse at 1
 no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
 requests atomically and sums over their zones by its own reductions, so the runs agree
 to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
-sinks, the gas agrees to 4e-15 (7e-12 with MHD) and the sinks to 1e-12 (3e-12) of their
-scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 49 ms step, most of which
-is gravity (about 10 V-cycles per solve: with particles the solver starts cold). Run it
+sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their
+scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 48 ms step, most of which
+is gravity (13 V-cycles per solve: with particles the solver starts cold). Run it
 with 8 CPUs (`srun -c8`), which the CPU reference uses.
 
 ```bash
