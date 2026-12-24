@@ -2,8 +2,9 @@
 # plotting and regression checks, and raw checkpoints for restarts.
 #
 # The VTK writer emits a self-contained `.vti` file with raw appended binary,
-# which ParaView, VisIt and yt all read directly. It is written by hand so that
-# the package keeps no dependencies.
+# which ParaView and VisIt read directly. yt does not: its VTK frontend reads only
+# Athena 4.x legacy `.vtk` files. It is written by hand so that the package keeps
+# no dependencies.
 
 const _VTK_ENDIAN = Base.ENDIAN_BOM == 0x04030201 ? "LittleEndian" : "BigEndian"
 
@@ -45,7 +46,7 @@ mass fraction `X_s`, not the conserved density `rho X_s`. A run with MHD adds
 `radiation_energy` and `radiation_flux` are summed over the frequency groups.
 A multigroup run adds `radiation_energy_1`, `radiation_flux_1`, ... per group
 after them; a grey run does not, since those would be exact duplicates of the
-totals, and a grey file is byte for byte what it has always been.
+totals.
 """
 function output_fields(sim::Simulation{T}) where {T}
     g = sim.grid
@@ -79,16 +80,26 @@ function output_fields(sim::Simulation{T}) where {T}
 end
 
 """
-    write_vtk(sim, path) -> String
+    write_vtk(sim, path; precision = eltype(sim)) -> String
 
-Write the interior state as a VTK image-data file (cell data). `path` may be
-given with or without the `.vti` extension; the file name actually written is
-returned.
+Write the interior state as a VTK image-data file (cell data), the fields of
+[`output_fields`](@ref), for ParaView and VisIt. `path` may be given with or
+without the `.vti` extension; the file name actually written is returned.
 
-A numbered series such as `data_00000.vti`, `data_00001.vti`, ... is recognised
-by ParaView as a time series.
+`precision = Float32` writes the fields in single precision, half the size of a
+`Float64` file; the default writes them in the simulation's own precision, so a
+`Float64` file holds the state to the bit. Single precision rounds each value
+once, to a relative error of 6e-8, within its normal range, 1.2e-38 to 3.4e38 in
+magnitude; outside it (an energy density in cgs units can be) a value loses
+digits down to 1.4e-45 and becomes 0 below that, or `Inf` above 3.4e38.
+
+The file carries the simulation time and step as field data: `TimeValue`, which
+ParaView reads as the time of the file, and `TIME` and `CYCLE`, which VisIt
+reads. A numbered series such as `data_00000.vti`, `data_00001.vti`, ... is
+then a time series in simulation time, not in file number.
 """
-function write_vtk(sim::Simulation{T}, path::AbstractString) where {T}
+function write_vtk(sim::Simulation{T}, path::AbstractString;
+                   precision::Type{P}=T) where {T,P<:Union{Float32,Float64}}
     g = sim.grid
     fn = endswith(path, ".vti") ? String(path) : path * ".vti"
     nx, ny, nz = g.n
@@ -110,13 +121,23 @@ function write_vtk(sim::Simulation{T}, path::AbstractString) where {T}
             "\" header_type=\"UInt64\">")
     @printf(io, "  <ImageData WholeExtent=\"0 %d 0 %d 0 %d\" Origin=\"%.17g %.17g %.17g\" Spacing=\"%.17g %.17g %.17g\">\n",
             nx, ny, nz, g.xlo[1], g.xlo[2], g.xlo[3], g.dx[1], g.dx[2], g.dx[3])
+    # The time is written in full precision whatever `precision` is, so that a series in
+    # single precision still has distinct, exact times.
+    println(io, "    <FieldData>")
+    for name in ("TimeValue", "TIME")
+        @printf(io, "      <DataArray type=\"Float64\" Name=\"%s\" NumberOfTuples=\"1\" format=\"ascii\">%.17g</DataArray>\n",
+                name, Float64(sim.t))
+    end
+    @printf(io, "      <DataArray type=\"Int64\" Name=\"CYCLE\" NumberOfTuples=\"1\" format=\"ascii\">%d</DataArray>\n",
+            sim.step)
+    println(io, "    </FieldData>")
     @printf(io, "    <Piece Extent=\"0 %d 0 %d 0 %d\">\n", nx, ny, nz)
     println(io, "      <CellData Scalars=\"", scalars, "\" Vectors=\"", vectors, "\">")
     offset = 0
     for (name, nc, data) in fields
-        println(io, "        <DataArray type=\"", _vtk_type(T), "\" Name=\"", name,
+        println(io, "        <DataArray type=\"", _vtk_type(P), "\" Name=\"", name,
                 "\" NumberOfComponents=\"", nc, "\" format=\"appended\" offset=\"", offset, "\"/>")
-        offset += 8 + length(data) * sizeof(T)
+        offset += 8 + length(data) * sizeof(P)
     end
     println(io, "      </CellData>")
     println(io, "    </Piece>")
@@ -128,8 +149,8 @@ function write_vtk(sim::Simulation{T}, path::AbstractString) where {T}
     open(fn, "w") do f
         write(f, header)
         for (_, _, data) in fields
-            write(f, UInt64(length(data) * sizeof(T)))
-            write(f, vec(data))
+            write(f, UInt64(length(data) * sizeof(P)))
+            write(f, P === T ? vec(data) : P.(vec(data)))
         end
         write(f, "\n  </AppendedData>\n</VTKFile>\n")
     end

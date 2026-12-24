@@ -1685,7 +1685,8 @@ end
 
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
-         outdir = nothing, basename = "data", verbose = true, callback = nothing)
+         outdir = nothing, basename = "data", output_precision = eltype(sim),
+         verbose = true, callback = nothing)
 
 Integrate to `tmax`.
 
@@ -1694,6 +1695,8 @@ Integrate to `tmax`.
     output times.
   - `outdir`   : directory for VTK output (and the particle tables of
     [`write_particles`](@ref)); created if needed.
+  - `output_precision` : `Float32` writes the VTK snapshots in single
+    precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
     stop early.
 
@@ -1701,6 +1704,7 @@ Returns `sim`.
 """
 function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax(Int),
               outdir=nothing, basename::AbstractString="data",
+              output_precision::Type{<:Union{Float32,Float64}}=T,
               verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
@@ -1708,7 +1712,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
         nout += 1
     end
     tout = writing ? sim.t + T(dtout) : tend
@@ -1725,7 +1729,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
             @printf("  step %6d   t = %-12.6g dt = %-12.6g\n", sim.step, sim.t, sim.dt)
         end
         if writing && sim.t >= tout - 8 * eps(tout)
-            _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+            _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
             nout += 1
             tout += T(dtout)
         end
@@ -1735,15 +1739,15 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         end
     end
     if outdir !== nothing && !writing
-        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
     end
     verbose && _print_summary(sim, time() - t0)
     return sim
 end
 
 # A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables.
-function _write_snapshot(sim::Simulation, path)
-    write_vtk(sim, path)
+function _write_snapshot(sim::Simulation, path, precision)
+    write_vtk(sim, path; precision)
     has_particles(sim) && write_particles(sim, path)
     return nothing
 end

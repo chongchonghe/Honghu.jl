@@ -139,26 +139,75 @@ end
     end
 end
 
+# A reader of the `.vti` files `write_vtk` writes, independent of the writer: it takes the
+# offsets, types and component counts from the XML header, and the size of each block from
+# its own UInt64 prefix. Returns the cell arrays by name, laid out (component, x, y, z) as
+# VTK defines them, the field data, and the whole extent.
+function read_vti(fn)
+    raw = read(fn)
+    mark = findfirst(b"<AppendedData encoding=\"raw\">", raw)
+    base = findnext(==(UInt8('_')), raw, last(mark)) + 1    # the payload starts after `_`
+    head = String(raw[1:base-1])
+    ext = parse.(Int, split(match(r"WholeExtent=\"([^\"]*)\"", head)[1]))
+    n = (ext[2], ext[4], ext[6])
+    types = Dict("Float64" => Float64, "Float32" => Float32)
+    cells = Dict{String,Array}()
+    stop = base                                             # one past the last block read
+    for m in eachmatch(r"<DataArray type=\"(\w+)\" Name=\"(\w+)\" NumberOfComponents=\"(\d+)\" format=\"appended\" offset=\"(\d+)\"/>", head)
+        T, nc, off = types[m[1]], parse(Int, m[3]), parse(Int, m[4])
+        nbytes = Int(reinterpret(UInt64, raw[base+off:base+off+7])[1])
+        @test nbytes == nc * prod(n) * sizeof(T)            # the block holds what the header says
+        cells[m[2]] = reshape(collect(reinterpret(T, raw[base+off+8:base+off+7+nbytes])), nc, n...)
+        stop = max(stop, base + off + 8 + nbytes)
+    end
+    fielddata = Dict(m[1] => parse(Float64, m[2]) for m in
+                     eachmatch(r"Name=\"(\w+)\" NumberOfTuples=\"1\" format=\"ascii\">([^<]*)<", head))
+    # the last block ends where the closing tags begin: no bytes unaccounted for
+    @test String(raw[stop:end]) == "\n  </AppendedData>\n</VTKFile>\n"
+    return cells, fielddata, n
+end
+
 @testset "VTK output" begin
     mktempdir() do dir
-        sim, _ = P.sod_shock_tube(nx=16)
+        # a 3D MHD run on a grid of three different sizes, partway through, so that the
+        # layout, the vector fields and the time are all tested
+        sim, _ = P.linear_wave(n=4, nx=6, ny=5, mhd=true, amplitude=0.1)
+        for _ in 1:3
+            step!(sim)
+        end
         f = write_vtk(sim, joinpath(dir, "out"))
-        @test isfile(f)
         @test endswith(f, ".vti")
-        head = String(read(f)[1:400])
-        @test occursin("VTKFile", head)
-        @test occursin("type=\"ImageData\"", head)
-        @test occursin("WholeExtent=\"0 16 0 1 0 1\"", head)
-        @test occursin("Name=\"density\"", head)
-        # the appended payload must be exactly the announced size
-        raw = read(f)
-        us = findfirst(==(UInt8('_')), raw[findfirst(b"<AppendedData", raw)[1]:end])
-        @test us !== nothing
+        @test occursin("type=\"ImageData\"", String(read(f)[1:200]))
+        cells, fd, n = read_vti(f)
+        @test n == (6, 5, 4)
+        # the time and step, for ParaView (TimeValue) and VisIt (TIME, CYCLE), exactly
+        @test fd["TimeValue"] == sim.t && fd["TIME"] == sim.t
+        @test fd["CYCLE"] == sim.step == 3
+        # every field of `output_fields`, to the bit, and no other
+        fields = Honghu.output_fields(sim)
+        @test Set(keys(cells)) == Set(first.(fields))
+        for (name, nc, data) in fields
+            @test cells[name] == data
+        end
+        # the layout is VTK's, x fastest: checked against `field`, which knows nothing of VTK
+        @test cells["density"][1, :, :, :] == field(sim, :density)[1]
+        @test cells["velocity"][2, :, :, :] == field(sim, :vy)[1]
+        @test cells["magnetic_field"][3, :, :, :] == field(sim, :bz)[1]
+
+        # single precision: the same fields rounded once, half the bytes, the time still exact
+        f32 = write_vtk(sim, joinpath(dir, "out32"); precision=Float32)
+        c32, fd32, _ = read_vti(f32)
+        for (name, _, data) in fields
+            @test eltype(c32[name]) == Float32
+            @test c32[name] == Float32.(data)
+        end
+        @test fd32["TimeValue"] == sim.t
+        @test filesize(f32) < 0.6 * filesize(f)
 
         # with radiation, the radiation fields appear as well
         rsim, _ = P.radiation_diffusion(nx=16)
-        f2 = write_vtk(rsim, joinpath(dir, "rad"))
-        @test occursin("radiation_energy", String(read(f2)[1:800]))
+        rcells, _, _ = read_vti(write_vtk(rsim, joinpath(dir, "rad")))
+        @test rcells["radiation_energy"][1, :, 1, 1] == field(rsim, :Erad)[1][:, 1, 1]
     end
 end
 
@@ -179,10 +228,15 @@ end
 @testset "run! output cadence" begin
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
-        run!(sim; tmax=0.1, dtout=0.025, outdir=dir, basename="snap", verbose=false)
+        run!(sim; tmax=0.1, dtout=0.025, outdir=dir, basename="snap", verbose=false,
+             output_precision=Float32)
         files = filter(f -> endswith(f, ".vti"), readdir(dir))
         @test length(files) == 5                # t = 0, 0.025, 0.05, 0.075, 0.1
         @test sim.t ≈ 0.1
+        # each snapshot carries its own time, so ParaView's series is in simulation time
+        times = [read_vti(joinpath(dir, f))[2]["TimeValue"] for f in sort(files)]
+        @test times ≈ 0:0.025:0.1 atol = 8 * eps(0.1)   # run! lands on the output times to 8 eps
+        @test eltype(read_vti(joinpath(dir, files[end]))[1]["density"]) == Float32
     end
 end
 
