@@ -24,7 +24,7 @@ The body holds only what stays true at every head (`CONTRIBUTING.md`, "Pull requ
 
 - **The body is a finding only for a serious fault:** a change to results, defaults or the interface that it does not state, a claim that the code contradicts, or a missing `next-release.md` entry where one is required.
 - **A hash, count or number in the body,** current or stale, is not a finding and is not audited: the test or figure it came from is what is checked. Ask for its removal, not an update.
-- **A report comment on an older head** (`test/pre-pr.sh`, a review, a hand-run check) reads as "checked at X". Judge only the commits since X: a change to code (`src/`, `ext/`, the scripts) needs the review again; a change to docs or tests alone may not, and you say which you judged.
+- **A report comment on an older head** (a review, a hand-run check) reads as "checked at X". Judge only the commits since X: a change to code (`src/`, `ext/`, the scripts) needs the review again; a change to docs or tests alone may not, and you say which you judged.
 
 ## Report
 
