@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run every check that runs reliably on this machine, before opening or updating a pull
-# request. The template of a pull request asks whether it passed.
+# Run every check that runs reliably on this machine, before opening a pull request.
+# The template of a pull request asks whether it passed.
 #
 #   1. the lint of .github/workflows/lint.yml: zizmor, actionlint, ShellCheck (seconds)
 #   2. test/ci.sh -j --bounds --docs, at the same time where they can be:

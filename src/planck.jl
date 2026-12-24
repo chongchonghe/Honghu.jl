@@ -161,7 +161,7 @@ conserved to round-off regardless of the group structure.
     # The cumulative integral at each interior edge, computed first so that the
     # differencing below carries no state. A running total updated inside the
     # `ntuple` closure would be captured *and* assigned, which boxes it and
-    # heap-allocates on every call -- the trap documented in CLAUDE.md.
+    # heap-allocates on every call -- the trap documented in src/CLAUDE.md.
     P = ntuple(i -> planck_integral(g.edges[i+1] * s), Val(NG - 1))
     fr = ntuple(Val(NG)) do i
         f = i == 1 ? P[1] : (i < NG ? P[i] - P[i-1] : one(T) - P[NG-1])
