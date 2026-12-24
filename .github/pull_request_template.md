@@ -1,4 +1,4 @@
-<!-- The title and this body become the squash commit on `main`, so write only what stays true at every head (`CLAUDE.md`, "Branches and worktrees"): what changed and why, which results, defaults or interface change, and links to the tests and figures that carry the evidence. No numbers that a test or figure holds, no test counts, no hashes of this branch's commits, no history of checks: those go in comments. Match the length to the change: a doc tweak gets one or two sentences. Delete the Details section when the summary is enough; never write "None". -->
+<!-- The title and this body become the squash commit on `main`: write only what stays true at every head (`CONTRIBUTING.md`, "Pull requests"). Link the tests and figures that hold the numbers; reports of checks go in comments. Match the length to the change, and delete the sections that do not apply. -->
 
 <!-- Summary, one or two sentences: what changes and why, and which results, defaults or interface change, if any, with how to get the old behaviour back. "Closes #n" if it closes an issue. -->
 
@@ -16,7 +16,7 @@
 
 ## Checks
 
-<!-- Keep every item. Mark it [x] when done, [N/A] when it does not apply, or leave it [ ] when it was not done. Explain under an item, as a second-level bullet, only why an item is unticked or why [N/A] when that is not obvious; a test's name where it helps. No hashes or counts: a report with its commit hash goes in a comment. Open the pull request with the two report items unticked, and tick each when its comment is posted. Add an item for any other check that ran (a GPU run, say). `CONTRIBUTING.md` says what a change is expected to include. -->
+<!-- Keep every item: [x] done, [N/A] does not apply, [ ] not done. Add a second-level bullet only for why an item is open, or why [N/A] is not obvious. Tick the two report items when their comments are posted. Add an item for any other check that ran (a GPU run, say). -->
 
 - [ ] `test/pre-pr.sh` passed (`--docs-only` for documentation alone), report comment posted, with its commit
 - [ ] `/code-review` run, real findings fixed, report comment posted, with its commit and level
@@ -26,4 +26,4 @@
 - [ ] Bug fix: Details gives the cause, the commit that brought it in, and which runs change, with the test or figure that shows by how much
 - [ ] Change on a step's code path: `test/benchmarks.jl` timings on `main` and on this branch, same machine and thread count, reported in a comment; a slowdown beyond noise explained
 - [ ] New hot kernel: allocation check in `test/test_performance.jl`
-- [ ] New or changed kernel: `KABackend` equals `CPUThreads` in `test/test_portable.jl`, and results are bit-identical across thread counts in `test/test_parallel.jl`
+- [ ] New or changed kernel: `KABackend` agrees with `CPUThreads` in `test/test_portable.jl` (`==`, or a stated `rtol` with its reason), and results are bit-identical across thread counts in `test/test_parallel.jl`

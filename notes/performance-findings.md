@@ -356,7 +356,7 @@ recommendations are in order of expected gain.
    `DUMP=1 KERN=mhd vec.jl`. Perhaps 10-20% of the Riemann row.
 4. **A structure-of-arrays layout** (`(i, j, k, n)`, AMReX's `Array4`, Quokka's
    layout): unit-stride loads with no shuffles, for every kernel. It is the
-   invariant "Array layout" in `CLAUDE.md`, and changing it touches every file, so
+   invariant "Array layout" in `src/CLAUDE.md`, and changing it touches every file, so
    it needs its own measurement first: the shuffles of `StaticRows{5}` may already
    cost little.
 5. **Vectorise the remaining hand-written loops.** `cons2prim!`,

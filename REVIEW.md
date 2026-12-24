@@ -1,8 +1,8 @@
 # Reviewing a Honghu pull request
 
-Rules for `/code-review` and for any agent that reviews a pull request here. `CLAUDE.md` holds the invariants, the performance rules and the testing patterns; `src/CLAUDE.md` holds the facts of each physics module. Apply both in full; this file adds what a review of a scientific code needs on top.
+Rules for `/code-review` and for any agent that reviews a pull request here. Apply in full, beside this file: `CLAUDE.md` (method choice, testing, style), `src/CLAUDE.md` (invariants, performance and device rules) and, through its index, the rule file in `.claude/rules/` of each module the change touches. Open those files yourself: a diff does not load them.
 
-Honghu solves equations. A green suite proves that the code does what its tests check, not that the physics or the numerical method is right. Review the method, not only the diff.
+Honghu solves equations. A green suite proves only what its tests check. Review the method, not only the diff.
 
 ## Audit the method against the code
 
@@ -20,7 +20,7 @@ Honghu solves equations. A green suite proves that the code does what its tests 
 
 ## The description and the report comments
 
-The body holds only what stays true at every head (`CLAUDE.md`, "Branches and worktrees"), and the checks report in comments.
+The body holds only what stays true at every head (`CONTRIBUTING.md`, "Pull requests"), and the checks report in comments.
 
 - **The body is a finding only for a serious fault:** a change to results, defaults or the interface that it does not state, a claim that the code contradicts, or a missing `next-release.md` entry where one is required.
 - **A hash, count or number in the body,** current or stale, is not a finding and is not audited: the test or figure it came from is what is checked. Ask for its removal, not an update.

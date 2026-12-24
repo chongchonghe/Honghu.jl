@@ -1425,7 +1425,7 @@ two places in the driver and with the same halved step.
 The hook mutates `sim.U` and `sim.R` directly, so it has the grid, the equation
 of state and the radiation parameters to hand. It is called once per half-step,
 not once per cell, so it need not be allocation-free -- but a loop *inside* it
-is in the hot path, and the boxing trap described in CLAUDE.md applies there.
+is in the hot path, and the boxing trap described in src/CLAUDE.md applies there.
 
 ```julia
 # a gravitational field that points to the axis x = 0.5, as a momentum and energy kick

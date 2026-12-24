@@ -13,7 +13,7 @@
 # contributor's machine, in test/pre-pr.sh, before the pull request is opened.
 #
 # A change to documentation alone does not run the suite, which neither builds nor reads
-# the docs (CLAUDE.md, "Branches and worktrees"); docs.yml builds the site, which is the
+# the docs (CONTRIBUTING.md, "Before a pull request"); docs.yml builds the site, which is the
 # check of such a change. The `changes` job lists the files the change touches, and the
 # suite runs if any of them is outside the documentation: markdown files, docs/, notes/,
 # LICENSE, and the parts of .github/ that only GitHub reads. A change to a docstring or
