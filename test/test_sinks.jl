@@ -466,3 +466,30 @@ end
     @test sim.U[1, ic...] ≈ rhoJ rtol = 1e-14
     @test sim.U[Honghu.IEGAS, ic...] / sim.U[1, ic...] ≈ 1e-20 / (5 / 3 - 1) rtol = 1e-14
 end
+
+@testset "uniform unstable gas: every cell flagged, no two sinks in one zone" begin
+    # Uniform gas far above rho_J ties everywhere, so every cell is a candidate. The
+    # chosen sinks must lie outside each other's spheres and leave no cell outside all of
+    # them, and choosing them must not cost candidates x sinks x zone cells.
+    n = 48
+    sim = _sink_unit_box(; n, floors=Floors(rho=1e-10), sink=Sink())
+    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.0, vy=0.0, vz=0.0, p=1e-8), sim)
+    m0 = _sink_total_mass(sim)
+    form!() = Honghu._form_sinks!(Honghu.CPUThreads(), sim.particles.sink,
+                                  Honghu.particle_physics(Sink())[3], sim)
+    U0 = copy(sim.U)
+    form!()                                      # compile, then again from the same gas
+    empty!.(values(sim.particles.sink.data))
+    copyto!(sim.U, U0)
+    t = @elapsed formed = form!()
+    ps = sim.particles.sink
+    @test formed == length(ps) > 100
+    @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
+    cells = [round.(Int, (ps.x[p], ps.y[p], ps.z[p]) ./ sim.grid.dx .+ 0.5) for p in 1:formed]
+    near(a, b) = sum(abs2, min.(mod.(a .- b, n), mod.(b .- a, n))) <= 9
+    @test !any(near(cells[p], cells[q]) for p in 1:formed for q in 1:p-1)
+    @test all(any(near((i, j, k), c) for c in cells) for i in 1:n, j in 1:n, k in 1:n)
+    # 0.02 s measured; testing each candidate against each chosen sink takes about 70 s
+    # (1.1 s at n = 24, growing as n^6)
+    @test t < 5
+end

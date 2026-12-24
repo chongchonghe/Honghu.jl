@@ -805,22 +805,22 @@ end
     return true
 end
 
-# Whether the interior cell `cell` lies in the zone of a sink at the centre of interior
-# cell `at`, as the accretion pass counts it: the cells within `s dx_max` of it, or its
-# whole cube.
-function _in_zone(cell::NTuple{3,Int}, at::NTuple{3,Int}, g::CartesianGrid{T}, s::Int,
-                  uniform::Bool, periodic::NTuple{3,Bool}) where {T}
+# Add to `taken` the linear index of each interior cell in the zone of a sink at the
+# centre of interior cell `at`, as the accretion pass counts it: the cells within
+# `s dx_max` of it, or its whole cube.
+function _take_zone!(taken::Set{Int}, at::NTuple{3,Int}, g::CartesianGrid{T}, s::Int,
+                     uniform::Bool, periodic::NTuple{3,Bool}) where {T}
     dxmax = max(g.dx[1], g.dx[2], g.dx[3])
     racc2 = T(s * s) * dxmax * dxmax * T(_R_ACC_TOLERANCE)
     for c in -s:s, b in -s:s, a in -s:s
         ii = _zone_index(at[1] - 1 + a, g.n[1], periodic[1])
         jj = _zone_index(at[2] - 1 + b, g.n[2], periodic[2])
         kk = _zone_index(at[3] - 1 + c, g.n[3], periodic[3])
-        (ii, jj, kk) == cell || continue
+        (ii == 0 || jj == 0 || kk == 0) && continue
         r2 = (a * g.dx[1])^2 + (b * g.dx[2])^2 + (c * g.dx[3])^2
-        (uniform || r2 <= racc2) && return true
+        (uniform || r2 <= racc2) && push!(taken, ii + g.n[1] * (jj - 1 + g.n[2] * (kk - 1)))
     end
-    return false
+    return nothing
 end
 
 # The interior cell of linear index `l` of an interior array.
@@ -925,12 +925,14 @@ function _form_sinks!(be, ps::ParticleSet{T}, f::SinkFormation, sim) where {T}
             rho_floor, cellvolume(g))
     hout, hcand = _host_array(out), _host_array(cand)
     sel = Int[]
+    # The cells of the chosen sinks' zones, each zone entered once: uniform unstable gas
+    # flags every cell, and a test against every chosen sink would be quadratic in them.
+    taken = Set{Int}()
     for c in 1:nc
         hout[1, c] > 0 || continue                # no mass to give (round-off)
-        cell = _interior_cell(hcand[c], g.n)
-        any(s -> _in_zone(cell, _interior_cell(hcand[s], g.n), g, f.r_acc, f.uniform,
-                          sw.periodic), sel) && continue
+        hcand[c] in taken && continue             # in the zone of a sink just chosen
         push!(sel, c)
+        _take_zone!(taken, _interior_cell(hcand[c], g.n), g, f.r_acc, f.uniform, sw.periodic)
     end
     isempty(sel) && return 0
     launch!(be, 1:length(sel), _form_sink_cell!, to_backend(be, hcand[sel]), sim.U, sim.B,
