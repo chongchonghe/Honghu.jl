@@ -889,8 +889,6 @@ end
     @test isapprox(pm.rhop[c], v0; rtol=1e-12)
     # what has no device kernel yet is refused by name
     ka = backends[1]
-    sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
-    @test_throws r"sink accretion" Honghu.on_backend(sink, ka)
     # held faces (`Fixed`, `FunctionBC`) say nothing of a particle that crosses them: moving
     # particles refuse them on any backend, before a device is involved
     held = Boundaries((Fixed((1.0, 0.5, 0.0, 0.0, 1.625, 0.9, 0.1)), Outflow()),
@@ -1080,4 +1078,122 @@ end
     end
     @test c.U == d.U
     @test times == [0.25, 0.25 + 0.5e-3]
+end
+
+# Gas at P = 1 (Jeans stable, rho_J = 50) with three sinks whose zones overlap, one of
+# them beside a cell above the Jeans density that accretion clamps, and two peaks
+# outside every zone, at a tie, which form one sink. The mass scalars leave with the
+# gas, at fixed mass fraction.
+function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink(), nscalars=0)
+    sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(bc), mhd, nscalars,
+                     reconstruction=PLM(), riemann=mhd ? HLLD() : HLLC(),
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), particles=(sink,))
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.3)^2 + (y - 0.3)^2 + (z - 0.3)^2
+        hot = (abs(x - 0.71875) < 0.04 && abs(y - 0.71875) < 0.04 && 0.65 < z < 0.75)
+        merge((rho=hot ? 400.0 : 1.0 + 80exp(-r2 / 0.002), vx=0.2, vy=-0.1, p=1.0),
+              mhd ? (bx=0.5, by=0.2, bz=0.0) : (;),
+              nscalars > 0 ? (X=(0.3 + 0.4 * (x > 0.5),),) : (;))
+    end
+    add_particles!(sim, :sink; x=[0.27, 0.33, 0.30], y=[0.30, 0.29, 0.36], z=[0.3, 0.31, 0.27],
+                   mass=[0.05, 0.02, 0.0], vx=[0.0, 0.3, -0.2], vy=0.1)
+    return sim
+end
+
+@testset "sinks on the device path" begin
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    makers = [
+        "periodic" => () -> _sink_portable(),
+        "outflow, MHD" => () -> _sink_portable(; bc=Outflow(), mhd=true),
+        "uniform kernel" => () -> _sink_portable(; sink=Sink(kernel=:uniform)),
+        "mass scalar" => () -> _sink_portable(; nscalars=1),
+    ]
+    # The device adds the requests of overlapping zones atomically, in an order of its
+    # own, and sums over each zone by its own reduction: the gas and the sinks agree
+    # to round-off, and the potential solved for them to the solver's tolerance.
+    comps = (:x, :y, :z, :vx, :vy, :vz, :mass, :mdot, :Lx, :Ly, :Lz)
+    sclose(a, b) = length(a) == length(b) &&
+                   all(c -> isapprox(getproperty(b, c), getproperty(a, c); rtol=1e-10, atol=1e-14),
+                       comps)
+    total(s) = (h = Honghu.on_backend(s, Honghu.CPUThreads()); g = h.grid;
+                sum(big, @view h.U[1, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]) *
+                prod(g.dx) + sum(big, h.particles.sink.mass))
+    for (name, mk) in makers, be in backends
+        a = mk()
+        b = Honghu.on_backend(mk(), be)
+        m0 = total(b)
+        for _ in 1:3
+            dt = Honghu.timestep(a)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        @test b.diag.sinks_formed == a.diag.sinks_formed == 1
+        @test isapprox(b.diag.mass_accreted, a.diag.mass_accreted; rtol=1e-10)
+        ok = _close(a.U, b.U) && sclose(a.particles.sink, b.particles.sink)
+        ok || @info "sinks: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
+        @test ok
+        # gas plus sinks keep their mass on the device path (all boundaries are closed
+        # to mass but the outflow, whose loss the step does not count here)
+        name == "outflow, MHD" || @test abs(total(b) - m0) / m0 < 1e-14
+        # the buffers are clear between steps
+        @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
+        # and back: the host copy continues the run as the CPU one does
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        @test c.U == b.U && c.particles.sink.mass == b.particles.sink.mass
+        @test c.sw isa Honghu.SinkWorkspace{Float64,Array{Float64,3}}
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(c, dt)
+        @test _close(a.U, c.U) && sclose(a.particles.sink, c.particles.sink)
+    end
+end
+
+# Cold gas at the density floor, Jeans unstable and tied with its neighbours but with no
+# mass above what it would keep (rho <= rho_keep), so the scan flags none of it (on a
+# device a flag costs a copy to the host); two peaks that form two sinks in one step,
+# and a sink in warm gas whose zone wraps the periodic faces at a corner of the box.
+function _sink_formation_portable()
+    sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(Periodic()),
+                     floors=Floors(rho=1e-3, pressure=1e-12),
+                     gravity=SelfGravity(G=1.0), particles=(Sink(),))
+    set_initial_conditions!(sim) do x, y, z
+        peak(x0, y0, z0) = max(abs(x - x0), abs(y - y0), abs(z - z0)) < 1 / 32
+        # warm gas, Jeans stable, about the sink across the faces
+        d(u, u0) = (r = abs(u - u0); min(r, 1 - r))
+        near = d(x, 0.02)^2 + d(y, 0.03)^2 + d(z, 0.98)^2 < 0.04
+        rho = peak(0.53125, 0.40625, 0.65625) ? 5.0 : peak(0.21875, 0.78125, 0.40625) ? 3.0 :
+              near ? 0.5 : 1e-3
+        (rho=rho, vx=0.1, vy=-0.05, p=near ? 1.0 : 1e-10)
+    end
+    add_particles!(sim, :sink; x=0.02, y=0.03, z=0.98, mass=0.01, vx=0.1)
+    return sim
+end
+
+@testset "sink formation and periodic zones on the device path" begin
+    for be in (Honghu.KABackend(KernelAbstractions.CPU()),
+               Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2)))
+        a = _sink_formation_portable()
+        b = Honghu.on_backend(_sink_formation_portable(), be)
+        for _ in 1:2
+            Honghu.sink_step!(a, 1e-2)
+            Honghu.sink_step!(b, 1e-2)
+        end
+        @test a.diag.sinks_formed == b.diag.sinks_formed == 2
+        # the scan of the floor gas flags only the peaks
+        @test Honghu.launch_reduce(+, 0, be, Honghu.interior_box(b.grid), Honghu._sink_candidate_cell,
+                                   b.sw.flag, b.sw.count, b.U, b.B, b.eos, b.grid, 1.0,
+                                   maximum(b.grid.dx), 3, b.sw.periodic, b.floors.rho) == 0
+        b.sw.flag .= false
+        @test length(b.particles.sink) == 3
+        @test isapprox(b.diag.mass_accreted, a.diag.mass_accreted; rtol=1e-10)
+        @test a.diag.mass_accreted > 0
+        @test _close(a.U, b.U)
+        for c in (:x, :y, :z, :vx, :vy, :vz, :mass, :Lx, :Ly, :Lz)
+            @test isapprox(getproperty(b.particles.sink, c), getproperty(a.particles.sink, c);
+                           rtol=1e-10, atol=1e-14)
+        end
+        @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
+    end
 end
