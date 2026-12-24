@@ -7,11 +7,13 @@ variable's scale here; each script records its own `tolerance`, `1e-10` by defau
 which never needs a GPU; `test/test_portable.jl` runs the same device path through
 KernelAbstractions' CPU backend.
 
-Every script here runs on the CPU as well, unchanged, as AthenaK's one source runs on
-every Kokkos backend. `--backend=auto` (the default) takes the GPU in a job given one
-(`SLURM_JOB_GPUS`, `ROCR_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES`) or on a machine that
-has one (`/dev/kfd`), and the CPU otherwise; it stops with an error on a GPU node where
-AMDGPU.jl cannot use the GPU (ROCm not loaded), rather than pass on the CPU.
+`sedov_gpu.jl`, `linear_wave_gpu.jl` and `linear_wave_mhd_gpu.jl`, which share
+`common.jl`, run on the CPU as well, unchanged, as AthenaK's one source runs on every
+Kokkos backend; the other scripts here need an AMD GPU. `--backend=auto` (the default)
+takes the GPU in a job given one (`SLURM_JOB_GPUS`, `ROCR_VISIBLE_DEVICES` or
+`HIP_VISIBLE_DEVICES`) or on a machine that has one (`/dev/kfd`), and the CPU otherwise;
+it stops with an error on a GPU node where AMDGPU.jl cannot use the GPU (ROCm not
+loaded), rather than pass on the CPU.
 `--backend=cpu` or `--backend=amdgpu` forces one. On the CPU the agreement check runs
 the device path through KernelAbstractions' CPU backend against `CPUThreads`, within the
 same tolerance, for 100 steps; the throughput runs `CPUThreads` with its tiling on a

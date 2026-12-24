@@ -1,6 +1,7 @@
-# What every script of `test/amdgpu` shares: the choice of backend, the JSON records, the
-# agreement check and the throughput loop. A script `include`s it first, then reads its
-# positional arguments from `ARGS_POS` and sizes its default case by `ON_GPU`.
+# What the scripts of `test/amdgpu` that also run on the CPU share: the choice of backend,
+# the JSON records, the agreement check and the throughput loop. A script `include`s it
+# first, then reads its positional arguments from `ARGS_POS` and sizes its default case by
+# `ON_GPU`.
 #
 # `--backend=auto|cpu|amdgpu` (default `auto`) picks where the step runs. `auto` takes the
 # AMD GPU on a machine that has one and the CPU otherwise, and stops with an error, as
