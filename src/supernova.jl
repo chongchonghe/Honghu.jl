@@ -162,9 +162,10 @@ Internal: a [`MassiveStar`](@ref) that does not gravitate has it.
 """
 struct Ballistic <: AbstractParticlePhysics end
 required_components(::Ballistic) = (:vx, :vy, :vz)
+_runs_on_device(::Ballistic) = true
 moves_particles(::Ballistic) = true
 function drift_particles!(ps, ::Ballistic, sim, dt)
-    launch!(CPUThreads(), 1:length(ps), _drift_particle!, ps.x, ps.y, ps.z, ps.vx, ps.vy,
+    launch!(_particle_backend(sim), 1:length(ps), _drift_particle!, ps.x, ps.y, ps.z, ps.vx, ps.vy,
             ps.vz, dt, Val(sim.grid.active))
     return nothing
 end
@@ -181,6 +182,7 @@ struct SNFeedback{S<:AbstractSNScheme} <: AbstractParticlePhysics
     scheme::S
 end
 required_components(::SNFeedback) = (:mass, :vx, :vy, :vz, :death_time, :stage)
+_device_name(::SNFeedback) = "supernova feedback"
 
 """
     MassiveStar(; name = :star, scheme = SNThermalOrThermalMomentum(), gravitating = false)
