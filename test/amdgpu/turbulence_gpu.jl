@@ -1,12 +1,14 @@
 #!/usr/bin/env julia
 #
-# Turbulence driving on an AMD GPU: Quokka's driven box, whole steps on the device against
-# the CPU, then the device's throughput. Not part of the test suite:
+# Turbulence driving on an AMD GPU, or on the CPU: Quokka's driven box, whole steps on the
+# device path against `CPUThreads`, then the throughput. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
 #
-# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
+# (`common.jl` says what each backend compares).
 #
 # The box is `turbulent_box`: gas of density 1 and sound speed 1 at rest in a periodic unit
 # box, stirred by `TurbulentDriving` with Quokka's parameters (a paraboloid spectrum
@@ -15,48 +17,29 @@
 # tables and the coefficients to the device; the OU process runs on the host, and its
 # coefficients are copied over at each new pattern. The pattern and the kick are cell
 # kernels, and the dispersion and the mean the kick removes are device reductions, summed
-# in the device's order. Three cases run 500 steps on the CPU (`CPUThreads`) and 500 on the
-# GPU, each taking its own time step, with 100 patterns per turnover so that the run sees
-# about 20 of them: the box at 32^3; at 32^3 compressive driving at Mach 2, its amplitude
-# adjusted from the mass-weighted dispersion; and at 32x24x16 with a magnetic field (PLM,
-# HLLD) and the adaptive Boris correction. The states (and the face field) are compared
-# variable by variable, the largest difference over the largest `|value|` of that
-# variable; the script exits non-zero past `TOL`. Then the box at `n^3` (default 256) is
-# stepped `steps` times (default 500) on the GPU after two warm-up steps, the throughput
-# printed in Mcell-updates per second (the state must still be finite), and a source call
-# and a pattern evaluation timed alone; then the same box without driving, so that the two
-# throughput records give the driving's share of a step on the device.
+# in the device's order. Three cases run NAGREE steps (500 on the GPU, 100 on the CPU) on
+# `CPUThreads` and on the device, each taking its own time step, with 100 patterns per
+# turnover so that the run sees several: the box at 32^3; at 32^3 compressive driving at
+# Mach 2, its amplitude adjusted from the mass-weighted dispersion; and at 32x24x16 with a
+# magnetic field (PLM, HLLD) and the adaptive Boris correction. The states (and the face
+# field) are compared variable by variable, the largest difference over the largest
+# `|value|` of that variable, and the patterns and amplitudes must be the same; the script
+# exits non-zero past `TOL`. Then the box at `n^3` (default 256 on the GPU, 64 on the CPU)
+# is stepped `steps` times (default 500 on the GPU, 100 on the CPU) after two warm-up
+# steps, the throughput printed in million cell updates per second (the state must still
+# be finite), and a source call and a pattern evaluation timed alone; then the same box
+# without driving, so that the two throughput records give the driving's share of a step.
 
-using Honghu, AMDGPU, KernelAbstractions, Printf
+include(joinpath(@__DIR__, "common.jl"))
 
-jsonarg = findfirst(startswith("--json="), ARGS)
-jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
-args = [a for a in ARGS if !startswith(a, "--json=")]
-records = String[]
-jsonval(x::Nothing) = "null"
-jsonval(x::Bool) = string(x)
-jsonval(x::Integer) = string(x)
-jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
-jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-function record!(; kw...)
-    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
-    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
-    return nothing
-end
-
-AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-n = length(args) >= 1 ? parse(Int, args[1]) : 256
-nsteps = length(args) >= 2 ? parse(Int, args[2]) : 500
-const NAGREE = 500
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 64)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
 # The agreement asked of the device: the pattern and the kick are the CPU's arithmetic per
 # cell, but the dispersion and the mean acceleration the kick removes are sums in the
 # device's order, which differ from the CPU's in the last bits, and the flow is turbulent,
 # which grows a difference. 1e-10 of each variable's scale is the project's margin.
 const TOL = 1e-10
 const TEST = "turbulence"
-gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
-
-println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads())
 
 const P = Honghu.Problems
 # no flush of subnormals: a GPU does not flush them, and the CPU reference must not either
@@ -78,72 +61,47 @@ schemename(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s
                           s.turbulence.params.solenoidal_weight, s.turbulence.params.dispersion_weighting))
 
 # --- agreement ---------------------------------------------------------------
-function agreement(grid, mk)
-    cpu = mk()
-    dev = Honghu.on_backend(mk(), gpu)
-    for _ in 1:NAGREE
-        step!(cpu)
-        step!(dev)
-    end
-    host = Honghu.on_backend(dev, Honghu.CPUThreads())
-    a, b = host.U, cpu.U
-    w = maximum(maximum(abs, a[v, :, :, :] .- b[v, :, :, :]) / maximum(abs, b[v, :, :, :])
-                for v in axes(b, 1))
-    same = a == b
-    if Honghu.has_mhd(cpu)
-        for d in 1:3
-            w = max(w, maximum(abs, host.B[d] .- cpu.B[d]) / max(maximum(abs, cpu.B[d]), floatmin()))
-            same &= host.B[d] == cpu.B[d]
-        end
-    end
+function turb_agreement(grid, mk)
+    cpu, dev, _, _ = run_pair(mk)
+    host = host_sim(dev)
+    w, same = state_diff(host, cpu)
     patterns = dev.turbulence.step == cpu.turbulence.step
     da = maximum(abs.(dev.turbulence.amplitude ./ cpu.turbulence.amplitude .- 1))
     scheme = schemename(cpu)
     @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, %d patterns (equal %s), amplitude rel diff %.1e, bias %.1e, t = %.6e vs %.6e\n",
             grid, scheme, NAGREE, same, w, cpu.turbulence.step, patterns, da,
             maximum(abs, dev.turbulence.bias), dev.t, cpu.t)
-    record!(; test=TEST, kind="agreement", grid, scheme, steps=NAGREE, mzcps=nothing,
-            bit_identical=same, max_rel_diff=w, tolerance=TOL, patterns_equal=patterns,
-            amplitude_rel_diff=da)
-    return isfinite(w) && patterns ? w : Inf
+    return record_agreement!(TEST, grid, scheme, NAGREE, same, w, TOL; patterns_equal=patterns,
+                             amplitude_rel_diff=da) && patterns
 end
 
-worst = max(agreement("32^3", () -> box(32; updates_per_turnover=100)),
-            agreement("32^3", () -> box(32; velocity_dispersion=2.0, solenoidal_weight=0.0,
-                                        dispersion_weighting=:mass, updates_per_turnover=100)),
-            agreement("32x24x16", box_mhd))
+agrees = all((turb_agreement("32^3", () -> box(32; updates_per_turnover=100)),
+               turb_agreement("32^3", () -> box(32; velocity_dispersion=2.0, solenoidal_weight=0.0,
+                                                 dispersion_weighting=:mass, updates_per_turnover=100)),
+               turb_agreement("32x24x16", box_mhd)))
 
 # --- throughput --------------------------------------------------------------
 # The box at n^3 with its driving, then the same gas without it. Each run takes its own
 # time steps; the throughput is per cell update, so the two need not step alike.
-function throughput(; driven)
-    sim = if driven
-        box(n; tile=nothing)
+function turb_throughput(; driven)
+    mk = if driven
+        () -> box(n; BUILD_KW...)
     else
-        s = Simulation(; n=(n, n, n), eos=IdealGas(gamma=1.001), boundaries=Boundaries(Periodic()),
-                       tile=nothing, flush_subnormals=false)
-        # the driven box's state a few steps in would be fairer; a uniform sound wave keeps
-        # the sweep's work the same without driving
-        set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.2sinpi(2y), vy=0.2sinpi(2z),
-                                              vz=0.2sinpi(2x), p=1 / 1.001), s)
-        s
-    end
-    scheme = schemename(sim)
-    dev = Honghu.on_backend(sim, gpu)
-    sim = nothing
-    GC.gc()
-    step!(dev)
-    step!(dev)
-    AMDGPU.synchronize()
-    t = @elapsed begin
-        for _ in 1:nsteps
-            step!(dev)
+        function ()
+            s = Simulation(; n=(n, n, n), eos=IdealGas(gamma=1.001), boundaries=Boundaries(Periodic()),
+                           flush_subnormals=false, BUILD_KW...)
+            # a smooth flow of the driven box's speed keeps the sweep's work the same
+            set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.2sinpi(2y), vy=0.2sinpi(2z),
+                                                  vz=0.2sinpi(2x), p=1 / 1.001), s)
+            s
         end
-        AMDGPU.synchronize()
     end
-    finite = isfinite(dev.t) && all(isfinite, dev.U)
+    dev = device_sim(mk)
+    scheme = schemename(dev)
+    t = timed_steps!(dev, nsteps)
+    finite = finite_state(dev)
     mzcps = n^3 * nsteps / t / 1e6
-    @printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
+    @printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mzcps, floors %d, finite %s, t = %.6e\n",
             n, scheme, nsteps, t / nsteps, mzcps, nrepaired(dev), finite, dev.t)
     ts = tp = nothing
     if driven
@@ -155,26 +113,25 @@ function throughput(; driven)
         pattern() = (d.valid = false; turbulence_step!(dev, dev.t, 0.0))
         call()
         pattern()
-        AMDGPU.synchronize()
-        ts = @elapsed (for _ in 1:ncall; call(); end; AMDGPU.synchronize())
-        tp = @elapsed (for _ in 1:10; pattern(); end; AMDGPU.synchronize())
+        synchronize()
+        ts = @elapsed (for _ in 1:ncall; call(); end; synchronize())
+        tp = @elapsed (for _ in 1:10; pattern(); end; synchronize())
         ts /= ncall
         tp = tp / 10 - ts
-        finite &= all(isfinite, dev.U)
+        finite &= finite_state(dev)
         @printf("  a source call: %.5f s (%.1f Mcell/s); a pattern evaluation: %.5f s (%.1f Mcell/s)\n",
                 ts, n^3 / ts / 1e6, tp, n^3 / tp / 1e6)
     end
     record!(; test=TEST, kind="throughput", grid="$(n)^3", scheme, steps=nsteps, mzcps,
             s_per_step=t / nsteps, floors=nrepaired(dev), finite, source_s_per_call=ts,
             pattern_s=tp)
+    dev = nothing
+    GC.gc()
     return (; mzcps, finite)
 end
 
-with = throughput(; driven=true)
-without = throughput(; driven=false)
-finite = with.finite && without.finite
-@printf("driving costs %.1f%% of a step at %d^3: %.1f Mcell-updates/s with it, %.1f without\n",
+with = turb_throughput(; driven=true)
+without = turb_throughput(; driven=false)
+@printf("driving costs %.1f%% of a step at %d^3: %.1f Mzcps with it, %.1f without\n",
         100 * (1 - with.mzcps / without.mzcps), n, with.mzcps, without.mzcps)
-println(worst <= TOL ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
-finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
-exit(worst <= TOL && finite ? 0 : 1)
+finish(agrees, with.finite && without.finite, nsteps)
