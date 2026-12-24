@@ -1689,7 +1689,8 @@ end
 
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
-         outdir = nothing, basename = "data", verbose = true, callback = nothing)
+         outdir = nothing, basename = "data", start_index = 0, verbose = true,
+         callback = nothing)
 
 Integrate to `tmax`.
 
@@ -1698,18 +1699,22 @@ Integrate to `tmax`.
     output times.
   - `outdir`   : directory for VTK output (and the particle tables of
     [`write_particles`](@ref)); created if needed.
+  - `start_index` : the number of the first snapshot, `data_00000` by default. A
+    run restarted into the same `outdir` overwrites the snapshots from this
+    number on, so give it the next free number to keep the earlier ones.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
     stop early.
 
 Returns `sim`.
 """
 function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax(Int),
-              outdir=nothing, basename::AbstractString="data",
+              outdir=nothing, basename::AbstractString="data", start_index::Integer=0,
               verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
     writing = outdir !== nothing && dtout !== nothing
-    nout = 0
+    start_index >= 0 || throw(ArgumentError("start_index must be non-negative, got $start_index"))
+    nout = Int(start_index)
     if outdir !== nothing
         mkpath(outdir)
         _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))

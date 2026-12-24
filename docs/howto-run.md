@@ -51,6 +51,37 @@ load_checkpoint!(sim2, "kh/restart.honghu")
 run!(sim2; tmax = 1.0)
 ```
 
+The restarted run numbers its snapshots from `data_00000` again, overwriting the
+first run's if it writes to the same `outdir`; `start_index` picks the first
+number: `run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1, start_index = 6)`.
+
+### Start from a Quokka run
+
+[`read_quokka`](reference/output.qmd#read_quokka) reads the gas of a Quokka
+checkpoint (`chk*`) or plotfile (`plt*`), the whole domain or a cuboid of it:
+density, momentum, total energy and the passive scalars, with Quokka's time and
+step. [`quokka_to_checkpoint`](reference/output.qmd#quokka_to_checkpoint) writes
+it as a Honghu checkpoint, and
+[`load_quokka!`](reference/output.qmd#load_quokka-bang) loads it straight into a
+simulation. A checkpoint holds no geometry, so it needs the run's inputs file (or
+`xlo` and `xhi`); a plotfile carries its own.
+
+```julia
+using Honghu
+pc = Honghu.CGS.parsec
+# a 64-cell cube around (500 pc, 500 pc, 0), from a run in cgs
+file, s = quokka_to_checkpoint("run1/chk0766219", "restart"; inputs = "TallBoxSf.in",
+                               center = [500pc, 500pc, 0.0], box_size = 64)
+sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars)  # and the run's physics
+load_checkpoint!(sim, file)
+```
+
+The cuboid is `corner` or `center`, and `box_size`. Integers are cells, counted
+from 1 (AMReX's index plus 1); floats are coordinates, rounded to the nearest
+cell faces. Both default to the whole domain. Not read are Quokka's auxiliary
+internal energy (the total energy is kept), derived plotfile fields, AMR levels
+above 0 and particles; radiation and magnetic fields are refused.
+
 ## Plot and animate
 
 `field(sim, name)` returns any named quantity as a plain `(nx, ny, nz)` array, with its label, and needs no plotting package:

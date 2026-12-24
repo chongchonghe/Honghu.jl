@@ -1,0 +1,15 @@
+quokka_version: 25.03
+git_hash_quokka: ee7e2ed807e8f7ff9354918d82c668881687a2c3
+git_hash_amrex: 1dfb2b721f048acea54ee4693fb534d69a0aaa29
+units:
+  unit_length: .nan
+  unit_mass: .nan
+  unit_time: .nan
+  unit_temperature: .nan
+constants:
+  k_B: 1.3806490000000002e-16
+  G: 6.67428e-08
+eos:
+  backend: ideal
+  gamma: 1.4
+sn_count_cumulative: 0

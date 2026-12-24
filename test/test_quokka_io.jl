@@ -1,0 +1,110 @@
+# Reading Quokka checkpoints and plotfiles. The fixtures in data/quokka are real
+# Quokka output (25.03, commit ee7e2ed): `hydroblast3d` is HydroBlast3D on 16 x 8 x 24
+# cells in 6 boxes, written by 2 MPI ranks to 2 data files; `passive_scalar` is
+# PassiveScalar on 16 x 8 x 8 cells with one scalar. Each holds the checkpoint and
+# the plotfile of step 4 and the inputs file of the run. Every test is exact: the
+# reader copies values and does no arithmetic on them.
+
+const QK = joinpath(@__DIR__, "data", "quokka")
+const BLAST = joinpath(QK, "hydroblast3d")
+const PSCALAR = joinpath(QK, "passive_scalar")
+
+@testset "Quokka: checkpoint and plotfile of one step agree" begin
+    # The two take different paths: a checkpoint by Quokka's fixed component order,
+    # a plotfile by field name. A swapped row fails here.
+    for (dir, ns) in ((BLAST, 0), (PSCALAR, 1))
+        c = read_quokka(joinpath(dir, "chk0000004"); inputs=joinpath(dir, "inputs.toml"))
+        p = read_quokka(joinpath(dir, "plt0000004"))
+        @test c.kind === :checkpoint && p.kind === :plotfile
+        @test c.U == p.U
+        @test size(c.U, 1) == Honghu.NHYDRO + ns && c.nscalars == p.nscalars == ns
+        @test c.t == p.t && c.step == p.step == 4
+        @test c.n == p.n == c.domain_n && c.xlo == p.xlo && c.xhi == p.xhi
+        @test c.dt > 0 && p.dt == 0      # a plotfile does not store the time step
+        @test all(>(0), c.U[1, :, :, :]) && all(>(0), c.U[5, :, :, :])
+    end
+    p = read_quokka(joinpath(BLAST, "plt0000004"))
+    @test p.n == (16, 8, 24) && p.xlo == (0.0, 0.0, 0.0) && p.xhi == (1.2, 0.6, 1.8)
+    # the blast has flow along all three axes, so a transposed momentum would show
+    @test all(r -> any(!iszero, p.U[r, :, :, :]), 2:4)
+    @test any(!iszero, read_quokka(joinpath(PSCALAR, "plt0000004")).U[6, :, :, :])
+end
+
+@testset "Quokka: a cuboid is the slice of the whole" begin
+    plt = joinpath(BLAST, "plt0000004")
+    W = read_quokka(plt)
+    dx = (W.domain_xhi .- W.domain_xlo) ./ W.domain_n
+    # it crosses the box boundaries at x = 8 and z = 8, 16 (cells 9, 17 from 1)
+    s = read_quokka(plt; corner=[5, 2, 6], box_size=[7, 5, 13])
+    @test s.U == W.U[:, 5:11, 2:6, 6:18]
+    @test s.cell_lo == (5, 2, 6) && s.n == (7, 5, 13)
+    @test all(isapprox.(s.xlo, (4, 1, 5) .* dx; rtol=1e-14)) &&
+          all(isapprox.(s.xhi, (11, 6, 18) .* dx; rtol=1e-14))
+    # the same cuboid in coordinates, a quarter cell off, rounds to the same faces
+    @test read_quokka(plt; corner=collect(s.xlo .+ dx ./ 4),
+                      box_size=collect(s.xhi .- s.xlo .- dx ./ 4)).U == s.U
+    # center, in cells (odd and even sizes) and in coordinates
+    @test read_quokka(plt; center=[8, 4, 12], box_size=[7, 5, 13]).cell_lo == (5, 2, 6)
+    @test read_quokka(plt; center=[8, 4, 12], box_size=4).cell_lo == (6, 2, 10)
+    @test read_quokka(plt; center=collect((s.xlo .+ s.xhi) ./ 2), box_size=[7, 5, 13]).U == s.U
+    # a scalar box_size means all three; box_size alone starts at the domain's corner
+    @test read_quokka(plt; box_size=3).U == W.U[:, 1:3, 1:3, 1:3]
+    # corner alone reads to the far end, and keeps the domain's faces there
+    e = read_quokka(plt; corner=[9, 1, 17])
+    @test e.U == W.U[:, 9:16, :, 17:24] && e.xhi == W.domain_xhi
+    # a checkpoint's cuboid is the plotfile's
+    @test read_quokka(joinpath(BLAST, "chk0000004"); inputs=joinpath(BLAST, "inputs.toml"),
+                      corner=[5, 2, 6], box_size=[7, 5, 13]).U == s.U
+end
+
+@testset "Quokka: what is refused" begin
+    plt = joinpath(BLAST, "plt0000004")
+    chk = joinpath(BLAST, "chk0000004")
+    @test_throws ArgumentError read_quokka(plt; corner=[1, 1, 1], center=[4, 4, 4], box_size=2)
+    @test_throws ArgumentError read_quokka(plt; center=[4, 4, 4])
+    @test_throws ArgumentError read_quokka(plt; corner=[10, 1, 1], box_size=[8, 1, 1])
+    @test_throws ArgumentError read_quokka(plt; corner=[0, 1, 1])
+    @test_throws ArgumentError read_quokka(plt; center=[1, 4, 12], box_size=4)   # no wrapping
+    @test_throws ArgumentError read_quokka(plt; corner=(1, 1.0, 1), box_size=2)
+    @test_throws ArgumentError read_quokka(plt; corner=[1, 1], box_size=2)
+    @test_throws ArgumentError read_quokka(chk)                      # no geometry
+    @test_throws ArgumentError read_quokka(chk; nscalars=1, inputs=joinpath(BLAST, "inputs.toml"))
+    @test_throws ArgumentError read_quokka(@__DIR__)
+end
+
+@testset "Quokka: restart from a converted checkpoint" begin
+    chk = joinpath(PSCALAR, "chk0000004")
+    inputs = joinpath(PSCALAR, "inputs.toml")
+    mktempdir() do dir
+        file, s = quokka_to_checkpoint(chk, joinpath(dir, "restart"); inputs,
+                                       corner=[3, 2, 1], box_size=[10, 6, 8])
+        @test endswith(file, ".honghu")
+        sim = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars)
+        load_checkpoint!(sim, file)
+        g = sim.grid
+        @test sim.U[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] == s.U
+        @test sim.t == s.t && sim.dt == s.dt && sim.step == s.step == 4
+        # loading the snapshot directly gives the same state, ghost cells included
+        sim2 = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars)
+        load_quokka!(sim2, chk; inputs, corner=[3, 2, 1], box_size=[10, 6, 8])
+        @test sim2.U == sim.U && sim2.t == sim.t && sim2.step == sim.step
+        # and the run goes on from Quokka's time and step
+        step!(sim2)
+        @test sim2.step == 5 && sim2.t > s.t && all(isfinite, sim2.U)
+        # a simulation of another extent, or without the scalar, is refused
+        @test_throws ArgumentError load_quokka!(Simulation(; n=s.n, nscalars=1), s)
+        @test_throws ArgumentError load_quokka!(Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi), s)
+        @test_throws ArgumentError load_quokka!(Simulation(; n=(4, 4, 4), nscalars=1), s)
+    end
+end
+
+@testset "run! numbers its snapshots from start_index" begin
+    mktempdir() do dir
+        sim, _ = P.sod_shock_tube(nx=16)
+        run!(sim; tmax=sim.t + 0.01, outdir=dir, start_index=7, verbose=false)
+        files = filter(f -> endswith(f, ".vti"), readdir(dir))
+        @test first(files) == "data_00007.vti" && !("data_00000.vti" in files)
+        @test_throws ArgumentError run!(sim; tmax=sim.t + 0.01, outdir=dir, start_index=-1,
+                                        verbose=false)
+    end
+end

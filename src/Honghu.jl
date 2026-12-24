@@ -150,6 +150,7 @@ include("sinks.jl")              # sink particles: accretion and formation
 include("supernova.jl")          # supernova feedback from massive star particles
 include("simulation.jl")
 include("output.jl")
+include("quokka_io.jl")       # Quokka checkpoints and plotfiles, read into a state or a checkpoint
 include("plotting.jl")
 include("metrics.jl")
 include("compare.jl")
@@ -202,6 +203,7 @@ export Boundaries, Periodic, Outflow, Reflecting, Fixed, FunctionBC
 
 # output
 export write_vtk, write_line, write_particles, save_checkpoint, load_checkpoint!
+export QuokkaSnapshot, read_quokka, load_quokka!, quokka_to_checkpoint
 
 # metrics and comparison
 export relative_l1, relative_l2, default_metrics

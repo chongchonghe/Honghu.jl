@@ -1,0 +1,17 @@
+geometry.prob_lo = [0.0, 0.0, 0.0]
+geometry.prob_hi = [1.2, 0.6, 1.8]
+quokka.bc = ["reflecting", "reflecting", "reflecting"]
+amr.v = 0
+amr.n_cell = [16, 8, 24]
+amr.max_level = 0
+amr.max_grid_size = 8
+amr.blocking_factor = 8
+amr.n_error_buf = 3
+amr.grid_eff = 0.7
+do_reflux = 0
+do_subcycle = 0
+do_tracers = 0
+max_timesteps = 4
+plotfile_interval = 4
+checkpoint_interval = 4
+blast_problem.check_solution = false

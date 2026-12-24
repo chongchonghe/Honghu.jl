@@ -272,22 +272,10 @@ is written in the current format either way, format 4:
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
 """
 function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
-    fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
-    g = sim.grid
+    fn = _checkpoint_name(path)
     open(fn, "w") do f
-        write(f, _CHECKPOINT_MAGIC)
-        write(f, Int64(sizeof(T)))
-        for d in 1:3
-            write(f, Int64(g.n[d]))
-        end
-        for d in 1:3
-            write(f, Int64(g.ng[d]))
-        end
-        write(f, Float64(sim.t), Float64(sim.dt), Int64(sim.step))
-        write(f, Int64(has_radiation(sim) ? 1 : 0))
-        write(f, Int64(size(sim.U, 1)), Int64(size(sim.R, 1)))
-        write(f, Int64(has_mhd(sim) ? 1 : 0))
-        write(f, sim.U)
+        _write_checkpoint_head(f, sim.grid, sim.t, sim.dt, sim.step, sim.U, sim.R,
+                               has_radiation(sim), has_mhd(sim))
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
             for d in 1:3
@@ -309,6 +297,29 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
         end
     end
     return fn
+end
+
+_checkpoint_name(path) =
+    endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
+
+# Everything of a format-4 file up to the end of `U`: the one place the header is
+# written, shared with `quokka_to_checkpoint`, which writes a file without a `Simulation`.
+function _write_checkpoint_head(f, g::CartesianGrid, t, dt, step, U::Array{T,4}, R::Array{T,4},
+                                hasrad::Bool, hasmhd::Bool) where {T}
+    write(f, _CHECKPOINT_MAGIC)
+    write(f, Int64(sizeof(T)))
+    for d in 1:3
+        write(f, Int64(g.n[d]))
+    end
+    for d in 1:3
+        write(f, Int64(g.ng[d]))
+    end
+    write(f, Float64(t), Float64(dt), Int64(step))
+    write(f, Int64(hasrad ? 1 : 0))
+    write(f, Int64(size(U, 1)), Int64(size(R, 1)))
+    write(f, Int64(hasmhd ? 1 : 0))
+    write(f, U)
+    return nothing
 end
 
 _write_name(f, s::Symbol) = (b = codeunits(String(s)); write(f, Int64(length(b))); write(f, b))
