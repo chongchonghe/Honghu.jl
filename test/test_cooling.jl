@@ -242,6 +242,12 @@ const YR = Honghu.CGS.year
             @test abs(T / Tex - 1) < bound
         end
         @test_throws ArgumentError PowerLawCooling(; Lambda0=-1.0, alpha=0.5)
+        # a cell's work count is packed in 30 bits, so the solvers refuse a cap above it
+        @test HeunEulerCooling(; max_steps=2^30 - 1).max_steps == 2^30 - 1
+        @test_throws ArgumentError HeunEulerCooling(; max_steps=2^30)
+        @test ExactCooling(; max_segments=2^30 - 1).max_segments == 2^30 - 1
+        @test_throws ArgumentError ExactCooling(; max_segments=2^30)
+        @test_throws ArgumentError ExactCooling(; max_segments=0)
         @test_throws ArgumentError Cooling(PowerLawCooling(; Lambda0=1e-22, alpha=0.5);
                                            solver=ExactCooling())
     end

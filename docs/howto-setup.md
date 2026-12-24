@@ -41,7 +41,7 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
                  cfl = 0.4)
 ```
 
-`flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka.
+`flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka. It runs on a GPU too (`Honghu.on_backend`), where the Riemann kernel flattens the interface states as it reads them.
 
 ### The initial conditions
 
@@ -74,6 +74,8 @@ run!(sim; tmax = 0.2)
 ```
 
 The radiation has its own conditions, `radiation_boundaries`, which default to `boundaries`.
+
+On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. `on_backend` refuses one that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit.
 
 ### Units
 
@@ -469,6 +471,27 @@ run!(sim; tmax = 0.5)
 ```
 
 With several operators that do not commute, use `order`: it is `SourceForward` before the step and `SourceReverse` after it, so the second half can apply them in the reverse order. Self-gravity and a uniform field are built in and need no hook.
+
+### A source of one cell, on the CPU or a GPU
+
+A source that changes each cell from its own state alone is a `CellSource(f)`: `f(u, x, y, z, t, dt, order)` takes the cell's conserved state `u`, the tuple `(rho, rho vx, rho vy, rho vz, E, rho X_1, ...)` of `5 + nscalars` numbers, its centre and the half step, and returns the new state. The simulation applies it to every interior cell, at the same two half steps, in a cell kernel: on the CPU it is threaded, and after [`on_backend`](reference/simulation.qmd#on_backend) it runs on the GPU, where a function `f(sim, t, dt, order)` is refused, because it loops over the cells on the host. `f` must be pure: it may read the numbers it captures but must not change anything, since the cells run in any order and at once. `order` is `SourceForward` or `SourceReverse`, as for the function form. On a GPU `f` must be `isbits` and allocate nothing, as a `FunctionBC` must. The field above, as a `CellSource`:
+
+```julia
+using Honghu
+function midplane_kick(u, x, y, z, t, dt, order)
+    dp = -sign(y - 0.5) * u[1] * dt
+    return (u[1], u[2], u[3] + dp, u[4], u[5] + dp * (u[3] + dp / 2) / u[1])
+end
+sim = Simulation(n = (64, 64, 1), strang_sources = CellSource(midplane_kick),
+                 boundaries = Boundaries((Periodic(), Periodic()), (Reflecting(), Reflecting()),
+                                         (Periodic(), Periodic())))
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1.0, p = 1.0 - abs(y - 0.5))
+end
+run!(sim; tmax = 0.5)
+```
+
+A source that needs more than its cell, such as a gradient or a sum over the box, stays a function of `sim`, on the CPU.
 
 ## Add your own physics
 

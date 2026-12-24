@@ -171,6 +171,98 @@ Quokka's `enum class SourceOrder { forward, reverse }`.
 @enum SourceOrder SourceForward SourceReverse
 
 """
+    CellSource(f)
+
+A user source that changes each cell from its own state alone, given as the
+`strang_sources` of [`Simulation`](@ref): `f(u, x, y, z, t, dt, order) -> u_new`,
+where `u` is the cell's conserved gas state as a tuple, `(rho, mx, my, mz, E, rho X_1,
+...)`, `NHYDRO + nscalars` numbers (with MHD `E` holds the field's energy too),
+`(x, y, z)` the cell's centre, `t` the time of the half step's end that touches the
+advance (`sim.t` before the advance, `sim.t + dt_step` after it: the two half steps
+together are the trapezoid rule), `dt` the half step's length and `order` its
+[`SourceOrder`](@ref), as a function `strang_sources` receives them. It returns the
+new state, a tuple of the same length, whose type inference can tell. The simulation
+applies it to every interior cell, for half a step before the advance and half after
+it, as it calls a function `strang_sources`.
+
+`f` must be pure: it may read the numbers it captures, but must not change anything,
+because the cells are called in any order and at the same time, on many threads and,
+on the CPU, several cells to a vector instruction.
+
+It is the form a device can run: `f` is called inside a cell kernel
+([`launch!`](@ref)), so it runs wherever the simulation runs, a GPU after
+[`on_backend`](@ref) included. A function `f(sim, t, dt, order)` instead loops over
+the cells itself, on the host, so a simulation on a device refuses it. On a device `f`
+must be isbits (a function, or a callable struct or closure holding only numbers and
+tuples: an array it needs goes to the device by other means) and compile for the
+device (no allocation, no strings, no exceptions). A transcendental function (`exp`,
+`sin`) is the device's own there and may differ from the CPU's by an ulp.
+
+```julia
+# a uniform field along -z, as a momentum and energy kick (gz = 1)
+kick(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
+                                  u[5] - u[4] * dt + u[1] * dt^2 / 2)
+Simulation(n = (64, 64, 64), strang_sources = CellSource(kick))
+```
+
+What a cell needs beyond its own state (a gradient, a sum over the box) does not fit
+this form; that is the function form's job, on the CPU.
+"""
+struct CellSource{F}
+    f::F
+end
+
+# The rows `f` returns, checked once when the simulation is built, by inference, or, where
+# inference does not give the length, by calling it once on a state of ones: a kernel
+# cannot report the mismatch. A `Union` of return types is refused, since its length can
+# depend on the cell.
+function _check_cell_source(src::CellSource, nvar::Int, ::Type{T}) where {T}
+    R = Base.promote_op(src.f, NTuple{nvar,T}, T, T, T, T, T, SourceOrder)
+    R isa Union && throw(ArgumentError(
+        "CellSource: f returns a Union of types ($R), whose length may depend on the cell; " *
+        "return one tuple type"))
+    m = _returned_rows(R)
+    if m === nothing
+        v = try
+            src.f(ntuple(_ -> one(T), nvar), zero(T), zero(T), zero(T), zero(T), zero(T),
+                  SourceForward)
+        catch err
+            throw(ArgumentError("CellSource: the length of what f returns could not be checked: " *
+                                "inference does not give it, and f threw $(typeof(err)) on a " *
+                                "state of ones; return a tuple whose type inference can tell"))
+        end
+        m = length(v)
+    end
+    m == nvar ||
+        throw(DimensionMismatch("CellSource returns $m components but the state has $nvar"))
+    return nothing
+end
+
+_returned_rows(R) = !(R isa DataType) ? nothing :
+                    R <: Tuple && !Base.isvatuple(R) ? fieldcount(R) :
+                    R <: SVec ? R.parameters[1] : nothing
+
+# The user's source on one cell, a kernel for `launch!`: the state loaded, the function
+# called, the result stored.
+@inline function _cell_source!(i, j, k, U::AbstractArray{T,4}, f::F, g, t, dt, order,
+                               nv::Val{N}) where {T,F,N}
+    u = _load_rows(U, nv, i, j, k)
+    x, y, z = cellcenter(g, i, j, k)
+    v = f(u, x, y, z, t, dt, order)
+    _store_rows!(U, ntuple(n -> T(v[n]), nv), i, j, k)    # checked: a short `v` throws
+    return nothing
+end
+
+# The user's sources: a function of the simulation is called, a `CellSource` launched
+# over the interior on the simulation's backend.
+@inline _user_source!(f, sim, t, dt, order) = (f(sim, t, dt, order); nothing)
+@inline function _user_source!(src::CellSource, sim, t, dt, order)
+    launch!(sim.hw.backend, interior_box(sim.grid), _cell_source!, sim.U, src.f, sim.grid, t,
+            dt, order, Val(nhydrovars(sim)))
+    return nothing
+end
+
+"""
     HydroWorkspace{T}
 
 Scratch arrays for the hydrodynamic sweeps. Allocated once per simulation.
@@ -181,9 +273,11 @@ otherwise; it is the one field that may be changed after construction, which is
 how the tests run a whole simulation's hydrodynamic passes through
 [`KABackend`](@ref). Any backend but `CPUThreads` runs the sweep as one whole-grid
 box, never tiled. The arrays are of type `A`: `Array` on the CPU, a device array
-after [`on_backend`](@ref).
+after [`on_backend`](@ref). `C` and `CD` are the types of the shock-flattening
+coefficients `chi` and `chid`: `Nothing` without flattening, arrays on the same device as `A` with it.
 """
-mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4}}
+mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},C<:Union{Nothing,AbstractArray{T,3}},
+                              CD<:Union{Nothing,AbstractArray{T,4}}}
     const prim::A
     const qL::A
     const qR::A
@@ -192,8 +286,8 @@ mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4}}
     const U0::A
     const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
-    const chi::Union{Nothing,Array{T,3}}         # shock flattening: the coefficient of each cell
-    const chid::Union{Nothing,Array{T,4}}        # ... and along each direction
+    const chi::C                                 # shock flattening: the coefficient of each cell
+    const chid::CD                               # ... and along each direction
 end
 
 function HydroWorkspace(g::CartesianGrid{T}, nvar::Integer=NHYDRO;
@@ -267,7 +361,9 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     uniform field `external_gravity`, and radiative cooling `cooling`.
   - `strang_sources = nothing` : callable `f(sim, t, dt, order)` applied at
     `dt/2` before the advance and `dt/2` after it, mutating `sim.U` and `sim.R`
-    in place. See [`SourceOrder`](@ref).
+    in place. See [`SourceOrder`](@ref). Or a [`CellSource`](@ref), a function of
+    one cell's state that the simulation applies to every cell, which runs on a
+    device too.
   - `cooling = nothing` : a [`Cooling`](@ref) to cool and heat the gas, for half a
     step before the advance and half after it, around the user's `strang_sources`
     (before them on the way out, after them on the way back). Needs `hydro = true`
@@ -509,6 +605,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
              !flattening ? 0 : mhd ? mhd_riemann_ghosts(reconstruction) + 3 : 4)
     grid = CartesianGrid(; n, xlo, xhi, nghost=ng, T)
     nvar = NHYDRO + nscalars
+    strang_sources isa CellSource && _check_cell_source(strang_sources, nvar, T)
     U = allocate(grid, nvar)
     nrad = radiation === nothing ? 0 : nradvars(radiation)
     Rarr = radiation === nothing ? Array{T,4}(undef, 0, 0, 0, 0) : allocate(grid, nrad)
@@ -898,8 +995,7 @@ end
 # whether it runs the device form of the sweeps, `_fused_hydro_rhs!`: off the CPU, for
 # the hydrodynamics whose sweep has cell kernels throughout (the MHD sweep has a
 # device form of its own, `_mhd_sweep!`).
-_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) &&
-                                 has_tiled_method(sim.reconstruction) && sim.hw.chi === nothing
+_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) && has_tiled_method(sim.reconstruction)
 _fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
 
 """
@@ -924,19 +1020,23 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     backend = sim.hw.backend
     has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend)    # first: U's ghosts read them
     _fill_gas_ghosts!(sim, U, sim.t)
-    if sim.nscalars == 0 && _fuses_floors(sim)
-        # a device: the two passes in one (`_floor_cons2prim!`)
-        sim.diag.floors_hydro += _floor_cons2prim!(sim.hw.prim, U, sim.eos, g, sim.floors,
-                                                   sim.B, backend)
+    if _fuses_floors(sim)
+        # a device: the three passes in one (`_floor_cons2prim!`)
+        nh, ns = _floor_cons2prim!(sim.hw.prim, U, sim.eos, g, sim.floors, sim.B, backend,
+                                   sim.nscalars, sim.chemistry !== nothing)
+        sim.diag.floors_hydro += nh
+        sim.diag.floors_scalar += ns
     else
         sim.diag.floors_hydro += enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars;
                                                  bfield=sim.B, backend)
-        sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing)
+        sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing;
+                                                         backend)
         cons2prim!(sim.hw.prim, U, sim.eos, g, sim.nscalars; bfield=sim.B, backend)
     end
     has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g; backend)
     sim.hw.chi === nothing ||
-        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g, Val(has_mhd(sim) && sim.mw.eint))
+        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g,
+                                 Val(has_mhd(sim) && sim.mw.eint); backend)
     has_mhd(sim) && mhd_prepare!(sim)
     # The first active direction overwrites `dU` rather than adding to it, which
     # saves zeroing it first. Only the interior of `dU` is written or read.
@@ -952,7 +1052,7 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
         hw = sim.hw
         _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
-                          sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend)
+                          sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend, hw.chi)
     elseif dfirst !== nothing && has_mhd(sim) && _fuses_mhd_rhs(sim)
         # ... and with MHD: the face arrays of every direction too, then one update
         _fused_mhd_rhs!(dU, sim, (sim.hw.flux, sim.hw.qL, sim.hw.qR), upd)
@@ -1223,7 +1323,7 @@ function timestep(sim::Simulation{T}) where {T}
         backend = sim.hw.backend
         if has_boris(sim)
             cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B, backend)
-            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris)
+            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris; backend)
         else
             dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
         end
@@ -1362,10 +1462,11 @@ kept.
     order === SourceForward && _builtin_sources!(sim, dt, order)
     if f !== nothing
         rhoA = _kick_inertia(sim)
-        rhoA === nothing || threaded_copyto!(sim.hw.U0, sim.U)   # free outside the advance
-        f(sim, t, dt, order)
+        backend = sim.hw.backend
+        rhoA === nothing || _copyto!(backend, sim.hw.U0, sim.U)   # free outside the advance
+        _user_source!(f, sim, t, dt, order)
         rhoA === nothing ||
-            launch!(CPUThreads(), interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
+            launch!(backend, interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
     end
     order === SourceReverse && _builtin_sources!(sim, dt, order)
     # A source can push a cell out of the admissible set, and the radiation coupling
@@ -1443,7 +1544,8 @@ function enforce_state!(sim::Simulation)
     # Also with hydro off: a Strang source or the initial conditions can still
     # leave a scalar negative, and the scalars are not the gas's to repair.
     if sim.nscalars > 0
-        m = enforce_scalar_floors!(sim.U, sim.grid, sim.nscalars, sim.chemistry !== nothing)
+        m = enforce_scalar_floors!(sim.U, sim.grid, sim.nscalars, sim.chemistry !== nothing;
+                                   backend=sim.hw.backend)
         sim.diag.floors_scalar += m
         n += m
     end
@@ -1480,13 +1582,32 @@ sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count and the time step. It covers the hydrodynamics (PCM, PLM
-or PPM; HLLC or LLF; `Periodic`, `Outflow` or `Reflecting` boundaries) and ideal
-MHD with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost
-faces, the EMFs, the induction update and `divergence_b` included), and
-refuses a simulation with anything else: radiation, a Boris correction, gravity,
-particles, mass scalars, chemistry, user sources or shock flattening. On the
-CPU, the tile of `tile = :auto` is chosen again.
+host but the floor count, the time step and the cooling's work counts; with
+self-gravity the host also reads whether the density changed (once per kick) and the
+residual norm after every V-cycle, and solves the multigrid's bottom level itself,
+its right-hand side copied over and the answer back. Without cooling or self-gravity
+the state is that of a CPU run with `flush_subnormals = false` to the bit. With
+cooling the device's `log1p` and `^` are its own and differ from Julia's in the last
+bit: [`ExactCooling`](@ref) turns that into round-off, while
+[`HeunEulerCooling`](@ref) can take another substep sequence, a difference of its
+own error tolerance. It covers the
+hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
+`Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
+boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
+with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces,
+the EMFs, the induction update and `divergence_b` included), self-gravity (the
+multigrid solver, James's method for isolated boundaries and the kicks, its norms
+and mean the device's own reductions, so that the potential agrees with the CPU's
+to the solver's tolerance rather than to the bit) and a uniform `external_gravity`,
+with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state, with
+radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table of a
+[`ResampledCooling`](@ref) moved with the state), and with any of the Boris
+corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step,
+the two-inertia solvers and the step's bound), and refuses a simulation with
+anything else: radiation, particles, chemistry, a reconstruction without a cell
+kernel, a user source given as a function of the simulation, a boundary condition of
+the user's own, or a `FunctionBC` or `CellSource` whose function is not `isbits`. On
+the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1498,46 +1619,54 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     # the face-centred field and the MHD scratch move with the gas
     B = has_mhd(sim) ? _field_to(backend, sim.B) : nothing
     mw = has_mhd(sim) ? _workspace_to(backend, sim.mw) : nothing
+    # self-gravity's solver and cache move with the gas
+    gw = sim.gw === nothing ? nothing : _gravity_to(backend, sim.gw)
     mv(A) = to_backend(backend, A)
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
-                         hw.chi, hw.chid)
-    return Simulation(g, sim.eos, sim.radiation, sim.reconstruction,
+                         hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid))
+    return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      _tables_to(backend, sim.cooling), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
-                      sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, sim.gw,
+                      sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, sim.particles, sim.sw, deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics and ideal MHD alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity and radiative cooling alone; " *
                                    "this simulation has $what"))
-    sim.hydro_enabled || no("hydro = false")
     has_radiation(sim) && no("radiation")
-    # MHD runs on a device; its Boris corrections do not yet
-    has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
-    sim.gw === nothing || no("self-gravity")
-    sim.external_gravity === nothing || no("an external field")
     has_particles(sim) && no("particles")
-    sim.nscalars > 0 && no("mass scalars")
     sim.chemistry === nothing || no("chemistry")
-    sim.strang_sources === nothing || no("user sources (strang_sources)")
-    sim.cooling === nothing || no("cooling")
-    # a kernel argument must be isbits on a device; `TabulatedEOS` holds its table
-    isbitstype(typeof(sim.eos)) ||
-        no("the equation of state $(nameof(typeof(sim.eos))), which holds arrays a device kernel cannot take")
-    sim.hw.chi === nothing || no("shock flattening")
+    # a user source runs in a cell kernel only as a `CellSource`
+    src = sim.strang_sources
+    src === nothing || src isa CellSource ||
+        no("user sources (strang_sources) given as a function of the simulation, which loops " *
+           "over the cells on the host; a device takes a CellSource")
+    src isa CellSource && !isbits(src) &&
+        no("a CellSource whose function is not isbits, which a device kernel cannot take")
+    # cooling runs on a device, its table moved there with it (`_map_tables`)
+    sim.cooling === nothing || _device_ready(sim.cooling) ||
+        no("the cooling $(nameof(typeof(sim.cooling.f))) with $(nameof(typeof(sim.cooling.solver))), " *
+           "which a device kernel cannot take: it is not isbits once its tables are moved " *
+           "(`_map_tables`, `_kernel_form`)")
+    # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
+    _device_ready(sim.eos) ||
+        no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
+           "it is not isbits once its tables are moved (`_map_tables`)")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
     for d in 1:3, side in 1:2
         sim.grid.active[d] || continue
         bc = facebc(sim.boundaries, d, side)
-        bc isa Union{Periodic,Outflow,Reflecting} ||
-            no("a $(nameof(typeof(bc))) boundary, which has no cell kernel")
+        bc isa Union{Periodic,Outflow,Reflecting,Fixed,FunctionBC} ||
+            no("a $(nameof(typeof(bc))) boundary, which has no cell kernel (a FunctionBC does)")
+        bc isa FunctionBC && !isbits(bc) &&
+            no("a FunctionBC whose function is not isbits, which a device kernel cannot take")
     end
     return nothing
 end

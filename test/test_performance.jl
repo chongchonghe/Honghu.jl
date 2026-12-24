@@ -90,6 +90,28 @@ end
     @test bytes_per_cell(() -> Honghu.enforce_floors!(sim.U, sim.eos, g, sim.floors, 2), sim) < LIMIT
     @test bytes_per_cell(() -> Honghu.enforce_scalar_floors!(sim.U, g, 2), sim) < LIMIT
     @test bytes_per_cell(() -> Honghu.enforce_scalar_floors!(sim.U, g, 2, true), sim) < LIMIT
+    # ... and the kernels a device runs: the floors through `CPUSerial`, the held faces
+    # (`_held_ghost_cell!`, which `CPUSerial` launches where `CPUThreads` fills slabs)
+    # and a `CellSource`
+    be = Honghu.CPUSerial()
+    @test bytes_per_cell(() -> Honghu.enforce_scalar_floors!(sim.U, g, 2, true; backend=be), sim) < LIMIT
+    held = Boundaries((Fixed((1.0, 0.0, 0.0, 0.0, 1.5, 0.4, 0.6)), Outflow()),
+                      (FunctionBC((x, y, z, t) -> (1.0, 0.0, t, 0.0, 1.5 + t^2 / 2, x, y)), Periodic()),
+                      (Periodic(), Periodic()))
+    @test bytes_per_cell(() -> Honghu.fill_ghosts!(sim.U, held, g, 0.5; momentum_blocks=1,
+                                                   backend=be), sim) < LIMIT
+    @test bytes_per_cell(() -> Honghu._floor_cons2prim!(hw.prim, sim.U, sim.eos, g, sim.floors,
+                                                        nothing, Honghu.CPUThreads(), 2), sim) < LIMIT
+    for D in 1:3   # the Riemann kernel of a device with the scalar fluxes, on `FaceStates`
+        qL = Honghu.FaceStates{:L}(hw.prim, PPM(), Val(D))
+        qR = Honghu.FaceStates{:R}(hw.prim, PPM(), Val(D))
+        @test bytes_per_cell(() -> Honghu.launch!(be, Honghu.face_ranges(g, Val(D)),
+                                                  Honghu._hydro_scalar_flux_cell!, hw.flux, qL, qR,
+                                                  hw.prim, sim.eos, sim.riemann, Val(D), 5 / 3,
+                                                  true, true, Val(2)), sim) < LIMIT
+    end
+    src = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4] - u[1] * dt, u[5], u[6], u[7]))
+    @test bytes_per_cell(() -> Honghu._user_source!(src, sim, 0.0, 0.1, SourceForward), sim) < LIMIT
 end
 
 @testset "MHD kernels do not allocate per cell" begin
@@ -135,6 +157,7 @@ end
     dtb = timestep(s)
     Honghu.boris_inertia!(s, dtb)
     @test bytes_per_cell(() -> Honghu.boris_inertia!(s, dtb), s) < LIMIT
+    @test bytes_per_cell(() -> timestep(s), s) < LIMIT   # the step's bound, a launch_reduce
     copyto!(s.hw.U0, s.U)
     upd = (0.5, s.hw.U0, 0.5, 1e-4)
     @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT
@@ -157,6 +180,15 @@ end
         ic(x, y, z) = (rho=1 + 0.5sinpi(2x), vx=-sinpi(2x), p=1 + 0.8cospi(2x))
         set_initial_conditions!(mhd ? (x, y, z) -> (; ic(x, y, z)..., bx=0.5) : ic, s)
         @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s), s) < LIMIT
+        # ... and the kernels a device runs: the coefficients, and the fused fluxes that
+        # flatten the face states as they read them (`FaceStates` with `chi`)
+        h = s.hw
+        @test bytes_per_cell(() -> Honghu.flattening_coefficients!(h.chi, h.chid, h.prim, s.eos, s.grid,
+                                                                   Val(mhd); backend=Honghu.CPUSerial()), s) < LIMIT
+        mhd || @test bytes_per_cell(() -> Honghu._fused_hydro_rhs!(h.dU, h.prim, (h.flux, h.qL, h.qR), s.reconstruction,
+                                                                   s.eos, s.riemann, s.grid, Honghu.nhydrovars(s), 0,
+                                                                   nothing, Honghu.CPUSerial(), h.chi), s) < LIMIT
+        mhd && @test bytes_per_cell(() -> Honghu._fused_mhd_fluxes!(h.flux, s, Val(1)), s) < LIMIT
     end
 
     # outflow: the ghost faces integrated across the boundary, and the ghost energies
@@ -354,6 +386,21 @@ end
     for (a, b) in (((16, 16, 16), (32, 32, 32)), ((64, 64, 1), (128, 128, 1)))
         @test solve_bytes(b) < 2 * solve_bytes(a)
     end
+end
+
+@testset "isolated Poisson: the boundary kernels do not allocate per cell" begin
+    # James's step between the two solves: the block moments, the node potentials and
+    # their interpolation, each a cell kernel per face (threaded, so a cost per launch).
+    n = 32
+    ob = Honghu.OpenBoundaryPoisson((n, n, n), ntuple(_ -> 1.0 / n, 3))
+    ir, jr, kr = Honghu.interior_ranges(ob)
+    Honghu.poisson_rhs(ob)[ir, jr, kr] .= [exp(-40((i / n - 0.5)^2 + (j / n - 0.5)^2 + (k / n - 0.5)^2))
+                                           for i in ir, j in jr, k in kr]
+    Honghu.poisson_solve!(ob)
+    boundary!() = (nb = Honghu._compute_moments!(ob); Honghu._compute_node_potential!(ob, nb);
+                   Honghu._interpolate_potential!(ob))
+    boundary!()
+    @test minimum(@allocated(boundary!()) for _ in 1:3) / n^3 < 8.0
 end
 
 @testset "self-gravity: the kick and a step do not allocate per cell" begin

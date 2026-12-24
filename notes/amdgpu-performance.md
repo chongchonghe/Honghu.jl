@@ -297,3 +297,51 @@ At 512x256x256, one GCD of an MI250X runs AthenaK's MHD wave at 220 Mzcps agains
 AthenaK's 190 on an MI250 GCD, 16% faster; hydrodynamics on the same problem is 461 against 405.
 The CPU simulation `on_backend` copies from held 512x256x256 MHD in the host memory of
 a one-GCD job, with its 62 rows per cell against hydrodynamics' 35.
+
+## Shock flattening
+
+`Simulation(flattening = true)` on the device (PR #57). The coefficients are two cell kernels
+per stage, `_flat_dir_cell!` (the coefficient along each direction, into `chid`) and
+`_flat_min_cell!` (the smallest over a cell and its neighbours, into `chi`). The Riemann
+kernel reads `chi` and flattens each edge as `FaceStates` computes it (`_flat_edge`), so the
+fused sweep stays. The case is the 3D Sedov blast at 256^3 with PPM, HLLC and SSP-RK2,
+`MI250X_WORKGROUPS`, on one GCD (ROCm 6.4.1, Julia 1.13.4). Mzcps is over 200 steps; the
+kernel times come from `rocprofv3 --kernel-trace` over 20 steps and are per launch.
+
+| version                                                          | Mzcps | `_flat_dir_cell!` | `_flat_min_cell!` | Riemann, one direction |
+|:-----------------------------------------------------------------|------:|------------------:|------------------:|-----------------------:|
+| no flattening                                                    | 357.4 |                 — |                 — |                4.85 ms |
+| first port: a loop over a runtime direction `d`                  | 268.9 |           5.64 ms |           1.19 ms |                5.13 ms |
+| each direction written out (`Val(D)`)                            | 291.1 |           3.20 ms |           1.20 ms |                5.14 ms |
+| ... and the convergence test first, before the jump is computed  | 303.9 |           1.95 ms |           1.20 ms |                5.14 ms |
+
+What was kept:
+
+- **Each direction written out.** With `for d in 1:3` over `idx[d]` and `_unit(d)`, the
+  directional kernel took longer than the Riemann solves of a direction. No kernel used scratch
+  (`Private_Segment_Size` 0 throughout), so it was not a spill. Taking `Val(D)` per direction
+  (`_flat_chi_along`, `_flat_min_along`) cut the kernel by 43%.
+- **The convergence test first.** Outside a converging flow the coefficient is 1 whatever the
+  jump (Miller & Colella 2002, Eq. 77), so `_flat_chi_dir` now returns before it loads the five
+  pressures and computes the two divisions and the sound speed. The bits are the same. In the
+  Sedov blast most cells are at rest; a flow converging everywhere would gain less.
+
+After both changes, flattening costs 15% of the step (303.9 Mzcps against 357.4). Per stage
+that is 3.15 ms of coefficient kernels and 0.9 ms more of Riemann kernels (the load of `chi`
+at both sides of each face, and the select).
+
+What was measured and not kept:
+
+- **A branchless `_flat_edge`** (`ifelse(c < 1, mix, e)`, with the cell's mean always loaded):
+  268.6 Mzcps against 268.9.
+- **The coefficients in one kernel** (`_flat_chi_cell!`, which computes each directional
+  coefficient where it is needed instead of storing `chid`): 271.5 against 268.3 with the
+  first port, and 306.9 against 303.9 after both changes, 1%. The directional coefficient is
+  then computed three times. In a flow that converges in most cells that triples the work, so
+  the two passes stayed.
+- **Upper bound on the cost of the `chi` loads:** with `_flat_edge` returning the edge
+  unflattened (wrong, measured only), 274.9 against 268.9, 2%.
+- **Coefficients only where they are read.** The kernels run over the whole array (262^3
+  with PPM's ghosts). The cells whose `chi` the sweeps read are 258^3 for hydrodynamics. The
+  difference is 5% of 3.15 ms per stage, under 0.5% of a step, and MHD reads more rows into
+  the ghosts. Not tried.
