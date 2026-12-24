@@ -45,8 +45,9 @@ Strang-split source, applied for half a step either side of the advance.
   - `solenoidal_weight`: 1 drives a divergence-free field, 0 a curl-free one, 0.5 the
     natural mixture (Federrath et al. 2010, eq. 6). The rms of the field does not depend
     on it (their eq. 9).
-  - `amplitude`: a factor on the field, one per direction or one for all (TurbGen's
-    `ampl_factor`); with `auto_amplitude` it is where the adjustment starts.
+  - `amplitude`: one per direction or one for all, TurbGen's `ampl_factor`: the field
+    scales as `amplitude^1.5`, as in TurbGen, so that 2 drives 2.83 times as hard. With
+    `auto_amplitude` it is where the adjustment starts.
   - `auto_amplitude`: from `0.1 t_turb` on, adjust the amplitude at each pattern
     update so that the gas's velocity dispersion approaches `velocity_dispersion`
     (TurbGen's `ampl_auto_adjust`).
@@ -98,8 +99,10 @@ function TurbulentDriving(; velocity_dispersion::Real, driving_wavenumber::Real=
         throw(ArgumentError("velocity_dispersion must be positive, got $velocity_dispersion"))
     driving_wavenumber > 0 ||
         throw(ArgumentError("driving_wavenumber must be positive, got $driving_wavenumber"))
-    length(wavenumbers) == 2 && 0 <= wavenumbers[1] <= wavenumbers[2] ||
-        throw(ArgumentError("wavenumbers must be (k_min, k_max) with 0 <= k_min <= k_max, got $wavenumbers"))
+    # k = 0 is a uniform acceleration, not a mode: its spectral weight is infinite, and
+    # its projection divides by |k| = 0
+    length(wavenumbers) == 2 && 0 < wavenumbers[1] <= wavenumbers[2] ||
+        throw(ArgumentError("wavenumbers must be (k_min, k_max) with 0 < k_min <= k_max, got $wavenumbers"))
     spectrum in (:band, :paraboloid, :power_law) ||
         throw(ArgumentError("spectrum must be :band, :paraboloid or :power_law, got :$spectrum"))
     0 <= solenoidal_weight <= 1 ||
@@ -255,8 +258,8 @@ The state of a simulation's turbulence driving, `sim.turbulence`, built from a
 phases `ou`, the random sequence's `seed`, the pattern number `step`), the amplitude
 factor (`amplitude`, which `auto_amplitude` adjusts; TurbGen's `ampl_factor^1.5`), and
 the acceleration field of the current pattern (`acc`, three components per cell).
-`bias` is the mean velocity the forcing has given the gas and not removed: zero to
-round-off with `remove_mean_flow`. `t_turb` is the turnover time, the OU process's
+`bias` is the mean velocity the forcing has given the gas, kept without
+`remove_mean_flow` (zero with it, which removes that momentum in every call). `t_turb` is the turnover time, the OU process's
 correlation time.
 """
 mutable struct TurbulenceDriver{T,A4<:AbstractArray{T,4},A3<:AbstractArray{T,3},A2<:AbstractArray{T,2},V5,V14}
@@ -363,9 +366,11 @@ _pattern_due(d::TurbulenceDriver, t) = floor(Int, t / d.dt_pattern) > d.step
 # towards the target from the measured dispersion `vdisp` (TurbGen's `check_for_update`).
 function _advance_pattern!(d::TurbulenceDriver, t, vdisp::NTuple{3,Float64})
     p, ncmp = d.params, d.ndim
-    if p.auto_amplitude && vdisp[1] > 0 && t > 0.1 * d.t_turb
+    if p.auto_amplitude && t > 0.1 * d.t_turb
         d.amplitude = ntuple(3) do a
-            a > ncmp && return d.amplitude[a]
+            # a component still at rest has nothing to adjust to (TurbGen checks only the
+            # first, and would divide by zero for another)
+            (a > ncmp || !(vdisp[a] > 0)) && return d.amplitude[a]
             f = d.amplitude[a]
             fnew = f * (p.velocity_dispersion / vdisp[a] / sqrt(ncmp))^1.5
             # approach it over a time ~ t_turb, so as not to over- and undershoot
@@ -433,14 +438,21 @@ end
 # The sum of the tuples `f(i, j, k, args...)` over `box`. On the host each row is summed
 # in order into its own slot of `buf` and the rows are then added in order, so the sum
 # does not depend on the number of threads; a device adds in an order of its own.
-function _turb_sum(::_HostBackend, buf::Vector{V}, box, f::F, args::Vararg{Any,N}) where {V,F,N}
+function _turb_sum(backend::_HostBackend, buf::Vector{V}, box, f::F, args::Vararg{Any,N}) where {V,F,N}
     ir, jr, kr = box
     nj, j0, k0 = length(jr), first(jr), first(kr)
     length(buf) >= nj * length(kr) ||
         throw(DimensionMismatch("row buffer of $(length(buf)) for $(nj * length(kr)) rows"))
-    threaded_jk(jr, kr) do j, k
-        s = _turb_row(ir, j, k, f, args...)
-        @inbounds buf[(k-k0)*nj+(j-j0)+1] = s
+    if backend isa CPUSerial
+        # on the calling task, as `CPUSerial` promises
+        for k in kr, j in jr
+            @inbounds buf[(k-k0)*nj+(j-j0)+1] = _turb_row(ir, j, k, f, args...)
+        end
+    else
+        threaded_jk(jr, kr) do j, k
+            s = _turb_row(ir, j, k, f, args...)
+            @inbounds buf[(k-k0)*nj+(j-j0)+1] = s
+        end
     end
     acc = @inbounds buf[1]
     @inbounds for m in 2:(nj*length(kr))
@@ -551,24 +563,25 @@ function turbulence_step!(sim, t, dt)
     rhoA = _kick_inertia(sim)
     rho, w, wx, wy, wz = map(Float64, _turb_sum(backend, d.rows5, box, _turb_force_sums, sim.U,
                                                 d.acc, rhoA))
-    g0 = d.params.remove_mean_flow ? (wx / w, wy / w, wz / w) : (0.0, 0.0, 0.0)
-    # the mean velocity this call gives the gas: (sum of w (a - g0)) dt / its mass
-    d.bias = (d.bias[1] + dt * (wx - g0[1] * w) / rho, d.bias[2] + dt * (wy - g0[2] * w) / rho,
-              d.bias[3] + dt * (wz - g0[3] * w) / rho)
+    if d.params.remove_mean_flow
+        g0 = (wx / w, wy / w, wz / w)
+    else
+        g0 = (0.0, 0.0, 0.0)
+        # the mean velocity this call gives the gas: (sum of w a) dt / its mass
+        d.bias = (d.bias[1] + dt * wx / rho, d.bias[2] + dt * wy / rho, d.bias[3] + dt * wz / rho)
+    end
     launch!(backend, box, _turb_kick_cell!, sim.U, d.acc, T(dt), T(g0[1]), T(g0[2]), T(g0[3]),
             rhoA)
     return sim
 end
 
-# Quokka's check: a net flow that the forcing has given the gas, past 10% of the
-# dispersion, is an error when it was to be removed, and worth a warning when not.
+# Quokka's check: without `remove_mean_flow`, a net flow that the forcing has given the
+# gas past 10% of the dispersion is worth a warning.
 function _check_bias(d::TurbulenceDriver, t, vdisp)
     b, v = sqrt(sum(abs2, d.bias)), sqrt(sum(abs2, vdisp))
     b > 0.1 * v || return nothing
-    msg = "turbulence driving: the forcing has given the gas a mean velocity $b, more than 10% " *
-          "of its velocity dispersion $v, at t = $t"
-    d.params.remove_mean_flow && error(msg * ", though remove_mean_flow is on")
-    @warn msg * "; remove_mean_flow = true removes it" maxlog = 1
+    @warn "turbulence driving: the forcing has given the gas a mean velocity $b, more than " *
+          "10% of its velocity dispersion $v, at t = $t; remove_mean_flow = true removes it" maxlog = 1
     return nothing
 end
 

@@ -68,9 +68,9 @@ function turb_agreement(grid, mk)
     patterns = dev.turbulence.step == cpu.turbulence.step
     da = maximum(abs.(dev.turbulence.amplitude ./ cpu.turbulence.amplitude .- 1))
     scheme = schemename(cpu)
-    @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, %d patterns (equal %s), amplitude rel diff %.1e, bias %.1e, t = %.6e vs %.6e\n",
+    @printf("%s %s, %d steps: identical %s, max diff / scale %.2e, %d patterns (equal %s), amplitude rel diff %.1e, t = %.6e vs %.6e\n",
             grid, scheme, NAGREE, same, w, cpu.turbulence.step, patterns, da,
-            maximum(abs, dev.turbulence.bias), dev.t, cpu.t)
+            dev.t, cpu.t)
     return record_agreement!(TEST, grid, scheme, NAGREE, same, w, TOL; patterns_equal=patterns,
                              amplitude_rel_diff=da) && patterns
 end

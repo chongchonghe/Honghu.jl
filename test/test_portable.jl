@@ -1052,7 +1052,6 @@ end
         # compounded over 30 steps (measured 5e-13 of the momentum's scale)
         @test _close(a.U, b.U; rtol=1e-11)
         @test all(isapprox.(a.turbulence.amplitude, b.turbulence.amplitude; rtol=1e-12))
-        @test maximum(abs, b.turbulence.bias) <= 1e-14
         # and back to the host, which continues the run
         c = Honghu.on_backend(b, Honghu.CPUThreads())
         step!(c, Honghu.timestep(c))

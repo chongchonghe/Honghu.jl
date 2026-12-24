@@ -260,7 +260,8 @@ end
 
 @testset "turbulence driving: the same bits on any thread count" begin
     # the dispersion and the mean the kick removes are summed row by row and the rows
-    # combined in order, so the thread count cannot change them; 30 steps at 100 patterns
+    # combined in order: threaded (`CPUThreads`) or in one loop on the calling task
+    # (`CPUSerial`), the bits are the same; 30 steps at 100 patterns
     # per turnover see several patterns, each adjusted from the measured dispersion
     a = Honghu.Problems.turbulent_box(n=16, updates_per_turnover=100)[1]
     b = Honghu.on_backend(Honghu.Problems.turbulent_box(n=16, updates_per_turnover=100)[1],
