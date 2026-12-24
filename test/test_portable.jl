@@ -284,10 +284,10 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
 # about 0.7 in the ambient gas, above c_B0 = 0.2). Its z-faces have Bz = 0, where one
 # Alfven root of the two-inertia HLLD is S_M itself: the case that once rounded a face from
 # HLLD to HLL and moved the state by 2e-2 for an ulp of difference in the kick.
-function _boris_gravity_blast()
+function _boris_gravity_blast(; kw...)
     sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
                      boundaries=Boundaries(Periodic()),
-                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0))
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
         (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
@@ -768,24 +768,40 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60, nscalars=0)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60, nscalars=0, kw...)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
     sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
                      gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
-                     particles=(Gravitating(name=:p),))
+                     particles=(Gravitating(name=:p),), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
-        X = nscalars == 0 ? nothing : (r2 < 0.02 ? 0.9 : 0.1,)
+        X = nscalars == 0 ? nothing : ntuple(q -> q == 1 ? (r2 < 0.02 ? 0.9 : 0.1) : 0.05, nscalars)
         (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, X=X)
     end
+    return _add_blast_particles!(sim; np)
+end
+
+# `np` particles in a box of side `L`: masses up to `0.05M`, speeds of order `V`, and four
+# fast ones a thousandth of the box from the x and y faces, moving out.
+function _add_blast_particles!(sim; np=60, L=1.0, M=1.0, V=1.0)
     rng = Random.Xoshiro(7)
-    x = [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
-    y = [rand(rng, np - 4); 0.5; 0.5; 0.999; 0.001]
-    z = rand(rng, np)
-    vx = [randn(rng, np - 4); 3.0; -3.0; 0.0; 0.0]
-    vy = [randn(rng, np - 4); 0.0; 0.0; 3.0; -3.0]
-    add_particles!(sim, :p; x, y, z, mass=0.05 .* rand(rng, np), vx, vy, vz=randn(rng, np))
+    x = L .* [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
+    y = L .* [rand(rng, np - 4); 0.5; 0.5; 0.999; 0.001]
+    z = L .* rand(rng, np)
+    vx = V .* [randn(rng, np - 4); 3.0; -3.0; 0.0; 0.0]
+    vy = V .* [randn(rng, np - 4); 0.0; 0.0; 3.0; -3.0]
+    add_particles!(sim, :p; x, y, z, mass=0.05M .* rand(rng, np), vx, vy, vz=V .* randn(rng, np))
     return sim
+end
+
+# The CGS blast of `_tabulated_blast` (`TabulatedEOS`, a periodic box 10 pc across) with
+# self-gravity and particles of up to 5% of the box's mass, at 1 km/s.
+function _tabulated_particle_blast(; kw...)
+    L = 10 * Honghu.CGS.parsec
+    sim = _tabulated_blast(; boundaries=Boundaries(Periodic()),
+                           gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0),
+                           particles=(Gravitating(name=:p),), kw...)
+    return _add_blast_particles!(sim; L, M=1e-24 * L^3, V=1e5)
 end
 
 @testset "gravitating particles on the device path" begin
@@ -799,6 +815,12 @@ end
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
         # the kicks of gas and particles leave the scalar rows to the advection
         "with a mass scalar" => () -> _particle_blast(; nscalars=1),
+        # with every other part of the step that runs on a device
+        "a CellSource" => () -> _particle_blast(; nscalars=2, strang_sources=CellSource(_kick_decay)),
+        "hydro = false" => () -> _particle_blast(; hydro=false),
+        "TabulatedEOS, CGS" => () -> _tabulated_particle_blast(),
+        "cooling, CGS" => () -> _tabulated_particle_blast(; cooling=Cooling(_COOL_LAW)),
+        "MHD with AdaptiveBoris" => () -> _add_blast_particles!(_boris_gravity_blast(; particles=(Gravitating(name=:p),))),
     ]
     # The device deposit adds atomically, in an order of its own: the density, and the
     # potential solved for it, agree to round-off, and the solver's tolerance.
@@ -852,6 +874,14 @@ end
     @test_throws r"sink accretion" Honghu.on_backend(sink, ka)
     star = Simulation(n=(8, 8, 8), particles=(MassiveStar(),))
     @test_throws r"supernova feedback" Honghu.on_backend(star, ka)
+    # held faces (`Fixed`, `FunctionBC`) say nothing of a particle that crosses them: moving
+    # particles refuse them on any backend, before a device is involved
+    held = Boundaries((Fixed((1.0, 0.5, 0.0, 0.0, 1.625, 0.9, 0.1)), Outflow()),
+                      (FunctionBC(_held_y), Outflow()), (Periodic(), Periodic()))
+    for bc in (held, Boundaries((Outflow(), Outflow()), (FunctionBC(_held_y), Outflow()), (Periodic(), Periodic())))
+        @test_throws r"particles need Periodic, Outflow or Reflecting" Simulation(n=(16, 8, 8), nscalars=2,
+            boundaries=bc, gravity=SelfGravity(G=1.0), particles=(Gravitating(),))
+    end
 end
 
 _cell_dependent_length(u, x, y, z, t, dt, order) = x > 0.5 ? u : (u[1], u[2], u[3], u[4])
