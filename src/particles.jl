@@ -81,6 +81,12 @@ deposits_mass(::CICGravity) = true
 moves_particles(::AbstractParticlePhysics) = false
 moves_particles(::CICGravity) = true
 
+# Whether a module's kernels run on a device (`on_backend` refuses a simulation with one
+# that does not), and its name in the refusal.
+_runs_on_device(::AbstractParticlePhysics) = false
+_runs_on_device(::CICGravity) = true
+_device_name(m::AbstractParticlePhysics) = string(nameof(typeof(m)))
+
 """
     AbstractParticleType
 
@@ -174,8 +180,10 @@ end
     ParticleSet
 
 The particles of one type in a simulation: `sim.particles.<name>`. Each component
-is a `Vector`, read as a property: `ps.mass[i]` is the mass of particle `i`,
-`ps.x` the vector of `x` positions. `length(ps)` is the number of particles.
+is a vector, read as a property: `ps.x` the vector of `x` positions, and on the CPU
+`ps.mass[i]` the mass of particle `i`. After [`on_backend`](@ref) to a device the
+vectors are the device's, which a kernel indexes and the host does not: copy one with
+`Array(ps.mass)`, or move the simulation back. `length(ps)` is the number of particles.
 `ps.type` is the type it was built from, with its parameters, and `ps.name` its
 name. Built by [`Simulation`](@ref) from a particle type
 ([`AbstractParticleType`](@ref)); particles are added with [`add_particles!`](@ref)
@@ -225,6 +233,35 @@ end
 @inline _foreach(f::F, t::Tuple) where {F} = (f(first(t)); _foreach(f, Base.tail(t)))
 
 has_particles(sim) = !isempty(sim.particles)
+
+# Where the particle kernels run: where the gas's do.
+_particle_backend(sim) = sim.hw.backend
+
+# The set with its components where `backend` runs (`on_backend`): host `Vector`s, or
+# a device's vectors, which the particle kernels take as they take the grid's arrays.
+function _particle_set_to(backend::AbstractBackend, ps::ParticleSet{T}) where {T}
+    data = map(v -> to_backend(backend, v), getfield(ps, :data))
+    return ParticleSet{T,typeof(ps.type),typeof(data)}(ps.name, ps.type, data)
+end
+
+# Whether every component is a host `Vector`.
+_on_host(ps::ParticleSet) = all(v -> v isa Array, values(getfield(ps, :data)))
+
+# `f(hps)` on a host copy `hps` of a set whose components live on a device, every
+# component then written back, resized: what an edit that adds, removes or reorders
+# particles does there (`add_particles!`, `remove_particles!`), at the cost
+# of a copy of the particles, not of the grid. On the host, `f(ps)` itself.
+function _edit_on_host!(f::F, ps::ParticleSet) where {F}
+    _on_host(ps) && return f(ps)
+    hps = _particle_set_to(CPUThreads(), ps)
+    r = f(hps)
+    _foreach(keys(getfield(ps, :data))) do c
+        dv, hv = getproperty(ps, c), getproperty(hps, c)
+        length(dv) == length(hv) || resize!(dv, length(hv))
+        copyto!(dv, hv)
+    end
+    return r
+end
 _physics(ps::ParticleSet) = particle_physics(ps.type)
 _moves(ps::ParticleSet) = any(moves_particles, _physics(ps))
 _deposits(ps::ParticleSet) = any(deposits_mass, _physics(ps))
@@ -267,19 +304,26 @@ function add_particles!(sim, name::Symbol; kwargs...)
                                     "[$(g.xlo[d]), $(g.xhi[d])]"))
         end
     end
+    _edit_on_host!(ps) do hps
+        _append_particles!(hps, np, g, kwargs, _value)
+    end
+    return ps
+end
+
+function _append_particles!(ps, np, g, kwargs, value::F) where {F}
     n0 = length(ps)
     defaults = particle_defaults(typeof(ps.type))
-    for c in comps
+    for c in components(ps)
         vec = getproperty(ps, c)
         resize!(vec, n0 + np)
         d = findfirst(==(c), _POSITIONS)
         default = d !== nothing ? (g.xlo[d] + g.xhi[d]) / 2 :
                   haskey(defaults, c) ? defaults[c] : zero(eltype(vec))
         for i in 1:np
-            vec[n0+i] = haskey(kwargs, c) ? convert(eltype(vec), _value(kwargs[c], i)) : default
+            vec[n0+i] = haskey(kwargs, c) ? convert(eltype(vec), value(kwargs[c], i)) : default
         end
     end
-    return ps
+    return nothing
 end
 
 """
@@ -291,8 +335,8 @@ the rest.
 function remove_particles!(ps::ParticleSet, keep::AbstractVector{Bool})
     length(keep) == length(ps) ||
         throw(ArgumentError("keep has $(length(keep)) entries for $(length(ps)) particles"))
-    k = collect(keep)           # in case `keep` aliases a component
-    _foreach(v -> keepat!(v, k), values(ps.data))
+    k = Array(keep)             # in case `keep` aliases a component; on the host
+    _edit_on_host!(hps -> _foreach(v -> keepat!(v, k), values(hps.data)), ps)
     return ps
 end
 
@@ -314,7 +358,7 @@ end
 
 drift_particles!(ps, ::AbstractParticlePhysics, sim, dt) = nothing
 function drift_particles!(ps, ::CICGravity, sim, dt)
-    launch!(CPUThreads(), 1:length(ps), _drift_particle!, ps.x, ps.y, ps.z, ps.vx, ps.vy,
+    launch!(_particle_backend(sim), 1:length(ps), _drift_particle!, ps.x, ps.y, ps.z, ps.vx, ps.vy,
             ps.vz, dt, Val(sim.grid.active))
     return nothing
 end
@@ -358,15 +402,70 @@ an [`Outflow`](@ref) one the particle is removed, its count, mass and momentum
 added to `sim.diag`. A particle on a face is inside. Particles keep their order.
 """
 function apply_particle_boundaries!(ps::ParticleSet{T}, sim) where {T}
+    _particle_backend(sim) isa _HostBackend || return _device_particle_bcs!(ps, sim)
     np = length(ps)
     w, lost, mlost, plost = _particle_bcs!(ps, sim.grid, sim.boundaries)
     if w != np
         _foreach(v -> resize!(v, w), values(ps.data))
-        sim.diag.particles_lost += lost
-        sim.diag.particle_mass_lost += mlost
-        sim.diag.particle_momentum_lost = sim.diag.particle_momentum_lost .+ plost
+        _count_lost!(sim, lost, mlost, plost)
     end
     return ps
+end
+
+function _count_lost!(sim, lost, mlost, plost)
+    sim.diag.particles_lost += lost
+    sim.diag.particle_mass_lost += mlost
+    sim.diag.particle_momentum_lost = sim.diag.particle_momentum_lost .+ plost
+    return nothing
+end
+
+# On a device: the boundaries of every particle as a kernel over the particles, which
+# flags those that have left through an outflow face; then, only if one has, the
+# survivors gathered in order (`findall`, `v[keep]`), and the lost mass and momentum
+# summed, all with the device's generic array operations. The flags cost one `any` per
+# step. The sums add in the device's order, so the diagnostics agree with the CPU's to
+# round-off.
+function _device_particle_bcs!(ps::ParticleSet, sim)
+    g, b = sim.grid, sim.boundaries
+    np = length(ps)
+    np == 0 && return ps
+    out = similar(ps.x, Bool, np)
+    launch!(_particle_backend(sim), 1:np, _particle_bc_flag!, out, ps.x, ps.y, ps.z, ps.vx,
+            ps.vy, ps.vz, g.xlo, g.xhi, _active_bc(b.x, g.active[1]), _active_bc(b.y, g.active[2]),
+            _active_bc(b.z, g.active[3]))
+    any(out) || return ps
+    keep = findall(!, out)
+    w = length(keep)
+    mlost = mapreduce(_lost_value, +, ps.mass, out; init=0.0)
+    plost = (mapreduce(_lost_value, +, ps.mass, ps.vx, out; init=0.0),
+             mapreduce(_lost_value, +, ps.mass, ps.vy, out; init=0.0),
+             mapreduce(_lost_value, +, ps.mass, ps.vz, out; init=0.0))
+    # a gather into a new vector, then into the set's own (whose identity the set keeps)
+    _foreach(values(getfield(ps, :data))) do v
+        kept = v[keep]
+        resize!(v, w)
+        copyto!(v, kept)
+        return nothing
+    end
+    _count_lost!(sim, np - w, mlost, plost)
+    return ps
+end
+
+@inline _lost_value(m, out::Bool) = out ? Float64(m) : 0.0
+@inline _lost_value(m, v, out::Bool) = out ? Float64(m) * Float64(v) : 0.0
+
+# A direction's boundaries as the kernel takes them, `nothing` along an inactive one.
+_active_bc(bc, active::Bool) = active ? bc : nothing
+
+@inline function _particle_bc_flag!(p, out, x, y, z, vx, vy, vz, xlo, xhi, bx, by, bz)
+    o = false
+    @inbounds begin
+        bx === nothing || (o |= _particle_bc!(x, vx, p, xlo[1], xhi[1], bx))
+        by === nothing || (o |= _particle_bc!(y, vy, p, xlo[2], xhi[2], by))
+        bz === nothing || (o |= _particle_bc!(z, vz, p, xlo[3], xhi[3], bz))
+        out[p] = o
+    end
+    return nothing
 end
 
 # The boundaries of every particle, compacting the survivors in place. The three
@@ -395,7 +494,8 @@ function _particle_bcs!(ps::ParticleSet{T}, g::CartesianGrid{T}, b::Boundaries) 
 end
 
 # One direction of one particle; returns whether the particle has left the box.
-@inline function _particle_bc!(x::Vector{T}, v::Vector{T}, p::Int, xlo::T, xhi::T, bc) where {T}
+@inline function _particle_bc!(x::AbstractVector{T}, v::AbstractVector{T}, p::Int, xlo::T, xhi::T,
+                               bc) where {T}
     xp = x[p]
     if xp < xlo
         return _particle_bc_face!(x, v, p, xlo, xhi, xlo, bc[1])
@@ -411,7 +511,7 @@ end
     v[p] = -v[p]
     return false
 end
-@inline function _particle_bc_face!(x::Vector{T}, v, p, xlo, xhi, face, ::Periodic) where {T}
+@inline function _particle_bc_face!(x::AbstractVector{T}, v, p, xlo, xhi, face, ::Periodic) where {T}
     L = xhi - xlo
     xp = xlo + mod(x[p] - xlo, L)
     x[p] = xp < xhi ? xp : xlo           # mod can round up to L
@@ -429,20 +529,23 @@ function particle_timestep(sim, dt_other)
     g = sim.grid
     T = eltype(sim.U)
     dxmin = minimum(g.dx[d] for d in 1:3 if g.active[d])
-    vmax = _foldtypes((a, ps) -> max(a, _vmax(ps, g.active)), values(sim.particles), zero(T))
+    be = _particle_backend(sim)
+    vmax = _foldtypes((a, ps) -> max(a, _vmax(be, ps, g.active)), values(sim.particles), zero(T))
     vmax > T(1e-5) * dxmin / dt_other || return T(Inf)
     return sim.cfl_particles * dxmin / vmax
 end
 
-function _vmax(ps::ParticleSet{T}, act::NTuple{3,Bool}) where {T}
+# The largest speed of a set, a `max` (exact in any order) over its particles.
+function _vmax(be, ps::ParticleSet{T}, act::NTuple{3,Bool}) where {T}
     _moves(ps) || return zero(T)
-    vmax = zero(T)
-    @inbounds for p in 1:length(ps)
-        v2 = (act[1] ? ps.vx[p]^2 : zero(T)) + (act[2] ? ps.vy[p]^2 : zero(T)) +
-             (act[3] ? ps.vz[p]^2 : zero(T))
-        vmax = max(vmax, sqrt(v2))
-    end
-    return vmax
+    return launch_reduce(max, zero(T), be, 1:length(ps), _particle_speed, ps.vx,
+                         ps.vy, ps.vz, Val(act))
+end
+
+@inline function _particle_speed(p, vx::AbstractVector{T}, vy, vz, ::Val{A}) where {T,A}
+    @inbounds v2 = (A[1] ? vx[p]^2 : zero(T)) + (A[2] ? vy[p]^2 : zero(T)) +
+                   (A[3] ? vz[p]^2 : zero(T))
+    return sqrt(v2)
 end
 
 # `op(op(init, t[1]), t[2])...`, unrolled over a tuple of particle sets.
@@ -463,16 +566,18 @@ function particle_totals(sim)
     return (mass=m, momentum=(px, py, pz), kinetic_energy=ek)
 end
 
+# A diagnostic: on a device the set's mass and velocities are copied to the host first.
 function _totals(ps::ParticleSet{T}) where {T}
     m = px = py = pz = ek = zero(T)
     _deposits(ps) || return (m, px, py, pz, ek)
+    mass, vx, vy, vz = map(_host_array, (ps.mass, ps.vx, ps.vy, ps.vz))
     @inbounds for p in 1:length(ps)
-        mp = ps.mass[p]
+        mp = mass[p]
         m += mp
-        px += mp * ps.vx[p]
-        py += mp * ps.vy[p]
-        pz += mp * ps.vz[p]
-        ek += mp * (ps.vx[p]^2 + ps.vy[p]^2 + ps.vz[p]^2) / 2
+        px += mp * vx[p]
+        py += mp * vy[p]
+        pz += mp * vz[p]
+        ek += mp * (vx[p]^2 + vy[p]^2 + vz[p]^2) / 2
     end
     return (m, px, py, pz, ek)
 end

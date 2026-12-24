@@ -122,8 +122,8 @@ end
         g = Honghu._ghosts(sim.grid.n)
         for d in 1:3
             g[d] == 0 && continue
-            Honghu._copy_plane!(acc, d, pm.periodic[d] ? n[d] + 1 : 2, 1)
-            Honghu._copy_plane!(acc, d, pm.periodic[d] ? 2 : n[d] + 1, n[d] + 2)
+            Honghu._copy_plane!(Honghu.CPUThreads(), acc, d, pm.periodic[d] ? n[d] + 1 : 2, 1)
+            Honghu._copy_plane!(Honghu.CPUThreads(), acc, d, pm.periodic[d] ? 2 : n[d] + 1, n[d] + 2)
         end
         ps = sim.particles.p
         v0 = (copy(ps.vx), copy(ps.vy), copy(ps.vz))

@@ -48,6 +48,7 @@ struct SinkAccretion <: AbstractParticlePhysics
     max_alfven_speed::Float64          # <= 0: no Alfven-speed floor
 end
 required_components(::SinkAccretion) = (:mass, :vx, :vy, :vz, :mdot, :Lx, :Ly, :Lz)
+_device_name(::SinkAccretion) = "sink accretion"
 
 """
     SinkFormation(r_acc, start_time, uniform)
@@ -63,6 +64,7 @@ struct SinkFormation <: AbstractParticlePhysics
     uniform::Bool
 end
 required_components(::SinkFormation) = (:mass, :vx, :vy, :vz)
+_device_name(::SinkFormation) = "sink formation"
 
 """
     Sink(; name = :sink, r_acc = 3, kernel = :gaussian, max_alfven_speed = nothing,
