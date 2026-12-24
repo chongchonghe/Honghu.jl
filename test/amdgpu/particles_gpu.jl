@@ -131,7 +131,7 @@ for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59), ("outflow", O
             add_cluster!(dev, 100; seed=2, fast=false)
             for s in (cpu, dev)
                 ps = s.particles.gravitating
-                remove_particles!(ps, [i % 10 == 0 for i in 1:length(ps)])
+                remove_particles!(ps, [i % 10 != 0 for i in 1:length(ps)])   # keep nine in ten
             end
         end
     end
