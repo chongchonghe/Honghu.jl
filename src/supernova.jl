@@ -17,8 +17,19 @@
 # over a sphere of radius 3 cells, the buffers of all the stars that explode in one
 # step are summed, and a limiter adds the sum to the state cell by cell. Every
 # explosion reads the state from before any of them, so the result does not depend on
-# the order of the particles. The deposit is serial: a few hundred cells per
-# explosion, on the rare steps that have one.
+# the order of the particles.
+#
+# On a device, in three passes, on the rare steps with an explosion: a kernel gathers
+# the 7^3 block of each exploding star from the state into a small array (heat alone
+# reads no state, so not for `SNThermalOnly`), the host computes the deposits from
+# that array into the sparse buffer, and a kernel over the buffer's cells applies the
+# limiter, each cell once. Why: the deposit is a few hundred cells of serial,
+# order-free arithmetic per explosion, so staging the blocks on the host costs two
+# copies of a few hundred cells (not of the grid), keeps the deposit's arithmetic, and
+# so its exact conservation, the CPU's on every device, and needs no atomics. On the
+# host's backends the same deposit reads the state in place (`_SNBlock`) and the
+# buffer is applied by a loop, with no copies. A step without an explosion costs a
+# loop over the stars on the host, a reduction over them on a device (`_sn_due`).
 #
 # Where Honghu differs from Quokka, on purpose:
 # - The ejecta take the mass fractions of the gas they join (every mass scalar scales
@@ -182,6 +193,7 @@ struct SNFeedback{S<:AbstractSNScheme} <: AbstractParticlePhysics
     scheme::S
 end
 required_components(::SNFeedback) = (:mass, :vx, :vy, :vz, :death_time, :stage)
+_runs_on_device(::SNFeedback) = true
 _device_name(::SNFeedback) = "supernova feedback"
 
 """
@@ -261,37 +273,135 @@ function particle_feedback!(sim, t, dt)
     return sim
 end
 
+# Whether star `p` explodes in a step that ends at `tend`.
+@inline _sn_explodes(stage, death_time, tend) = stage == SN_PROGENITOR && tend > death_time
+@inline _sn_due(p, stage, death_time, tend) = @inbounds Int(_sn_explodes(stage[p], death_time[p], tend))
+
 function particle_feedback!(ps::ParticleSet{T}, m::SNFeedback, sim, t, dt) where {T}
     tend = t + dt
-    nexp = count(p -> ps.stage[p] == SN_PROGENITOR && tend > ps.death_time[p], 1:length(ps))
+    np = length(ps)
+    np == 0 && return nothing
+    # On the host a loop over the stars; on a device a reduction where they live, one
+    # number to the host. The host's branch makes no call on the abstractly typed
+    # backend, so that a step without an explosion allocates nothing.
+    nexp = _on_host(ps) ? count(p -> _sn_due(p, ps.stage, ps.death_time, T(tend)) == 1, 1:np) :
+           launch_reduce(+, 0, _particle_backend(sim), 1:np, _sn_due, ps.stage, ps.death_time, T(tend))
     nexp == 0 && return nothing
     # floored first: the closing kick may follow an unrepaired last stage, and the
     # deposit reads the specific energy and velocity of every cell in its kernel
     enforce_state!(sim)
     s = m.scheme
+    # The exploding stars, from a host copy of the particles (on a device, the particles
+    # come to the host and back, not the grid): the ejecta are M_ej, or what the star
+    # holds above M_remnant_min if that is less, so that the gas gains exactly the mass
+    # the star loses.
+    stars = _edit_on_host!(ps) do hps
+        out = Vector{NTuple{7,Float64}}(undef, 0)
+        sizehint!(out, nexp)
+        for p in 1:length(hps)
+            _sn_explodes(hps.stage[p], hps.death_time[p], tend) || continue
+            m_ej = clamp(Float64(hps.mass[p]) - s.M_remnant_min, 0.0, s.M_ej)
+            hps.stage[p] = SN_REMNANT
+            hps.mass[p] -= T(m_ej)
+            push!(out, (m_ej, Float64(hps.x[p]), Float64(hps.y[p]), Float64(hps.z[p]),
+                        Float64(hps.vx[p]), Float64(hps.vy[p]), Float64(hps.vz[p])))
+        end
+        out
+    end
+    # On a device each composite star's block of the state is gathered; on the host the
+    # deposit reads `sim.U` itself (`_SNBlock`), and heat alone reads no state at all.
+    G = s isa SNThermalOnly || _host_backend(sim.hw.backend) ? nothing : _sn_gather(sim, stars)
     # The buffer holds only the cells the kernels touch, keyed by their linear interior
     # index, so a step with a supernova allocates by the number of explosions, not by
     # the grid.
     buf = Dict{Int,NTuple{NHYDRO,Float64}}()
-    sizehint!(buf, nexp * (2SN_STENCIL + 1)^3)
+    sizehint!(buf, length(stars) * (2SN_STENCIL + 1)^3)
+    lost, elost = _sn_deposit_all!(buf, s, sim, stars, G)
+    _sn_apply!(sim, buf, s)
+    sim.diag.supernovae += length(stars)
+    sim.diag.sn_mass_lost += lost
+    sim.diag.sn_energy_lost += elost
+    return nothing
+end
+
+# A function barrier: `G` is `nothing` or the gathered blocks, known here by its type.
+function _sn_deposit_all!(buf, s, sim, stars, G)
     lost = 0.0
     elost = 0.0
-    for p in 1:length(ps)
-        (ps.stage[p] == SN_PROGENITOR && tend > ps.death_time[p]) || continue
-        # The ejecta are M_ej, or what the star holds above M_remnant_min if that is
-        # less, so that the gas gains exactly the mass the star loses.
-        m_ej = clamp(Float64(ps.mass[p]) - s.M_remnant_min, 0.0, s.M_ej)
-        ps.stage[p] = SN_REMNANT
-        ps.mass[p] -= T(m_ej)
-        dm, de = _sn_deposit!(buf, s, sim, m_ej, (ps.x[p], ps.y[p], ps.z[p]),
-                              (Float64(ps.vx[p]), Float64(ps.vy[p]), Float64(ps.vz[p])))
+    for (q, st) in enumerate(stars)
+        xp = (st[2], st[3], st[4])
+        B = G === nothing ? _SNBlock(sim, xp) : view(G, :, :, :, :, q)
+        dm, de = _sn_deposit!(buf, s, sim, B, st[1], xp, (st[5], st[6], st[7]))
         lost += dm
         elost += de
     end
-    _sn_apply!(sim, buf, s)
-    sim.diag.supernovae += nexp
-    sim.diag.sn_mass_lost += lost
-    sim.diag.sn_energy_lost += elost
+    return lost, elost
+end
+
+# Whether a backend runs on the host's memory, where the deposit reads and writes
+# `sim.U` in place, with no gather and no copies.
+_host_backend(be) = be isa Union{CPUThreads,CPUSerial}
+
+# The 7^3 block about a star's cell read in place from a host state, indexed as a
+# gathered block `G[v, a, b, c]` is (`_sn_gather`), the same cells read the same way.
+struct _SNBlock{A}
+    U::A
+    c::NTuple{3,Int}
+    per::NTuple{3,Bool}
+    n::NTuple{3,Int}
+    lo::NTuple{3,Int}
+end
+function _SNBlock(sim, xp)
+    c, per = _sn_frame(sim, xp)
+    return _SNBlock(sim.U, c, per, sim.grid.n, sim.grid.lo)
+end
+@inline function Base.getindex(B::_SNBlock, v::Int, a::Int, b::Int, c::Int)
+    o = SN_STENCIL + 1
+    i = B.lo[1] + _sn_read(B.c[1] + a - o, B.n[1], B.per[1])
+    j = B.lo[2] + _sn_read(B.c[2] + b - o, B.n[2], B.per[2])
+    k = B.lo[3] + _sn_read(B.c[3] + c - o, B.n[3], B.per[3])
+    return @inbounds B.U[v, i, j, k]
+end
+
+# --- the gather: each exploding star's block of the state, from a device --------------
+
+# The 7^3 block about the cell of each star in `stars`, `G[v, a, b, c, q]` the variable
+# `v` of the cell at offset `(a, b, c) .- (SN_STENCIL + 1)` from star `q`'s cell, read
+# where the deposit reads it (`_sn_read`): gathered by a kernel where the state lives and
+# copied to the host, a few hundred cells per star.
+function _sn_gather(sim, stars)
+    g = sim.grid
+    W = 2SN_STENCIL + 1
+    nq = length(stars)
+    C = Matrix{Int}(undef, 3, nq)
+    per = (false, false, false)
+    for (q, st) in enumerate(stars)
+        c, per = _sn_frame(sim, (st[2], st[3], st[4]))
+        C[1, q], C[2, q], C[3, q] = c
+    end
+    be = sim.hw.backend
+    Gd = similar(sim.U, NHYDRO, W, W, W, nq)
+    launch!(be, 1:W^3*nq, _sn_gather_cell!, Gd, sim.U, to_backend(be, C), per, g.n, g.lo)
+    return _host_array(Gd)
+end
+
+@inline function _sn_gather_cell!(e, G, U, C, per::NTuple{3,Bool}, n::NTuple{3,Int}, lo::NTuple{3,Int})
+    W = 2SN_STENCIL + 1
+    r = e - 1
+    a = r % W
+    r ÷= W
+    b = r % W
+    r ÷= W
+    c = r % W
+    q = r ÷ W + 1
+    @inbounds begin
+        i = lo[1] + _sn_read(C[1, q] + a - SN_STENCIL, n[1], per[1])
+        j = lo[2] + _sn_read(C[2, q] + b - SN_STENCIL, n[2], per[2])
+        k = lo[3] + _sn_read(C[3, q] + c - SN_STENCIL, n[3], per[3])
+        for v in 1:NHYDRO
+            G[v, a+1, b+1, c+1, q] = U[v, i, j, k]
+        end
+    end
     return nothing
 end
 
@@ -326,7 +436,7 @@ end
 
 # Thermal only: mass, the ejecta's momentum and E_sn plus their kinetic energy, by the
 # kernel's weights. Returns the mass and the energy deposited outside the box.
-function _sn_deposit!(buf, s::SNThermalOnly, sim, m_ej, xp, vp)
+function _sn_deposit!(buf, s::SNThermalOnly, sim, G, m_ej, xp, vp)
     g = sim.grid
     c, per = _sn_frame(sim, xp)
     vol = Float64(cellvolume(g))
@@ -377,10 +487,9 @@ end
 # and the velocity from the weighted sums times V_K = 113 cells, where 251 are reset;
 # a star half a cell off its centre then gives the gas a net momentum of 0.16 P_snr, and
 # a runaway star at 100 km/s adds 2.2 times its ejecta's momentum.
-function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, m_ej, xp, vp)
+function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, G, m_ej, xp, vp)
     g = sim.grid
-    U = sim.U
-    lo = g.lo
+    o = SN_STENCIL + 1   # the offset (0, 0, 0) in the gathered block `G` (`_sn_gather`)
     c, per = _sn_frame(sim, xp)
     vol = Float64(cellvolume(g))
     # The kernel-weighted mean density, which sets n_H and the remnant's mass, and the
@@ -392,17 +501,15 @@ function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, m_ej, xp, vp)
     for kc in -SN_STENCIL:SN_STENCIL, jc in -SN_STENCIL:SN_STENCIL, ic in -SN_STENCIL:SN_STENCIL
         w = _sn_weight(ic, jc, kc)
         w > 0 || continue
-        i = lo[1] + _sn_read(c[1] + ic, g.n[1], per[1])
-        j = lo[2] + _sn_read(c[2] + jc, g.n[2], per[2])
-        k = lo[3] + _sn_read(c[3] + kc, g.n[3], per[3])
-        @inbounds rho_avg += w * U[1, i, j, k]
+        a, b, cc = o + ic, o + jc, o + kc
+        @inbounds rho_avg += w * G[1, a, b, cc]
         # a cell outside a non-periodic box is read (clamped) but not reset
         (_sn_write(c[1] + ic, g.n[1], per[1]) < 0 || _sn_write(c[2] + jc, g.n[2], per[2]) < 0 ||
          _sn_write(c[3] + kc, g.n[3], per[3]) < 0) && continue
         @inbounds begin
-            M_set += U[1, i, j, k]
-            K_set += (U[2, i, j, k]^2 + U[3, i, j, k]^2 + U[4, i, j, k]^2) / (2U[1, i, j, k])
-            P = (P[1] + U[2, i, j, k], P[2] + U[3, i, j, k], P[3] + U[4, i, j, k])
+            M_set += G[1, a, b, cc]
+            K_set += (G[2, a, b, cc]^2 + G[3, a, b, cc]^2 + G[4, a, b, cc]^2) / (2G[1, a, b, cc])
+            P = (P[1] + G[2, a, b, cc], P[2] + G[3, a, b, cc], P[3] + G[4, a, b, cc])
         end
     end
     n_H = rho_avg * s.X_H / CGS.m_u
@@ -434,11 +541,9 @@ function _sn_deposit!(buf, s::SNThermalOrThermalMomentum, sim, m_ej, xp, vp)
         pm = f * p_snr * fw * invr
         prad = (pm * dx, pm * dy, pm * dz)
         drho = m_ej * fw
-        ir = lo[1] + _sn_read(c[1] + ic, g.n[1], per[1])
-        jr = lo[2] + _sn_read(c[2] + jc, g.n[2], per[2])
-        kr = lo[3] + _sn_read(c[3] + kc, g.n[3], per[3])
-        rho = Float64(U[1, ir, jr, kr])
-        p = (Float64(U[2, ir, jr, kr]), Float64(U[3, ir, jr, kr]), Float64(U[4, ir, jr, kr]))
+        a, b, cc = o + ic, o + jc, o + kc
+        rho = Float64(G[1, a, b, cc])
+        p = (Float64(G[2, a, b, cc]), Float64(G[3, a, b, cc]), Float64(G[4, a, b, cc]))
         if s.smooth_velocity
             rnew = rho + drho
             # the work of the radial momentum against the bulk motion, and the kinetic
@@ -467,15 +572,44 @@ end
 
 # --- the buffer onto the state: the limiters ------------------------------------------
 
-# Every buffered cell once, serially: a few hundred cells per explosion.
+# Every buffered cell once, as a kernel over the buffer where the state lives: each
+# work-item owns one cell, so the order is free and no add is atomic. The buffer is
+# copied there, a few hundred cells per explosion.
 function _sn_apply!(sim, buf, s::AbstractSNScheme)
+    th = Val(s isa SNThermalOnly)
     g = sim.grid
-    n = g.n
-    for (key, d) in buf
-        q = key - 1
-        i, j, k = g.lo[1] + q % n[1], g.lo[2] + (q ÷ n[1]) % n[2], g.lo[3] + q ÷ (n[1] * n[2])
-        _sn_apply_cell!(i, j, k, sim.U, d, sim.B, sim.nscalars, Val(s isa SNThermalOnly))
+    if _host_backend(sim.hw.backend)
+        # on the host, the buffer is applied in place, with no copies
+        for (key, d) in buf
+            _sn_apply_entry!(key, sim.U, d, sim.B, sim.nscalars, g.lo, g.n, th)
+        end
+        return nothing
     end
+    nk = length(buf)
+    K = Vector{Int}(undef, nk)
+    D = Matrix{Float64}(undef, NHYDRO, nk)
+    for (q, (key, d)) in enumerate(buf)
+        K[q] = key
+        for v in 1:NHYDRO
+            D[v, q] = d[v]
+        end
+    end
+    be = sim.hw.backend
+    launch!(be, 1:nk, _sn_apply_kernel!, sim.U, to_backend(be, K), to_backend(be, D), sim.B,
+            sim.nscalars, g.lo, g.n, th)
+    return nothing
+end
+
+@inline function _sn_apply_kernel!(q, U, K, D, bfield, ns, lo::NTuple{3,Int}, n::NTuple{3,Int}, th::Val)
+    @inbounds _sn_apply_entry!(K[q], U, (D[1, q], D[2, q], D[3, q], D[4, q], D[5, q]), bfield, ns, lo, n, th)
+    return nothing
+end
+
+# Applies the buffer's entry for the cell of key `key` (`_sn_key`).
+@inline function _sn_apply_entry!(key1, U, d, bfield, ns, lo::NTuple{3,Int}, n::NTuple{3,Int}, th::Val)
+    key = key1 - 1
+    i, j, k = lo[1] + key % n[1], lo[2] + (key ÷ n[1]) % n[2], lo[3] + key ÷ (n[1] * n[2])
+    _sn_apply_cell!(i, j, k, U, d, bfield, ns, th)
     return nothing
 end
 
@@ -544,9 +678,31 @@ end
 The total radial momentum of the gas about `center`, `∫ ρ v · r̂ dV`, with `r̂` the unit
 vector from `center` to each cell centre (zero in the cell at the centre). It measures
 a supernova remnant's momentum, as in He et al. (2026), Sec. 4.4; on a periodic box
-`r̂` points to the cell, not to its nearest periodic image.
+`r̂` points to the cell, not to its nearest periodic image. On a device it is a device
+reduction, whose order of addition is the device's.
 """
 function radial_momentum(sim, center)
+    return sim.U isa Array ? _radial_momentum_host(sim, center) : _radial_momentum_device(sim, center)
+end
+
+function _radial_momentum_device(sim, center)
+    g = sim.grid
+    c = (Float64(center[1]), Float64(center[2]), Float64(center[3]))
+    pr = launch_reduce(+, 0.0, sim.hw.backend, interior_box(g), _radial_momentum_cell, sim.U, g.xlo, g.dx,
+                       g.lo, c)
+    return pr * cellvolume(g)
+end
+
+@inline function _radial_momentum_cell(i, j, k, U, xlo, dx, lo, center)
+    x = xlo[1] + (i - lo[1] + 0.5) * dx[1] - center[1]
+    y = xlo[2] + (j - lo[2] + 0.5) * dx[2] - center[2]
+    z = xlo[3] + (k - lo[3] + 0.5) * dx[3] - center[3]
+    r = sqrt(x^2 + y^2 + z^2)
+    r > 0 || return 0.0
+    return @inbounds Float64((U[2, i, j, k] * x + U[3, i, j, k] * y + U[4, i, j, k] * z) / r)
+end
+
+function _radial_momentum_host(sim, center)
     g = sim.grid
     U = sim.U
     pr = 0.0

@@ -111,6 +111,24 @@ reflecting faces, and a user source of one cell (`CellSource`):
 julia --project=test/amdgpu -t 8 test/amdgpu/scalars_bcs_gpu.jl [n] [steps]
 ```
 
+`sn_gravity_gpu.jl` runs the project's target: the supernova remnant of `sn_remnant`
+(`TabulatedEOS`, `ResampledCooling`, PPM with shock flattening, HLLC) with self-gravity
+and its stars gravitating. Agreement: 500 steps at 32^3 (4 pc cells) against a CPU that
+keeps subnormals, two more stars exploding on the device at steps 100 and 300, gas and
+stars to `1e-10` of their scales (the multigrid's norms and the particles' atomic deposit
+are the device's own). Then the throughput at `n^3` (default 256), and where a step's
+time goes: each pass (hydro, flattening, cooling, particles, feedback) in a loop of its
+own, never with a synchronise between passes, which would slow them, gravity as the
+whole step less the others (checked by a solve and a kick timed alone), and one
+explosion on the device. `--terminal` instead runs the 64^3 remnant to five
+shell-formation times on the GPU and on the CPU, and passes when their largest radial
+momenta agree to `1e-10`:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps]
+julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal
+```
+
 ## ROCm
 
 AMDGPU.jl downloads a ROCm of its own unless told otherwise, and its download has no

@@ -1606,8 +1606,11 @@ own, not `sim`'s), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves 
 the state, with radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table
 of a [`ResampledCooling`](@ref) moved with the state), and with any of the Boris
 corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step,
-the two-inertia solvers and the step's bound), and refuses a simulation with
-anything else: radiation, sinks, supernova feedback, chemistry, a reconstruction
+the two-inertia solvers and the step's bound), and with supernova feedback
+([`MassiveStar`](@ref): a kernel gathers each exploding star's block of cells, the
+host computes the deposit from it, and a kernel over the touched cells applies it, so
+the deposit is the CPU's to the bit), and refuses a simulation with anything else:
+radiation, sinks, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
 boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
 function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
@@ -1642,7 +1645,7 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles and radiative cooling alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling and supernova feedback alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
     for ps in values(sim.particles), m in _physics(ps)
