@@ -10,7 +10,7 @@
 # closure, for two reasons. A GPU backend has to convert every array argument to
 # its device form, which it can do to an argument list but not to the inside of
 # a closure. And a closure built inside a spawn loop can box what it captures
-# (CLAUDE.md, performance rule 3); a kernel that captures nothing cannot.
+# (src/CLAUDE.md, performance rule 3); a kernel that captures nothing cannot.
 
 """
     AbstractBackend
@@ -244,7 +244,7 @@ function launch_reduce(op::O, init::V, ::CPUThreads, box::NTuple{3,UnitRange{Int
 end
 
 # One partial result per task, each over a fixed run of rows (`_chunk`), written to
-# its own slot (never keyed by `threadid()`, CLAUDE.md performance rule 2) and combined
+# its own slot (never keyed by `threadid()`, src/CLAUDE.md performance rule 2) and combined
 # in order: the allocation is one slot per thread, whatever the grid.
 function _reduce_threads(op::O, init::V, box::NTuple{3,UnitRange{Int}}, f::F,
                          args::Vararg{Any,N}) where {O,V,F,N}
@@ -291,6 +291,22 @@ function launch_reduce(op::O, init::V, ::CPUSerial, box::NTuple{3,UnitRange{Int}
     end
     return m
 end
+
+# The `op`-reduction, from `init`, of `g(f(i, j, k, args...))` over every cell of `box`,
+# where `f` returns an `R` per cell. On the CPU it is `launch_reduce` of the composition;
+# a device stores one `R` per cell and reduces `g` of them with its own `mapreduce`, so a
+# compact `R` (one integer packing several counts) keeps that buffer, and the memory
+# traffic of the reduction, small. `op` must be exactly associative and commutative, as
+# for `launch_reduce`.
+launch_mapreduce(g::G, op::O, init, ::Type{R}, b::AbstractBackend, box::NTuple{3,UnitRange{Int}},
+                 f::F, args::Vararg{Any,N}) where {G,O,R,F,N} =
+    launch_reduce(op, init, b, box, _Composed(g, f), args...)
+
+struct _Composed{G,F}
+    g::G
+    f::F
+end
+@inline (c::_Composed)(i, j, k, args::Vararg{Any,N}) where {N} = c.g(c.f(i, j, k, args...))
 
 function launch_reduce(op, init, b::KABackend, box::NTuple{3,UnitRange{Int}}, f, args...)
     error("KABackend($(b.backend)) needs KernelAbstractions: `using KernelAbstractions` " *

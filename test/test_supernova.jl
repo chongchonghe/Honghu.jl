@@ -2,6 +2,10 @@
 # prescription.
 
 using Honghu: _SN_WEIGHTS, SN_STENCIL_VOLUME, particle_feedback!, magnetic_energy
+# Loaded whatever the order of the files: with it `launch_reduce` gains methods, and a
+# call on the abstractly typed backend would dispatch at run time and allocate, which
+# "no allocation on a step without a supernova" must see.
+using KernelAbstractions: KernelAbstractions
 
 const SN_PC = Honghu.CGS.parsec
 const SN_MSUN = Honghu.CGS.M_sun
@@ -280,6 +284,7 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
     end
 
     @testset "no allocation on a step without a supernova" begin
+        # KernelAbstractions is loaded (top of this file), so the check holds in any order
         sim = sn_box()
         sim.particles.star.death_time[1] = 1e30
         particle_feedback!(sim, 0.0, 1.0)

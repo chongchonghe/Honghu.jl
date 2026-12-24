@@ -79,7 +79,7 @@ QuokkaCoupling(; tolerance=1e-9, max_iterations::Integer=100,
 # The group kernels below take every value they need as an *argument*. Written
 # as closures inside the Newton loop they would capture `Rvec` and `Erad`, which
 # the loop assigns, and Julia would box them: one heap allocation per group per
-# iteration per cell. That is the trap CLAUDE.md records from `source_terms.jl`,
+# iteration per cell. That is the trap src/CLAUDE.md records from `source_terms.jl`,
 # and it costs 24 kB per cell here when it bites. Passing arguments keeps the
 # unrolled `ntuple` free of captured state.
 

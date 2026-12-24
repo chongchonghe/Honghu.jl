@@ -79,7 +79,8 @@ function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend}, r::Uni
 end
 
 # Work-items per workgroup of a particle launch: a wavefront on AMD (64) and two warps
-# on NVIDIA; the launches are a few thousand particles at most.
+# on NVIDIA. A launch over 1e5 particles then has about 1600 workgroups, enough to fill a
+# GPU; 1D launches gain nothing from larger groups.
 const PARTICLE_WORKGROUP = 64
 
 # A scatter from particles into the grid on a device adds atomically: particles that
@@ -133,6 +134,20 @@ function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend},
     out = KA.allocate(b.backend, V, nd)
     _kernel(_reduce_kernel!, b)(out, f, offset, args; ndrange=nd)
     r = reduce(op, out; init)
+    KA.unsafe_free!(out)
+    return r
+end
+
+# The same with a buffer of the kernel's own compact type `R`, reduced through `g`.
+function Honghu.launch_mapreduce(g::G, op::O, init, ::Type{R}, b::KABackend{<:KA.Backend},
+                                 box::NTuple{3,UnitRange{Int}}, f::F,
+                                 args::Vararg{Any,N}) where {G,O,R,F,N}
+    any(isempty, box) && return init
+    nd = (length(box[1]), length(box[2]), length(box[3]))
+    offset = (first(box[1]) - 1, first(box[2]) - 1, first(box[3]) - 1)
+    out = KA.allocate(b.backend, R, nd)
+    _kernel(_reduce_kernel!, b)(out, f, offset, args; ndrange=nd)
+    r = mapreduce(g, op, out; init)
     KA.unsafe_free!(out)
     return r
 end

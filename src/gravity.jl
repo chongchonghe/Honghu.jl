@@ -38,9 +38,15 @@ the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
 
 The solve stops when the max-norm residual is below
 `max(abstol * |min f|, reltol * |f|)`, `f = 4 pi G rho` (minus its mean on a
-periodic box), Quokka's defaults and AMReX's rule. Quokka scales `abstol` by the
-minimum of `4 pi G rho` on a periodic box too, which there lets a small density
-perturbation go unresolved; Honghu scales it by the right-hand side it solves. `maxorder` is the polynomial order of the ghost cells on faces with
+periodic box), with Quokka's defaults. Quokka scales `abstol` by the minimum of
+`4 pi G rho` on a periodic box too, which there lets a small density
+perturbation go unresolved; Honghu scales it by the right-hand side it solves.
+AMReX's rule, which Quokka uses, takes `reltol` times the larger of `|f|` and the
+initial residual, which with isolated boundaries grows as the grid is refined, and
+the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver's
+share of the error at or below 10% of the truncation error on an isolated sphere
+(at most 0.2% up to `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
+does (`docs/tests-gravity.md`, "Cost of a solve"). `maxorder` is the polynomial order of the ghost cells on faces with
 `phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which
 makes a run restarted from a checkpoint repeat an uninterrupted one to the bit
@@ -363,6 +369,11 @@ function _solve_potential!(gw::GravityWorkspace{T}, U::AbstractArray{T,4}, n) wh
     rhs = poisson_rhs(s)
     box = interior_ranges(s)
     fourpiG = 4 * T(pi) * p.G
+    # The cache is invalid from here until the solve returns: the kernel below writes the
+    # new density into it, and a solve that throws (a non-finite residual) must not leave
+    # `solved` set over that density, or the next read would take the old potential as
+    # current (a NaN density compares `isequal` to itself).
+    gw.solved = false
     # the right-hand side, and the density it is built from for the cache
     launch!(be, box, _gravity_rhs_cell!, rhs, gw.rho_solved, U, _rhop(gw.pm), gw.offset,
             _ghosts(n), fourpiG)
@@ -376,9 +387,6 @@ function _solve_potential!(gw::GravityWorkspace{T}, U::AbstractArray{T,4}, n) wh
         rhsmin -= _sum(be, rhs, box, gw.rowbuf, true) / prod(length, box)
     end
     p.warm_start === true || _reset_guess!(s)
-    # `rho_solved` already holds the new density: if the solve throws (a NaN, no
-    # convergence), the cache must not claim the old potential as this density's
-    gw.solved = false
     gw.last = poisson_solve!(s; reltol=p.reltol, abstol=p.abstol * abs(rhsmin))
     gw.solved = true
     return gw

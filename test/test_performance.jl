@@ -157,6 +157,7 @@ end
     dtb = timestep(s)
     Honghu.boris_inertia!(s, dtb)
     @test bytes_per_cell(() -> Honghu.boris_inertia!(s, dtb), s) < LIMIT
+    @test bytes_per_cell(() -> timestep(s), s) < LIMIT   # the step's bound, a launch_reduce
     copyto!(s.hw.U0, s.U)
     upd = (0.5, s.hw.U0, 0.5, 1e-4)
     @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT
@@ -455,7 +456,7 @@ end
 
 @testset "supernovae: a step with one allocates the same on any grid" begin
     # The buffer holds only the cells the kernel touches, so the cost of an explosion
-    # (the buffer and the flooring pass's tasks, about 61 kB) does not grow with the grid.
+    # (the buffer and the flooring pass's tasks, about 54 kB on 4 threads, 64 kB on 16) does not grow with the grid.
     function snsim(n)
         C = Honghu.CGS
         L = n * 4C.parsec
@@ -472,6 +473,9 @@ end
     small, big = snsim(16), snsim(32)
     @test bytes(explode(small)) == bytes(explode(big))
     @test bytes(explode(small)) < 100_000
+    # the remnant's radial momentum as a device reduction, here on the CPU's threads
+    c = Honghu.Problems.sn_center(big)
+    @test bytes_per_cell(() -> Honghu._radial_momentum_device(big, c), big) < 8.0
 end
 
 @testset "particles: deposit, kick, drift and boundaries do not allocate per particle" begin

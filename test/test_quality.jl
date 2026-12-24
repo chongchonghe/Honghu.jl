@@ -3,7 +3,7 @@
 # Aqua looks for method ambiguities, type piracy, unbound type parameters, stale
 # dependencies, missing `[compat]` entries and undefined exports: the faults that a
 # new dependency or a widened method brings in, and that a user meets before the
-# suite does. ExplicitImports holds the rule of CLAUDE.md, "import selectively":
+# suite does. ExplicitImports holds the rule of .claude/rules/dependencies.md, "import by name":
 # no `using Pkg` that brings in every export of a package, no import that nothing
 # uses, no name imported from a module that does not own it.
 

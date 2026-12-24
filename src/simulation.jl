@@ -1323,7 +1323,7 @@ function timestep(sim::Simulation{T}) where {T}
         backend = sim.hw.backend
         if has_boris(sim)
             cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B, backend)
-            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris)
+            dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris; backend)
         else
             dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
         end
@@ -1425,7 +1425,7 @@ two places in the driver and with the same halved step.
 The hook mutates `sim.U` and `sim.R` directly, so it has the grid, the equation
 of state and the radiation parameters to hand. It is called once per half-step,
 not once per cell, so it need not be allocation-free -- but a loop *inside* it
-is in the hot path, and the boxing trap described in CLAUDE.md applies there.
+is in the hot path, and the boxing trap described in src/CLAUDE.md applies there.
 
 ```julia
 # a gravitational field that points to the axis x = 0.5, as a momentum and energy kick
@@ -1582,29 +1582,41 @@ sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
 conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count and the time step; with self-gravity the host also reads
-whether the density changed (once per kick), the residual norm after every V-cycle
-and the dot products and norms of the bottom solve's BiCGStab. It covers the
+host but the floor count, the time step and the cooling's work counts; with
+self-gravity the host also reads whether the density changed (once per kick) and the
+residual norm after every V-cycle, and solves the multigrid's bottom level itself,
+its right-hand side copied over and the answer back. Without cooling or self-gravity
+the state is that of a CPU run with `flush_subnormals = false` to the bit. With
+cooling the device's `log1p` and `^` are its own and differ from Julia's in the last
+bit: [`ExactCooling`](@ref) turns that into round-off, while
+[`HeunEulerCooling`](@ref) can take another substep sequence, a difference of its
+own error tolerance. It covers the
 hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
 `Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
 boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
-with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces, the
-EMFs, the induction update and `divergence_b` included), self-gravity (the multigrid
-solver, James's method for isolated boundaries and the kicks, its norms and mean the
-device's own reductions, so that the potential agrees with the CPU's to the solver's
-tolerance rather than to the bit) and a uniform `external_gravity`, gravitating
-particles (`Gravitating`: their vectors move to the device, and the drift, kicks,
-boundaries, time step and cloud-in-cell deposit run there, the deposit by atomic adds,
-so to round-off rather than to the bit; the copy's particles are its own, not `sim`'s)
-and sinks (`Sink`: accretion as kernels over the cells of each sink's zone, the
-requests of overlapping zones added atomically and the sums over a zone the device's
-reductions, so to round-off rather than to the bit, and the formation scan as a cell
-kernel), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with the state,
-and refuses a simulation with anything else: radiation, a Boris correction, supernova
-feedback, chemistry, cooling, a reconstruction without a cell kernel, a user source
-given as a function of the simulation, a boundary condition of the user's own, or a
-`FunctionBC` or `CellSource` whose function is not `isbits`. On the CPU, the tile of
-`tile = :auto` is chosen again.
+with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces,
+the EMFs, the induction update and `divergence_b` included), self-gravity (the
+multigrid solver, James's method for isolated boundaries and the kicks, its norms
+and mean the device's own reductions, so that the potential agrees with the CPU's
+to the solver's tolerance rather than to the bit) and a uniform `external_gravity`,
+gravitating particles (`Gravitating`: their vectors move to the device, and the
+drift, kicks, boundaries, time step and cloud-in-cell deposit run there, the deposit
+by atomic adds, so to round-off rather than to the bit; the copy's particles are its
+own, not `sim`'s) and sinks (`Sink`: accretion as kernels over the cells of each
+sink's zone, the requests of overlapping zones added atomically and the sums over a
+zone the device's reductions, so to round-off rather than to the bit, and the
+formation scan as a cell kernel), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with
+the state, with radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table
+of a [`ResampledCooling`](@ref) moved with the state), and with any of the Boris
+corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step,
+the two-inertia solvers and the step's bound), and with supernova feedback
+([`MassiveStar`](@ref): a kernel gathers each exploding star's block of cells, the
+host computes the deposit from it, and a kernel over the touched cells applies it, so
+the deposit is the CPU's to the bit), and refuses a simulation with anything else:
+radiation, chemistry, a reconstruction
+without a cell kernel, a user source given as a function of the simulation, a
+boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
+function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1627,7 +1639,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      sim.cooling, sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      _tables_to(backend, sim.cooling), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
@@ -1637,11 +1649,9 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, ideal MHD and gravity alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling and supernova feedback alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
-    # MHD runs on a device; its Boris corrections do not yet
-    has_boris(sim) && no("a Boris correction ($(nameof(typeof(sim.boris)))), which runs on the CPU only")
     for ps in values(sim.particles), m in _physics(ps)
         _runs_on_device(m) ||
             no("particles :$(ps.name) of $(nameof(typeof(ps.type))), whose $(_device_name(m)) " *
@@ -1655,7 +1665,11 @@ function _check_device(sim::Simulation)
            "over the cells on the host; a device takes a CellSource")
     src isa CellSource && !isbits(src) &&
         no("a CellSource whose function is not isbits, which a device kernel cannot take")
-    sim.cooling === nothing || no("cooling")
+    # cooling runs on a device, its table moved there with it (`_map_tables`)
+    sim.cooling === nothing || _device_ready(sim.cooling) ||
+        no("the cooling $(nameof(typeof(sim.cooling.f))) with $(nameof(typeof(sim.cooling.solver))), " *
+           "which a device kernel cannot take: it is not isbits once its tables are moved " *
+           "(`_map_tables`, `_kernel_form`)")
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *

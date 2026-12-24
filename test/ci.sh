@@ -2,9 +2,8 @@
 # Run what GitHub CI runs, here or on GitHub: the test suite on every Julia version of
 # the matrix in .github/workflows/test.yml, and the documentation build of
 # .github/workflows/docs.yml. Both workflows call this script with --in-place, so the
-# commands below are the only copy of what CI does. It also runs one check CI leaves to
-# this machine, the suite with bounds checking on (--bounds); test/pre-pr.sh runs all of
-# them before a pull request.
+# commands below are the only copy of what CI does. CI also runs the suite with bounds
+# checking on (--bounds here); test/pre-pr.sh runs all of them and the lint.
 #
 # Locally, each version runs as CI runs it: in a copy of the working tree (tracked and
 # untracked files, not the ignored ones, so no Manifest.toml), with the environment
@@ -81,7 +80,7 @@ matrix_versions() {
     sed -n "s/^ *julia: *\[\(.*\)\].*/\1/p" "$root/.github/workflows/test.yml" | tr -d "' " | tr ',' ' '
 }
 docs_version() {
-    grep -A2 'julia-actions/setup-julia' "$root/.github/workflows/docs.yml" |
+    grep -A3 'julia-actions/setup-julia' "$root/.github/workflows/docs.yml" |
         sed -n "s/.*version: *['\"]\{0,1\}\([^'\" ]*\).*/\1/p" | head -n1
 }
 
@@ -97,14 +96,16 @@ endgroup() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi; }
 # Project.toml, and instantiate alone stops on it. `Pkg.Registry.add()` before it: unlike
 # instantiate, resolve does not install the General registry into an empty depot (CI's,
 # when its cache misses) and stops with "no registries have been installed"; with the
-# registry present the call does nothing.
+# registry present the call does nothing. `Pkg.Registry.update()` after it: resolve never
+# updates a registry, so a depot kept between runs (CI's cache, the local depots below)
+# would resolve against the registry of its first run and miss every later release.
 suite_steps() {
     # The suite's flags go to the installs too: package images are compiled for the
     # flags of the process that asks, so a bounds-checked run that installed without
     # them would compile the whole tree a second time, serially, as it loads.
     group "Install package dependencies"
     "$@" ${suiteflags[@]+"${suiteflags[@]}"} --project=. \
-        -e 'using Pkg; Pkg.Registry.add(); Pkg.resolve(); Pkg.instantiate()'
+        -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.resolve(); Pkg.instantiate()'
     endgroup
     group "Install KernelAbstractions and FFTW for the suite"
     "$@" ${suiteflags[@]+"${suiteflags[@]}"} --project=test/ka \
@@ -121,7 +122,8 @@ suite_steps() {
 # The documentation build, in the current directory, with the Julia command "$@".
 docs_steps() {
     group "Install package dependencies"
-    "$@" --project=. -e 'using Pkg; Pkg.Registry.add(); Pkg.resolve(); Pkg.instantiate()'
+    "$@" --project=. \
+        -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.resolve(); Pkg.instantiate()'
     endgroup
     "$@" --project=. docs/make.jl
 }

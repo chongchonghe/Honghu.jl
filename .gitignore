@@ -9,6 +9,8 @@ LocalPreferences.toml
 *.h3d
 .DS_Store
 .claude/*
+# the rules of one module or area, loaded by path (CLAUDE.md, "Where the rules are")
+!.claude/rules/
 # the watch of a pull request (/ship, /steward) reads its house rules from the checkout
 !.claude/skills/
 .claude/skills/*

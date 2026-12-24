@@ -249,7 +249,7 @@ _on_host(ps::ParticleSet) = all(v -> v isa Array, values(getfield(ps, :data)))
 
 # `f(hps)` on a host copy `hps` of a set whose components live on a device, every
 # component then written back, resized: what an edit that adds, removes or reorders
-# particles does there (`add_particles!`, `remove_particles!`, an outflow), at the cost
+# particles does there (`add_particles!`, `remove_particles!`), at the cost
 # of a copy of the particles, not of the grid. On the host, `f(ps)` itself.
 function _edit_on_host!(f::F, ps::ParticleSet) where {F}
     _on_host(ps) && return f(ps)
