@@ -16,9 +16,8 @@
 
 ## Checks
 
-<!-- Keep every item: [x] done, [N/A] does not apply, [ ] not done. Add a second-level bullet only for why an item is open, or why [N/A] is not obvious. Tick the two report items when their comments are posted. Add an item for any other check that ran (a GPU run, say). -->
+<!-- Keep every item: [x] done, [N/A] does not apply, [ ] not done. Add a second-level bullet only for why an item is open, or why [N/A] is not obvious. Tick the review item when its comment is posted. CI runs the tests, the lint and the docs build, so they have no item. Add an item for any other check that ran (a GPU run, say). -->
 
-- [ ] `test/pre-pr.sh` passed (`--docs-only` for documentation alone), report comment posted, with its commit
 - [ ] `/code-review` run, real findings fixed, report comment posted, with its commit and level
 - [ ] Bug fix or physics change: a test that fails without it
 - [ ] Physics or algorithm change: `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together

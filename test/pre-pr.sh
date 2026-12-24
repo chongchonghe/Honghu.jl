@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run every check that runs reliably on this machine, before opening a pull request.
-# The template of a pull request asks whether it passed.
+# Run on this machine every check that GitHub CI runs on a pull request. Optional: CI is
+# the check that counts, and this finds a failure before the push.
 #
 #   1. the lint of .github/workflows/lint.yml: zizmor, actionlint, ShellCheck (seconds)
 #   2. test/ci.sh -j --bounds --docs, at the same time where they can be:
@@ -8,9 +8,8 @@
 #        the suite with bounds checking on and deprecations as errors (newest version),
 #        then the documentation build, as docs.yml does it
 #
-# CI runs the suite and the docs build again on x86 Linux, whose code paths (AVX-512:
-# `StaticRows`, auto-tiling) this machine may not take, and the lint. It does not run the
-# bounds-checked suite: that runs here only.
+# CI runs them on x86 Linux, whose code paths (AVX-512: `StaticRows`, auto-tiling) this
+# machine may not take.
 #
 #   test/pre-pr.sh               # everything, about as long as the slowest suite plus the docs
 #   test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the docs build
