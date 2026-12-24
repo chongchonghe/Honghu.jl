@@ -217,9 +217,9 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, spectrum=:flat)
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, solenoidal_weight=2)
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(3, 1))
-        # each of these made a forcing of NaN: the mode k = 0, a parabola of no width, and
-        # a solenoidal field in 1D
-        @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(0, 3))
+        # k = 0 would be a uniform acceleration of infinite weight, its projection 0/0
+        @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(0, 2))
+        # a parabola of no width and a solenoidal field in 1D gave a forcing of NaN too
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(3, 3))
         @test_throws ArgumentError Simulation(n=(8, 1, 1), turbulence=TurbulentDriving(velocity_dispersion=1, solenoidal_weight=1))
         # a single shell is fine for a flat spectrum
@@ -235,4 +235,20 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         @test_throws ArgumentError Simulation(n=(8, 8, 8), turbulence=TurbulentDriving(velocity_dispersion=1, wavenumbers=(0.2, 0.5)))
         @test_throws ArgumentError turbulence_step!(P.sod_shock_tube(nx=8)[1], 0.0, 0.1)
     end
+
+    @testset "a component of the dispersion at zero leaves its amplitude alone" begin
+        # a flow along x only: adjusting y's amplitude to its zero dispersion would set it
+        # to Inf, and the field to NaN
+        sim = Simulation(n=(8, 8, 8), boundaries=Boundaries(Periodic()),
+                         turbulence=TurbulentDriving(velocity_dispersion=0.2))
+        set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.1sinpi(2y), p=1.0), sim)
+        d = sim.turbulence
+        a0 = d.amplitude
+        Honghu._advance_pattern!(d, 0.5 * d.t_turb, velocity_dispersion(sim))
+        @test d.amplitude[2] == a0[2] && d.amplitude[3] == a0[3]
+        @test d.amplitude[1] != a0[1]
+        turbulence_step!(sim, 0.5 * d.t_turb, 1e-3)
+        @test all(isfinite, sim.U)
+    end
 end
+

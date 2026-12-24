@@ -178,7 +178,7 @@ The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean 
 
 In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, close to the 10% at which Quokka warns. Removing it leaves round-off, and changes the dispersion by 2% or less.
 
-The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.56 ms with the field kept, 23.7 ms when it evaluates the mode sum, as Quokka's does in every call; a step takes 41.7 ms. Two calls per step that each sum the modes would cost more than the step. On one GCD of an AMD MI250X at $256^3$, a pattern evaluation takes 20 ms and a source call 6 ms, a sum over the cells and the kick, each a pass over the grid as long as a gravity kick; the driving takes 23% of a hydrodynamic step there, 273.5 million cell updates per second against 356.0 without it.
+The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.56 ms with the field kept, 23.7 ms when it evaluates the mode sum, as Quokka's does in every call; a step takes 41.7 ms. Two calls per step that each sum the modes would cost more than the step. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
 
 ## 7. What the unit tests check
 
@@ -191,7 +191,7 @@ The unit tests check:
 - the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, an amplitude factor and its adjustment to a given dispersion, to $10^{-14}$ of the field (measured $8\times10^{-16}$);
 - the projection of each mode: normal to $\mathbf k$ with solenoidal weight 1 and parallel to it with weight 0, to round-off;
 - the stationary variance of the Ornstein-Uhlenbeck process, to 3% over 400 patterns (measured 0.4%);
-- the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box, with hydrodynamics, MHD and the adaptive Boris correction, changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;
+- the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box over whole steps with hydrodynamics and MHD, and in a single kick with the adaptive Boris correction (whose advance conserves $(\rho+\rho_A)\mathbf u$, not $\rho\mathbf u$); it changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;
 - a run restarted from a checkpoint repeats an uninterrupted one to the bit, the random sequence included, and the $16^3$ box settles within Quokka's 7.5% of the target;
 - on the device path (KernelAbstractions' CPU backend) the driven box agrees with the CPU to round-off after 30 steps and the same patterns.
 
