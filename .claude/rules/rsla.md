@@ -2,6 +2,10 @@
 paths:
   - "src/rsla.jl"
   - "src/radiation_system.jl"
+  - "src/riemann_radiation.jl"
+  - "src/integrators.jl"
+  - "src/source_terms.jl"
+  - "src/coupling*.jl"
   - "test/test_rsla.jl"
   - "examples/irsla_paper.jl"
   - "docs/radiation.md"

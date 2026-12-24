@@ -38,7 +38,7 @@ This section is the one place for these rules; the template and `CLAUDE.md` poin
 
 1. Run `test/pre-pr.sh` and make it pass ("Before a pull request" below).
 2. Review the change and fix the real findings. An agent runs `/code-review <level>`: `medium` by default, `high` or `xhigh` for a new algorithm or a change to a hot kernel or a physics module.
-3. Run the checks by hand that the change reaches and CI does not run: the `docs/make_figures.jl` targets, the scripts of `test/amdgpu/`.
+3. Run the checks by hand that the change reaches and CI does not run: the `docs/make_figures.jl` targets, the scripts of `test/amdgpu/`, and `test/benchmarks.jl` for a change on a step's code path.
 
 **The title and the body hold only what stays true at every head.** The title is a Conventional Commit that states the result. The body follows `.github/pull_request_template.md` and gives:
 
@@ -50,7 +50,7 @@ This section is the one place for these rules; the template and `CLAUDE.md` poin
 
 **A later push** leaves a report standing as "checked at X". CI tests the push, so `test/pre-pr.sh` is not rerun. Repeat the review when the commits since X change code (`src/`, `ext/`, the scripts), and a hand-run check when they reach it.
 
-**Keep pushed history.** Bring `main` in with `git merge origin/main`, and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
+**Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
 
 **Answer every review comment,** Copilot's included. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve.
 

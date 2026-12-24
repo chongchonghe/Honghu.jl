@@ -1,7 +1,7 @@
 # Minimal stack-allocated fixed-size vector.
 #
-# Honghu deliberately has no external dependencies, so instead of StaticArrays
-# we carry this ~50-line type. It exists so that the Riemann solvers can be
+# These ~50 lines are all Honghu needs of StaticArrays, so it carries them instead of
+# the dependency. It exists so that the Riemann solvers can be
 # written in vector form (the way the papers write them) without allocating.
 
 """

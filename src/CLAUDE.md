@@ -39,7 +39,7 @@ Each file's header says what it holds and why: `head -n 20 src/*.jl src/riemann/
 
 **The total energy holds the magnetic energy.** With MHD every read of the internal energy subtracts `magnetic_energy(bfield, i, j, k)` and every write adds it back. A new site that writes `eint + ekin` silently deletes the field's energy. Pass the field as the `bfield` keyword; without MHD the helper returns `false`, so hydrodynamic bits are unchanged.
 
-**A momentum source kicks `(rho + rho_A) u`, never `rho u`,** or a stratified atmosphere collapses under the Boris correction (`docs/boris.md` §2). A new source goes through `_kick_cell!` with `rhoA`, or through `apply_strang_sources!`; both keep the ideal bits where `rho_A = 0`.
+**A momentum source kicks `(rho + rho_A) u`, never `rho u`,** or a stratified atmosphere collapses under the Boris correction (`docs/boris.md` §2). A new kick, a built-in source's included, goes through `_kick_cell!` with `rhoA`. Only the user's `strang_sources` hook is corrected for you (`_boris_source_cell!` in `apply_strang_sources!`). Both keep the ideal bits where `rho_A = 0`.
 
 **Direction permutation.** The transverse directions of a sweep along `D` are `_tdir1(Val(D))` and `_tdir2(Val(D))`, cyclic (1→2,3; 2→3,1; 3→1,2), written as literal methods so that they constant-fold.
 
@@ -66,7 +66,7 @@ Inner loops are allocation-free and threaded loops race-free. Three traps have b
 
 **Every new hot kernel gets a row in `test/test_performance.jl`:** under 8 bytes per interior cell, and allocation per step that does not grow with the grid. The one exception is `chemistry_step!` with `RosenbrockChem` (about 350 bytes per cell inside OrdinaryDiffEq, bounded at 2 kB); `BackwardEulerChem` is held to the 8 bytes. Check a change with `@allocated some_kernel!(args...)` after a warm-up call, find a non-zero one with `Profile.Allocs.@profile sample_rate=0.02`, and time it with `test/benchmarks.jl`.
 
-**An iteration fails loudly:** check `isfinite(r)` in the loop and throw, and cap the iterations. `while r > tol` alone is false for NaN and returns a NaN answer with no error.
+**An iteration never fails silently.** Cap it, and test for NaN: `while r > tol` alone is false for NaN and returns a NaN answer. A grid-wide solve checks `isfinite(r)` in the loop and throws (`poisson.jl`); a per-cell solve counts the failed cell in `Diagnostics` (`newton_failures`, `chem_failures`, `cool_failures`).
 
 ## On a device
 

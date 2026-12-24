@@ -3,6 +3,8 @@ paths:
   - "src/particles.jl"
   - "src/particle_mesh.jl"
   - "src/sinks.jl"
+  - "src/supernova.jl"
+  - "src/gravity.jl"
   - "src/problems/particles.jl"
   - "test/test_particles.jl"
   - "test/test_sinks.jl"

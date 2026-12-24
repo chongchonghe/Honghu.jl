@@ -1,6 +1,6 @@
 # Reviewing a Honghu pull request
 
-Rules for `/code-review` and for any agent that reviews a pull request here. Apply in full, beside this file: `CLAUDE.md` (method choice, testing, style), `src/CLAUDE.md` (invariants, performance and device rules) and, through its index, the rule file in `.claude/rules/` of each module the change touches. Open those files yourself: a diff does not load them.
+Rules for `/code-review` and for any agent that reviews a pull request here. Apply in full, beside this file: `CLAUDE.md` (method choice, testing, style), `src/CLAUDE.md` (invariants, performance and device rules) and, through its index, the rule file in `.claude/rules/` of each module the change touches; and, when it touches those areas, `.claude/rules/docs.md`, `.claude/rules/scripts.md`, `.claude/rules/dependencies.md` and `test/amdgpu/CLAUDE.md`. Open those files yourself: a diff does not load them.
 
 Honghu solves equations. A green suite proves only what its tests check. Review the method, not only the diff.
 

@@ -20,7 +20,7 @@ A number, a test count or a hash of the branch's own commits in the body goes st
 - A claim of conservation, positivity, stability or an order of accuracy is guaranteed by construction or tested.
 - Each formula matches the paper and equation it cites: signs, factors of 2 and 4π, units, conserved or primitive state, of the stage or of the step.
 - The edges are handled: vacuum, the optically thin and thick limits, stiff source terms, a time step at the CFL bound, inactive directions, the smallest ghost width.
-- A change to physics or a numerical method in `src/` changes `docs/<module>.md`, `docs/tests-<area>.md` and its section of `docs/howto-setup.md` with it, and they agree with the code.
+- A change to physics or a numerical method in `src/` changes `docs/<module>.md`, `docs/tests-<area>.md` and its section of `docs/howto-setup.md` with it, and they agree with the code. So does a changed docstring: equations, defaults, keywords.
 
 ## Conventions of the code
 
@@ -30,4 +30,4 @@ A number, a test count or a hash of the branch's own commits in the body goes st
 - With MHD, a read of the internal energy subtracts `magnetic_energy` and a write adds it back.
 - Hot kernels do not allocate in the cell loop (a closure that captures a reassigned variable does), and a new one has an allocation check in `test/test_performance.jl`. Threaded reductions do not use `threadid()`. `@inbounds` stands only where the range is provably safe.
 - Nothing in `src/` or `ext/` depends on a GPU vendor's package, and a device array is read only by a kernel or a whole-array copy.
-- A convergence loop throws on a NaN residual and caps its iterations.
+- A convergence loop caps its iterations and does not take a NaN residual for convergence: a grid-wide solve throws, a per-cell solve counts the failure in `Diagnostics`.
