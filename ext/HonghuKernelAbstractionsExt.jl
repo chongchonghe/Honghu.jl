@@ -79,7 +79,8 @@ function Honghu.launch_reduce(op::O, init::V, b::KABackend{<:KA.Backend}, r::Uni
 end
 
 # Work-items per workgroup of a particle launch: a wavefront on AMD (64) and two warps
-# on NVIDIA; the launches are a few thousand particles at most.
+# on NVIDIA. A launch over 1e5 particles then has about 1600 workgroups, enough to fill a
+# GPU; 1D launches gain nothing from larger groups.
 const PARTICLE_WORKGROUP = 64
 
 # A scatter from particles into the grid on a device adds atomically: particles that

@@ -23,7 +23,7 @@
 # task of `threaded_jk` and owns one workspace, so nothing is shared and nothing is
 # keyed on `threadid()`. The per-cell work is in `_chem_row!`, an ordinary function,
 # and not in the `threaded_jk` closure, so that no variable the closure captures is
-# ever reassigned (the boxing trap of CLAUDE.md).
+# ever reassigned (the boxing trap of src/CLAUDE.md).
 
 """
     Photochemistry(network; solver = RosenbrockChem(), emission = nothing)

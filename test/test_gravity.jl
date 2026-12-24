@@ -141,8 +141,15 @@ end
     end
     sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
     set_initial_conditions!((x, y, z) -> (rho=1.0 + x, p=1.0), sim)
+    Honghu.update_potential!(sim)                     # a good potential, cached as solved
+    @test sim.gw.solved
     sim.U[Honghu.IRHO, sim.grid.lo...] = NaN
     @test_throws ErrorException Honghu.update_potential!(sim)
+    # the failed solve leaves no potential behind to be read as current: every read
+    # solves again, and throws again, rather than returning the last good potential
+    @test !sim.gw.solved
+    @test_throws ErrorException Honghu.update_potential!(sim)
+    @test_throws ErrorException gravitational_potential(sim)
 end
 
 # --- isolated boundaries -----------------------------------------------------------
@@ -231,6 +238,46 @@ end
     _H.poisson_solve!(ob; reltol=1e-12)
     # the 3-point Laplacian's Green's function is |x|/2 at cell-centre separations,
     # so the isolated solution is this sum, ghost cells included
+    exact = [h * sum(abs(i - j) * h / 2 * fs[j] for j in 1:n) for i in 0:n+1]
+    @test maximum(abs, ob.phi[:, 1, 1] .- exact) < 1e-9 * maximum(abs, exact)
+end
+
+@testset "isolated: the default reltol leaves the solver a small share of the error" begin
+    # The stopping target is relative to the source. AMReX's, reltol * max(|f|, r0), let
+    # the solver's error grow with the grid here, where James's second solve starts
+    # from boundary values: 2.8% and 33% of the truncation error at 32^3 and 64^3,
+    # against 0.1% and 0.2% now (docs/tests-gravity.md, "Cost of a solve").
+    gex(r) = r < _R ? r / 3 : _R^3 / (3r^2)
+    function gfield(ob, n)
+        h, p = 1 / n, ob.phi
+        [((p[i+1, j, k] - p[i-1, j, k]) / 2h, (p[i, j+1, k] - p[i, j-1, k]) / 2h,
+          (p[i, j, k+1] - p[i, j, k-1]) / 2h) for i in 2:n+1, j in 2:n+1, k in 2:n+1]
+    end
+    for n in (32, 64)
+        h = 1 / n
+        mk() = _ob_problem((x, y, z) -> _sphere_fraction(x, y, z, h), (n, n, n))
+        ref, ob = mk(), mk()
+        _H.poisson_solve!(ref; reltol=1e-10)
+        _H.poisson_solve!(ob)                                  # the default reltol, 1e-5
+        G, Gref = gfield(ob, n), gfield(ref, n)
+        rs = [sqrt(((i - 0.5)h - 0.5)^2 + ((j - 0.5)h - 0.5)^2 + ((k - 0.5)h - 0.5)^2)
+              for i in 1:n, j in 1:n, k in 1:n]
+        solver = sum(splat(hypot), map((a, b) -> a .- b, G, Gref))
+        trunc = sum(abs.(map(splat(hypot), Gref) .- gex.(rs)))
+        @test solver / trunc <= 0.05
+    end
+end
+
+@testset "isolated: a tight reltol stops at the residual's round-off" begin
+    # With boundary values the residual's round-off scales with |phi| / dx^2, not with
+    # the source; a target of 1e-12 |f| is out of reach at n = 256 and must not throw.
+    n = 256
+    h = 1 / n
+    fs = [abs((i - 0.5) * h - 0.45) < 0.2 ? 1.0 + 0.3sin(9i * h) : 0.0 for i in 1:n]
+    ob = _ob_problem((x, y, z) -> 0.0, (n, 1, 1))
+    _H.poisson_rhs(ob)[2:n+1, 1, 1] .= fs
+    st = _H.poisson_solve!(ob; reltol=1e-12)
+    @test st.res <= st.target
     exact = [h * sum(abs(i - j) * h / 2 * fs[j] for j in 1:n) for i in 0:n+1]
     @test maximum(abs, ob.phi[:, 1, 1] .- exact) < 1e-9 * maximum(abs, exact)
 end

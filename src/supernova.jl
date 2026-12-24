@@ -194,6 +194,7 @@ struct SNFeedback{S<:AbstractSNScheme} <: AbstractParticlePhysics
 end
 required_components(::SNFeedback) = (:mass, :vx, :vy, :vz, :death_time, :stage)
 _runs_on_device(::SNFeedback) = true
+_device_name(::SNFeedback) = "supernova feedback"
 
 """
     MassiveStar(; name = :star, scheme = SNThermalOrThermalMomentum(), gravitating = false)

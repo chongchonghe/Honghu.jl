@@ -25,7 +25,9 @@
 # cell's internal energy, and whether the cooling's work counts match, are reported too.
 # Then the remnant at `n^3` (default 256) is stepped `steps` times (default 500) on the
 # GPU after two warm-up steps, the throughput printed in Mcell-updates per second (the
-# state must still be finite), and `cooling_step!` alone timed over 100 calls.
+# state must still be finite), and `cooling_step!` alone timed over 100 calls; then the
+# same remnant without cooling, so the two throughput records give the cooling's share of
+# a step on the device.
 
 using Honghu, AMDGPU, KernelAbstractions, Printf
 
@@ -140,40 +142,59 @@ worst = max(agreement("64^3", () -> remnant(64)),
                                                 riemann=HLLD())))
 
 # --- throughput --------------------------------------------------------------
-sim = remnant(n; tile=nothing)
-scheme = schemename(sim)
-dev = Honghu.on_backend(sim, gpu)
-sim = nothing
-GC.gc()
-step!(dev)
-step!(dev)
-AMDGPU.synchronize()
-t = @elapsed begin
-    for _ in 1:nsteps
-        step!(dev)
-    end
+# The remnant at n^3 with its cooling, then the same remnant without it, so the cost of the
+# cooling on the device is read off two records of the same grid and scheme. Each run takes
+# its own time steps; the throughput is per cell update, so the two need not step alike.
+function throughput(; cooling)
+    sim = remnant(n; tile=nothing, cooling)
+    scheme = cooling === nothing ? schemename_nocool(sim) : schemename(sim)
+    dev = Honghu.on_backend(sim, gpu)
+    sim = nothing
+    GC.gc()
+    step!(dev)
+    step!(dev)
     AMDGPU.synchronize()
-end
-finite = isfinite(dev.t) && all(isfinite, dev.U)
-@printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
-        n, scheme, nsteps, t / nsteps, n^3 * nsteps / t / 1e6, nrepaired(dev), finite, dev.t)
-@printf("  cooling: %.2f pieces per cell, %d worst case, %d failures\n",
-        dev.diag.cool_steps / dev.diag.cool_cells, dev.diag.cool_max, dev.diag.cool_failures)
-# `cooling_step!` alone, over half the last step, as `step!` calls it
-ncool = 100
-cooling_step!(dev, dev.dt / 2)
-AMDGPU.synchronize()
-tc = @elapsed begin
-    for _ in 1:ncool
+    t = @elapsed begin
+        for _ in 1:nsteps
+            step!(dev)
+        end
+        AMDGPU.synchronize()
+    end
+    finite = isfinite(dev.t) && all(isfinite, dev.U)
+    mzcps = n^3 * nsteps / t / 1e6
+    @printf("%d^3 %s, %d steps: %.4f s per step, %.1f Mcell-updates/s, floors %d, finite %s, t = %.6e\n",
+            n, scheme, nsteps, t / nsteps, mzcps, nrepaired(dev), finite, dev.t)
+    tc = nothing
+    if cooling !== nothing
+        @printf("  cooling: %.2f pieces per cell, %d worst case, %d failures\n",
+                dev.diag.cool_steps / dev.diag.cool_cells, dev.diag.cool_max, dev.diag.cool_failures)
+        # `cooling_step!` alone, over half the last step, as `step!` calls it
+        ncool = 100
         cooling_step!(dev, dev.dt / 2)
+        AMDGPU.synchronize()
+        tc = @elapsed begin
+            for _ in 1:ncool
+                cooling_step!(dev, dev.dt / 2)
+            end
+            AMDGPU.synchronize()
+        end
+        tc /= ncool
+        finite &= all(isfinite, dev.U)
+        @printf("  cooling_step! alone: %.5f s per call, %.1f Mcell/s\n", tc, n^3 / tc / 1e6)
     end
-    AMDGPU.synchronize()
+    record!(; test=TEST, kind="throughput", grid="$(n)^3", scheme, steps=nsteps, mzcps,
+            s_per_step=t / nsteps, floors=nrepaired(dev), finite, cooling_s_per_call=tc)
+    return (; mzcps, s_per_step=t / nsteps, finite)
 end
-finite &= all(isfinite, dev.U)
-@printf("  cooling_step! alone: %.5f s per call, %.1f Mcell/s\n", tc / ncool, n^3 * ncool / tc / 1e6)
-record!(; test=TEST, kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
-        mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, floors=nrepaired(dev), finite,
-        cooling_s_per_call=tc / ncool)
+
+schemename_nocool(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ") *
+                       " no cooling"
+
+with = throughput(; cooling=Cooling(LAW))
+without = throughput(; cooling=nothing)
+finite = with.finite && without.finite
+@printf("cooling costs %.1f%% of a step at %d^3: %.1f Mcell-updates/s with it, %.1f without\n",
+        100 * (1 - with.mzcps / without.mzcps), n, with.mzcps, without.mzcps)
 println(worst <= TOL ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU")
 finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS")
 exit(worst <= TOL && finite ? 0 : 1)

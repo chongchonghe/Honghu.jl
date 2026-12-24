@@ -92,6 +92,16 @@ function _reflecting_blast(; kw...)
     return sim
 end
 
+# a 2D blast whose shock the flattening acts on, with outflow boundaries
+function _blast_2d()
+    sim = Simulation(; n=(24, 20, 1), boundaries=Boundaries(Outflow()), flattening=true)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.45)^2 + (y - 0.55)^2
+        (rho=1.0 + 0.2y, vx=0.1, p=r2 < 0.03 ? 10.0 : 0.1)
+    end
+    return sim
+end
+
 # A blast in CGS units with the cooling table's temperature (`TabulatedEOS`): a hot sphere
 # of 1e7 K in gas of 1e4 K at 1e-24 g cm^-3, in a box 10 pc across, set by temperature so
 # that the table's inverse sets the energies. Its device form carries the table as a device
@@ -174,16 +184,6 @@ _heun_blast(; kw...) = _tabulated_blast(; cooling=Cooling(_COOL_LAW; solver=Heun
 _power_law_blast() =
     _tabulated_blast(; eos=IdealGas(; gamma=5 / 3, cv=cv_from_mu(0.6, 5 / 3)),
                      cooling=Cooling(PowerLawCooling(; Lambda0=1e-22, T0=1e6, alpha=0.5)))
-
-# a 2D blast whose shock the flattening acts on, with outflow boundaries
-function _blast_2d()
-    sim = Simulation(; n=(24, 20, 1), boundaries=Boundaries(Outflow()), flattening=true)
-    set_initial_conditions!(sim) do x, y, z
-        r2 = (x - 0.45)^2 + (y - 0.55)^2
-        (rho=1.0 + 0.2y, vx=0.1, p=r2 < 0.03 ? 10.0 : 0.1)
-    end
-    return sim
-end
 
 @testset "ghost cells as cell kernels equal the slab copies" begin
     # A face with more ghost cells than interior cells wraps more than once: the slab
@@ -280,6 +280,21 @@ struct _HostOnlyBC <: Honghu.BoundaryCondition end
 _array_bc_sim(v) = Simulation(; n=8, boundaries=Boundaries(FunctionBC((x, y, z, t) -> Tuple(v))))
 Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outflow(), g, dir, side, t)
 
+# Self-gravity in a periodic magnetised box with an AdaptiveBoris correction at work (v_A
+# about 0.7 in the ambient gas, above c_B0 = 0.2). Its z-faces have Bz = 0, where one
+# Alfven root of the two-inertia HLLD is S_M itself: the case that once rounded a face from
+# HLLD to HLL and moved the state by 2e-2 for an ulp of difference in the kick.
+function _boris_gravity_blast(; kw...)
+    sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
+                     boundaries=Boundaries(Periodic()),
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), kw...)
+    set_initial_conditions!(sim) do x, y, z
+        r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
+        (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
+    end
+    return sim
+end
+
 @testset "on_backend runs the whole step on the device path" begin
     P = Honghu.Problems
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
@@ -293,11 +308,6 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "sod 1D" => () -> P.sod_shock_tube(; n=64)[1],
         # periodic, with fewer cells along y and z (2) than PPM's ghost cells (3)
         "linear wave, 4x2x2" => () -> P.linear_wave(; nx=4, ny=2, nz=2, amplitude=0.1)[1],
-        "tabulated EOS, CGS" => _tabulated_blast,
-        "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
-        "cooling, ExactCooling" => _cooling_blast,
-        "cooling, HeunEulerCooling" => _heun_blast,
-        "cooling, power law" => _power_law_blast,
         # shock flattening, its coefficients computed and applied by the fused sweep
         "sedov PPM flattening" => () -> P.sedov_blast(; n=16, flattening=true)[1],
         "sedov PLM flattening" => () -> P.sedov_blast(; n=16, reconstruction=PLM(), flattening=true)[1],
@@ -305,6 +315,13 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
         "2D blast flattening" => _blast_2d,
         # ... and of the scalar rows, which the CPU's flattening pass moves with the gas
         "mass scalars, flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
+        "tabulated EOS, CGS" => _tabulated_blast,
+        "tabulated EOS, CGS, LLF" => () -> _tabulated_blast(; reconstruction=PLM(), riemann=LLF()),
+        "cooling, ExactCooling" => _cooling_blast,
+        "cooling, HeunEulerCooling" => _heun_blast,
+        "cooling, power law" => _power_law_blast,
+        # cooling beside the flattening of the fused sweep
+        "cooling, flattening" => () -> _cooling_blast(; flattening=true),
         "mass scalars" => _portable_blast,
         "held boundaries, a cell source, PLM" => _held_blast,
         "held boundaries, a cell source, PPM" => () -> _held_blast(; recon=PPM()),
@@ -354,7 +371,6 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     for (what, mk) in [
         "radiation" => () -> P.marshak_wave(; n=16)[1],
-        "a Boris correction" => () -> P.orszag_tang(; n=8, boris=AdaptiveBoris(1.0))[1],
         "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         "a cooling law with a host array" =>
             () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),
@@ -472,13 +488,14 @@ end
                                                              reconstruction=PLM(), amplitude=0.1)[1],
         "outflow blast 3D" => _mhd_outflow_blast,
         "outflow blast 3D eint" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true),
+        "outflow blast 3D flattening" => () -> _mhd_outflow_blast(; flattening=true),
+        "outflow blast 3D eint PLM flattening" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true,
+                                                                           flattening=true),
         "tabulated EOS, CGS, eint" => () -> _tabulated_blast(; mhd=true, reconstruction=PLM(),
                                                              reconstruct_eint=true),
         # the cooling leaves the field's energy alone (`magnetic_energy` in the kernel)
         "cooling, CGS" => () -> _cooling_blast(; mhd=true),
-        "outflow blast 3D flattening" => () -> _mhd_outflow_blast(; flattening=true),
-        "outflow blast 3D eint PLM flattening" => () -> _mhd_outflow_blast(; reconstruction=PLM(), reconstruct_eint=true,
-                                                                           flattening=true),
+        "cooling, CGS, flattening" => () -> _cooling_blast(; mhd=true, flattening=true),
         # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
         "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
         "outflow blast 3D, scalars, flattening" => () -> _mhd_outflow_blast(; nscalars=2, flattening=true),
@@ -525,6 +542,97 @@ end
             @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
         end
     end
+end
+
+# The Boris corrections on the device path: the inertia of the step (a cell kernel over the
+# ghosts too), the two-inertia solvers, the stage update in the Boris variables and the
+# step's bound (a max, the same in any order), on a low-beta blast where `rho_A > 0` in most
+# cells. A user's source runs on the device as a `CellSource`, and as a function only with the
+# backend swapped on the host arrays (`on_backend` refuses a function source), which checks
+# its Boris kernel too. With mass scalars the stage update goes through the sweeps.
+# a blast in the x-z plane, the middle direction inactive
+function _boris_xz_blast()
+    sim = Simulation(; n=(12, 1, 10), mhd=true, boris=GlobalBoris(0.2), boundaries=Boundaries(Outflow()))
+    set_initial_conditions!(sim; vector_potential=(x, y, z) -> (0.0, 0.1sinpi(2x) * cospi(2z), 0.0)) do x, y, z
+        r2 = (x - 0.4)^2 + (z - 0.6)^2
+        (rho=1.0 + 0.3x, vx=0.2, vz=-0.1, p=r2 < 0.04 ? 10.0 : 0.1, bx=0.5, bz=0.2)
+    end
+    return sim
+end
+
+# a uniform push along x as a cell source: the momentum and the kinetic energy of rho g dt
+_boris_cell_push(u, x, y, z, t, dt, order) = (u[1], u[2] + u[1] * dt, u[3], u[4],
+                                              u[5] + u[2] * dt + u[1] * dt^2 / 2)
+
+# a uniform push along x, as a user's source
+function _boris_push_x!(sim, t, dt, order)
+    sim.U[Honghu.IMX, :, :, :] .+= dt .* sim.U[Honghu.IRHO, :, :, :]
+    return nothing
+end
+
+@testset "Boris corrections on the KernelAbstractions backend equal CPUThreads" begin
+    P = Honghu.Problems
+    makers = [
+        "outflow blast GlobalBoris HLLD" => () -> _mhd_outflow_blast(; boris=GlobalBoris(0.2)),
+        "outflow blast AdaptiveBoris HLLD PPM" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), reconstruction=PPM()),
+        "outflow blast RempelBoris LLFMHD" => () -> _mhd_outflow_blast(; boris=RempelBoris(0.2), riemann=LLFMHD()),
+        "outflow blast AdaptiveBoris HLLMHD eint" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), riemann=HLLMHD(),
+                                                                         reconstruction=PLM(), reconstruct_eint=true),
+        "outflow blast AdaptiveBoris SSPRK3" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), integrator=SSPRK3()),
+        "orszag-tang 2D AdaptiveBoris" => () -> P.orszag_tang(; n=16, boris=AdaptiveBoris(0.5))[1],
+        "x-z blast GlobalBoris, y inactive" => () -> _boris_xz_blast(),
+        "brio-wu 1D AdaptiveBoris" => () -> P.brio_wu(; n=64, boris=AdaptiveBoris(0.5))[1],
+        "outflow blast AdaptiveBoris, two mass scalars" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), nscalars=2),
+        "outflow blast AdaptiveBoris, a CellSource" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2),
+                                                                               strang_sources=CellSource(_boris_cell_push)),
+        # shock flattening with a correction, as the paper's light-corona runs use it
+        "outflow blast AdaptiveBoris, flattening" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), flattening=true,
+                                                                              reconstruct_eint=true),
+        # a uniform field's kick on (rho + rho_A) u as a cell kernel (no reduction: to the bit)
+        "outflow blast AdaptiveBoris, an external field" => () -> _mhd_outflow_blast(; boris=AdaptiveBoris(0.2),
+                                                                                     external_gravity=(0.0, -0.5, 0.2)),
+        # CGS: v_A = 2e6 cm/s in the ambient gas, above c_B0, so the table's EOS meets rho_A > 0
+        "tabulated EOS, CGS, AdaptiveBoris" => () -> _tabulated_blast(; mhd=true, boris=AdaptiveBoris(3e5),
+                                                                      reconstruction=PLM()),
+    ]
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
+                                 sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    for (name, mk) in makers
+        for be in backends
+            a = mk()
+            b = Honghu.on_backend(mk(), be)
+            for _ in 1:3
+                dt = Honghu.timestep(a)
+                @test Honghu.timestep(b) == dt
+                step!(a, dt)
+                step!(b, dt)
+            end
+            # the correction is at work, and its inertia is the CPU's to the bit
+            @test maximum(a.mw.rhoA) > 0
+            @test Array(b.mw.rhoA) == a.mw.rhoA
+            c = Honghu.on_backend(b, Honghu.CPUThreads())
+            ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            ok || @info "Boris: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
+            @test ok
+            @test nrepaired(b) == nrepaired(a)
+            # and back: the host copy continues the run as the CPU one does
+            step!(a)
+            step!(c)
+            @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3) && c.mw.rhoA == a.mw.rhoA
+        end
+    end
+    # a user's source with a correction, its impulse on (rho + rho_A) u as a cell kernel
+    a, b = _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=_boris_push_x!),
+           _mhd_outflow_blast(; boris=AdaptiveBoris(0.2), strang_sources=_boris_push_x!)
+    b.hw.backend = backends[2]
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        @test Honghu.timestep(b) == dt
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
 end
 
 @testset "ghost faces as cell kernels equal the slab copies" begin
@@ -594,6 +702,8 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         "self and external, scalars" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5), nscalars=2),
         "external alone, scalars" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5),
                                                            nscalars=2),
+        # the kicks of (rho + rho_A) u with the potential of a device's solve
+        "self-gravity, MHD with AdaptiveBoris" => _boris_gravity_blast,
     ]
     for (name, mk) in makers, be in backends
         a = mk()
@@ -609,6 +719,7 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         # the device's cache sees the same density changes as the CPU's: one solve each
         exact || @test b.diag.gravity_solves == a.diag.gravity_solves
         ok = exact ? a.U == b.U : _close(a.U, b.U)
+        Honghu.has_mhd(a) && (ok &= all(d -> _close(a.B[d], Array(b.B[d])), 1:3))
         ok || @info "gravity: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
         if !exact
@@ -657,24 +768,40 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=60, nscalars=0)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=200, nscalars=0, kw...)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
     sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
                      gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
-                     particles=(Gravitating(name=:p),))
+                     particles=(Gravitating(name=:p),), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
-        X = nscalars == 0 ? nothing : (r2 < 0.02 ? 0.9 : 0.1,)
+        X = nscalars == 0 ? nothing : ntuple(q -> q == 1 ? (r2 < 0.02 ? 0.9 : 0.1) : 0.05, nscalars)
         (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, X=X)
     end
+    return _add_blast_particles!(sim; np)
+end
+
+# `np` particles in a box of side `L`: masses up to `0.05M`, speeds of order `V`, and four
+# fast ones a thousandth of the box from the x and y faces, moving out.
+function _add_blast_particles!(sim; np=200, L=1.0, M=1.0, V=1.0)
     rng = Random.Xoshiro(7)
-    x = [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
-    y = [rand(rng, np - 4); 0.5; 0.5; 0.999; 0.001]
-    z = rand(rng, np)
-    vx = [randn(rng, np - 4); 3.0; -3.0; 0.0; 0.0]
-    vy = [randn(rng, np - 4); 0.0; 0.0; 3.0; -3.0]
-    add_particles!(sim, :p; x, y, z, mass=0.05 .* rand(rng, np), vx, vy, vz=randn(rng, np))
+    x = L .* [rand(rng, np - 4); 0.999; 0.001; 0.5; 0.5]
+    y = L .* [rand(rng, np - 4); 0.5; 0.5; 0.999; 0.001]
+    z = L .* rand(rng, np)
+    vx = V .* [randn(rng, np - 4); 3.0; -3.0; 0.0; 0.0]
+    vy = V .* [randn(rng, np - 4); 0.0; 0.0; 3.0; -3.0]
+    add_particles!(sim, :p; x, y, z, mass=0.05M .* rand(rng, np), vx, vy, vz=V .* randn(rng, np))
     return sim
+end
+
+# The CGS blast of `_tabulated_blast` (`TabulatedEOS`, a periodic box 10 pc across) with
+# self-gravity and particles of up to 5% of the box's mass, at 1 km/s.
+function _tabulated_particle_blast(; kw...)
+    L = 10 * Honghu.CGS.parsec
+    sim = _tabulated_blast(; boundaries=Boundaries(Periodic()),
+                           gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0),
+                           particles=(Gravitating(name=:p),), kw...)
+    return _add_blast_particles!(sim; L, M=1e-24 * L^3, V=1e5)
 end
 
 @testset "gravitating particles on the device path" begin
@@ -686,8 +813,18 @@ end
         "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
         "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
-        # the kicks of gas and particles leave the scalar rows to the advection
+        # More particles than a workgroup holds (`PARTICLE_WORKGROUP = 64`), so that the
+        # KernelAbstractions CPU backend runs several groups and their atomic adds
+        # interleave; 1000 makes a deposit redone for nothing miss the density cache.
+        "periodic, 1000 particles" => () -> _particle_blast(; np=1000),
+        # the scalar rows ride through the device step with the particles' kicks
         "with a mass scalar" => () -> _particle_blast(; nscalars=1),
+        # with every other part of the step that runs on a device
+        "a CellSource" => () -> _particle_blast(; nscalars=2, strang_sources=CellSource(_kick_decay)),
+        "hydro = false" => () -> _particle_blast(; hydro=false),
+        "TabulatedEOS, CGS" => () -> _tabulated_particle_blast(),
+        "cooling, CGS" => () -> _tabulated_particle_blast(; cooling=Cooling(_COOL_LAW)),
+        "MHD with AdaptiveBoris" => () -> _add_blast_particles!(_boris_gravity_blast(; particles=(Gravitating(name=:p),))),
     ]
     # The device deposit adds atomically, in an order of its own: the density, and the
     # potential solved for it, agree to round-off, and the solver's tolerance.
@@ -695,8 +832,11 @@ end
                        (:x, :y, :z, :vx, :vy, :vz, :mass))
     for (name, mk) in makers, be in backends
         a = mk()
-        b = Honghu.on_backend(mk(), be)
-        @test b.particles.p !== a.particles.p
+        b0 = mk()
+        b = Honghu.on_backend(b0, be)
+        # the copy's particles are its own, on a device and on the CPU alike
+        @test b.particles.p.x !== b0.particles.p.x
+        @test Honghu.on_backend(b0, Honghu.CPUThreads()).particles.p.x !== b0.particles.p.x
         for _ in 1:4
             dt = Honghu.timestep(a)
             @test isapprox(Honghu.timestep(b), dt; rtol=1e-10)
@@ -729,25 +869,36 @@ end
         step!(c, dt)
         @test _close(a.U, c.U) && pclose(a.particles.p, c.particles.p)
     end
-    # a step that leaves the particles where they were keeps the deposit and the
-    # potential. A deposit zeroes the mesh's ghost corner, and a fresh deposit on this
-    # backend gives the same bits, so only a sentinel there shows that it was skipped.
-    b = Honghu.on_backend(_particle_blast(), backends[1])
+    # a step that leaves the particles where they were keeps the potential
+    b = Honghu.on_backend(_particle_blast(; np=1000), backends[1])
     step!(b, 1e-3)
     n = b.diag.gravity_solves
-    corner = view(b.gw.pm.rhop, 1:1, 1:1, 1:1)
-    fill!(corner, 12345.0)
     Honghu.update_potential!(b)
     @test b.diag.gravity_solves == n
-    @test Array(corner) == [12345.0;;;]
-    b.particles.p.x[1] = b.particles.p.x[1] / 2
-    Honghu.update_potential!(b)
-    @test Array(corner) == [0.0;;;]
-    @test b.diag.gravity_solves == n + 1
+    # The deposit is kept while no particle changes, whatever the mesh holds, and replaced
+    # once one does: a cell of the mesh set off by 1e-6 stays off, then is deposited again
+    # (to round-off: the atomic adds of a new deposit land in an order of their own).
+    pm = b.gw.pm
+    c = argmax(pm.rhop)
+    v0 = pm.rhop[c]
+    pm.rhop[c] = v0 * (1 + 1e-6)
+    Honghu._deposit_if_moved!(pm, b)
+    @test pm.rhop[c] == v0 * (1 + 1e-6)
+    b.particles.p.x[1] += 1e-3
+    Honghu._deposit_if_moved!(pm, b)
+    @test isapprox(pm.rhop[c], v0; rtol=1e-12)
     # what has no device kernel yet is refused by name
     ka = backends[1]
     sink = Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0), particles=(Sink(),))
     @test_throws r"sink accretion" Honghu.on_backend(sink, ka)
+    # held faces (`Fixed`, `FunctionBC`) say nothing of a particle that crosses them: moving
+    # particles refuse them on any backend, before a device is involved
+    held = Boundaries((Fixed((1.0, 0.5, 0.0, 0.0, 1.625, 0.9, 0.1)), Outflow()),
+                      (FunctionBC(_held_y), Outflow()), (Periodic(), Periodic()))
+    for bc in (held, Boundaries((Outflow(), Outflow()), (FunctionBC(_held_y), Outflow()), (Periodic(), Periodic())))
+        @test_throws r"particles need Periodic, Outflow or Reflecting" Simulation(n=(16, 8, 8), nscalars=2,
+            boundaries=bc, gravity=SelfGravity(G=1.0), particles=(Gravitating(),))
+    end
 end
 
 # Supernova feedback: a 16^3 periodic box of 4 pc cells, uniform or lumpy gas moving at

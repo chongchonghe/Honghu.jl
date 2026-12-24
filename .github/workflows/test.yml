@@ -13,7 +13,7 @@
 # contributor's machine, in test/pre-pr.sh, before the pull request is opened.
 #
 # A change to documentation alone does not run the suite, which neither builds nor reads
-# the docs (CLAUDE.md, "Branches and worktrees"); docs.yml builds the site, which is the
+# the docs (CONTRIBUTING.md, "Before a pull request"); docs.yml builds the site, which is the
 # check of such a change. The `changes` job lists the files the change touches, and the
 # suite runs if any of them is outside the documentation: markdown files, docs/, notes/,
 # LICENSE, and the parts of .github/ that only GitHub reads. A change to a docstring or
@@ -21,6 +21,19 @@
 # The matrix jobs then skip their steps, not themselves: a job skipped by a job-level
 # `if` reports under its unexpanded name, so the required checks "Julia 1.10" and
 # "Julia 1.13" would never report.
+#
+# The Julia depot (registry, packages, artifacts, compiled package images) is cached
+# between runs, one cache per Julia version. Package images are compiled for
+# JULIA_CPU_TARGET, the AVX2 level of every runner model GitHub has given this repository
+# (AMD EPYC 7763, 9V45, 9V74, Intel Xeon 8370C, 8573C, 6973P-C, 6975P-C), not for the
+# runner's own CPU: Julia rejects an image that uses a feature the host lacks, so with
+# native images a cache served only the model that built it, and in December 2026 half the
+# jobs found none for theirs and compiled for 10 minutes. The suite's own kernels are not
+# in these images: Julia compiles them as it runs, for the runner's CPU, AVX-512 included.
+# The key ends in a hash of the resolved manifests, and a job saves the depot only when no
+# cache has its key, that is when a package release or a change of a Project.toml changed
+# what was installed: a cache is restored from this branch or, failing that, from main,
+# and the newest one with the same Julia version and target is taken.
 #
 # The actions are pinned to commit SHAs, the release in a comment; Dependabot
 # (.github/dependabot.yml) proposes new ones.
@@ -96,6 +109,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write # to delete the cache a new one replaces
     strategy:
       fail-fast: false
       matrix:
@@ -104,6 +120,17 @@ jobs:
         julia: ['1.10', '1.13']
     env:
       SUITE: ${{ needs.changes.outputs.suite }}
+      # Package images for any x86-64 CPU with AVX2 (see the head of this file). Julia 1.10
+      # does not know the name x86-64-v3; haswell is that level.
+      JULIA_CPU_TARGET: haswell
+      # What the cache holds, the same list for the restore and the save.
+      DEPOT: |
+        ~/.julia/artifacts
+        ~/.julia/compiled
+        ~/.julia/logs
+        ~/.julia/packages
+        ~/.julia/registries
+        ~/.julia/scratchspaces
     steps:
       - name: Documentation alone changed
         if: env.SUITE != 'true'
@@ -114,23 +141,73 @@ jobs:
           persist-credentials: false
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         if: env.SUITE == 'true'
+        id: julia
         with:
           version: ${{ matrix.julia }}
       # The runner's CPU, for a failure that depends on the hardware: GitHub's runners are not
-      # all the same model, and Julia compiles for the one it runs on. The model also names
-      # the cache: precompiled packages are valid only on the CPU that built them, so a cache
-      # shared by all models was rebuilt in full (6 to 9 minutes) whenever the runner changed.
+      # all the same model, and the suite's kernels are compiled for the one it runs on.
       - name: Runner CPU
         if: env.SUITE == 'true'
-        id: cpu
         run: |
           lscpu | grep 'Model name'
           if grep -q -w avx512f /proc/cpuinfo; then echo 'avx512f: yes'; else echo 'avx512f: no'; fi
-          echo "model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
-      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+      # The key names the exact Julia release, whose package images no other release
+      # loads, and the target; no cache has it, so the newest that starts with it is
+      # restored. The save step below adds the hash of the manifests.
+      - name: Restore the Julia depot
         if: env.SUITE == 'true'
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.model }}
+          path: ${{ env.DEPOT }}
+          key: julia-depot;workflow=${{ github.workflow }};julia=${{ steps.julia.outputs.julia-version }};target=${{ env.JULIA_CPU_TARGET }};
+          restore-keys: julia-depot;workflow=${{ github.workflow }};julia=${{ steps.julia.outputs.julia-version }};target=${{ env.JULIA_CPU_TARGET }};
       - name: Install the dependencies and run the test suite
         if: env.SUITE == 'true'
         run: test/ci.sh --in-place
+      # Only after a job that passed, so that a depot left half-installed is never saved
+      # under the key of a complete one. `Pkg.gc()` first, as julia-actions/cache did:
+      # it deletes the package versions no manifest has used for 7 days.
+      - name: Did the installed packages change?
+        if: env.SUITE == 'true'
+        id: key
+        env:
+          PREFIX: ${{ steps.restore.outputs.cache-primary-key }}
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          key=$PREFIX$(cat Manifest.toml test/ka/Manifest.toml | sha256sum | cut -c1-16)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          if [[ $key == "$MATCHED" ]]; then
+              echo "The depot restored has these manifests: nothing to save."
+          else
+              echo "Restored: ${MATCHED:-nothing}. Saving: $key."
+              julia -e 'using Pkg; Pkg.gc()'
+              echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the Julia depot
+        if: steps.key.outputs.save == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPOT }}
+          key: ${{ steps.key.outputs.key }}
+      # The cache this one replaces, when it was this branch's own: a branch then keeps one
+      # cache per Julia version, and superseded ones do not crowd main's out of the
+      # repository's 10 GB. A cache restored from main is not on this ref and stays. A fork's
+      # pull request has no `actions: write`, and its stale cache ages out after 7 days.
+      # Only once the new cache is listed on this ref: actions/cache/save only warns when a
+      # save fails, and deleting then would leave the ref, main included, with no cache.
+      - name: Delete the cache this one replaces
+        if: steps.key.outputs.save == 'true' && steps.restore.outputs.cache-matched-key != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.key.outputs.key }}
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          keys=$(gh cache list --key "$KEY" --ref "$GITHUB_REF" --repo "$GITHUB_REPOSITORY" \
+              --json key --jq '.[].key') || keys=
+          if ! grep -qxF "$KEY" <<<"$keys"; then
+              echo "The new cache $KEY is not listed on $GITHUB_REF: $MATCHED is kept."
+              exit 0
+          fi
+          gh cache delete "$MATCHED" --ref "$GITHUB_REF" --repo "$GITHUB_REPOSITORY" ||
+              echo "No cache $MATCHED on $GITHUB_REF that this job may delete."

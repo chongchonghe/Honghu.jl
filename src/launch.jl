@@ -10,7 +10,7 @@
 # closure, for two reasons. A GPU backend has to convert every array argument to
 # its device form, which it can do to an argument list but not to the inside of
 # a closure. And a closure built inside a spawn loop can box what it captures
-# (CLAUDE.md, performance rule 3); a kernel that captures nothing cannot.
+# (src/CLAUDE.md, performance rule 3); a kernel that captures nothing cannot.
 
 """
     AbstractBackend
@@ -244,7 +244,7 @@ function launch_reduce(op::O, init::V, ::CPUThreads, box::NTuple{3,UnitRange{Int
 end
 
 # One partial result per task, each over a fixed run of rows (`_chunk`), written to
-# its own slot (never keyed by `threadid()`, CLAUDE.md performance rule 2) and combined
+# its own slot (never keyed by `threadid()`, src/CLAUDE.md performance rule 2) and combined
 # in order: the allocation is one slot per thread, whatever the grid.
 function _reduce_threads(op::O, init::V, box::NTuple{3,UnitRange{Int}}, f::F,
                          args::Vararg{Any,N}) where {O,V,F,N}

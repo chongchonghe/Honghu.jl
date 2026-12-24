@@ -134,6 +134,37 @@ end
     st = bstate(1.0, 0.0, 0.1, 0.0, 1.0, 0.5, 0.0, 1.0)
     r = Honghu._hlldb_star(st, -1.0, -2.0, 1.25, st.E, st.E, 0.5, -1.0, -2.0, 1.25, 1.0, 1.0)
     @test r.rho < 0
+    # The Alfven speeds bracket S_M exactly, for any state: with Bx = 0 one root is S_M
+    # itself, and Quokka's form of the root rounded it outside in 19% of these cases, which
+    # sent the face to the HLL fallback, an O(1) change of the flux for an ulp of input.
+    rng = Xoshiro(7)
+    ordered = true
+    for _ in 1:20000
+        s = bstate(0.1 + 3rand(rng), randn(rng), randn(rng), randn(rng), 0.1 + rand(rng), randn(rng), randn(rng), 0.0)
+        S_M = randn(rng)
+        rhoA = 10rand(rng)
+        bx = rand(rng) < 0.5 ? 0.0 : 1e-9randn(rng)
+        l = Honghu._hlldb_star(s, S_M - 5.0, -1.0, 1.0, s.E, s.E, rhoA, -1.0, S_M, 1.0, bx, bx^2)
+        r = Honghu._hlldb_star(s, S_M + 5.0, 1.0, 1.0, s.E, s.E, rhoA, 1.0, S_M, 1.0, bx, bx^2)
+        # a negative star density goes to HLL whatever the speeds (`ordered` in `mhd_flux`)
+        (l.rho > 0 && r.rho > 0) && (ordered &= l.S_alf <= S_M <= r.S_alf)
+    end
+    @test ordered
+    # and so the flux is continuous at Bx = 0: an ulp of input moves it by round-off. Over
+    # the 200 floats around u = 0.21 the flux moves by at most 5e-15; with Quokka's form of
+    # the root some of them fall to HLL and it jumps by 0.8.
+    sL = bstate(1.3, 0.21, -0.4, 0.0, 0.9, 0.3, 0.0, 0.0)
+    sR = bstate(0.8, -0.15, 0.2, 0.0, 0.6, -0.2, 0.0, 0.0)
+    F, _, _ = Honghu.mhd_flux(HLLD(), sL, sR, gam, 0.0, 0.0, 2.0, 3.0)
+    u = 0.21
+    for _ in 1:100
+        u = prevfloat(u)
+    end
+    for _ in 1:200
+        G, _, _ = Honghu.mhd_flux(HLLD(), bstate(1.3, u, -0.4, 0.0, 0.9, 0.3, 0.0, 0.0), sR, gam, 0.0, 0.0, 2.0, 3.0)
+        @test all(isapprox.(Tuple(G), Tuple(F); rtol=1e-12, atol=1e-14))
+        u = nextfloat(u)
+    end
 end
 
 # --- the correction in a simulation -----------------------------------------------------------
@@ -243,6 +274,19 @@ end
         Honghu.boris_inertia!(s, timestep(s))
         @test all(s.mw.rhoA .== 0)
     end
+
+    # a Float32 run with a Float64 c_B0: the step is a Float32, the same on every backend and
+    # thread count (a serial or one-thread reduction once kept the cells' Float64 maximum)
+    for b in (GlobalBoris(0.3), AdaptiveBoris(0.3), RempelBoris(0.3))
+        s = Simulation(n=(8, 8, 1), T=Float32, eos=IdealGas(gamma=5.0f0 / 3, cv=1.0f0), mhd=true, boris=b,
+                       boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1.0f0 + 0.3f0 * sinpi(2x) * cospi(2y), p=0.1f0, vx=0.2f0,
+                                              bx=1.0f0, by=0.3f0), s)
+        dt = timestep(s)                                          # fills the primitives
+        @test dt isa Float32
+        @test all(be -> Honghu.boris_timestep(s.hw.prim, s.eos, s.grid, s.cfl, s.B, s.boris; backend=be) === dt,
+                  (Honghu.CPUSerial(), Honghu.CPUThreads()))
+    end
 end
 
 # The Orszag-Tang vortex of test_mhd.jl, with a correction (`nz > 1`: a thin periodic 3D box).
@@ -348,6 +392,21 @@ end
             end
             @test Ul == Us
         end
+        # the fused stage of a device step (`_fused_mhd_rhs!`), with the divergence along all
+        # three directions: CPU CI never runs it, so this is its guard against the same hazard
+        if nvar == 5
+            f1, f2, f3 = rand(rng, nvar, n + 1, 1, 1), rand(rng, nvar, n, 2, 1), rand(rng, nvar, n, 1, 2)
+            args3 = (f1, f2, f3, (0.3, 0.2, 0.1), Val(true), Val(true), Val(true), Val(nvar))
+            @test readbacks(Honghu._divergence3_cell!, box, dU, args3..., (0.25, U0, 0.75, U, 0.4),
+                            rhoA) == 0
+            Ul, Us = copy(U), copy(U)
+            Honghu.launch!(Honghu.CPUThreads(), box, Honghu._divergence3_cell!, dU, args3...,
+                           (0.25, U0, 0.75, Ul, 0.4), rhoA)
+            for i in 1:n
+                Honghu._divergence3_cell!(i, 1, 1, dU, args3..., (0.25, U0, 0.75, Us, 0.4), rhoA)
+            end
+            @test Ul == Us
+        end
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), rhoA) == 0
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), nothing) == 0
         @test readbacks(Honghu._boris_source_cell!, box, U, U0, rhoA) == 0
@@ -360,6 +419,12 @@ end
         chi = reshape(rand(rng, n), n, 1, 1)
         @test readbacks(Honghu._flatten_cell!, box, qL, qR, prim, chi, Val(1), Val(nvar)) == 0
     end
+    # the inertia of a step, a kernel over the ghosts too
+    sb = Simulation(; n=(8, 6, 4), mhd=true, boris=AdaptiveBoris(0.3), boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x), vy=0.2, p=0.01, bx=0.6, bz=0.3), sb)
+    gb = sb.grid
+    @test readbacks(Honghu._boris_inertia_cell!, (1:gb.dims[1], 1:gb.dims[2], 1:gb.dims[3]), sb.mw.rhoA,
+                    sb.U, sb.B, sb.eos, sb.boris, 0.5) == 0
     Bd, B0d, E1, E2 = (rand(rng, 1, n + 1, 2, 2) for _ in 1:4)
     @test readbacks(Honghu._induction_face!, box, Bd, B0d, E1, E2, (0, 1, 0), (0, 0, 1),
                     0.1, 0.2, 0.25, 0.75, 0.4) == 0
@@ -641,6 +706,31 @@ end
     end
     @test a.U == b.U && all(isfinite, b.U)
     rm(path)
+    # Self-gravity with a correction is continuous in the state: an ulp of density in one
+    # cell moves the state by round-off after a step, as without the correction. Before the
+    # Alfven speeds of the two-inertia HLLD bracketed S_M exactly, the kick's round-off sent
+    # z-faces (Bz = 0) between HLLD and HLL and moved the state by 2e-2. The solve goes to
+    # round-off (reltol is floored there), so that a V-cycle more or less in one run cannot
+    # move the potential by the solver's tolerance; measured: 2.9e-16 of max|U|, 6e-3 with
+    # Quokka's form of the root.
+    function bgrav()
+        sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
+                         boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, reltol=1e-14, abstol=0.0))
+        set_initial_conditions!(sim) do x, y, z
+            r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
+            (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
+        end
+        sim
+    end
+    a, b = bgrav(), bgrav()
+    b.U[1, 8, 8, 8] = nextfloat(b.U[1, 8, 8, 8])
+    for _ in 1:2
+        dt = timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test maximum(a.mw.rhoA) > 0
+    @test maximum(abs, a.U .- b.U) < 1e-13 * maximum(abs, a.U)
 end
 
 # --- the radiation force on a gas with extra inertia ------------------------------------------

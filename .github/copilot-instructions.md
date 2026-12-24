@@ -1,35 +1,33 @@
 # Checks for a Honghu pull request
 
-Honghu is a radiation-magnetohydrodynamics code: it solves equations, and a passing test suite does not show that the physics or the numerical method is right. Besides the code, check the following.
+Honghu is a radiation-magnetohydrodynamics code. A passing test suite does not show that the physics or the numerical method is right, so check these besides the code.
 
 ## The title and body
 
-They become the squash commit on `main`, so a false statement in them is a defect. Check that they are true of the code at the head commit:
+They become the squash commit on `main`. Check against the code at the head commit:
 
-- the methods, functions, files and defaults they name;
-- every number (an error, a measured order, a timing, a count of tests), which must come from a test, a script or a figure in the repository, or from a run the body names;
-- every test they name, and what it is said to check;
-- every decision they state (a method chosen, an alternative rejected);
+- the methods, functions, files, defaults and tests they name, and the decisions they state;
 - each checklist item marked `[x]` or `[N/A]`;
-- a change to results, defaults or the interface has an entry in `next-release.md`.
+- a change to results, defaults or the interface is stated, and has an entry in `next-release.md`.
 
-## Docs pages
-
-- A changed docs page, `README.md` or docstring agrees with the code: equations, parameters, defaults, keywords, test setups.
-- A change to physics or to a numerical method in `src/` changes its page `docs/<module>.md`, its test problems in `docs/tests-<area>.md` and its section of `docs/howto-setup.md` with it.
+A number, a test count or a hash of the branch's own commits in the body goes stale at the next push. Suggest removing it, as a minor note, without checking its value.
 
 ## Physics and numerics
 
-- Each new or changed test can fail: it would fail with the change reverted, or with the new term set to zero.
-- Each tolerance has a reason: round-off for an exact invariant, a measured error with a margin, or an order of accuracy measured from two or more resolutions. A tolerance loosened without an explanation is a defect.
-- Results are judged against the truth: an exact solution, an exact invariant (conservation on periodic boundaries, direction isotropy, positivity without floor repairs) or a measured order of accuracy. Agreement with another code counts only where no exact answer exists.
-- Conservation, positivity, stability or an order of accuracy that is claimed is either guaranteed by construction or tested.
-- Formulas: signs, factors of 2 and 4π, units, and whether the conserved or the primitive state, of the stage or of the step, is read. A formula matches the paper and equation it cites.
-- The regimes at the edges: vacuum, the optically thin and thick limits, stiff source terms, a time step at the CFL bound, inactive directions, a ghost width at its minimum.
+- Each new or changed test would fail with the change reverted, or with the new term set to zero.
+- Each tolerance has a reason: round-off for an exact invariant, a measured error with a margin, or an order of accuracy from two or more resolutions. A tolerance loosened without an explanation is a defect.
+- Results are judged against an exact solution, an exact invariant or a measured order of accuracy. Agreement with another code counts only where no exact answer exists.
+- A claim of conservation, positivity, stability or an order of accuracy is guaranteed by construction or tested.
+- Each formula matches the paper and equation it cites: signs, factors of 2 and 4π, units, conserved or primitive state, of the stage or of the step.
+- The edges are handled: vacuum, the optically thin and thick limits, stiff source terms, a time step at the CFL bound, inactive directions, the smallest ghost width.
+- A change to physics or a numerical method in `src/` changes `docs/<module>.md`, `docs/tests-<area>.md` and its section of `docs/howto-setup.md` with it, and they agree with the code. So does a changed docstring: equations, defaults, keywords.
 
 ## Conventions of the code
 
 - State arrays are `(nvar, i, j, k)`; face `f` along a direction is the low-side face of cell `f`.
-- A direction with `n[d] == 1` is inactive: code that indexes `j±1` checks `grid.active[d]` first.
-- Conversion kernels (`cons2prim!`, `rad_cons2prim!`), accessors and `timestep` only read the state; they never floor or repair it.
-- Hot kernels do not allocate in the cell loop (a closure that captures a reassigned variable allocates), threaded reductions do not use `threadid()`, and `@inbounds` is used only where the range is provably safe. A new kernel has an allocation check in `test/test_performance.jl`.
+- Code that indexes `j±1` checks `grid.active[d]` first.
+- Conversion kernels (`cons2prim!`, `rad_cons2prim!`), accessors and `timestep` only read the state.
+- With MHD, a read of the internal energy subtracts `magnetic_energy` and a write adds it back.
+- Hot kernels do not allocate in the cell loop (a closure that captures a reassigned variable does), and a new one has an allocation check in `test/test_performance.jl`. Threaded reductions do not use `threadid()`. `@inbounds` stands only where the range is provably safe.
+- Nothing in `src/` or `ext/` depends on a GPU vendor's package, and a device array is read only by a kernel or a whole-array copy.
+- A convergence loop caps its iterations and does not take a NaN residual for convergence: a grid-wide solve throws, a per-cell solve counts the failure in `Diagnostics`.

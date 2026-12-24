@@ -13,7 +13,11 @@
 # (`on_backend(sim, KABackend(ROCBackend()))`), each taking its own time step: Quokka's
 # spherical collapse at 32^3 with 1000 `Gravitating` particles inside the sphere, a
 # fifth of the gas's mass, moving at random, and eight fast ones near the walls, moving
-# out. Halfway, 100 more particles are added on both. The cases differ in the boundaries:
+# out. Halfway, 100 more particles are added on both, and every tenth particle is removed
+# (`remove_particles!`, through the device branch of `_edit_on_host!`). The two runs must
+# take the same number of Poisson solves: the device redeposits only when a particle has
+# changed, and a deposit redone for nothing would, by the order of its atomic adds, miss
+# the density cache and cost a solve. The cases differ in the boundaries:
 #
 #   - `periodic`, 500 steps: the multigrid, particles wrapping across the faces;
 #   - `outflow`, 100 steps: isolated gravity by James's method, and outflow faces, where
@@ -125,6 +129,10 @@ for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59), ("outflow", O
         if step == nst ÷ 2
             add_cluster!(cpu, 100; seed=2, fast=false)
             add_cluster!(dev, 100; seed=2, fast=false)
+            for s in (cpu, dev)
+                ps = s.particles.gravitating
+                remove_particles!(ps, [i % 10 != 0 for i in 1:length(ps)])   # keep nine in ten
+            end
         end
     end
     a, b = Array(dev.U), cpu.U
@@ -139,6 +147,9 @@ for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59), ("outflow", O
             name, nst, length(pb), cpu.diag.particles_lost, bit, worst, pworst, dev.t, cpu.t,
             dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, tg)
     same_count || println("PARTICLE COUNTS DIFFER: GPU $(length(pa)), CPU $(length(pb))")
+    same_solves = dev.diag.gravity_solves == cpu.diag.gravity_solves
+    same_solves || println("POISSON SOLVES DIFFER: GPU $(dev.diag.gravity_solves), CPU $(cpu.diag.gravity_solves)")
+    global ok &= same_solves
     record!(; test="particles", kind="agreement", grid="32^3", scheme="$name 1000 particles " * schemeof(cpu),
             steps=nst, mzcps=nothing, bit_identical=bit, max_rel_diff=max(worst, pworst), tolerance=TOL)
     global ok &= isfinite(worst) && isfinite(pworst) && max(worst, pworst) <= TOL
