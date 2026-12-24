@@ -74,7 +74,7 @@ test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the
 test/pre-pr.sh --no-docs     # all but the docs build, on a machine without Quarto
 ```
 
-It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). Another CPU may not take the AVX-512 code paths that CI's runners take, so a local pass does not replace CI.
+It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). A local pass does not replace CI, whose CPU and operating system may differ from yours. GitHub's runners are not all the same model, and only some have AVX-512, for which Honghu has code paths of its own (`StaticRows`, auto-tiling): the "Runner CPU" step of a test job says which it had.
 
 ## Running the tests
 
