@@ -1627,7 +1627,10 @@ to the solver's tolerance rather than to the bit) and a uniform `external_gravit
 gravitating particles (`Gravitating`: their vectors move to the device, and the
 drift, kicks, boundaries, time step and cloud-in-cell deposit run there, the deposit
 by atomic adds, so to round-off rather than to the bit; the copy's particles are its
-own, not `sim`'s), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with
+own, not `sim`'s) and sinks (`Sink`: accretion as kernels over the cells of each
+sink's zone, the requests of overlapping zones added atomically and the sums over a
+zone the device's reductions, so to round-off rather than to the bit, and the
+formation scan as a cell kernel), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with
 the state, with radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table
 of a [`ResampledCooling`](@ref) moved with the state), and with any of the Boris
 corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step,
@@ -1635,7 +1638,7 @@ the two-inertia solvers and the step's bound), and with supernova feedback
 ([`MassiveStar`](@ref): a kernel gathers each exploding star's block of cells, the
 host computes the deposit from it, and a kernel over the touched cells applies it, so
 the deposit is the CPU's to the bit), and refuses a simulation with anything else:
-radiation, sinks, chemistry, a reconstruction
+radiation, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
 boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
 function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
@@ -1664,7 +1667,8 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       _tables_to(backend, sim.cooling), _turbulence_to(backend, sim.turbulence, g), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
-                      sim.external_gravity, particles, sim.sw, deepcopy(sim.diag),
+                      sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
+                      deepcopy(sim.diag),
                       sim.flush_subnormals, sim.t, sim.dt, sim.step)
 end
 

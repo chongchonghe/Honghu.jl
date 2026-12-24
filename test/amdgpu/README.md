@@ -1,20 +1,46 @@
-# Honghu on an AMD GPU
+# Honghu on an AMD GPU, or on the CPU
 
-`sedov_gpu.jl` runs the 3D Sedov blast on an AMD GPU with `Honghu.on_backend`: 500
-steps against the CPU, which it must agree with to within its tolerance (`1e-12` of each
-variable's scale here; each script records its own `tolerance`, `1e-10` by default, see
-`CLAUDE.md` here), then the device's throughput. Not part of the test suite,
-which never needs a GPU; `test/test_portable.jl` runs the same device path through
-KernelAbstractions' CPU backend.
+Each `*_gpu.jl` script here runs whole steps on a device against the CPU, which it must
+agree with to within its tolerance (`1e-10` of each variable's scale unless the script
+states a reason for another, see `CLAUDE.md` here), then measures the throughput. None is
+part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
+device path through KernelAbstractions' CPU backend.
+
+Every script runs unchanged on an AMD GPU and on the CPU, as AthenaK's one source runs on
+every Kokkos backend, chosen by `--backend`:
+
+- `--backend=auto` (the default) takes the GPU in a job given one (`SLURM_JOB_GPUS`,
+  `ROCR_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES`) or on a machine that has one
+  (`/dev/kfd`), and the CPU otherwise. On a GPU node where AMDGPU.jl cannot use the GPU
+  (ROCm not loaded) it stops with an error, rather than pass on the CPU.
+- `--backend=amdgpu` runs on the GPU, the case the defaults of each script describe
+  below: the agreement check runs the device against `CPUThreads`, the throughput runs
+  on the device.
+- `--backend=cpu` runs on the CPU, each in a few minutes on 16 cores: the agreement check
+  runs the device path through KernelAbstractions' CPU backend against `CPUThreads`, on
+  the same cases and within the same tolerance but for fewer steps (100 by default), and
+  the throughput runs `CPUThreads` with its tiling on a smaller grid (the script's header
+  gives its sizes). Checks that only mean something on a GPU, such as that the device
+  simulation holds device arrays, are skipped. Its JSON records are named `<name>_cpu`,
+  so that they are never compared with the GPU's.
+
+Each takes `--json=PATH` too, and writes its results there; every record carries
+`backend` (`"amdgpu"` or `"cpu"`). `common.jl` has the code the scripts share.
 
 ```bash
 julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
-julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM]
+julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu] [--json=PATH]
+julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # on the CPU
 ```
+
+`sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
+each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
+throughput at `n^3` (default 256).
 
 `linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
 (PLM with the van Leer limiter, LLF, SSP-RK2), the GPU rows of the AthenaK table in
-`docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and 512x256x256.
+`docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and, on the GPU,
+512x256x256.
 With `--mhd` it runs the MHD wave (LLFMHD, constrained transport), and checks the
 face-centred field against the CPU's as well, on two more cases: PPM with HLLD, and a
 blast with outflow boundaries, whose ghost faces are integrated outward:
@@ -99,6 +125,23 @@ without cooling (it prints the cooling's share of a step), and `cooling_step!` a
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
+```
+
+`sinks_gpu.jl` runs sinks in a self-gravitating collapse: Quokka's spherical collapse at
+32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
+clumps just below the Jeans density, so that sinks form as it contracts and accrete (17
+by step 100 with HLLC and reflecting walls, 11 with HLLD, a uniform field and outflow
+faces), each 100 steps against the CPU; then the throughput of the collapse at 128^3 with
+no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
+requests atomically and sums over their zones by its own reductions, so the runs agree
+to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
+sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their
+scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 48 ms step, most of which
+is gravity (13 V-cycles per solve: with particles the solver starts cold). Run it
+with 8 CPUs (`srun -c8`), which the CPU reference uses.
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/sinks_gpu.jl [steps]
 ```
 
 `scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
