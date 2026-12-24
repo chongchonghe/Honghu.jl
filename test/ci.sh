@@ -2,9 +2,8 @@
 # Run what GitHub CI runs, here or on GitHub: the test suite on every Julia version of
 # the matrix in .github/workflows/test.yml, and the documentation build of
 # .github/workflows/docs.yml. Both workflows call this script with --in-place, so the
-# commands below are the only copy of what CI does. It also runs one check CI leaves to
-# this machine, the suite with bounds checking on (--bounds); test/pre-pr.sh runs all of
-# them before a pull request.
+# commands below are the only copy of what CI does. CI also runs the suite with bounds
+# checking on (--bounds here); test/pre-pr.sh runs all of them and the lint.
 #
 # Locally, each version runs as CI runs it: in a copy of the working tree (tracked and
 # untracked files, not the ignored ones, so no Manifest.toml), with the environment

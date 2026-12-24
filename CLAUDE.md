@@ -33,8 +33,8 @@ Claude Code loads a nested `CLAUDE.md` or a rule file when you open a file it co
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # once, and when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t 4 test/runtests.jl mhd boris   # only test_mhd.jl and test_boris.jl
-test/ci.sh -j                                       # the suite as CI runs it, on Julia 1.10 and 1.13
-test/pre-pr.sh [--docs-only | --no-docs]            # every local check before a pull request
+test/ci.sh -j --bounds                              # the suite as CI runs it: Julia 1.10, 1.13, and 1.13 with bounds checking
+test/pre-pr.sh [--docs-only | --no-docs]            # optional: every check of CI, on this machine
 julia --project=. docs/make.jl                      # build and check the docs site (needs quarto)
 julia --project=. -t auto docs/make_figures.jl [name ...]  # figures and numbers of docs/tests-*.md, ~20 min for all
 julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without precompiling

@@ -151,7 +151,7 @@ julia --project=. -t 4 test/runtests.jl mhd boris           # some test files on
 
 The figures of a test run go to `figures/` at the root of the clone, which git ignores. To redraw the figures of the site in `docs/figures/`, run `julia --project=. -t auto docs/make_figures.jl`, with the names of some figures to redraw only those.
 
-`test/ci.sh` runs what GitHub CI runs, the suite on every Julia version of the CI matrix, each with its environment resolved afresh; `test/ci.sh --help` lists its options. [CONTRIBUTING.md](https://github.com/chongchonghe/Honghu.jl/blob/main/CONTRIBUTING.md) says more.
+`test/ci.sh` runs what GitHub CI runs, the suite on every Julia version of the CI matrix, each with its environment resolved afresh, and with `--bounds` the suite with bounds checking on; `test/ci.sh --help` lists its options. [CONTRIBUTING.md](https://github.com/chongchonghe/Honghu.jl/blob/main/CONTRIBUTING.md) says more.
 
 The benchmarks are not part of the suite. The first prints the cost per cell and per kernel of [Performance](performance.md), on one thread; the second times one thread count of the scaling with threads:
 
