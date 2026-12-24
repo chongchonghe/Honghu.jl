@@ -18,31 +18,63 @@ For a numerical problem, such as a wrong answer, a crash deep in a run or a loss
 
 1. For anything beyond a small fix, open an issue first to discuss the idea.
 2. Fork the repository and make your change on a branch.
-3. Run `test/pre-pr.sh` and make it pass (see "Before a pull request" below).
-4. Open a pull request that refers to the issue; the template lists what to check. A change to physics or to a numerical method fills its "Physics and numerics" section: the decisions, what the method guarantees and what the tests show, with numbers. CI runs the test suite on Julia 1.10 and 1.13, lints the workflows and shell scripts, and builds the documentation site. `test/pre-pr.sh` runs before the pull request opens, and CI tests every later push; the maintainer merges once CI has passed on the head. A failed run is explained first, and a failure found after the merge is fixed in a pull request of its own.
+3. Open a pull request, as "Pull requests" below says.
 
 What a change is expected to include:
 
 - **A test that would fail without it.** For physics, prefer invariants that must hold exactly (conservation on periodic boundaries, direction isotropy, positivity without floor repairs) over thresholds tuned to the current scheme. The section "Testing changes" in `CLAUDE.md` describes the patterns the suite uses.
 - **No allocation in hot loops.** `test/test_performance.jl` checks that every hot kernel allocates almost nothing per cell. Extend it if you add a kernel.
+- **Kernels that run on any device.** A kernel goes through `launch!`, `test/test_portable.jl` checks it against the threaded CPU, and nothing in `src/` or `ext/` depends on a GPU vendor's package.
 - **A docstring for every exported name**, saying what it is for. Cross-references are written as ``[`name`](@ref)``, and the documentation build fails if `name` has no docstring.
-- **Matching style.** Follow the code around the change, and keep comments to the reasons that are not obvious from the code. `CLAUDE.md` describes the layout of the source, the invariants the code relies on and the performance rules.
+- **Matching style.** Follow the code around the change, and keep comments to the reasons that are not obvious from the code. `src/CLAUDE.md` gives the invariants the code relies on, the performance rules and, through its index, the rules of each physics module.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
 
-GitHub Copilot reviews each pull request, by the checks in `.github/copilot-instructions.md` and `.github/instructions/`. Answer each of its comments, and every other reviewer's: fix what is real, and say with evidence why the rest is not. Every review thread is resolved before the merge: the author resolves a thread whose finding was fixed, and the maintainer resolves the rest after reading the evidence. A reviewer's comments are findings; only the maintainer decides what a pull request must change.
+## Pull requests
 
-On the maintainer's own pull requests, `/ship` in Claude Code reviews the change, fixes what it finds, answers the comments and watches the pull request by the house rules in `.claude/skills/steward/SKILL.md` until the maintainer merges it.
+This section is the one place for these rules; the template and `CLAUDE.md` point here. A pull request lands on `main` as one squash commit, made of its title and body.
 
-## Before a pull request
+**Before you open it:**
+
+1. Review the change and fix the real findings. An agent runs `/code-review <level>`: `medium` by default, `high` or `xhigh` for a new algorithm or a change to a hot kernel or a physics module.
+2. Run the checks by hand that the change reaches and CI does not run: the `docs/make_figures.jl` targets, the scripts of `test/amdgpu/`, and `test/benchmarks.jl` for a change on a step's code path.
+
+**The title and the body hold only what stays true at every head.** The title is a Conventional Commit that states the result. The body follows `.github/pull_request_template.md` and gives:
+
+- what changed and why, in a few bullets (a doc tweak gets one or two sentences);
+- which results, defaults or interface change, and how to get the old behaviour back;
+- links to the evidence: the `@test` assertions, the `docs/make_figures.jl` targets, the GPU scripts. Their numbers, test counts, the hashes of the branch's commits and the history of checks stay out, since the next push makes them stale.
+
+**Reports go in comments.** Once the pull request is open, post each review and each hand-run check as a comment of its own: the full commit hash checked (and a review's level), the result, and each finding with how it was resolved. An agent opens its comment with 🤖. Their items of the checklist start unticked; tick each when its comment is posted.
+
+**A later push** leaves a report standing as "checked at X". CI tests the push. Repeat the review when the commits since X change code (`src/`, `ext/`, the scripts), and a hand-run check when they reach it.
+
+**Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
+
+**Answer every review comment,** Copilot's included. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve.
+
+**It is ready for the maintainer** when the review and the hand-run checks are reported, the real findings are fixed and every comment is answered. CI may still be running: the maintainer approves and enables auto-merge, and GitHub merges once CI has passed on the head and every thread is resolved. A failed run holds it back until it is fixed, or explained in a comment (a fault of the GitHub runner, say). A failure that shows up after the merge is fixed in a pull request of its own, merged before any other.
+
+## What CI checks
+
+Every push to a pull request runs these on GitHub, on x86 Linux:
+
+- the lint of the workflows and shell scripts;
+- the suite on Julia 1.10 and 1.13;
+- the suite on Julia 1.13 with bounds checking on (see "Other checks");
+- the documentation build.
+
+A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. CI has no GPU: run the scripts of `test/amdgpu/` by hand for a change that reaches the device code.
+
+Nothing has to run on your own computer first. To find a failure before you push, `test/pre-pr.sh` runs the same checks locally, at the same time where they can be:
 
 ```bash
-test/pre-pr.sh               # everything below that runs on your computer
+test/pre-pr.sh               # all of the above
 test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the docs build
 test/pre-pr.sh --no-docs     # all but the docs build, on a machine without Quarto
 ```
 
-`test/pre-pr.sh` runs every check that runs reliably on your own computer, at the same time where they can be: the lint of the workflows and shell scripts, the suite on every Julia version of CI, the suite with bounds checking on (which only this script runs; see "Other checks"), and then the documentation build. It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/); on a machine without Quarto, `--no-docs` runs the rest, and the docs build is then run with `--docs-only` on a machine that has it. The pull request template asks whether it passed on the commit you push. CI then repeats the suite on x86 Linux, where Honghu takes code paths (AVX-512) that other CPUs do not, and builds the site it deploys.
+It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). Another CPU may not take the AVX-512 code paths that CI's runners take, so a local pass does not replace CI.
 
 ## Running the tests
 
@@ -52,12 +84,13 @@ julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # Kern
 julia --project=. -t 4 test/runtests.jl                       # the full suite, about 3.5 min
 ```
 
-To check a change the way CI will, before pushing, run `test/ci.sh`. It runs the suite on every Julia version of the CI matrix (installing the missing ones with [juliaup](https://github.com/JuliaLang/juliaup)), each in a copy of the working tree with its environment resolved afresh in a depot of its own, so that a compat problem on the oldest version shows up here and not only on GitHub. Both workflows call the same script, so the two cannot drift apart.
+To run the suite the way CI does, use `test/ci.sh`. It runs the suite on every Julia version of the CI matrix (installing the missing ones with [juliaup](https://github.com/JuliaLang/juliaup)), each in a copy of the working tree with its environment resolved afresh in a depot of its own, so that a compat problem on the oldest version shows up here and not only on GitHub. Both workflows call the same script, so the two cannot drift apart.
 
 ```bash
 test/ci.sh                    # every CI version, one after the other
 test/ci.sh -j                 # all at the same time, a log file each
 test/ci.sh -v 1.10 mhd boris  # one version, some test files
+test/ci.sh --bounds           # and the bounds-checked suite
 test/ci.sh --docs             # and the documentation build
 ```
 
@@ -67,10 +100,10 @@ The suite is run directly rather than through `Pkg.test`, because `Pkg.test` tur
 
 The suite includes `test/test_quality.jl`, which runs [Aqua.jl](https://github.com/JuliaTesting/Aqua.jl) (method ambiguities, type piracy, unbound type parameters, stale dependencies, `[compat]` entries) and [ExplicitImports.jl](https://github.com/JuliaTesting/ExplicitImports.jl) (no `using Pkg` that brings in a whole package, no unused import). A new dependency needs a `[compat]` entry, and a new import names what it uses: `using Printf: @printf`, not `using Printf`.
 
-`test/pre-pr.sh` also runs the suite with `--check-bounds=yes --depwarn=error`: every `@inbounds` is off, so an index out of range throws instead of reading or writing the next entry of the array, and a call to a deprecated function is an error. `test_performance.jl` is left out of that run, since its limits assume `@inbounds` is on. It takes about 1.5 times as long as the suite, so CI does not run it, and it is yours to run before a pull request. Alone:
+CI also runs the suite with `--check-bounds=yes --depwarn=error`: every `@inbounds` is off, so an index out of range throws instead of reading or writing the next entry of the array, and a call to a deprecated function is an error. `test_performance.jl` is left out of that run, since its limits assume `@inbounds` is on. It takes about 1.5 times as long as the suite. To run it locally:
 
 ```bash
-test/ci.sh -v 1.13 --bounds-only           # the newest version, as test/pre-pr.sh runs it
+test/ci.sh -v 1.13 --bounds-only           # the newest version, as CI runs it
 test/ci.sh -v 1.13 --bounds-only mhd       # ... or some test files
 ```
 

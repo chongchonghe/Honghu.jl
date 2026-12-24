@@ -359,7 +359,7 @@ Component `C` of every group at cell `(i, j, k)`, gathered into a group vector.
 
 A free function taking `Val(NG)` so the `ntuple` unrolls, and taking `R, i, j, k`
 as arguments so that the closure captures nothing the caller assigns -- the
-boxing trap CLAUDE.md records.
+boxing trap src/CLAUDE.md records.
 """
 @inline _group_component(R::AbstractArray{T,4}, i, j, k, ::Val{NG},
                          ::Val{C}) where {T,NG,C} =

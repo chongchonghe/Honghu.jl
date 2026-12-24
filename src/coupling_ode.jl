@@ -31,11 +31,11 @@
 # nothing however many times an integrator calls it.
 #
 # The state is a plain `Vector{T}` of length `1 + NG`, not an `SVector`: a
-# static vector would mean a StaticArrays dependency, which CLAUDE.md's
-# dependency policy already declined once for `SVec`, and it would buy nothing
-# here because `solve` allocates its own caches regardless. That allocation is
-# inherent to going through a general integrator, and is the price both solvers
-# in this file charge.
+# static vector would mean a StaticArrays dependency, which the dependency
+# policy (.claude/rules/dependencies.md) already declined once for `SVec`, and
+# it would buy nothing here because `solve` allocates its own caches regardless.
+# That allocation is inherent to going through a general integrator, and is the
+# price both solvers in this file charge.
 #
 # `src` and `work` are increments over the *whole* step, held constant, which is
 # exactly what the hand-written backward-Euler stepper adds to its residual.

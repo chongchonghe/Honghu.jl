@@ -138,7 +138,7 @@ The right shape is probably a `@kernel` plus a thin dispatch layer, so the CPU p
 
 **2. The array layout may need to flip.**
 
-State arrays are `(nvar, i, j, k)` (`CLAUDE.md`, "Array layout"). Variable-index-first makes a cell's components contiguous, which is what the CPU Riemann solvers want. On a GPU, with consecutive threads handling consecutive `i`, those threads read addresses `nvar` apart — uncoalesced, and the bandwidth loss is the usual factor of several.
+State arrays are `(nvar, i, j, k)` (`src/CLAUDE.md`, "Array layout"). Variable-index-first makes a cell's components contiguous, which is what the CPU Riemann solvers want. On a GPU, with consecutive threads handling consecutive `i`, those threads read addresses `nvar` apart — uncoalesced, and the bandwidth loss is the usual factor of several.
 
 AMReX, and so Quokka, uses `(i,j,k,n)` for exactly this reason. Flipping would also match AMReX's layout, but it touches every kernel and every `IRHO`/`IMX`-style index, and it makes the CPU path slower. Measure before deciding. A layout type parameter is a third option and probably a bad one.
 
@@ -148,7 +148,7 @@ The `Threads.Atomic{Int}` counters in `enforce_floors!` (`src/hydro_system.jl:42
 
 **4. Dependency policy.**
 
-KernelAbstractions would be the first non-stdlib runtime dependency, which breaks the rule in `CLAUDE.md`. The precedent is `Plots`: a `[weakdeps]` entry with the device kernels in an extension, so a CPU-only user still installs nothing, and backend packages (`CUDA`, `Metal`, `AMDGPU`) stay the user's choice and never enter `Project.toml`. Whether KernelAbstractions can live in a weak dependency when the *kernels themselves* are written against it needs checking — it may have to be a hard dependency, in which case the rule needs an explicit amendment rather than a quiet exception.
+KernelAbstractions would be the first non-stdlib runtime dependency, which breaks the rule in `.claude/rules/dependencies.md`. The precedent is `Plots`: a `[weakdeps]` entry with the device kernels in an extension, so a CPU-only user still installs nothing, and backend packages (`CUDA`, `Metal`, `AMDGPU`) stay the user's choice and never enter `Project.toml`. Whether KernelAbstractions can live in a weak dependency when the *kernels themselves* are written against it needs checking — it may have to be a hard dependency, in which case the rule needs an explicit amendment rather than a quiet exception.
 
 ### How to know it works
 

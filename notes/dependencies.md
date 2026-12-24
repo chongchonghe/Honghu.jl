@@ -1,6 +1,6 @@
 # Dependencies: decisions and measurements
 
-Why each package is where it is in `Project.toml`, with the measurements behind the decisions. `CLAUDE.md` keeps the rules; this note keeps the reasoning, moved there on 2026-12-05.
+Why each package is where it is in `Project.toml`, with the measurements behind the decisions. `.claude/rules/dependencies.md` keeps the rules; this note keeps the reasoning, moved there on 2026-12-05.
 
 
 **Use a package when it earns its place.** There is no prohibition here, and no
