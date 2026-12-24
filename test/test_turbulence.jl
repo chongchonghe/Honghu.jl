@@ -3,7 +3,7 @@
 using Honghu: has_mhd, interior_box, _advance_pattern!, _evaluate_pattern!, IRHO, IMX, IMY, IMZ, IEGAS
 
 # A driven box with its pattern for time `t` evaluated, nothing else done.
-function turb_pattern_sim(ndim, t=0.0; n=8, kwargs...)
+function turb_pattern_sim(ndim, t=0.0; n=8, vdisp=(-1.0, -1.0, -1.0), kwargs...)
     nn = ntuple(d -> d <= ndim ? n : 1, 3)
     sim = Simulation(n=nn, boundaries=Boundaries(Periodic()),
                      turbulence=TurbulentDriving(; velocity_dispersion=0.2, auto_amplitude=false,
@@ -11,7 +11,7 @@ function turb_pattern_sim(ndim, t=0.0; n=8, kwargs...)
     set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0), sim)
     d = sim.turbulence
     _advance_pattern!(d, 0.0, (-1.0, -1.0, -1.0))
-    t > 0 && _advance_pattern!(d, t, (-1.0, -1.0, -1.0))
+    t > 0 && _advance_pattern!(d, t, vdisp)
     _evaluate_pattern!(d, sim.hw.backend, interior_box(sim.grid))
     return sim
 end
@@ -28,7 +28,12 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         cases = [("A", 3, 8, 0.77, (spectrum=:paraboloid, solenoidal_weight=0.5, wavenumbers=(1, 3), seed=140281)),
                  ("B", 2, 16, 0.6, (spectrum=:band, solenoidal_weight=1.0, wavenumbers=(1, 3), seed=42)),
                  ("C", 3, 8, 0.3, (spectrum=:power_law, solenoidal_weight=0.0, wavenumbers=(1, 4), seed=7)),
-                 ("D", 1, 32, 0.0, (spectrum=:band, solenoidal_weight=0.5, wavenumbers=(1, 4), seed=99))]
+                 ("D", 1, 32, 0.0, (spectrum=:band, solenoidal_weight=0.5, wavenumbers=(1, 4), seed=99)),
+                 # the amplitude factor, TurbGen's `ampl_factor^1.5`, and its adjustment to a
+                 # given dispersion (E), or kept (F)
+                 ("E", 3, 8, 0.77, (spectrum=:band, solenoidal_weight=0.5, wavenumbers=(1, 3), seed=140281,
+                                    amplitude=0.2, auto_amplitude=true, vdisp=(0.1, 0.15, 0.05))),
+                 ("F", 2, 16, 0.6, (spectrum=:band, solenoidal_weight=1.0, wavenumbers=(1, 3), seed=42, amplitude=0.3))]
         for (name, ndim, n, t, kw) in cases
             sim = turb_pattern_sim(ndim, t; n, kw...)
             a = reshape(turb_interior(sim, sim.turbulence.acc), 3, :)
@@ -105,7 +110,6 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
             if label != "Boris"
                 @test all(abs.(mom(sim) .- p0) .<= 1e-12 * M * v)
             end
-            @test maximum(abs, sim.turbulence.bias) <= 1e-14 * v
             # one kick alone: no momentum (rho u, the gas's own, with Boris too), and only
             # the kinetic energy changes (`_kick_cell!`)
             p1, e0 = mom(sim), eint(sim)
@@ -131,6 +135,23 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         @test abs(b[1]) > 0
         @test (turb_total(sim, IMX) - p0[1]) / M ≈ b[1] rtol = 1e-10
         @test (turb_total(sim, IMY) - p0[2]) / M ≈ b[2] rtol = 1e-10
+    end
+
+    @testset "a direction the pattern does not push keeps its amplitude" begin
+        # a slab L/4 deep: its k_z are multiples of 4, outside the shell, so compressive
+        # driving has a_z = 0 exactly and v_z stays 0, which no amplitude can adjust
+        sim = Simulation(n=(8, 8, 4), xhi=(1.0, 1.0, 0.25), boundaries=Boundaries(Periodic()),
+                         turbulence=TurbulentDriving(velocity_dispersion=0.2, solenoidal_weight=0))
+        set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0), sim)
+        d = sim.turbulence
+        for p in 0:4
+            turbulence_step!(sim, (p + 0.5) * d.dt_pattern, 0.01)
+        end
+        @test all(k -> k[3] == 0, d.modes)
+        @test d.step == 4
+        @test d.amplitude[3] == 1 && d.amplitude[1] != 1 && all(isfinite, d.amplitude)
+        @test all(isfinite, turb_interior(sim, sim.U))
+        @test all(iszero, turb_interior(sim, sim.U)[IMZ, :, :, :])
     end
 
     @testset "stop_time ends the driving" begin
@@ -160,6 +181,18 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
             end
             @test b.U == a.U
             @test b.turbulence.ou == a.turbulence.ou && b.turbulence.amplitude == a.turbulence.amplitude
+            # the file's step counts its own patterns, so another pattern refuses it and
+            # leaves the simulation as it was; what does not fix the pattern may change
+            for kw in ((updates_per_turnover=5,), (velocity_dispersion=0.3,), (solenoidal_weight=0.0,),
+                       (wavenumbers=(1, 3),), (spectrum=:band,))
+                e, _ = P.turbulent_box(; n=8, kw...)
+                U0, ou0 = copy(e.U), copy(e.turbulence.ou)
+                @test_throws ErrorException load_checkpoint!(e, f)
+                @test e.U == U0 && e.turbulence.ou == ou0 && e.t == 0
+            end
+            e, _ = P.turbulent_box(n=8, stop_time=100.0, auto_amplitude=false)
+            load_checkpoint!(e, f)
+            @test e.t > 0 && e.turbulence.ou != P.turbulent_box(n=8)[1].turbulence.ou
             # a run without driving refuses the file, and the reverse
             c, _ = P.sod_shock_tube(nx=8)
             @test_throws ErrorException load_checkpoint!(c, f)
@@ -184,6 +217,14 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, spectrum=:flat)
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, solenoidal_weight=2)
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(3, 1))
+        # each of these made a forcing of NaN: the mode k = 0, a parabola of no width, and
+        # a solenoidal field in 1D
+        @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(0, 3))
+        @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, wavenumbers=(3, 3))
+        @test_throws ArgumentError Simulation(n=(8, 1, 1), turbulence=TurbulentDriving(velocity_dispersion=1, solenoidal_weight=1))
+        # a single shell is fine for a flat spectrum
+        a = turb_pattern_sim(3; wavenumbers=(3, 3), spectrum=:band).turbulence.acc
+        @test all(isfinite, a) && maximum(abs, a) > 0
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, dispersion_weighting=:density)
         @test_throws ArgumentError TurbulentDriving(velocity_dispersion=1, seed=0)
         @test_throws ArgumentError Simulation(n=(8, 8, 8), turbulence=:on)

@@ -65,6 +65,30 @@ end
     end
 end
 
+@testset "format-4 checkpoints still load, particles included" begin
+    # format 4 is format 5 without the turbulence flag (bytes 121 to 128)
+    mktempdir() do dir
+        a, _ = P.binary_orbit(n=16, separation=4)
+        for _ in 1:3
+            step!(a)
+        end
+        raw = read(save_checkpoint(a, joinpath(dir, "bin")))
+        v4 = joinpath(dir, "v4.honghu")
+        write(v4, vcat(b"HONGHU\x00\x04", raw[9:120], raw[129:end]))
+        b, _ = P.binary_orbit(n=16, separation=4)
+        @test b.particles.gravitating.data != a.particles.gravitating.data
+        load_checkpoint!(b, v4)
+        @test b.U == a.U && (b.t, b.step) == (a.t, a.step)
+        @test b.particles.gravitating.data == a.particles.gravitating.data
+        # it holds no driving, so a driven simulation refuses it
+        s, _ = P.sod_shock_tube(nx=8)
+        raw = read(save_checkpoint(s, joinpath(dir, "sod")))
+        write(v4, vcat(b"HONGHU\x00\x04", raw[9:120], raw[129:end]))
+        d = Simulation(n=(8, 1, 1), turbulence=TurbulentDriving(velocity_dispersion=0.2))
+        @test_throws "holds no turbulence driving" load_checkpoint!(d, v4)
+    end
+end
+
 @testset "checkpoints with particles" begin
     mktempdir() do dir
         # a restart repeats the uninterrupted run to the bit (with a cold start

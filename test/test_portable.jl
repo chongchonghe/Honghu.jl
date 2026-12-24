@@ -1028,8 +1028,14 @@ function _turb_box(case)
         set_initial_conditions!((x, y, z) -> (rho=1 + 0.3sinpi(2x), p=1.0), s)
         return s
     elseif case === :boris
-        return Honghu.Problems.turbulent_box(n=8, mhd=true, boris=AdaptiveBoris(0.5),
-                                             updates_per_turnover=100)[1]
+        # a field strong enough for an inertia in every cell, so that the kick and the
+        # sums it takes the mean from use `rhoA`
+        s = Simulation(n=(8, 8, 8), eos=IdealGas(gamma=1.001), boundaries=Boundaries(Periodic()),
+                       mhd=true, boris=AdaptiveBoris(0.5),
+                       turbulence=TurbulentDriving(velocity_dispersion=0.2, wavenumbers=(2, 3),
+                                                   amplitude=0.2, updates_per_turnover=100))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x), p=1 / 1.001, bx=2.0), s)
+        return s
     end
     return Honghu.Problems.turbulent_box(n=8, updates_per_turnover=100)[1]
 end
@@ -1052,7 +1058,15 @@ end
         # compounded over 30 steps (measured 5e-13 of the momentum's scale)
         @test _close(a.U, b.U; rtol=1e-11)
         @test all(isapprox.(a.turbulence.amplitude, b.turbulence.amplitude; rtol=1e-12))
-        @test maximum(abs, b.turbulence.bias) <= 1e-14
+        case === :boris && @test all(>(0), a.mw.rhoA[1, Honghu.interior_box(a.grid)...])
+        # one kick on the device gives the gas no momentum (the mean is the device's sum)
+        box = Honghu.interior_box(b.grid)
+        mom() = [sum(b.U[v, box...]) for v in (Honghu.IMX, Honghu.IMY, Honghu.IMZ)]
+        p0, scale = mom(), sum(abs, b.U[Honghu.IMX, box...])
+        U0 = copy(b.U)
+        turbulence_step!(b, b.t, 0.01)
+        @test b.U != U0
+        @test maximum(abs, mom() .- p0) <= 1e-12 * scale
         # and back to the host, which continues the run
         c = Honghu.on_backend(b, Honghu.CPUThreads())
         step!(c, Honghu.timestep(c))

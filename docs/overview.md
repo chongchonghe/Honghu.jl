@@ -32,7 +32,7 @@ applied from left to right:
 - $D$ is the drift of the particles, followed by the sinks' accretion and formation;
 - $F$ is the feedback of the particles: the supernovae of the stars whose death times fall in the step.
 
-The outer sequence is a palindrome, so gravity, the cooling, the driving and the user's sources are second order in time. The split between hydrodynamics and radiation inside the brackets is a Lie split, first order, as in Quokka. A radiation energy source, such as a star, is not one of the $S$: it is part of the implicit coupling, so that a stiff emission term stays stable.
+The outer sequence is a palindrome, so gravity, the cooling and the user's sources are second order in time, and so is the driving while a forcing pattern lasts; a new pattern starts at the first call after its time, which is first order ([Hydrodynamics](hydrodynamics.md#in-the-step)). The split between hydrodynamics and radiation inside the brackets is a Lie split, first order, as in Quokka. A radiation energy source, such as a star, is not one of the $S$: it is part of the implicit coupling, so that a stiff emission term stays stable.
 
 ## The time step
 
@@ -42,7 +42,7 @@ The step is the smallest of the limits of the active physics:
 - with radiation, at most 10 radiation substeps per step: $\Delta t \le 10\,\Delta t_\mathrm{rad}$, with $\Delta t_\mathrm{rad} = C_\mathrm{rad}/(\hat c\sum_d 1/\Delta x_d)$ and $C_\mathrm{rad} = 0.3$;
 - with particles, no particle may cross more than half of a cell.
 
-Self-gravity adds no limit of its own. The Courant condition does not see the gravitational acceleration, but it keeps the step below the free-fall time wherever the grid resolves the Jeans length $\lambda_J$: with the sound speed alone, $\Delta t/t_\mathrm{ff} \lesssim 3.3\,C\,\Delta x/\lambda_J$. Only a gas whose Jeans length the grid does not resolve, such as a nearly pressureless one, can take a longer step; such a run passes its own step to `step!`. Without hydrodynamics, the step is the radiation step.
+Self-gravity adds no limit of its own. The Courant condition does not see the gravitational acceleration, but it keeps the step below the free-fall time wherever the grid resolves the Jeans length $\lambda_J$: with the sound speed alone, $\Delta t/t_\mathrm{ff} \lesssim 3.3\,C\,\Delta x/\lambda_J$. Only a gas whose Jeans length the grid does not resolve, such as a nearly pressureless one, can take a longer step; such a run passes its own step to `step!`. The turbulence driving adds no limit either, which strong driving of gas at rest needs ([Hydrodynamics](hydrodynamics.md#limitations)). Without hydrodynamics, the step is the radiation step.
 
 ## The numerical methods
 

@@ -233,6 +233,11 @@ end
 # driver's state (`_write_turbulence`), so that a driven run restarts with its random
 # sequence and amplitude and repeats an uninterrupted one to the bit.
 const _CHECKPOINT_MAGIC = b"HONGHU\x00\x05"
+# The parameters of the driving's pattern in a file, in order (`_turb_pattern_params`).
+const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb",
+                            "updates_per_turnover", "k_min", "k_max", "solenoidal_weight",
+                            "spectrum (1 band, 2 paraboloid, 3 power law)", "power_law_exponent",
+                            "angles_exponent", "seed")
 # Format 4 appends the particles: the number of sets, and per set its name, its type, its
 # particle count and its components (name, kind, values per particle) followed by
 # their values. Formats 1 to 3 hold no particles.
@@ -271,7 +276,7 @@ is written in the current format either way, format 5:
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
 | 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
-| 8, ... | turbulence driving (`Int64` flag), and with it the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
+| 8, ... | turbulence driving (`Int64` flag), and with it the parameters of the pattern (eleven `Float64`), the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
@@ -317,9 +322,23 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
     return fn
 end
 
+# What fixes the modes, the pattern's interval and the OU variance. The state in a file
+# means nothing with others: `step` counts intervals of the file's length, so with a
+# longer one no pattern would be due until the run had caught up. The seed matters to the
+# modes of a power law alone; the sequence itself goes on from the file.
+function _turb_pattern_params(d::TurbulenceDriver)
+    p = d.params
+    pl = p.spectrum === :power_law
+    return (p.velocity_dispersion, p.driving_wavenumber, d.t_turb, Float64(p.updates_per_turnover),
+            p.wavenumbers..., p.solenoidal_weight,
+            Float64(findfirst(==(p.spectrum), (:band, :paraboloid, :power_law))),
+            pl ? p.power_law_exponent : 0.0, pl ? p.angles_exponent : 0.0, pl ? Float64(p.seed) : 0.0)
+end
+
 _write_turbulence(f, ::Nothing) = write(f, Int64(0))
 function _write_turbulence(f, d::TurbulenceDriver)
-    write(f, Int64(1), Int64(length(d.ou)), Int64(d.step), Int64(d.seed))
+    write(f, Int64(1), collect(_turb_pattern_params(d)))
+    write(f, Int64(length(d.ou)), Int64(d.step), Int64(d.seed))
     write(f, collect(d.amplitude), collect(d.bias), d.ou)
     return nothing
 end
@@ -333,6 +352,11 @@ function _read_turbulence(f, sim)
         error(has ? "checkpoint holds turbulence driving, the simulation has none" :
               "checkpoint holds no turbulence driving, the simulation has it")
     has || return () -> nothing
+    old, new = read!(f, zeros(length(_TURB_PATTERN_KEYS))), _turb_pattern_params(d)
+    for (key, o, n) in zip(_TURB_PATTERN_KEYS, old, new)
+        o == n || error("checkpoint turbulence driving has $key = $o, the simulation's is $n: " *
+                        "a restart continues the pattern of the file")
+    end
     nou, step, seed = Int(read(f, Int64)), Int(read(f, Int64)), Int(read(f, Int64))
     nou == length(d.ou) ||
         error("checkpoint turbulence driving has $nou OU phases, the simulation's $(length(d.ou))")
@@ -421,7 +445,10 @@ the types must match by name and by components, in order; a checkpoint of format
 1 to 3 holds no particles, so it loads only into a simulation without particle
 types. With turbulence driving the driver's state is restored (its random sequence,
 pattern number, amplitude and bias), so the restarted run repeats an uninterrupted one
-to the bit; a checkpoint of format 1 to 4 holds none, so it loads only into a
+to the bit. The parameters that fix the pattern (the target dispersion, the wavenumbers, the
+spectrum, the solenoidal weight, `updates_per_turnover`, the box length) must be the
+file's; `auto_amplitude`, `dispersion_weighting`, `remove_mean_flow` and `stop_time` may
+change. A checkpoint of format 1 to 4 holds none, so it loads only into a
 simulation without driving.
 """
 function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}

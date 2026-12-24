@@ -15,7 +15,7 @@
 # Where Honghu differs from Quokka, on purpose:
 # - The acceleration field is evaluated once per pattern (every `t_turb /
 #   updates_per_turnover`) and kept in an array of three values per cell; Quokka
-#   evaluates the mode sum, ~10^4 flops per cell with ~100 modes, in every source call,
+#   evaluates the mode sum, ~3000 flops per cell with ~100 modes, in every source call,
 #   twice a step. Between pattern updates a source call is two cheap passes.
 # - The mean momentum the density-weighted forcing would inject is removed every call
 #   by default (`remove_mean_flow = true`); Quokka's default leaves it and warns.
@@ -37,14 +37,15 @@ Ornstein-Uhlenbeck process with the turnover time `t_turb = L / driving_wavenumb
 velocity_dispersion` as its correlation time, `L` the box's length along `x`. It is a
 Strang-split source, applied for half a step either side of the advance.
 
-  - `wavenumbers = (k_min, k_max)`: the shell of modes driven, in units of `2pi/L`.
+  - `wavenumbers = (k_min, k_max)`: the shell of modes driven, in units of `2pi/L`, with
+    `0 < k_min <= k_max` (`k_min < k_max` for `:paraboloid`, which is zero at both).
   - `spectrum`: the amplitude of a mode against `|k|`: `:band` (flat), `:paraboloid`
     (peaked between `k_min` and `k_max`, zero at both) or `:power_law`
     (`|k|^power_law_exponent`, with modes sampled on `ceil(k^angles_exponent)` random
     directions per shell rather than every lattice point; for a wide shell).
   - `solenoidal_weight`: 1 drives a divergence-free field, 0 a curl-free one, 0.5 the
     natural mixture (Federrath et al. 2010, eq. 6). The rms of the field does not depend
-    on it (their eq. 9).
+    on it (their eq. 9). In 1D every mode is compressive, so 1 is refused there.
   - `amplitude`: a factor on the field, one per direction or one for all (TurbGen's
     `ampl_factor`); with `auto_amplitude` it is where the adjustment starts.
   - `auto_amplitude`: from `0.1 t_turb` on, adjust the amplitude at each pattern
@@ -98,10 +99,15 @@ function TurbulentDriving(; velocity_dispersion::Real, driving_wavenumber::Real=
         throw(ArgumentError("velocity_dispersion must be positive, got $velocity_dispersion"))
     driving_wavenumber > 0 ||
         throw(ArgumentError("driving_wavenumber must be positive, got $driving_wavenumber"))
-    length(wavenumbers) == 2 && 0 <= wavenumbers[1] <= wavenumbers[2] ||
-        throw(ArgumentError("wavenumbers must be (k_min, k_max) with 0 <= k_min <= k_max, got $wavenumbers"))
+    # k = 0 is a uniform push with no direction to project on, and every spectrum is
+    # scaled by k_min or by the shell's middle
+    length(wavenumbers) == 2 && 0 < wavenumbers[1] <= wavenumbers[2] ||
+        throw(ArgumentError("wavenumbers must be (k_min, k_max) with 0 < k_min <= k_max, got $wavenumbers"))
     spectrum in (:band, :paraboloid, :power_law) ||
         throw(ArgumentError("spectrum must be :band, :paraboloid or :power_law, got :$spectrum"))
+    # the parabola is zero at both edges, so a shell of no width drives nothing (0/0)
+    spectrum === :paraboloid && wavenumbers[1] == wavenumbers[2] &&
+        throw(ArgumentError("spectrum = :paraboloid needs k_min < k_max, got $wavenumbers; use :band for a single shell"))
     0 <= solenoidal_weight <= 1 ||
         throw(ArgumentError("solenoidal_weight must lie in [0, 1], got $solenoidal_weight"))
     amp = amplitude isa Real ? (amplitude, amplitude, amplitude) : Tuple(amplitude)
@@ -255,8 +261,8 @@ The state of a simulation's turbulence driving, `sim.turbulence`, built from a
 phases `ou`, the random sequence's `seed`, the pattern number `step`), the amplitude
 factor (`amplitude`, which `auto_amplitude` adjusts; TurbGen's `ampl_factor^1.5`), and
 the acceleration field of the current pattern (`acc`, three components per cell).
-`bias` is the mean velocity the forcing has given the gas and not removed: zero to
-round-off with `remove_mean_flow`. `t_turb` is the turnover time, the OU process's
+`bias` is the mean velocity the forcing has given the gas and not removed, from the sums
+the kick is made with: round-off by construction with `remove_mean_flow`. `t_turb` is the turnover time, the OU process's
 correlation time.
 """
 mutable struct TurbulenceDriver{T,A4<:AbstractArray{T,4},A3<:AbstractArray{T,3},A2<:AbstractArray{T,2},V5,V14}
@@ -291,9 +297,12 @@ function TurbulenceDriver(p::TurbulentDriving, g::CartesianGrid{T}) where {T}
     g.active == ntuple(d -> d <= ndim, 3) ||
         throw(ArgumentError("turbulence driving needs the active directions to be the leading " *
                             "ones (x; x and y; or all three), got $(g.active)"))
+    ndim == 1 && p.solenoidal_weight == 1 &&
+        throw(ArgumentError("a 1D field has no solenoidal part: solenoidal_weight = 1 drives nothing in 1D"))
     L = ntuple(d -> Float64(g.xhi[d] - g.xlo[d]), 3)
     t_turb = L[1] / p.driving_wavenumber / p.velocity_dispersion
-    # TurbGen's energy input rate ~ (0.15 v)^3 / L, and the OU variance sqrt(energy / t_turb)
+    # TurbGen's energy input rate ~ (0.15 v)^3 / L, and its `OUvar` = sqrt(energy / t_turb),
+    # the standard deviation of the phases, not their variance
     ou_var = sqrt((0.15 * p.velocity_dispersion)^3 / L[1] / t_turb)
     ncmp = ndim
     w = p.solenoidal_weight
@@ -361,12 +370,17 @@ _pattern_due(d::TurbulenceDriver, t) = floor(Int, t / d.dt_pattern) > d.step
 
 # Advance the OU process to the pattern of time `t`, first adjusting the amplitude
 # towards the target from the measured dispersion `vdisp` (TurbGen's `check_for_update`).
-function _advance_pattern!(d::TurbulenceDriver, t, vdisp::NTuple{3,Float64})
+function _advance_pattern!(d::TurbulenceDriver{T}, t, vdisp::NTuple{3,Float64}) where {T}
     p, ncmp = d.params, d.ndim
-    if p.auto_amplitude && vdisp[1] > 0 && t > 0.1 * d.t_turb
+    if p.auto_amplitude && t > 0.1 * d.t_turb
+        # A direction the pattern does not push (compressive driving of a thin slab, whose
+        # modes all lie in its plane) has a dispersion of zero or round-off, which no
+        # amplitude brings to the target: it keeps its amplitude, where TurbGen, which
+        # tests x alone, divides by it.
+        vmin = sqrt(eps(T)) * sqrt(sum(abs2, vdisp))
         d.amplitude = ntuple(3) do a
-            a > ncmp && return d.amplitude[a]
             f = d.amplitude[a]
+            (a <= ncmp && vdisp[a] > vmin) || return f
             fnew = f * (p.velocity_dispersion / vdisp[a] / sqrt(ncmp))^1.5
             # approach it over a time ~ t_turb, so as not to over- and undershoot
             damp = exp(-d.dt_pattern / (sqrt(fnew / f) * d.t_turb))
@@ -561,13 +575,15 @@ function turbulence_step!(sim, t, dt)
 end
 
 # Quokka's check: a net flow that the forcing has given the gas, past 10% of the
-# dispersion, is an error when it was to be removed, and worth a warning when not.
+# dispersion, is worth a warning. With `remove_mean_flow` there is nothing to check:
+# `bias` is made of the sums that define the mean removed, so it is round-off whatever
+# the kick does (the tests measure the gas's momentum instead).
 function _check_bias(d::TurbulenceDriver, t, vdisp)
+    d.params.remove_mean_flow && return nothing
     b, v = sqrt(sum(abs2, d.bias)), sqrt(sum(abs2, vdisp))
     b > 0.1 * v || return nothing
     msg = "turbulence driving: the forcing has given the gas a mean velocity $b, more than 10% " *
           "of its velocity dispersion $v, at t = $t"
-    d.params.remove_mean_flow && error(msg * ", though remove_mean_flow is on")
     @warn msg * "; remove_mean_flow = true removes it" maxlog = 1
     return nothing
 end

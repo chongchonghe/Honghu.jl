@@ -85,19 +85,22 @@ Each component of $\mathbf u_{\mathbf k}$ follows an Ornstein-Uhlenbeck process 
 
 $$u_{n+1} = f\,u_n + \sigma\sqrt{1 - f^2}\,z_n, \qquad f = e^{-\Delta t_p/t_\mathrm{turb}},$$
 
-with $z_n$ a unit Gaussian and $\sigma^2 = \sqrt{\epsilon/t_\mathrm{turb}}$, $\epsilon = (0.15\,\sigma_v)^3/L$ the energy injection rate. The pattern is constant between updates, $N_p$ = `updates_per_turnover` of them per turnover. With `auto_amplitude`, from $0.1\,t_\mathrm{turb}$ on, each update moves $F_d$ towards the value that would give the measured dispersion $\sigma_d$ the target, $F_d^\mathrm{new} = F_d\,(\sigma_v/\sqrt{N_d}\,\sigma_d)^{3/2}$, over a time $t_\mathrm{turb}(F_d^\mathrm{new}/F_d)^{1/2}$, which keeps it from overshooting. The dispersion measured is weighted by volume, by default, or by mass; the mass-weighted one is low in supersonic turbulence, whose dense post-shock gas is slow, so driving it to the target overdrives the flow.
+with $z_n$ a unit Gaussian and $\sigma = \sqrt{\epsilon/t_\mathrm{turb}}$, $\epsilon = (0.15\,\sigma_v)^3/L$ the energy injection rate. The pattern is constant between updates, $N_p$ = `updates_per_turnover` of them per turnover. With `auto_amplitude`, from $0.1\,t_\mathrm{turb}$ on, each update moves $F_d$ towards the value that would give the measured dispersion $\sigma_d$ the target, $F_d^\mathrm{new} = F_d\,(\sigma_v/\sqrt{N_d}\,\sigma_d)^{3/2}$, over a time $t_\mathrm{turb}(F_d^\mathrm{new}/F_d)^{1/2}$, which keeps it from overshooting. A direction whose dispersion is zero or round-off, which the pattern does not push, keeps its $F_d$. The dispersion measured is weighted by volume, by default, or by mass; the mass-weighted one is low in supersonic turbulence, whose dense post-shock gas is slow, so driving it to the target overdrives the flow.
 
 ### 3.3 In the step
 
 The driving is a Strang-split source, applied for $\Delta t/2$ before the advance and $\Delta t/2$ after it, after the cooling on the way out and before it on the way back, as Quokka orders them ([Overview of the methods](overview.md#the-structure-of-a-step)). Each call kicks every cell with $\mathbf a - \bar{\mathbf a}$ through the same update as a gravity kick, so that with a Boris correction the impulse goes to $(\rho + \rho_A)\mathbf v$ ([Boris correction](boris.md)). The forcing has zero mean, but the momentum it gives, $\sum\rho\mathbf a$, does not when the density correlates with it; in strongly compressible turbulence that builds a bulk flow. With `remove_mean_flow`, the default, $\bar{\mathbf a} = \sum w\mathbf a/\sum w$, $w = \rho$ or $\rho^2/(\rho + \rho_A)$ with a Boris correction, so that the forcing adds no momentum, to round-off; without it, $\bar{\mathbf a} = 0$ and the net momentum is kept in `bias` and warned of past 10% of the dispersion, as in Quokka.
 
-The mode sum costs about 20 flops per mode and cell, and a shell from $k = 2$ to 3 has 96 modes. It is evaluated once per pattern into an array of three values per cell; a source call between patterns is a sum over the cells and a kick. Quokka evaluates the sum in every call, two per step. The sin and cos of each mode along each direction are tabulated once, as in Quokka, so the sum needs no transcendental function.
+The pattern is held constant over a step's two calls unless one falls due between them, so a new pattern starts at the first call at or after its time, up to one step late: the splitting is second order in $\Delta t$ while a pattern lasts, and first order across the changes of pattern.
+
+The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has 96 modes. It is evaluated once per pattern into an array of three values per cell; a source call between patterns is a sum over the cells and a kick. Quokka evaluates the sum in every call, two per step. The sin and cos of each mode along each direction are tabulated once, as in Quokka, so the sum needs no transcendental function.
 
 ## 4. Limitations
 
 - Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
 - No dual energy: the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
 - No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
+- The Courant condition does not see the acceleration of the turbulence driving. It limits the step by the speeds before the kick, so strong driving of gas at rest (a target of Mach 10 or more) takes its first steps at a Courant number above the one asked for, and at a high enough Mach number the run fails. Start such a run with `step!(sim, dt)` and a smaller `dt` until the gas moves.
 - A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
 
 ## References
