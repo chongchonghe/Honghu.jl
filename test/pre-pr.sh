@@ -8,8 +8,9 @@
 #        the suite with bounds checking on and deprecations as errors (newest version),
 #        then the documentation build, as docs.yml does it
 #
-# CI runs them on x86 Linux, whose code paths (AVX-512: `StaticRows`, auto-tiling) this
-# machine may not take.
+# CI runs them on x86 Linux, and only some of its runners have AVX-512. Julia compiles the
+# kernels for the CPU it runs on, so this machine may run other vectorised loops than CI,
+# and an ARM one skips `StaticRows`.
 #
 #   test/pre-pr.sh               # everything, about as long as the slowest suite plus the docs
 #   test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the docs build
