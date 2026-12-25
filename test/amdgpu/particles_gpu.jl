@@ -140,7 +140,7 @@ for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59),
     same_solves = dev.diag.gravity_solves == cpu.diag.gravity_solves
     same_solves || println("POISSON SOLVES DIFFER: DEVICE $(dev.diag.gravity_solves), CPU $(cpu.diag.gravity_solves)")
     global ok &= same_solves
-    if FAST && name == "outflow" && cpu.diag.particles_lost != 8
+    if name == "outflow" &&cpu.diag.particles_lost != 8
         println("THE FAST PARTICLES DID NOT LEAVE: the case tests nothing")
         global ok = false
     end
