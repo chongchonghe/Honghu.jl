@@ -6,7 +6,8 @@ states a reason for another, see `CLAUDE.md` here), then measures the throughput
 part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
 device path through KernelAbstractions' CPU backend.
 
-Every script runs unchanged on an AMD GPU and on the CPU, as AthenaK's one source runs on
+Every script but `sinks_gpu.jl`, which has no `--backend` and needs the GPU, runs unchanged
+on an AMD GPU and on the CPU, as AthenaK's one source runs on
 every Kokkos backend, chosen by `--backend`:
 
 - `--backend=auto` (the default) takes the GPU in a job given one (`SLURM_JOB_GPUS`,
@@ -32,6 +33,17 @@ julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
 julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu] [--json=PATH]
 julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # on the CPU
 ```
+
+To run them all on the GPU, one after the other, in a fresh copy of the working tree and with
+one line per record and an exit status for the whole:
+
+```bash
+test/ci-gpu.sh                  # every script
+test/ci-gpu.sh sedov gravity    # some of them; --help lists the options
+```
+
+It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
+itself.
 
 `sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
 each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
