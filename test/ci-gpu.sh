@@ -20,7 +20,8 @@ usage() {
     sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
     cat <<'EOF'
 Options:
-  -v, --version V   the Julia version, a juliaup channel (default 1.13)
+  -v, --version V   the Julia version, a juliaup channel (default 1.13); 1.11 or newer,
+                    which reads the [sources] of test/amdgpu/Project.toml
   -t, --threads N   threads of the CPU reference (default 8)
   --timeout MIN     the longest one script may take (default 30)
   --fresh-depot     empty the depot first (a first install: slow)
@@ -53,6 +54,10 @@ while (($#)); do
     esac
 done
 ((${#names[@]})) || names=("${all[@]}")
+for n in "$threads" "$minutes"; do
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "--threads and --timeout take a positive integer, not '$n'" >&2; exit 2; }
+done
+[[ ! $version =~ ^1\.(10|[0-9])(\.|$) ]] || { echo "--version $version: the scripts need Julia 1.11 or newer" >&2; exit 2; }
 
 for c in juliaup python3; do
     command -v "$c" >/dev/null || { echo "test/ci-gpu.sh needs $c" >&2; exit 1; }
@@ -64,10 +69,12 @@ export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
     { echo "no ROCm in $ROCM_PATH (lib/libamdhip64.so is missing): set ROCM_PATH" >&2; exit 1; }
 
 base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
+mkdir -p "$base"
+base=$(cd "$base" && pwd)   # absolute: the script changes directory
 work="$base/work-gpu"
 depot="$base/depot-$version-gpu"
 out="$base/gpu"
-mkdir -p "$base" "$out"
+mkdir -p "$out"
 
 # One run at a time: two would share the GPU, and the copy below.
 exec 9>"$base/gpu.lock"

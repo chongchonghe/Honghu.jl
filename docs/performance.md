@@ -198,13 +198,13 @@ On AthenaK's linear wave the MI210 runs at 98% (hydrodynamics) and 97% (MHD) of 
 
 The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script used cores of the other socket. The linear wave is `test/benchmarks_athenak.jl` at $128^3$, the best of three runs of 10 steps; the Sedov blast is `test/benchmarks_parallel.jl` at $128^3$, the best of seven steps:
 
-| Threads | Linear wave, hydro (Mzcps) | Linear wave, MHD (Mzcps) | Sedov blast (Mzcps) |
+| Threads | Linear wave, hydro, PLM, LLF (Mzcps) | Linear wave, MHD, PLM, LLFMHD (Mzcps) | Sedov blast, PPM, HLLC (Mzcps) |
 |---:|---:|---:|---:|
 | 1 | 7.5 | 3.3 | 2.2 |
 | 8 | 25.0 | 5.3 | 13.3 |
 | 24 | 24.1 | 5.1 | 20.0 |
 
-The linear wave speeds up 3.3 times (hydrodynamics) and 1.6 times (MHD) on 8 threads and gains nothing beyond, while the Sedov blast, which does more arithmetic per cell in its Riemann solver, still gains at 24. That is the pattern of a step limited by the socket's memory bandwidth, but the step was not profiled to confirm it.
+The linear wave speeds up 3.3 times (hydrodynamics) and 1.6 times (MHD) on 8 threads and gains nothing beyond, while the Sedov blast, which does more arithmetic per cell (PPM and HLLC against PLM and LLF), still gains at 24. That is the pattern of a step limited by the socket's memory bandwidth, but the step was not profiled to confirm it.
 
 To repeat the runs:
 
