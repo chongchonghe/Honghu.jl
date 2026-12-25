@@ -53,7 +53,7 @@ with forward Euler (first order), SSPRK2 (Heun's method, second order, the defau
 
 $$\Delta t = C \Big/ \max_\mathrm{cells} \sum_d \frac{|v_d| + c_s}{\Delta x_d},$$
 
-with the Courant number $C = 0.3D$ by default, $D$ the number of active directions: 0.9 in 3D, 0.6 in 2D and 0.3 in 1D. $C$ bounds a sum over directions, so $0.3D$ is 0.3 per direction where the gas is slow. Quokka's step, $C\,\Delta x/(|\mathbf v| + c_s)$, takes one signal speed, and its 0.3 is the same step in gas at rest. With a Boris correction the step takes one signal speed too, and its default is $0.9/D$ ([Boris correction](boris.md)).
+with the Courant number $C = 0.3D$ by default, $D$ the number of active directions: 0.9 in 3D, 0.6 in 2D and 0.3 in 1D. That is for cubic cells; on others it is $C = 0.3\,\sum_d\Delta x_d^{-1}/\max_d\Delta x_d^{-1}$, the same 0.3 in the direction of the smallest cells in gas at rest. $C$ bounds a sum over directions, so $0.3D$ is 0.3 per direction where the gas is slow. Quokka's step, $C\,\Delta x/(|\mathbf v| + c_s)$, takes one signal speed, and its 0.3 is the same step in gas at rest. With a Boris correction the step takes one signal speed too, and its default is $0.9/D$ ([Boris correction](boris.md)).
 
 The default follows $D$ because a wave along an axis puts the whole Courant number on one direction, where PPM with SSP-RK2 is unstable at 0.9. The RMS $L_1$ error of a sound wave after one period, over its amplitude of $10^{-6}$ ([`linear_wave`](reference/problems.qmd#linear_wave) in 1D, HLLC; `docs/make_figures.jl courant`):
 

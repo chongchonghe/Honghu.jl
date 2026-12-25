@@ -221,6 +221,24 @@ end
     e32, e64 = err(32), err(64)
     @test e64 < 0.025                    # measured 0.0195; 0.027 at 0.4
     @test log2(e32 / e64) > 1.7          # measured 1.92
+    # a 3D grid whose cells are longer in y and z, where a Courant number of 0.9 would put
+    # 0.85 on x: a sound wave along x with noise of its amplitude in every cell
+    function growth(; kw...)
+        sim = Simulation(; n=(64, 4, 4), xhi=(1.0, 2.0, 2.0), eos=IdealGas(gamma=5 / 3),
+                         boundaries=Boundaries(Periodic()), kw...)
+        set_initial_conditions!(sim) do x, y, z
+            s = 1e-6 * (sinpi(2x) + 0.1sin(1e4x + 3e4y + 7e4z))
+            (rho=1 + s, vx=s, p=0.6 * (1 + 5 / 3 * s))
+        end
+        dev() = maximum(abs, view(sim.U, 1, Honghu.interior_box(sim.grid)...) .- 1)
+        d0 = dev()
+        for _ in 1:500
+            step!(sim)
+        end
+        return dev() / d0
+    end
+    @test growth() < 1.1
+    @test growth(cfl=0.9) > 10           # the case the default avoids
 end
 
 @testset "integrators" begin

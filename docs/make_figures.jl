@@ -1152,7 +1152,7 @@ function table_gravity_warm_start(nsteps=40)
         end
     end
     G = (2 * 2pi * sqrt(3))^2 / (4pi)
-    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, gravity=SelfGravity(; G, warm_start=w)))),
+    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, cfl=0.4, gravity=SelfGravity(; G, warm_start=w)))),
                       ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w)))))
         (wc, wt), (cc, ct) = measure(mk)
         @printf("  %-26s warm %.1f cycles %.1f ms, cold %.1f cycles %.1f ms per solve (%d threads)\n",

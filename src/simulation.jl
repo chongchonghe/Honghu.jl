@@ -443,11 +443,13 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     with `mhd = true` an MHD solver, [`HLLD`](@ref) (the default), [`HLLMHD`](@ref) or [`LLFMHD`](@ref).
   - `integrator = SSPRK2()`  : explicit integrator for the hydro subsystem.
   - `boundaries = Boundaries(Outflow())`, `radiation_boundaries = boundaries`.
-  - `cfl = 0.3D`, `D` the number of active directions (0.9 in 3D, 0.6 in 2D, 0.3 in 1D),
+  - `cfl = 0.3D` on cubic cells, `D` the number of active directions (0.9 in 3D, 0.6 in 2D,
+    0.3 in 1D), and `0.3 sum(1/dx_d) / max(1/dx_d)` on others,
     `cfl_radiation = 0.3`, `cfl_particles = 0.5` (Quokka's `particle_cfl`: no moving
     particle crosses more than that fraction of the smallest cell in a step). `cfl` bounds
     the sum over directions of `(|v_d| + c_s) dt / dx_d` ([`Honghu.hydro_timestep`](@ref)),
-    so `0.3D` is 0.3 per direction for slow gas; PPM with SSP-RK2 is unstable in 1D at 0.9.
+    so the default is 0.3 in the direction of the smallest cells for slow gas; PPM with
+    SSP-RK2 is unstable where one direction carries 0.9.
     With a Boris correction `cfl` defaults to `0.9/D`, `D` the
     number of active directions: its step is the scalar bound `C h / max S`, whose directional
     Courant sum reaches `D C`, and HLLD with SSP-RK2 grows a grid checkerboard above a sum of 1.
@@ -622,11 +624,14 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     # loop in `chemistry_step!` has one to itself.
     cw = chemistry === nothing ? nothing :
          chem_row_workspaces(chemistry, T, grid.n[2] * grid.n[3])
-    # The ideal step sums the signal speeds over the directions (`hydro_timestep`), so 0.3 per
-    # direction is 0.3D; the Boris step takes one speed (`boris_timestep`), so a directional
-    # sum of 0.9 is 0.9/D.
-    D = count(grid.active)
-    cfl === nothing && (cfl = boris === nothing ? 0.3 * D : 0.9 / D)
+    # The ideal step sums the signal speeds over the directions (`hydro_timestep`). The default
+    # gives 0.3 to the direction of the smallest cells in gas at rest, which on cubic cells is
+    # a sum of 0.3D: PPM with SSP-RK2 is unstable where one direction carries 0.9. The Boris
+    # step takes one speed (`boris_timestep`), so a directional sum of 0.9 is 0.9/D.
+    if cfl === nothing
+        inv_dx = map((a, dx) -> a ? 1 / dx : zero(1 / dx), grid.active, grid.dx)
+        cfl = boris === nothing ? 0.3 * sum(inv_dx) / maximum(inv_dx) : 0.9 / count(grid.active)
+    end
     B = mhd ? MagneticField(grid) : nothing
     mw = mhd ? MHDWorkspace(grid, B, boris; eint=reconstruct_eint) : nothing
     # the MHD sweep is untiled: its faces reach into the ghost rows across it

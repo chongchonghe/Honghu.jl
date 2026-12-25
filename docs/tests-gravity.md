@@ -196,10 +196,10 @@ The same sequence of 40 densities from a run, solved starting from the previous 
 
 | | warm: V-cycles | ms per solve | cold: V-cycles | ms per solve |
 |:---|---:|---:|---:|---:|
-| Jeans wave, periodic | 4.4 | 16.6 | 6.0 | 30.0 |
+| Jeans wave, periodic, Courant number 0.4 | 4.4 | 16.6 | 6.0 | 30.0 |
 | spherical collapse, isolated | 0.2 | 12.0 | 15.0 | 99.3 |
 
-A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
+At the default Courant number, 0.9, the Jeans wave's warm solves take 4.9 cycles. A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
 
 What the tolerance buys: the solver's share of the error, the $L_1$ norm of the difference between the answer of a solve to `reltol` and that of one to $10^{-10}$ ($10^{-8}$ in 1D, near round-off), as a percentage of the truncation error, the error of that converged answer against the exact one; V-cycles in brackets, `abstol = 0`. The isolated uniform sphere of [§1](#analytic-potentials), solved from zero, under the stopping rule Honghu uses, relative to the source, and under AMReX's, relative to the larger of the source and the initial residual; and the Jeans wave of [§2](#jeans-wave) in 1D ($k_J/k = 1/2$, half a period, warm):
 

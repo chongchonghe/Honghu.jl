@@ -102,7 +102,7 @@ The field comes from AthenaK's vector potential, in the frame of the wave $\math
 | 64 | $2.61\times10^{-2}$ | 1.81 | $2.38\times10^{-2}$ | 1.22 | $7.05\times10^{-3}$ | 2.06 |
 | 128 | $6.89\times10^{-3}$ | 1.92 | $1.85\times10^{-2}$ | 0.37 | $1.77\times10^{-3}$ | 1.99 |
 
-The last figure of each column head is the Courant number. PLM with LLF at 0.9, and PPM with HLLD at 0.4, converge at second order. The default, PPM at 0.9, has the smaller error of the two at 0.9 up to $n = 64$, but its order falls to 0.37 between the two finest grids, where its error is 10 times that at 0.4. As for the [sound wave](tests-hydrodynamics.md#linear-sound-wave-in-3d), it stays stable, over ten periods at $n = 32$, and `cfl = 0.4` or SSP-RK3 buys the accuracy back. No run has a floor repair. $\nabla\cdot\mathbf b$ stays at its initial round-off (the unit test checks it at $n = 16$ and 32).
+The last figure of each column head is the Courant number. PLM with LLF at 0.9, and PPM with HLLD at 0.4, converge at second order. The default, PPM at 0.9, has the smaller error of the two at 0.9 up to $n = 64$, but its order falls to 0.37 between the two finest grids, where its error is 10 times that at 0.4. As for the [sound wave](tests-hydrodynamics.md#linear-sound-wave-in-3d), the wave does not run away: over 30 periods at $n = 128$ the error builds up no faster than in proportion to time, to 0.15 of the amplitude, and the largest density deviation rises from 0.45 to 0.51 of it (over 5 periods at 0.4 it stays at 0.45). `cfl = 0.4` buys the accuracy back. No run has a floor repair. $\nabla\cdot\mathbf b$ stays at its initial round-off (the unit test checks it at $n = 16$ and 32).
 
 ## 5. Orszag-Tang vortex
 
