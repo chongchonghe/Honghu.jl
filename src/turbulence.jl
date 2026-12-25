@@ -19,6 +19,9 @@
 #   twice a step. Between pattern updates a source call is two cheap passes.
 # - The mean momentum the density-weighted forcing would inject is removed every call
 #   by default (`remove_mean_flow = true`); Quokka's default leaves it and warns.
+# - The time step counts the speed the driving adds within it (`_turbulence_timestep`).
+# - A mode exactly on the shell's edge is always in; TurbGen drops some at some box lengths
+#   (`_turb_modes`).
 # - The box length is the grid's: a pattern that is not periodic on the box would put a
 #   jump in the forcing at the periodic faces.
 
@@ -229,7 +232,9 @@ function _turb_modes(p::TurbulentDriving, ndim::Int, L::NTuple{3,Float64}, seed:
         end
     else
         st, _ = _ran2_init(seed)
-        ik0 = max(1, round(Int, p.wavenumbers[1], RoundNearestTiesAway))
+        # TurbGen's margin decides a tie where it does not round away, at k_min = 1.5: the
+        # shell k = 1 is sampled, which moves the random sequence of all the others
+        ik0 = max(1, round(Int, p.wavenumbers[1] - eps(Float64), RoundNearestTiesAway))
         ik1 = round(Int, p.wavenumbers[2], RoundNearestTiesAway)
         for ik in ik0:ik1
             nang = Int(2.0^ndim * ceil(Float64(ik)^p.angles_exponent))
@@ -376,7 +381,6 @@ function _decompose!(d::TurbulenceDriver{T}) where {T}
     return d
 end
 
-# TurbGen's `check_for_update`: is the pattern of time `t` a later one than `step`?
 # Whether any mode accelerates the gas along direction `a`: whether row `a` of the
 # projection of `_decompose!`, w e_a + (1 - 2w) k_a k / k^2, is not zero for all of them.
 function _drives(d::TurbulenceDriver, a)
@@ -387,6 +391,7 @@ function _drives(d::TurbulenceDriver, a)
     end
 end
 
+# TurbGen's `check_for_update`: is the pattern of time `t` a later one than `step`?
 _pattern_due(d::TurbulenceDriver, t) = floor(Int, t / d.dt_pattern) > d.step
 
 # Advance the OU process to the pattern of time `t`, first adjusting the amplitude

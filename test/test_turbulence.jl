@@ -29,7 +29,9 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
                  ("B", 2, 16, 0.6, (spectrum=:band, solenoidal_weight=1.0, wavenumbers=(1, 3), seed=42)),
                  ("C", 3, 8, 0.3, (spectrum=:power_law, solenoidal_weight=0.0, wavenumbers=(1, 4), seed=7)),
                  ("D", 1, 32, 0.0, (spectrum=:band, solenoidal_weight=0.5, wavenumbers=(1, 4), seed=99)),
-                 # half-integer shells, rounded away from zero
+                 # half-integer shells, rounded away from zero, but for k_min = 1.5, which
+                 # TurbGen's margin puts just below the tie
+                 ("H", 2, 16, 0.3, (spectrum=:power_law, solenoidal_weight=0.3, wavenumbers=(1.5, 4.5), seed=5)),
                  ("G", 2, 16, 0.3, (spectrum=:power_law, solenoidal_weight=0.3, wavenumbers=(2.5, 4.5), seed=5)),
                  # the amplitude factor, TurbGen's `ampl_factor^1.5`, and its adjustment to a
                  # given dispersion (E), or kept (F)
