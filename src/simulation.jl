@@ -171,6 +171,23 @@ Quokka's `enum class SourceOrder { forward, reverse }`.
 @enum SourceOrder SourceForward SourceReverse
 
 """
+    SourceForward
+
+The [`SourceOrder`](@ref) of the source half-step before the advance: a `strang_sources`
+function that applies several terms applies them in their order.
+"""
+SourceForward
+
+"""
+    SourceReverse
+
+The [`SourceOrder`](@ref) of the source half-step after the advance: a `strang_sources`
+function that applies several terms applies them in the reverse of their order, which
+keeps the pair of half-steps second order in time.
+"""
+SourceReverse
+
+"""
     CellSource(f)
 
 A user source that changes each cell from its own state alone, given as the

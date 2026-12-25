@@ -6,8 +6,7 @@ states a reason for another, see `CLAUDE.md` here), then measures the throughput
 part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
 device path through KernelAbstractions' CPU backend.
 
-Every script but `sinks_gpu.jl`, which has no `--backend` and needs the GPU, runs unchanged
-on an AMD GPU and on the CPU, as AthenaK's one source runs on
+Every script runs unchanged on an AMD GPU and on the CPU, as AthenaK's one source runs on
 every Kokkos backend, chosen by `--backend`:
 
 - `--backend=auto` (the default) takes the GPU in a job given one (`SLURM_JOB_GPUS`,
@@ -41,6 +40,19 @@ one line per record and an exit status for the whole:
 test/ci-gpu.sh                  # every script
 test/ci-gpu.sh sedov gravity    # some of them; --help lists the options
 ```
+
+While developing, `--fast` makes this a smoke test, mostly compilation:
+
+```bash
+test/ci-gpu.sh --fast           # every script, or the ones named
+```
+
+Each script then takes 10 steps, in the agreement check and in the throughput, on
+throughput grids of at most 128^3 (so not the 512x256x256 linear wave), against the same
+tolerances. It misses a slow drift and the branches rarely taken, and few sinks form in 10
+steps, so the full run is the one for a pull request. Its records are named `<name>_fast`,
+so that they are never compared with the full run's. `--fast` works on one script too, on
+either backend: `sedov_gpu.jl --fast --backend=cpu`.
 
 It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
 itself.
@@ -143,8 +155,8 @@ julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
 32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
 clumps just below the Jeans density, so that sinks form as it contracts and accrete (17
 by step 100 with HLLC and reflecting walls, 11 with HLLD, a uniform field and outflow
-faces), each 100 steps against the CPU; then the throughput of the collapse at 128^3 with
-no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
+faces), each 100 steps against the CPU on either backend; then the throughput of the
+collapse at 128^3 (64^3 on the CPU) with no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
 requests atomically and sums over their zones by its own reductions, so the runs agree
 to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
 sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their

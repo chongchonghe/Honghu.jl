@@ -33,8 +33,8 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 128)
-nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=128)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 # The agreement asked of the device: the cell kernels are the CPU's, but the device's
 # `log1p` (in `ExactCooling`) and `^` (in the power law) are its own library's, which
 # differ from Julia's in the last bit for some arguments. `ExactCooling` turns that into

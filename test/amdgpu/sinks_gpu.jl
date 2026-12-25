@@ -1,13 +1,15 @@
 #!/usr/bin/env julia
 #
-# Sink particles in a collapsing, self-gravitating gas on an AMD GPU: whole steps on
-# the device against the CPU, then the device's throughput with sinks. Not part of the
-# test suite:
+# Sink particles in a collapsing, self-gravitating gas on an AMD GPU, or on the CPU: whole
+# steps on the device path against `CPUThreads`, then the throughput with sinks. Not part
+# of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sinks_gpu.jl [steps] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sinks_gpu.jl [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
 #
-# ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
+# (`common.jl` says what each backend compares).
 #
 # The collapse: Quokka's spherical collapse (a sphere of radius 0.5 and mean density 10
 # in the box [-0.6, 0.6]^3, reflecting walls, isolated gravity by James's method, G = 1,
@@ -19,8 +21,8 @@
 # of them accreting.
 # `Sink()` (r_acc = 3, Gaussian kernel, formation from the start).
 #
-# Agreement, each case `NAGREE` steps on the CPU (`CPUThreads`) and on the GPU
-# (`on_backend(sim, KABackend(ROCBackend()))`), each taking its own time step, at 32^3:
+# Agreement, each case 100 steps on `CPUThreads` and as many on the device, each taking
+# its own time step, at 32^3:
 #
 #   - `hydro`: HLLC, reflecting walls;
 #   - `mhd`: HLLD with a uniform field (`b_x = 0.3`, beta ~ 20), outflow faces, the
@@ -34,42 +36,23 @@
 # agree to 1e-10 of each variable's scale. The CPU keeps subnormals
 # (`flush_subnormals = false`), as the device does.
 #
-# Then the throughput: the hydro collapse at 128^3 with the default tolerances, with
-# no sinks to start with and with 1000 sinks placed in the sphere (mass 1e-4 each, at
-# rest), `steps` steps each (default 500) after two warm-up steps, in Mcell-updates per
-# second, with the Poisson solves and their V-cycles (with particles the solver starts
-# cold, `warm_start = :auto`, so a solve takes 13 to 15 V-cycles with isolated
-# boundaries: the step's cost is mostly gravity's), and the time of the sinks' own step
-# alone (`sink_step!` with the run's time step, 20 times). The state must then still be
-# finite.
+# Then the throughput: the hydro collapse at 128^3 (64^3 on the CPU) with the default
+# tolerances, with no sinks to start with and with 1000 sinks placed in the sphere (mass
+# 1e-4 each, at rest), `steps` steps each (default 500 on the GPU, 100 on the CPU) after
+# two warm-up steps, in Mcell-updates per second, with the Poisson solves and their
+# V-cycles (with particles the solver starts cold, `warm_start = :auto`, so a solve takes
+# 13 to 15 V-cycles with isolated boundaries: the step's cost is mostly gravity's), and
+# the time of the sinks' own step alone (`sink_step!` with the run's time step, 20 times).
+# The state must then still be finite.
 
-using Honghu, AMDGPU, KernelAbstractions, Printf, Random
+include(joinpath(@__DIR__, "common.jl"))
+using Random
 
-jsonarg = findfirst(startswith("--json="), ARGS)
-jsonpath = jsonarg === nothing ? nothing : ARGS[jsonarg][(length("--json=") + 1):end]
-args = [a for a in ARGS if !startswith(a, "--json=")]
-records = String[]
-jsonval(x::Nothing) = "null"
-jsonval(x::Bool) = string(x)
-jsonval(x::Integer) = string(x)
-jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
-jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-function record!(; kw...)
-    push!(records, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in kw), ", ") * "}")
-    jsonpath === nothing || write(jsonpath, "[\n  " * join(records, ",\n  ") * "\n]\n")
-    return nothing
-end
-
-AMDGPU.functional() || error("AMDGPU is not functional on this machine")
-nsteps = length(args) >= 1 ? parse(Int, args[1]) : 500
-# 100 steps, not 500: the CPU reference of the tight solve costs about 0.8 s a step, and
-# by step 100 sinks have formed and grown in both cases.
-const NAGREE = 100
+nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_steps()
+# 100 steps on both backends, not `NAGREE`: the CPU reference of the tight solve is costly,
+# and by step 100 (but not much sooner) sinks have formed and grown in both cases.
+const NSINK = agreement_steps(100)
 const TOL = 1e-10
-gpu = Honghu.KABackend(ROCBackend(); Honghu.MI250X_WORKGROUPS...)
-
-println("device: ", AMDGPU.device(), "   threads: ", Threads.nthreads(),
-        "   ROCm: ", get(ENV, "ROCM_VERSION", "?"))
 
 function collapse(n; mhd=false, sink=Sink(), tight=true, bc=Reflecting(), kw...)
     gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0) : SelfGravity(G=1.0)
@@ -101,78 +84,64 @@ function add_sinks!(sim, np; seed=1)
 end
 
 schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
-reldiff(a, b) = (s = maximum(abs, b; init=0.0); s == 0 ? maximum(abs, a; init=0.0) : maximum(abs, a .- b) / s)
 
 const COMPS = (:x, :y, :z, :vx, :vy, :vz, :mass, :mdot, :Lx, :Ly, :Lz)
-ok = true
+agrees = true
 # --- agreement ---------------------------------------------------------------
 for (name, mhd, bc, sink) in (("hydro", false, Reflecting(), Sink()),
                               ("mhd", true, Outflow(), Sink(kernel=:uniform, max_alfven_speed=3.0)))
-    cpu = collapse(32; mhd, bc, sink, flush_subnormals=false)
-    dev = Honghu.on_backend(cpu, gpu)
-    tc = tg = 0.0
-    for _ in 1:NAGREE
-        tc += @elapsed step!(cpu)
-        tg += @elapsed (step!(dev); AMDGPU.synchronize())
-    end
-    a, b = Array(dev.U), cpu.U
-    worst = maximum(reldiff(a[v, :, :, :], b[v, :, :, :]) for v in axes(b, 1))
-    if mhd
-        worst = max(worst, maximum(reldiff(Array(dev.B.b[d]), cpu.B.b[d]) for d in 1:3))
-    end
-    pa, pb = dev.particles.sink, cpu.particles.sink
+    cpu, dev, tc, tg = run_pair(() -> collapse(32; mhd, bc, sink, flush_subnormals=false); nsteps=NSINK)
+    host = host_sim(dev)
+    worst, gas_same = state_diff(host, cpu)
+    pa, pb = host.particles.sink, cpu.particles.sink
     same_count = length(pa) == length(pb)
-    sworst = same_count ? maximum(reldiff(Array(getproperty(pa, c)), getproperty(pb, c)) for c in COMPS) : Inf
-    bit = a == b && same_count && all(c -> Array(getproperty(pa, c)) == getproperty(pb, c), COMPS)
-    @printf("%-6s 32^3, %d steps: sinks %d vs %d (formed %d vs %d), accreted %.6e vs %.6e, identical %s, max diff / scale gas %.2e sinks %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, GPU %.1f s\n",
-            name, NAGREE, length(pa), length(pb), dev.diag.sinks_formed, cpu.diag.sinks_formed,
+    sworst = same_count ? maximum(reldiff(getproperty(pa, c), getproperty(pb, c)) for c in COMPS) : Inf
+    bit = gas_same && same_count && all(c -> getproperty(pa, c) == getproperty(pb, c), COMPS)
+    @printf("%-6s 32^3, %d steps: sinks %d vs %d (formed %d vs %d), accreted %.6e vs %.6e, identical %s, max diff / scale gas %.2e sinks %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, %s %.1f s\n",
+            name, NSINK, length(pa), length(pb), dev.diag.sinks_formed, cpu.diag.sinks_formed,
             dev.diag.mass_accreted, cpu.diag.mass_accreted, bit, worst, sworst, dev.t, cpu.t,
-            dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, tg)
-    same_count || println("SINK COUNTS DIFFER: GPU $(length(pa)), CPU $(length(pb))")
+            dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, DEVICE_LABEL, tg)
+    same_count || println("SINK COUNTS DIFFER: DEVICE $(length(pa)), CPU $(length(pb))")
     length(pb) > 0 || println("NO SINK FORMED: the case tests nothing")
-    record!(; test="sinks", kind="agreement", grid="32^3", scheme="collapse $name " * schemeof(cpu),
-            steps=NAGREE, mzcps=nothing, bit_identical=bit, max_rel_diff=max(worst, sworst),
-            tolerance=TOL, sinks=length(pb))
-    global ok &= length(pb) > 0 && isfinite(worst) && isfinite(sworst) && max(worst, sworst) <= TOL
+    global agrees &= length(pb) > 0
+    global agrees &= record_agreement!("sinks", "32^3", "collapse $name " * schemeof(cpu), NSINK, bit,
+                                       max(worst, sworst), TOL; sinks=length(pb))
 end
 
 # --- throughput --------------------------------------------------------------
-n = 128
+n = throughput_grid(gpu=128, cpu=64)
+finite = true
 for np in (0, 1000)
-    sim = collapse(n; tight=false)
-    np > 0 && add_sinks!(sim, np)
-    dev = Honghu.on_backend(sim, gpu)
-    scheme = "collapse $np sinks " * schemeof(sim)
-    sim = nothing
-    GC.gc()
-    step!(dev)
-    step!(dev)
-    AMDGPU.synchronize()
-    s0, c0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
-    t = @elapsed begin
-        for _ in 1:nsteps
-            step!(dev)
-        end
-        AMDGPU.synchronize()
+    dev = device_sim() do
+        sim = collapse(n; tight=false, BUILD_KW...)
+        np > 0 && add_sinks!(sim, np)
+        return sim
     end
+    scheme = "collapse $np sinks " * schemeof(dev)
+    step!(dev)
+    step!(dev)
+    synchronize()
+    s0, c0 = dev.diag.gravity_solves, dev.diag.gravity_cycles
+    t = timed_steps!(dev, nsteps; warmup=0)
     solves = dev.diag.gravity_solves - s0
     cycles = (dev.diag.gravity_cycles - c0) / max(solves, 1)
     # the sinks' own step, alone, with the run's time step, on the state the run left
     dt = Honghu.timestep(dev)
     Honghu.sink_step!(dev, dt)
-    AMDGPU.synchronize()
-    ts = @elapsed (for _ in 1:20; Honghu.sink_step!(dev, dt); end; AMDGPU.synchronize())
+    synchronize()
+    ts = @elapsed (for _ in 1:20; Honghu.sink_step!(dev, dt); end; synchronize())
     ps = dev.particles.sink
-    finite = isfinite(dev.t) && all(isfinite, dev.U) &&
-             all(c -> all(isfinite, getproperty(ps, c)), COMPS)
+    fin = isfinite(dev.t) && all(isfinite, dev.U) &&
+          all(c -> all(isfinite, getproperty(ps, c)), COMPS)
     @printf("collapse %d^3, %4d sinks at the start, %4d at the end, %d steps: %.4f s per step, %.1f Mcell-updates/s, %d solves, %.1f V-cycles per solve, sink step %.2f ms, finite %s, t = %.6e\n",
             n, np, length(ps), nsteps, t / nsteps, n^3 * nsteps / t / 1e6, solves, cycles,
-            ts / 20 * 1e3, finite, dev.t)
+            ts / 20 * 1e3, fin, dev.t)
     record!(; test="sinks", kind="throughput", grid="$(n)^3", scheme, steps=nsteps,
             mzcps=n^3 * nsteps / t / 1e6, s_per_step=t / nsteps, sink_step_ms=ts / 20 * 1e3,
-            sinks=length(ps), solves, vcycles_per_solve=cycles, finite)
-    finite || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS ($np sinks)")
-    global ok &= finite
+            sinks=length(ps), solves, vcycles_per_solve=cycles, finite=fin)
+    fin || println("THE STATE IS NOT FINITE AFTER $nsteps STEPS ($np sinks)")
+    global finite &= fin
+    dev = nothing
+    GC.gc()
 end
-println(ok ? "GPU AGREES WITH CPU" : "GPU DIFFERS FROM CPU OR A RUN IS NOT FINITE")
-exit(ok ? 0 : 1)
+finish(agrees, finite, nsteps)
