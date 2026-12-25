@@ -36,7 +36,7 @@ The outer sequence is a palindrome, so gravity, the cooling and the user's sourc
 
 The step is the smallest of the limits of the active physics:
 
-- the hydrodynamic Courant condition, $\Delta t \le C/\max\sum_d(|v_d| + c_s)/\Delta x_d$ with $C = 0.4$, the fast magnetosonic speed taking the place of $c_s$ with MHD;
+- the hydrodynamic Courant condition, $\Delta t \le C/\max\sum_d(|v_d| + c_s)/\Delta x_d$ with $C = 0.3D$ by default, $D$ the number of active directions, the fast magnetosonic speed taking the place of $c_s$ with MHD;
 - with radiation, at most 10 radiation substeps per step: $\Delta t \le 10\,\Delta t_\mathrm{rad}$, with $\Delta t_\mathrm{rad} = C_\mathrm{rad}/(\hat c\sum_d 1/\Delta x_d)$ and $C_\mathrm{rad} = 0.3$;
 - with particles, no particle may cross more than half of a cell.
 

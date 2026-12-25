@@ -688,9 +688,10 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
     makers = [
         "periodic 3D" => () -> _gravity_blast(),
-        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened
+        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened, to 1e-10:
+        # its small amplitude puts 1e-11 at the round-off floor of the residual
         "jeans wave 3D" => () -> P.jeans_wave(; n=(16, 16, 16), kJ_over_k=0.5, amplitude=1e-2,
-                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-11, abstol=0.0))[1],
+                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-10, abstol=0.0))[1],
         "mixed (periodic x)" => () -> _gravity_blast(; bc=(Periodic(), Reflecting(), Reflecting())),
         "isolated 3D" => () -> _gravity_blast(; n=(16, 8, 8), bc=Reflecting()),
         "collapse" => () -> P.spherical_collapse(; n=16, gravity=tight)[1],

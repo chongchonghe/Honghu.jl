@@ -193,16 +193,34 @@ end
     # AthenaK's linear-wave test (Problems.linear_wave): the left sound wave along
     # k = 2 pi (1, 2, 2)/3, one period, with the default PPM, HLLC and SSPRK2; the amplitude
     # is 1e-6 so that the nonlinear distortion stays below the truncation error
-    function err(n)
-        sim, tmax = P.linear_wave(; n, amplitude=1e-6)
+    # The orders are taken at a Courant number of 0.4, where the time error is small; the
+    # default, 0.9 in 3D, has a larger one (order 1.45), and is held to its measured error.
+    function err(n; kw...)
+        sim, tmax = P.linear_wave(; n, amplitude=1e-6, kw...)
         U0 = copy(sim.U)
         run!(sim; tmax, verbose=false)
         @test nrepaired(sim) == 0
         return P.linear_wave_errors(sim, U0).rms / 1e-6
     end
-    e16, e32 = err(16), err(32)
+    e16, e32 = err(16; cfl=0.4), err(32; cfl=0.4)
     @test e32 < 0.05                     # measured 0.043
     @test log2(e16 / e32) > 1.7          # measured 1.84; 1.82 from 32 to 64
+    @test err(32) < 0.08                 # measured 0.069
+end
+
+@testset "the default Courant number is stable in 1D" begin
+    # A sound wave along x puts the whole Courant number on one direction. With PPM and
+    # SSP-RK2 it blows up at 0.9 (430 amplitudes at 64 cells), so the default is 0.3 per
+    # active direction. The errors are over the amplitude, after one period.
+    function err(n)
+        sim, tmax = P.linear_wave(; nx=n, ny=1, nz=1, amplitude=1e-6)
+        U0 = copy(sim.U)
+        run!(sim; tmax, verbose=false)
+        return P.linear_wave_errors(sim, U0).rms / 1e-6
+    end
+    e32, e64 = err(32), err(64)
+    @test e64 < 0.025                    # measured 0.0195; 0.027 at 0.4
+    @test log2(e32 / e64) > 1.7          # measured 1.92
 end
 
 @testset "integrators" begin

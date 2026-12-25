@@ -479,12 +479,14 @@ end
 # AthenaK's 3D linear wave (Problems.linear_wave), hydrodynamics (left sound wave) and MHD
 # (left fast wave), after one period: the RMS of the L1 errors over the amplitude, with
 # PLM with the van Leer limiter, LLF and SSPRK2 at AthenaK's step, and with
-# Honghu's default (PPM, HLLC or HLLD, SSPRK2, Courant number 0.4). Amplitude 1e-6, so that
+# Honghu's default (PPM, HLLC or HLLD, SSPRK2, Courant number 0.9), and with that at 0.4,
+# where the time error is small. Amplitude 1e-6, so that
 # the nonlinear distortion stays below the truncation error at n = 128.
 function figure_linear_wave(ns=(16, 32, 64, 128); amplitude=1e-6)
     schemes = (("PLM (van Leer), LLF", mhd -> (reconstruction=PLM(VanLeer()),
                                                          riemann=mhd ? LLFMHD() : LLF(), cfl=0.9)),
-               ("default: PPM, HLLC / HLLD", mhd -> (;)))
+               ("default: PPM, HLLC / HLLD, cfl = 0.9", mhd -> (;)),
+               ("PPM, HLLC / HLLD, cfl = 0.4", mhd -> (; cfl=0.4)))
     panels = map((false, true)) do mhd
         pl = plot(xscale=:log10, yscale=:log10, xlabel="n (the grid is 2n x n x n)",
                   ylabel="RMS L1 error / amplitude", legend=:bottomleft,
@@ -506,6 +508,22 @@ function figure_linear_wave(ns=(16, 32, 64, 128); amplitude=1e-6)
     end
     save(plot(panels...; layout=(1, 2), size=(1000, 400), left_margin=4Plots.mm,
               bottom_margin=4Plots.mm), "linear_wave.png")
+end
+
+# The Courant number of the default (docs/hydrodynamics.md): the error of a sound wave along x
+# after one period, where one direction carries the whole Courant number.
+function table_courant(ns=(32, 64, 128); amplitude=1e-6)
+    for (lbl, kw) in (("PPM, SSPRK2", (;)), ("PLM, SSPRK2", (; reconstruction=PLM())),
+                      ("PPM, SSPRK3", (; integrator=SSPRK3()))), cfl in (0.3, 0.6, 0.9)
+        e = map(ns) do n
+            sim, tmax = P.linear_wave(; nx=n, ny=1, nz=1, amplitude, cfl, kw...)
+            U0 = copy(sim.U)
+            run!(sim; tmax, verbose=false)
+            P.linear_wave_errors(sim, U0).rms / amplitude
+        end
+        println("  1D sound wave, ", lbl, ", cfl ", cfl, ": ",
+                join((@sprintf("n=%d %.3e", n, x) for (n, x) in zip(ns, e)), ", "))
+    end
 end
 
 function figure_mhd_orszag_tang(n=256)
@@ -1100,7 +1118,8 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
             m, l = P.jeans_amplitude(sim; kJ_over_k=0.5)
             return m, l, sim.diag.gravity_cycles / sim.diag.gravity_solves
         end
-        mref, l, _ = run(1e-9)
+        # not tighter: the mode passes through zero, where a relative 1e-9 is below round-off
+        mref, l, _ = run(1e-8)
         row = map(tols) do tol
             m, _, cps = run(tol)
             @sprintf("%.1f%% (%.1f)", 100abs(m - mref) / abs(mref - l), cps)
@@ -1643,6 +1662,7 @@ want("shadow") && figure_shadow()
 want("kh") && figure_kh()
 want("sedov") && figure_sedov()
 want("linear_wave") && figure_linear_wave()
+want("courant") && table_courant()
 for t in (1, 2)          # `stromgren` makes both, `stromgren1` or `stromgren2` one
     (want("stromgren") || "stromgren$t" in ARGS) && figure_stromgren(t)
 end

@@ -211,7 +211,7 @@ h = 128PC
 noflat = device_sim() do
     Simulation(; n=(n, n, n), xlo=(-h, -h, -h), xhi=(h, h, h), eos=TabulatedEOS(TABLE),
                cooling=Cooling(ResampledCooling(TABLE)), boundaries=Boundaries(Periodic()),
-               reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), cfl=0.3,
+               reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(),
                floors=Floors(rho=1e-30, pressure=1e-20), BUILD_KW...)
 end
 # the interiors: without flattening the ghost layers are thinner

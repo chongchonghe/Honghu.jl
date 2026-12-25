@@ -160,7 +160,8 @@ end
     @test ps.mass[1] ≈ (rho - rhoJ) * dx^3 rtol = 1e-13
     @test sim.U[1, ic...] ≈ rhoJ rtol = 1e-13
     @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
-    # a full step, then twenty more in which the sink accretes
+    # a full step, then on to t = 7.5e13 s, in which the sink accretes (nine steps); the
+    # gas it evacuates reaches the floor later, at any Courant number
     sim, dt = P.sink_formation()
     m0 = _sink_total_mass(sim)
     step!(sim, dt)
@@ -168,8 +169,8 @@ end
     @test length(ps) == 1 && sim.diag.sinks_formed == 1
     @test all(isapprox.((ps.x[1], ps.y[1], ps.z[1]), dx / 2; atol=1e-9dx))
     @test abs(_sink_total_mass(sim) - m0) / m0 < 1e-14
-    for _ in 1:20
-        step!(sim)
+    while sim.t < 7.5e13
+        step!(sim, min(timestep(sim), 7.5e13 - sim.t))
     end
     @test length(ps) == 1
     @test ps.mass[1] > 0 && ps.mdot[1] > 0

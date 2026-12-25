@@ -12,7 +12,7 @@
 #
 # The problem is `sn_remnant` at n_H = 1 cm^-3 (`TabulatedEOS`, `ResampledCooling`
 # integrated by `ExactCooling`, PPM with shock flattening, HLLC, SSP-RK2, Courant number
-# 0.3), which Quokka runs as `SNRemnant` (`test/quokka/SNRemnant/`).
+# 0.9 over the sum of directions, the default), which Quokka runs as `SNRemnant` (`quokka_SNRemnant/`).
 #
 # First the remnant at 64^3 on 256 pc (4 pc cells) to five shell-formation times, at the
 # Courant step, the radial momentum about the star (`radial_momentum`) taken after every

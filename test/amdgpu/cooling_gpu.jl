@@ -15,7 +15,7 @@
 # n_H = 1 cm^-3 at its equilibrium temperature, with 1e51 erg of thermal energy in a sphere
 # of three cells' radius at the centre, cooled and heated by the resampled table
 # (`ResampledCooling`, integrated by `ExactCooling`) with the table's temperature
-# (`TabulatedEOS`); PPM, HLLC, SSP-RK2, Courant number 0.3, but without shock flattening.
+# (`TabulatedEOS`); PPM, HLLC, SSP-RK2, the default Courant number, but without shock flattening.
 # `on_backend` moves both tables to the device, and `cooling_step!` runs as a cell kernel
 # there, its work counted by a device reduction. Four cases run NAGREE steps (500 on the
 # GPU, 100 on the CPU) on `CPUThreads` and as many on the device, each taking its own time
@@ -56,7 +56,7 @@ function remnant(nn; mhd=false, eos=EOS, cooling=Cooling(LAW), kw...)
     # no flush of subnormals: a GPU does not flush them, and the CPU reference must not either
     sim = Simulation(; n=nn, xlo=(-h, -h, -h), xhi=(h, h, h), eos, cooling, mhd, flush_subnormals=false,
                      boundaries=Boundaries(Periodic()), reconstruction=PPM(), riemann=HLLC(),
-                     integrator=SSPRK2(), cfl=0.3, floors=Floors(rho=1e-30, pressure=1e-20), kw...)
+                     integrator=SSPRK2(), floors=Floors(rho=1e-30, pressure=1e-20), kw...)
     rho = CGS.m_u / Honghu._SN_X_H                       # n_H = 1
     p = rho * CGS.k_B * Honghu.Problems.sn_ambient_temperature(1.0) / CGS.m_u
     r0 = 3 * maximum(sim.grid.dx)
