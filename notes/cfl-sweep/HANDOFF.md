@@ -8,6 +8,16 @@ Written 2026-12-25 on Setonix, whose queue was full. Continue on a machine with 
 - PR #76 lands as a squash. After that, bring `main` in with `git merge origin/main`; do not rebase.
 - **The sweep has never run.** Its Setonix jobs were cancelled while queued. The three sweep scripts are checked for syntax only, so expect to fix small errors. `quokka_rule.jl` has run.
 
+## Update, 2026-12-25: the sweep has run on Setonix
+
+This section replaces "The sweep has never run" and step 2 below. No change to `src/` is committed.
+
+- **3D is fine at 0.9.** The remnant changes by at most 1.8% in momentum at six densities, with floor repairs below 2e-4 of the updates, as at 0.3. Sedov, Orszag-Tang (2D) and Kelvin-Helmholtz (2D) are finite with no repairs; noise does not grow, nor does a wave in flow along an axis up to Mach 10 (`axis.jl`). The 64^3 remnant takes 48 steps and 0.11 s on one MI250X GCD, against 143 and 0.31 s at 0.3; the throughput is the same.
+- **1D is unstable at 0.9 with the default PPM and SSP-RK2.** The error of the sound wave, in units of its amplitude, at 32, 64 and 128 cells (`dimension.jl`): 0.34, 430, 66000 at 0.9; 0.22, 0.074, 0.056 at 0.8; 0.074, 0.020, 0.0057 at 0.3. PLM with SSP-RK2 is stable at 0.9 but first order (second order to 0.8). PPM with SSP-RK3 is stable at 0.9, with errors 0.036, 0.0079, 0.0032.
+- **In 2D and 3D** PPM with SSP-RK2 at 0.9 stays bounded but loses order: 0.9 in 2D, 1.45 in 3D. SSP-RK3 keeps 1.98 and 1.74.
+- **Passive scalars:** in 1D PPM undershoots at 0.8 and above, and the clipping adds scalar mass (2e-4 at 0.9 with SSP-RK2, 9e-4 with SSP-RK3).
+- **The suite with a default of 0.9** fails 20 checks and errors in 1: wave errors and orders, scalar clipping, repairs in a 1D fast wave (308) and in `sink_formation` (14), the atmosphere, the Jeans wave, a layer at rest, a toy cooling solver, and a multigrid solve in `test_portable.jl` that stalls at 3.7e-12 against a target of 2.5e-12. Whether that last one depends on the Courant number was not checked.
+
 ## What the maintainer asked for
 
 - Honghu should not use a Courant number of 0.3; it should use 0.9.
