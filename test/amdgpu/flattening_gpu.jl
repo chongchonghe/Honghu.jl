@@ -31,8 +31,8 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 128)
-nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=128)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 const TOL = 1e-10    # the largest difference allowed, over each variable's scale
 const TEST = "flattening"
 P = Honghu.Problems
