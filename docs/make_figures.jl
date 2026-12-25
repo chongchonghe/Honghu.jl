@@ -666,7 +666,7 @@ end
 # puts it there, the growth rate acosh(A/A0)/t then; for k_J/k = 2, the growth rate at
 # gamma t = 2 of the relation.
 function bsrc_jeans(kJ, boris; old_kick=false)
-    twin, _ = P.jeans_wave(; n=64, kJ_over_k=kJ, mhd=true, boris)
+    twin, _ = P.jeans_wave(; n=64, kJ_over_k=kJ, mhd=true, boris, cfl=boris === nothing ? 0.4 : nothing)
     sim = old_kick ? Simulation(n=(64, 1, 1), eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(Periodic()),
                                 mhd=true, boris=boris) : twin
     set_initial_conditions!(sim) do x, y, z

@@ -154,6 +154,7 @@ The unit tests check:
 
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
 - second-order convergence of the 3D linear sound wave of section 5 with the default scheme at a Courant number of 0.4, from $n = 16$ to 32, its error at the default 0.9, and in 1D its convergence at the default 0.3, all without floor repairs;
+- the default Courant number in gas moving along an axis at Mach 30 and 100, with and without a magnetic field: a sound wave with noise does not grow over 500 steps, and at 1.1 it does;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
 - conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$.
 

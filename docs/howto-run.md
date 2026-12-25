@@ -95,15 +95,15 @@ The REPL shows the returned table, which ends:
 
 ```
   variant        size       cells       steps      wall_s  l1_density
-  HLLC             64          64          69    0.001562     0.01003
-  HLLC            128         128         139    0.001239    0.004786
+  HLLC             64          64          92    0.003026    0.009971
+  HLLC            128         128         186     0.00323    0.004772
   ...
-  LLF             512         512         563     0.01424    0.001765
+  LLF             512         512         751      0.0304    0.001756
   (zero for every run: floors, newton_mean, newton_max, newton_failures)
   convergence rate, -dlog(metric)/dlog(size):
   variant  l1_density
-  HLLC           0.94
-  LLF            0.98
+  HLLC           0.95
+  LLF            0.97
 ```
 
 Each row also holds the steps, the wall time, the floor repairs and the Newton iterations, so a lower error can be traced to a smaller step or to the floors. The first run of each variant is a warm-up and is not timed. When a variant changes several keywords, give a `NamedTuple` per variant:

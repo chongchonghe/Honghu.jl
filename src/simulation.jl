@@ -466,7 +466,10 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     particle crosses more than that fraction of the smallest cell in a step). `cfl` bounds
     the sum over directions of `(|v_d| + c_s) dt / dx_d` ([`Honghu.hydro_timestep`](@ref)),
     so the default is 0.3 in the direction of the smallest cells for slow gas; PPM with
-    SSP-RK2 is unstable where one direction carries 0.9.
+    SSP-RK2 is unstable in gas at rest where one direction carries 0.9. The step is chosen
+    before the first half-kick of `gravity`, `external_gravity` or `strang_sources`, which
+    can raise the speeds: where a kick in one step is not small against the signal speed,
+    pass a smaller `cfl`.
     With a Boris correction `cfl` defaults to `0.9/D`, `D` the
     number of active directions: its step is the scalar bound `C h / max S`, whose directional
     Courant sum reaches `D C`, and HLLD with SSP-RK2 grows a grid checkerboard above a sum of 1.

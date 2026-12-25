@@ -270,7 +270,7 @@ Gravity on a gas with Boris inertia ([Boris correction](boris.md#momentum-source
 
 | Setup | |
 |:---|:---|
-| Physics | MHD (PLM, HLLD, SSP-RK2, Courant number 0.4), $\gamma = 5/3$. Atmosphere: no Boris, or the adaptive Boris correction `AdaptiveBoris(2.0)`; gravity $g = -4\pi\sin 2\pi x$ through `strang_sources`. Jeans wave: self-gravity; no Boris, or the Boris correction `GlobalBoris(1.0)`. Old kick: the same gravity applied by hand before and after each step, into $\rho\mathbf u$ |
+| Physics | MHD (PLM, HLLD, SSP-RK2, Courant number 0.4; 0.9, the default, for the Jeans wave with the Boris correction), $\gamma = 5/3$. Atmosphere: no Boris, or the adaptive Boris correction `AdaptiveBoris(2.0)`; gravity $g = -4\pi\sin 2\pi x$ through `strang_sources`. Jeans wave: self-gravity; no Boris, or the Boris correction `GlobalBoris(1.0)`. Old kick: the same gravity applied by hand before and after each step, into $\rho\mathbf u$ |
 | Domain | $[0, 1]$, periodic. Atmosphere: 32 and 64 cells; Jeans wave: 64 cells |
 | Initial condition | Atmosphere: $\rho = p = \exp[2(\cos 2\pi x - 1)]$, from 1 at $x = 0$ to $e^{-4}$ at $x = 1/2$ (isothermal sound speed 1), at rest, $b_x = 1$; the adaptive Boris correction gives $\gamma_A = 1$ in the dense gas and up to 14.6 in the light gas. Jeans wave: $\rho = 1 + 10^{-4}\cos kx$, $p = \rho^\gamma/\gamma$, at rest, $b_x = 2$, with $k = 2\pi$, $\rho_0 = 1$, $c_s = 1$, and $G = \pi/4$ ($k_J/k = 1/2$, oscillating) or $4\pi$ ($k_J/k = 2$, growing); the Boris correction gives $\rho_A = b_x^2/c_{B0}^2 = 4$, so $\gamma_A = 5$ |
 | Boundary conditions | periodic |
@@ -352,7 +352,7 @@ The unit tests check:
 - HLLD's flux exact at a stationary contact and a rotational discontinuity, a contact that stays sharp with HLLD and smears with HLL and LLF, HLL equal to HLLD with its blending weight at zero, and LD04 equal to the HLL flux of $b_t$ in 1D;
 - radiation and chemistry steps in a magnetised cell that give the internal energy of the same run without a field;
 - a checkpoint, which holds the face-centred field as well as the cells, from which a run continues to the bit;
-- the comparisons with Quokka and the convergence of sections 1 to 4 (section 4 from $n = 16$ to 32 with the default scheme), and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
+- the comparisons with Quokka and the convergence of sections 1 to 4 (section 4 from $n = 16$ to 32 with the default scheme at a Courant number of 0.4, and its error at the default 0.9), and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
 
 ## References
 
