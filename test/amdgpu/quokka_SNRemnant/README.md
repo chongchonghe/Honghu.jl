@@ -31,12 +31,14 @@ and run it on one GCD from a directory one level below the checkout, where the i
 ```bash
 cd $QUOKKA/tests
 srun -n1 ../build/hip/src/problems/SNRemnant/SNRemnant ../inputs/SNRemnant.toml      # 64^3 to 5 t_sf
-# the throughput at n^3: 20 and 220 steps, and the 200 steps between them
+# the throughput at n^3: 20 and 220 steps, and the 200 steps between them. The input's
+# stop_time would end the smaller grids first (64^3 after 70 steps), so it is lifted.
 for N in 20 220; do
   srun -n1 ../build/hip/src/problems/SNRemnant/SNRemnant ../inputs/SNRemnant.toml \
-       amr.n_cell="256 256 256" amr.max_grid_size=128 max_timesteps=$N | grep -E "SNRemnant:|elapsed"
+       amr.n_cell="256 256 256" amr.max_grid_size=128 max_timesteps=$N stop_time=1e30 | grep -E "SNRemnant:|elapsed"
 done
 ```
 
 Each run prints `elapsed time`, the wall time of `evolve()`, and a line `SNRemnant:` with
-the steps, the final time and the largest radial momentum.
+the steps, the final time and the largest radial momentum. Check that the throughput
+runs print 20 and 220 steps.

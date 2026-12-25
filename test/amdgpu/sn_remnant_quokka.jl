@@ -12,7 +12,7 @@
 #
 # The problem is `sn_remnant` at n_H = 1 cm^-3 (`TabulatedEOS`, `ResampledCooling`
 # integrated by `ExactCooling`, PPM with shock flattening, HLLC, SSP-RK2, Courant number
-# 0.3), which Quokka runs as `SNRemnant` (`test/quokka/SNRemnant/`).
+# 0.3), which Quokka runs as `SNRemnant` (`test/amdgpu/quokka_SNRemnant/`).
 #
 # First the remnant at 64^3 on 256 pc (4 pc cells) to five shell-formation times, at the
 # Courant step, the radial momentum about the star (`radial_momentum`) taken after every
@@ -26,10 +26,12 @@ include(joinpath(@__DIR__, "common.jl"))
 nums = [parse(Int, a) for a in ARGS_POS]
 nsteps = length(nums) >= 1 ? nums[1] : 200
 grids = length(nums) >= 2 ? nums[2:end] : (ON_GPU ? [64, 128, 256] : [64])
-const TEST = testname("sn_remnant_quokka")
+const TEST = "sn_remnant_quokka"
 const TABLE = read_cooling_table()
 P = Honghu.Problems
 scheme = "PPM HLLC SSPRK2 flattening TabulatedEOS ResampledCooling ExactCooling MassiveStar"
+
+ok = true   # every run's final state is finite
 
 # --- the remnant to five shell-formation times at 64^3 ------------------------------------
 let
@@ -51,17 +53,18 @@ let
         end
         synchronize()
     end
+    finite = finite_state(dev)   # a NaN time also ends the loop above
+    global ok &= finite
     pterm = P.sn_terminal_momentum(1.0)
     mz = 64^3 * dev.step / t / 1e6
     @printf("terminal 64^3: %d steps to t = %.6e s in %.2f s, %.1f Mcell-updates/s, max p_r = %.6e g cm/s = %.4f P_snr, floors %d, finite %s\n",
-            dev.step, dev.t, t, mz, pmax, pmax / pterm, nrepaired(dev), all(isfinite, dev.U))
+            dev.step, dev.t, t, mz, pmax, pmax / pterm, nrepaired(dev), finite)
     record!(; test=TEST, kind="terminal", grid="64^3", scheme, steps=dev.step, seconds=t, mzcps=mz,
-            p_max=pmax, p_over_terminal=pmax / pterm, floors=nrepaired(dev))
+            p_max=pmax, p_over_terminal=pmax / pterm, floors=nrepaired(dev), finite)
 end
 GC.gc()
 
 # --- throughput ---------------------------------------------------------------------------
-ok = true
 for n in grids
     global ok &= throughput(TEST, "$n^3", scheme, () -> P.sn_remnant(; n, table=TABLE, BUILD_KW...)[1], nsteps)
 end
