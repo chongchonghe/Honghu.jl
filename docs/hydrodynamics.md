@@ -77,7 +77,7 @@ with $\mathbf F$ an amplitude factor per direction. $A(k)$ is the spectrum: flat
 
 $$\mathbf a_{\mathbf k} = \zeta\,(\mathbf u^r_{\mathbf k} - \hat{\mathbf k}\,\hat{\mathbf k}\cdot\mathbf u^r_{\mathbf k}) + (1 - \zeta)\,\hat{\mathbf k}\,\hat{\mathbf k}\cdot\mathbf u^r_{\mathbf k},$$
 
-and $\mathbf b_{\mathbf k}$ the same of $\mathbf u^i_{\mathbf k}$: $\zeta = 1$ (`solenoidal_weight`) drives a divergence-free field, $\zeta = 0$ a curl-free one, and $\zeta = 1/2$ the natural mixture. $N_\zeta = \sqrt{3/N_d}\,\sqrt3/\sqrt{1 - 2\zeta + N_d\zeta^2}$ keeps the rms of the field independent of $\zeta$ (their eq. 9).
+and $\mathbf b_{\mathbf k}$ the same of $\mathbf u^i_{\mathbf k}$: $\zeta = 1$ (`solenoidal_weight`) drives a divergence-free field, $\zeta = 0$ a curl-free one, and $\zeta = 1/2$ the natural mixture. $N_\zeta = \sqrt{3/N_d}\,\sqrt3/\sqrt{1 - 2\zeta + N_d\zeta^2}$ keeps the rms of the field independent of $\zeta$ (their eq. 9). The limits $\zeta = 1$ and 0 are exact while the amplitude factors $F_d$ of the directions are equal; `auto_amplitude` adjusts each to the dispersion of its own direction, as TurbGen does, and where they differ some of the other part is mixed in. `auto_amplitude = false` keeps them equal.
 
 ### 3.2 The Ornstein-Uhlenbeck process
 

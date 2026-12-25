@@ -45,7 +45,10 @@ Strang-split source, applied for half a step either side of the advance.
     directions per shell rather than every lattice point; for a wide shell).
   - `solenoidal_weight`: 1 drives a divergence-free field, 0 a curl-free one, 0.5 the
     natural mixture (Federrath et al. 2010, eq. 6). The rms of the field does not depend
-    on it (their eq. 9). In 1D every mode is compressive, so 1 is refused there.
+    on it (their eq. 9). The two limits are exact while the three amplitudes are equal:
+    `auto_amplitude` adjusts each direction to its own dispersion, as TurbGen does, and
+    unequal amplitudes mix the other part in. Pass `auto_amplitude = false` for a field
+    that is exactly one or the other. In 1D every mode is compressive, so 1 is refused there.
   - `amplitude`: one per direction or one for all, TurbGen's `ampl_factor`: the field
     scales as `amplitude^1.5`, as in TurbGen, so that 2 drives 2.83 times as hard. With
     `auto_amplitude` it is where the adjustment starts.
@@ -199,11 +202,17 @@ end
 # and the amplitude of each, and the seed after any draws. Band and paraboloid take every
 # lattice point in the shell, in TurbGen's order (x outermost, each from -max to +max);
 # the lattice is cut at the shell's edge rather than at TurbGen's +-256, which skips only
-# points outside it. The power law samples directions with `ran2`.
+# points outside it. The power law samples directions with `ran2`, and rounds ties away
+# from zero, as C++ does.
+#
+# A mode exactly on the edge (|k| = k_min or k_max) is in. TurbGen's margin, `+-eps(1.0)`,
+# rounds away for k >= 2, so that round-off in 2pi/L drops some of them at some box
+# lengths (at L = 0.3, 24 of the 30 modes of the shell k = 3).
 function _turb_modes(p::TurbulentDriving, ndim::Int, L::NTuple{3,Float64}, seed::Int)
     kmin = (p.wavenumbers[1] - eps(Float64)) * 2pi / L[1]
     kmax = (p.wavenumbers[2] + eps(Float64)) * 2pi / L[1]
     kc = p.spectrum === :paraboloid ? 0.5 * (kmin + kmax) : kmin
+    lo, hi = kmin * (1 - 1e-12), kmax * (1 + 1e-12)
     modes = NTuple{3,Float64}[]
     ampl = Float64[]
     if p.spectrum !== :power_law
@@ -212,7 +221,7 @@ function _turb_modes(p::TurbulentDriving, ndim::Int, L::NTuple{3,Float64}, seed:
         for ix in -ikmax[1]:ikmax[1], iy in -ikmax[2]:ikmax[2], iz in -ikmax[3]:ikmax[3]
             k = (2pi * ix / L[1], 2pi * iy / L[2], 2pi * iz / L[3])
             ka = sqrt(k[1] * k[1] + k[2] * k[2] + k[3] * k[3])
-            kmin <= ka <= kmax || continue
+            lo <= ka <= hi || continue
             a = p.spectrum === :paraboloid ? abs(parab * (ka - kc)^2 + 1.0) : 1.0
             # power spectrum ~ a^2 k^(ndim-1): the factor makes the shell's power a^2
             push!(ampl, sqrt(a) * (kc / ka)^((ndim - 1) / 2.0))
@@ -220,8 +229,8 @@ function _turb_modes(p::TurbulentDriving, ndim::Int, L::NTuple{3,Float64}, seed:
         end
     else
         st, _ = _ran2_init(seed)
-        ik0 = max(1, round(Int, kmin * L[1] / 2pi))
-        ik1 = round(Int, kmax * L[1] / 2pi)
+        ik0 = max(1, round(Int, p.wavenumbers[1], RoundNearestTiesAway))
+        ik1 = round(Int, p.wavenumbers[2], RoundNearestTiesAway)
         for ik in ik0:ik1
             nang = Int(2.0^ndim * ceil(Float64(ik)^p.angles_exponent))
             for _ in 1:nang
@@ -235,11 +244,11 @@ function _turb_modes(p::TurbulentDriving, ndim::Int, L::NTuple{3,Float64}, seed:
                 end
                 r, seed = _ran2!(st, seed)
                 rr = ik + r - 0.5
-                k = (2pi * round(rr * sin(theta) * cos(phi)) / L[1],
-                     ndim > 1 ? 2pi * round(rr * sin(theta) * sin(phi)) / L[2] : 0.0,
-                     ndim > 2 ? 2pi * round(rr * cos(theta)) / L[3] : 0.0)
+                k = (2pi * round(rr * sin(theta) * cos(phi), RoundNearestTiesAway) / L[1],
+                     ndim > 1 ? 2pi * round(rr * sin(theta) * sin(phi), RoundNearestTiesAway) / L[2] : 0.0,
+                     ndim > 2 ? 2pi * round(rr * cos(theta), RoundNearestTiesAway) / L[3] : 0.0)
                 ka = sqrt(k[1] * k[1] + k[2] * k[2] + k[3] * k[3])
-                kmin <= ka <= kmax || continue
+                lo <= ka <= hi || continue
                 a = (ka / kc)^p.power_law_exponent
                 # corrected for the directions sampled against the full lattice
                 push!(ampl, sqrt(a * Float64(ik)^(ndim - 1) / nang * 4.0 * sqrt(3.0)) *
@@ -368,6 +377,16 @@ function _decompose!(d::TurbulenceDriver{T}) where {T}
 end
 
 # TurbGen's `check_for_update`: is the pattern of time `t` a later one than `step`?
+# Whether any mode accelerates the gas along direction `a`: whether row `a` of the
+# projection of `_decompose!`, w e_a + (1 - 2w) k_a k / k^2, is not zero for all of them.
+function _drives(d::TurbulenceDriver, a)
+    w = d.params.solenoidal_weight
+    return any(d.modes) do k
+        q = k[a]^2 / sum(abs2, k)
+        w^2 + (1 - 2w) * q > 1e-12      # the row's norm squared
+    end
+end
+
 _pattern_due(d::TurbulenceDriver, t) = floor(Int, t / d.dt_pattern) > d.step
 
 # Advance the OU process to the pattern of time `t`, first adjusting the amplitude
@@ -378,11 +397,12 @@ function _advance_pattern!(d::TurbulenceDriver{T}, t, vdisp::NTuple{3,Float64}) 
         # A direction the pattern does not push (compressive driving of a thin slab, whose
         # modes all lie in its plane) has a dispersion of zero or round-off, which no
         # amplitude brings to the target: it keeps its amplitude, where TurbGen, which
-        # tests x alone, divides by it.
+        # tests x alone, divides by it. The dispersion alone does not tell: with a bulk flow
+        # along the direction its round-off is that of the bulk flow, hence `_drives`.
         vmin = sqrt(eps(T)) * sqrt(sum(abs2, vdisp))
         d.amplitude = ntuple(3) do a
             f = d.amplitude[a]
-            (a <= ncmp && vdisp[a] > vmin) || return f
+            (a <= ncmp && vdisp[a] > vmin && _drives(d, a)) || return f
             fnew = f * (p.velocity_dispersion / vdisp[a] / sqrt(ncmp))^1.5
             # approach it over a time ~ t_turb, so as not to over- and undershoot
             damp = exp(-d.dt_pattern / (sqrt(fnew / f) * d.t_turb))
@@ -491,7 +511,8 @@ _tzero(::Type{Tuple{T,Vararg{T,N}}}) where {N,T} = ntuple(_ -> zero(T), Val(N + 
 @inline function _turb_force_sums(i, j, k, U::AbstractArray{T,4}, acc, rhoA) where {T}
     @inbounds begin
         rho = U[IRHO, i, j, k]
-        w = rhoA === nothing ? rho : rho * rho / (rho + rhoA[1, i, j, k])
+        # not rho * rho, which underflows in single precision at the densities of the ISM in g/cm^3
+        w = rhoA === nothing ? rho : rho * (rho / (rho + rhoA[1, i, j, k]))
         return (rho, w, w * acc[1, i, j, k], w * acc[2, i, j, k], w * acc[3, i, j, k])
     end
 end

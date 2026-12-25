@@ -29,6 +29,8 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
                  ("B", 2, 16, 0.6, (spectrum=:band, solenoidal_weight=1.0, wavenumbers=(1, 3), seed=42)),
                  ("C", 3, 8, 0.3, (spectrum=:power_law, solenoidal_weight=0.0, wavenumbers=(1, 4), seed=7)),
                  ("D", 1, 32, 0.0, (spectrum=:band, solenoidal_weight=0.5, wavenumbers=(1, 4), seed=99)),
+                 # half-integer shells, rounded away from zero
+                 ("G", 2, 16, 0.3, (spectrum=:power_law, solenoidal_weight=0.3, wavenumbers=(2.5, 4.5), seed=5)),
                  # the amplitude factor, TurbGen's `ampl_factor^1.5`, and its adjustment to a
                  # given dispersion (E), or kept (F)
                  ("E", 3, 8, 0.77, (spectrum=:band, solenoidal_weight=0.5, wavenumbers=(1, 3), seed=140281,
@@ -43,6 +45,22 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
             got = a[:, Int.(first.(rows))]
             @test maximum(abs, got .- ref) <= 1e-14 * maximum(abs, ref)
         end
+    end
+
+    @testset "the modes of a shell do not depend on the box length" begin
+        # |k| on the shell's edge is in, whatever the round-off of 2pi / L: 30 lattice points
+        # have |k| = 3, and 122 have 1 <= |k| <= 3
+        for (shell, count) in (((3, 3), 30), ((1, 3), 122)), L in (1.0, 0.3, 0.7, 3.0, 1.2e19, 3.086e18)
+            p = TurbulentDriving(velocity_dispersion=1, spectrum=:band, wavenumbers=shell)
+            @test length(Honghu._turb_modes(p, 3, (L, L, L), 1)[1]) == count
+        end
+    end
+
+    @testset "the weight of the mean does not underflow" begin
+        # rho^2 is below Float32's range at the densities of the ISM in g/cm^3
+        U, acc, rhoA = zeros(Float32, 5, 1, 1, 1), ones(Float32, 3, 1, 1, 1), fill(1f-21, 1, 1, 1, 1)
+        U[IRHO, 1, 1, 1] = 1f-21
+        @test Honghu._turb_force_sums(1, 1, 1, U, acc, rhoA)[2] ≈ 5f-22
     end
 
     @testset "solenoidal and compressive modes" begin
@@ -152,6 +170,19 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         @test d.amplitude[3] == 1 && d.amplitude[1] != 1 && all(isfinite, d.amplitude)
         @test all(isfinite, turb_interior(sim, sim.U))
         @test all(iszero, turb_interior(sim, sim.U)[IMZ, :, :, :])
+        # with a bulk flow along z its dispersion is the round-off of the bulk flow, well
+        # above the round-off of the other two
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.1sinpi(2x), vz=0.7, p=1.0), sim)
+        for p in 5:104
+            turbulence_step!(sim, (p + 0.5) * d.dt_pattern, 1e-4)
+        end
+        @test d.amplitude[3] == 1 && all(isfinite, turb_interior(sim, sim.U))
+        # and a solenoidal field drives every direction of a cube, a compressive one too
+        for w in (0, 0.5, 1)
+            q = Simulation(n=(8, 8, 8), boundaries=Boundaries(Periodic()),
+                           turbulence=TurbulentDriving(velocity_dispersion=1, solenoidal_weight=w)).turbulence
+            @test all(a -> Honghu._drives(q, a), 1:3)
+        end
     end
 
     @testset "stop_time ends the driving" begin

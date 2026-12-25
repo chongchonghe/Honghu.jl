@@ -179,9 +179,9 @@ CPU) with 100 patterns per turnover, against `CPUThreads`, to `1e-10` of each va
 dispersion and the mean the kick removes are device reductions); the same patterns and
 amplitudes are reported. Then the throughput of the box at `n^3` (default 256, 64 on the CPU) with and
 without driving, and a source call and a pattern evaluation timed alone. On one MI250X
-GCD (ROCm 6.4.1) the three cases agree to 2.4e-14, 5.3e-13 and 6.6e-15; at 256^3 the box
-runs at 273.3 million cell updates per second, 355.4 without driving, a source call
-taking 6 ms and a pattern 20 ms:
+GCD (ROCm 6.4.1) the three cases agree to 2.4e-14, 5.3e-13 and 6.0e-15; at 256^3 the box
+runs at 273.0 million cell updates per second, 354.7 without driving, a source call
+taking 6 ms and a pattern 18 ms:
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu]
