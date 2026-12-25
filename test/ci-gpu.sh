@@ -9,7 +9,13 @@
 #
 #   test/ci-gpu.sh                  # every script
 #   test/ci-gpu.sh sedov gravity    # sedov_gpu.jl and gravity_gpu.jl
+#   test/ci-gpu.sh --fast           # a smoke test of every script, for use while developing
 #   test/ci-gpu.sh --list           # the names
+#
+# --fast takes 10 steps, and throughput grids of at most 128^3, so most of its time is
+# compilation. It misses a slow drift and the branches rarely taken, its sinks form but
+# hardly grow, and its throughput is not the full run's: the full run is the one for a pull
+# request.
 #
 # Needs juliaup, python3 and ROCm, in $ROCM_PATH (default /opt/rocm). It exits non-zero
 # when a script fails, runs out of time, or leaves a record that fails: an agreement
@@ -23,6 +29,7 @@ Options:
   -v, --version V   the Julia version, a juliaup channel (default 1.13); 1.11 or newer,
                     which reads the [sources] of test/amdgpu/Project.toml
   -t, --threads N   threads of the CPU reference (default 8)
+  --fast            the smoke test above, with logs and records in gpu-fast/, not gpu/
   --timeout MIN     the longest one script may take (default 30)
   --fresh-depot     empty the depot first (a first install: slow)
   --list            print the names of the scripts
@@ -36,6 +43,7 @@ version=1.13
 threads=8
 minutes=30
 fresh=0
+fast=0
 names=()
 all=()
 for f in "$root"/test/amdgpu/*_gpu.jl; do all+=("$(basename "$f" _gpu.jl)"); done
@@ -46,6 +54,7 @@ while (($#)); do
         -t|--threads) need_value "$@"; threads=$2; shift 2 ;;
         --timeout) need_value "$@"; minutes=$2; shift 2 ;;
         --fresh-depot) fresh=1; shift ;;
+        --fast) fast=1; shift ;;
         --list) printf '%s\n' "${all[@]}"; exit 0 ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -74,6 +83,8 @@ base=$(cd "$base" && pwd)   # absolute: the script changes directory
 work="$base/work-gpu"
 depot="$base/depot-$version-gpu"
 out="$base/gpu"
+flags=()
+if ((fast)); then out="$base/gpu-fast" flags=(--fast); fi
 mkdir -p "$out"
 
 # One run at a time: two would share the GPU, and the copy below.
@@ -114,6 +125,7 @@ fi
 report="$out/report.txt"
 {
     echo "commit  $commit"
+    if ((fast)); then echo "mode    --fast: a smoke test, not the check for a pull request"; fi
     echo "date    $(date -u +%Y-%m-%dT%H:%MZ)   host  $(hostname -s)"
     "${jl[@]}" -e 'using AMDGPU
         println("device  ", AMDGPU.device(), "   HIP  ", AMDGPU.HIP.runtime_version(),
@@ -191,7 +203,7 @@ for name in "${names[@]}"; do
     # No --backend: test/amdgpu/CLAUDE.md promises --json alone, and `auto` takes the GPU
     # wherever /dev/kfd is, or stops.
     ${pin[@]+"${pin[@]}"} timeout --kill-after=30 "${minutes}m" \
-        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" >"$log" 2>&1 9>&- &
+        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" ${flags[@]+"${flags[@]}"} >"$log" 2>&1 9>&- &
     child=$!
     wait "$child" || rc=$?
     child=
@@ -209,6 +221,8 @@ for name in "${names[@]}"; do
 done
 
 echo
-if ((fail)); then echo "GPU checks FAILED"; else echo "GPU checks passed"; fi | tee -a "$report"
+what="GPU checks"
+if ((fast)); then what="GPU smoke test (--fast)"; fi
+if ((fail)); then echo "$what FAILED"; else echo "$what passed"; fi | tee -a "$report"
 echo "report: $report"
 exit $fail
