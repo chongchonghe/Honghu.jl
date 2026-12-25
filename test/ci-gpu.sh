@@ -121,7 +121,8 @@ report="$out/report.txt"
 } | tee "$report"
 
 # The device AMDGPU.jl uses, found in /sys by its PCI address: whether something else is on
-# it, and the CPUs beside it, for the CPU reference, where this job may use them.
+# it, and the CPUs beside it, for the CPU reference. A caller or a job that limits this
+# script to some of the CPUs has made its own choice: it is then left as it is.
 pin=()
 pci=$("${jl[@]}" -e 'using AMDGPU
     id = zeros(UInt8, 32)
@@ -130,11 +131,11 @@ pci=$("${jl[@]}" -e 'using AMDGPU
 dev=/sys/bus/pci/devices/$pci
 if [[ -n $pci && -r $dev/mem_info_vram_used ]]; then
     node=$(<"$dev/numa_node")
-    if ((node >= 0)); then
+    mine=$(awk '/^Cpus_allowed_list/ {print $2}' /proc/self/status)
+    if ((node >= 0)) && [[ $mine == "$(</sys/devices/system/cpu/online)" ]]; then
         cpus=$(<"/sys/devices/system/node/node$node/cpulist")
-        # a job may be allowed only some of them: pin where they hold every thread
-        allowed=$(taskset -c "$cpus" nproc 2>/dev/null) || allowed=0
-        if ((allowed >= threads)); then pin=(taskset -c "$cpus"); fi
+        n=$(taskset -c "$cpus" env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null) || n=0
+        if ((n >= threads)); then pin=(taskset -c "$cpus"); fi
     fi
     used=$(($(<"$dev/mem_info_vram_used") >> 20))
     ((used < 1024)) ||

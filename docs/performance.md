@@ -146,7 +146,7 @@ With `mhd = true, riemann = LLFMHD()` in `linear_wave` the same lines run the MH
 
 ## A full test run on a CPU and GPU node
 
-Every test that a node with an AMD GPU can run, on 2026-12-25 at commit `2337d37`: the test suite, the scripts of `test/amdgpu/` on the GPU and on the CPU, and the CPU benchmarks. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5 (1.13.4 for the CPU scripts and benchmarks). Everything that ran passed:
+Every test that a node with an AMD GPU can run, on 2026-12-25 at commit `2337d37`: the test suite, the scripts of `test/amdgpu/` on the GPU and on the CPU, and the CPU benchmarks. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5 (1.13.4 for the CPU scripts and benchmarks). This is the record of one run on one machine, which no figure target makes; `test/ci-gpu.sh`, added after that commit, runs the same GPU scripts. Everything that ran passed:
 
 | Run | Result |
 |:---|:---|
