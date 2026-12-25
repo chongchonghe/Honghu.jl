@@ -125,7 +125,9 @@ if [[ -n $pci && -r $dev/mem_info_vram_used ]]; then
     node=$(<"$dev/numa_node")
     if ((node >= 0)); then
         cpus=$(<"/sys/devices/system/node/node$node/cpulist")
-        if taskset -c "$cpus" true 2>/dev/null; then pin=(taskset -c "$cpus"); fi
+        # a job may be allowed only some of them: pin where they hold every thread
+        allowed=$(taskset -c "$cpus" nproc 2>/dev/null) || allowed=0
+        if ((allowed >= threads)); then pin=(taskset -c "$cpus"); fi
     fi
     used=$(($(<"$dev/mem_info_vram_used") >> 20))
     ((used < 1024)) ||
@@ -159,17 +161,18 @@ sys.exit(bad)
 EOF
 }
 
-# `timeout` puts Julia in a process group of its own, which a Ctrl-C does not reach: each
-# script runs in the background, and an interrupt stops it and the run.
+# `timeout` puts Julia in a process group of its own, which neither a Ctrl-C
+# nor a closed terminal reaches: each script runs in the background, without the lock, and
+# either signal stops it and the run.
 child=
 # shellcheck disable=SC2329  # the trap calls it
 stop() {
-    trap - INT TERM
-    echo "stopped" >&2
+    trap - INT TERM HUP
+    echo "stopped" >&2 || true   # after a hangup there is no terminal to write to
     if [[ -n $child ]]; then kill "$child" 2>/dev/null || true; wait "$child" || true; fi
     exit 130
 }
-trap stop INT TERM
+trap stop INT TERM HUP
 
 fail=0
 for name in "${names[@]}"; do
@@ -180,7 +183,7 @@ for name in "${names[@]}"; do
     # No --backend: test/amdgpu/CLAUDE.md promises --json alone, and `auto` takes the GPU
     # wherever /dev/kfd is, or stops.
     ${pin[@]+"${pin[@]}"} timeout --kill-after=30 "${minutes}m" \
-        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" >"$log" 2>&1 &
+        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" >"$log" 2>&1 9>&- &
     child=$!
     wait "$child" || rc=$?
     child=

@@ -204,7 +204,7 @@ The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script
 | 8 | 25.0 | 5.3 | 13.3 |
 | 24 | 24.1 | 5.1 | 20.0 |
 
-The linear wave gains nothing beyond 8 threads. A STREAM-like triad on the same socket gives 28 GB/s on one thread and 30 to 32 GB/s on 4 to 24, so one core nearly fills the memory bandwidth of this socket, and more cores cannot help a step that waits for memory.
+The linear wave speeds up 3.3 times (hydrodynamics) and 1.6 times (MHD) on 8 threads and gains nothing beyond, while the Sedov blast, which does more arithmetic per cell in its Riemann solver, still gains at 24. That is the pattern of a step limited by the socket's memory bandwidth, but the step was not profiled to confirm it.
 
 To repeat the runs:
 
@@ -213,7 +213,7 @@ test/ci.sh -j --bounds                                                     # the
 test/ci-gpu.sh                                                             # test/amdgpu on the GPU, about 50 min
 julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # one of its scripts on the CPU
 taskset -c 0-23 julia --project=. test/benchmarks_athenak.jl --threads=1,8,24
-taskset -c 0-23 julia --project=. -t 24 test/benchmarks_parallel.jl 128
+for t in 1 8 24; do taskset -c 0-23 julia --project=. -t $t test/benchmarks_parallel.jl 128; done
 ```
 
 ## Memory
