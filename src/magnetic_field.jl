@@ -366,6 +366,30 @@ end
 @inline edge_center(g::CartesianGrid, w::Int, i, j, k) =
     _staggered_point(g, ntuple(e -> e != w, 3), i, j, k)
 
+# The interior faces normal to `D` of `_set_face_field!`, from the key `K`. `D` and `K` are
+# types, and `A` a type parameter, so that every call infers: with `d` a loop variable,
+# Julia 1.10 allocated 4 kB per cell here.
+function _set_faces!(f::F, B::MagneticField{T}, A::P, g::CartesianGrid{T}, ::Val{D},
+                     key::Val{K}) where {F,T,P,D,K}
+    d1, d2 = _tdir1(Val(D)), _tdir2(Val(D))
+    o, o1, o2 = B.o[D], B.o[d1], B.o[d2]
+    Bd = B.b[D]
+    for k in g.lo[3]:(g.hi[3] + o[3]), j in g.lo[2]:(g.hi[2] + o[2]), i in g.lo[1]:(g.hi[1] + o[1])
+        val = T(_field(f(face_center(g, D, i, j, k)...), key, zero(T)))
+        if A !== nothing
+            val += (_edge_potential(A, g, d2, i + o1[1], j + o1[2], k + o1[3]) -
+                    _edge_potential(A, g, d2, i, j, k)) / g.dx[d1] -
+                   (_edge_potential(A, g, d1, i + o2[1], j + o2[2], k + o2[3]) -
+                    _edge_potential(A, g, d1, i, j, k)) / g.dx[d2]
+        end
+        Bd[1, i, j, k] = val
+    end
+    return nothing
+end
+# The component of `A` along the edge (i, j, k) that runs along `w`.
+@inline _edge_potential(A::P, g::CartesianGrid{T}, w::Int, i, j, k) where {P,T} =
+    T(A(edge_center(g, w, i, j, k)...)[w])
+
 # Fill the interior faces of `B` from `f(x, y, z)`'s keys `bx`, `by`, `bz`, evaluated
 # at each face centre, plus the discrete curl of `A(x, y, z) -> (Ax, Ay, Az)`
 # evaluated at the edge centres, then the ghost faces. The curl is the one the
@@ -374,23 +398,9 @@ end
 # does not vary along `d`, a uniform field included.
 function _set_face_field!(f::F, B::MagneticField{T}, A, g::CartesianGrid{T},
                           b::Boundaries) where {F,T}
-    keys = (Val(:bx), Val(:by), Val(:bz))
-    for d in 1:3
-        d1, d2 = mod1(d + 1, 3), mod1(d + 2, 3)
-        o1, o2 = B.o[d1], B.o[d2]
-        Bd = B.b[d]
-        r = ntuple(e -> g.lo[e]:(g.hi[e] + B.o[d][e]), 3)
-        for k in r[3], j in r[2], i in r[1]
-            val = T(_field(f(face_center(g, d, i, j, k)...), keys[d], zero(T)))
-            if A !== nothing
-                a2(ii, jj, kk) = T(A(edge_center(g, d2, ii, jj, kk)...)[d2])
-                a1(ii, jj, kk) = T(A(edge_center(g, d1, ii, jj, kk)...)[d1])
-                val += (a2(i + o1[1], j + o1[2], k + o1[3]) - a2(i, j, k)) / g.dx[d1] -
-                       (a1(i + o2[1], j + o2[2], k + o2[3]) - a1(i, j, k)) / g.dx[d2]
-            end
-            Bd[1, i, j, k] = val
-        end
-    end
+    _set_faces!(f, B, A, g, Val(1), Val(:bx))
+    _set_faces!(f, B, A, g, Val(2), Val(:by))
+    _set_faces!(f, B, A, g, Val(3), Val(:bz))
     # Along a periodic direction face hi + 1 is face lo: make the two the same number,
     # which `f` or `A` evaluated at both ends of the box gives only to round-off.
     for d in 1:3

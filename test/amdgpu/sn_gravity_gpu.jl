@@ -47,12 +47,15 @@
 include(joinpath(@__DIR__, "common.jl"))
 
 const terminal = "--terminal" in ARGS_POS
+terminal && FAST && error("--fast shortens the default run; --terminal always runs to its end time")
 args = filter(!=("--terminal"), ARGS_POS)
-n = length(args) >= 1 ? parse(Int, args[1]) : (ON_GPU ? 256 : 64)
-nsteps = length(args) >= 2 ? parse(Int, args[2]) : (ON_GPU ? 500 : 100)
+n = length(args) >= 1 ? parse(Int, args[1]) : throughput_grid(gpu=256, cpu=64)
+nsteps = length(args) >= 2 ? parse(Int, args[2]) : throughput_steps()
 # the agreement's steps, on both backends: past the second added star (step 300), so that
-# both explosions on the device path are compared
-const nagree = 500
+# both explosions on the device path are compared. `--fast` keeps both, at the same
+# fractions of its run.
+const nagree = agreement_steps(500)
+const STAR_STEPS = (nagree ÷ 5, 3nagree ÷ 5)   # 100 and 300
 const TOL = 1e-10
 const TEST = "sn_gravity"
 const CGS = Honghu.CGS
@@ -122,12 +125,12 @@ if ON_GPU
 end
 # two more stars, exploding in the next step on both (death half a step ahead of each
 # one's own clock, so that round-off in the time steps cannot split them), added before
-# steps 100 and 300
+# steps `STAR_STEPS`
 function add_stars(step, cpu, dev)
-    step == 99 && for s in (cpu, dev)
+    step == STAR_STEPS[1] - 1 && for s in (cpu, dev)
         add_star!(s, (0.30, 0.55, 0.62), 0.0, s.t + s.dt / 2)
     end
-    step == 299 && for s in (cpu, dev)
+    step == STAR_STEPS[2] - 1 && for s in (cpu, dev)
         add_star!(s, (0.70, 0.35, 0.40), 1e7, s.t + s.dt / 2)
     end
 end
