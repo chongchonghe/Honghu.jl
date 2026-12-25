@@ -2,7 +2,7 @@
 
 The test problems of the hydrodynamics module, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Hydrodynamics](hydrodynamics.md). All the test problems are listed in [Test problems](verification.md).
 
-Every problem here solves the Euler equations of an ideal gas, $p = (\gamma - 1)\rho e$, with no source terms. Unless a row says otherwise, the scheme is the default of [`Simulation`](reference/simulation.qmd#Simulation): the HLLC Riemann solver, PPM reconstruction of the primitive variables, SSP-RK2 in time, and a Courant number of 0.4.
+Every problem here solves the Euler equations of an ideal gas, $p = (\gamma - 1)\rho e$, with no source terms. Unless a row says otherwise, the scheme is the default of [`Simulation`](reference/simulation.qmd#Simulation): the HLLC Riemann solver, PPM reconstruction of the primitive variables, SSP-RK2 in time, and a Courant number of 0.3 per active direction (0.9 in 3D, 0.6 in 2D, 0.3 in 1D).
 
 ## 1. Sod shock tube
 
@@ -14,7 +14,7 @@ The shock tube of Sod (1978): a left-moving rarefaction, a contact and a right-m
 | Domain | $[0, 1]$, 64, 128 and 256 cells |
 | Initial condition | $(\rho, u, p) = (1, 0, 1)$ for $x < 0.5$ and $(0.125, 0, 0.1)$ for $x > 0.5$ |
 | Boundary conditions | outflow |
-| Evolution | $t = 0$ to 0.2; Courant number 0.4 |
+| Evolution | $t = 0$ to 0.2; Courant number 0.3 |
 | Reference | the exact solution of the Riemann problem (Toro 2009, ch. 4), [`sod_exact`](reference/problems.qmd#sod_exact) |
 | Run | [`sod_shock_tube`](reference/problems.qmd#sod_shock_tube)`(n = 256)` |
 
@@ -22,9 +22,9 @@ The shock tube of Sod (1978): a left-moving rarefaction, a contact and a right-m
 
 | $n$ | relative $L_1$ error of $\rho$ | floor repairs |
 |---:|---:|---:|
-| 64 | $1.00\times10^{-2}$ | 0 |
-| 128 | $4.79\times10^{-3}$ | 0 |
-| 256 | $2.50\times10^{-3}$ | 0 |
+| 64 | $9.97\times10^{-3}$ | 0 |
+| 128 | $4.77\times10^{-3}$ | 0 |
+| 256 | $2.46\times10^{-3}$ | 0 |
 
 The error halves when the resolution doubles: with discontinuities in the solution, first order is the best any scheme can do.
 
@@ -38,7 +38,7 @@ A sine wave in density carried once across a periodic box. It measures the order
 | Domain | $[0, 1]$, 16 to 256 cells |
 | Initial condition | $\rho = 1 + 0.5\sin 2\pi x$, $u = 1$, $p = 1$ |
 | Boundary conditions | periodic |
-| Evolution | one crossing, $t = 0$ to 1; Courant number 0.4 |
+| Evolution | one crossing, $t = 0$ to 1; Courant number 0.3 |
 | Reference | the initial condition |
 | Run | [`smooth_advection`](reference/problems.qmd#smooth_advection)`(n = 64, reconstruction = PPM(), integrator = SSPRK3())` |
 
@@ -49,11 +49,11 @@ With $u$ and $p$ uniform, the momentum and energy equations hold identically, an
 | $n$ | PCM | PLM | PPM |
 |---:|---:|---:|---:|
 | 16 | $2.27\times10^{-1}$ | $2.78\times10^{-2}$ | $2.43\times10^{-2}$ |
-| 32 | $1.47\times10^{-1}$ | $9.96\times10^{-3}$ | $5.40\times10^{-3}$ |
-| 64 | $8.45\times10^{-2}$ | $3.01\times10^{-3}$ | $1.30\times10^{-3}$ |
-| 128 | $4.55\times10^{-2}$ | $8.09\times10^{-4}$ | $2.93\times10^{-4}$ |
-| 256 | $2.36\times10^{-2}$ | $2.05\times10^{-4}$ | $6.12\times10^{-5}$ |
-| order, last two | 0.95 | 1.98 | 2.26 |
+| 32 | $1.47\times10^{-1}$ | $9.96\times10^{-3}$ | $5.42\times10^{-3}$ |
+| 64 | $8.45\times10^{-2}$ | $3.01\times10^{-3}$ | $1.31\times10^{-3}$ |
+| 128 | $4.55\times10^{-2}$ | $8.08\times10^{-4}$ | $2.94\times10^{-4}$ |
+| 256 | $2.36\times10^{-2}$ | $2.05\times10^{-4}$ | $6.19\times10^{-5}$ |
+| order, last two | 0.95 | 1.98 | 2.25 |
 
 Relative $L_1$ errors. PCM and PLM converge at first and second order. PPM stops below third order because its monotonicity constraint, that of Colella & Woodward (1984), flattens the parabola at the two extrema of the sine wave, a known property of that limiter at smooth extrema (Colella & Sekora 2008).
 
@@ -67,7 +67,7 @@ A dense slab sheared against the gas around it, in 2D. There is no reference sol
 | Domain | $[0, 1]^2$, $256^2$ cells |
 | Initial condition | see below |
 | Boundary conditions | periodic |
-| Evolution | $t = 0$ to 2; Courant number 0.4 |
+| Evolution | $t = 0$ to 2; Courant number 0.6 |
 | Reference | none |
 | Run | [`kelvin_helmholtz`](reference/problems.qmd#kelvin_helmholtz)`(n = 256)` |
 
@@ -95,7 +95,7 @@ A point explosion in 3D, whose shock must stay spherical on a Cartesian grid and
 | Domain | $[-0.5, 0.5]^3$, $96^3$ cells |
 | Initial condition | $\rho_0 = 1$, at rest, $p = 10^{-5}$; in the cells whose centre lies within $r_0 = 3.5\,\Delta x$ of the origin, $p = (\gamma - 1)E/V_0$ with $E = 1$ and $V_0$ the volume of those cells (160 cells at $96^3$), so that the energy deposited is $E$ exactly |
 | Boundary conditions | outflow |
-| Evolution | $t = 0$ to 0.05; Courant number 0.4 |
+| Evolution | $t = 0$ to 0.05; Courant number 0.9 |
 | Reference | the Sedov-Taylor radius $R = \xi_0\,(E t^2/\rho_0)^{1/5}$, $\xi_0 = 1.152$ |
 | Run | [`sedov_blast`](reference/problems.qmd#sedov_blast)`(n = 96)` |
 
@@ -129,7 +129,7 @@ The linear-wave convergence test of Athena (Stone et al. 2008; Gardiner & Stone 
 | Domain | $[0, 3]\times[0, 1.5]\times[0, 1.5]$, $2n\times n\times n$ cubic cells, $n$ = 16, 32, 64 and 128 |
 | Initial condition | $\mathbf W(\mathbf x) = \mathbf W_0 + A\sin(\mathbf k\cdot\mathbf x)\,\mathbf R_0$ at each cell centre, in the primitive variables $\mathbf W = (\rho, u_\parallel, u_{\perp 1}, u_{\perp 2}, p)$ of the frame of the wave; background $\rho_0 = 1$, $p_0 = 0.6$, $\mathbf u_0 = 0$ (sound speed $a = 1$); $\mathbf R_0 = (1, -a/\rho_0, 0, 0, a^2) = (1, -1, 0, 0, 1)$, the left-going sound wave; $A = 10^{-6}$; $\mathbf k = 2\pi(1, 2, 2)/3$ |
 | Boundary conditions | periodic |
-| Evolution | one period, $t = \lambda/a = 1$; SSPRK2; PLM of the primitive variables with the van Leer limiter, LLF and a Courant number of 0.9 in Honghu's sum over directions (AthenaK's 0.3 of the minimum over directions, on cubic cells); or Honghu's default, PPM, HLLC and 0.4 |
+| Evolution | one period, $t = \lambda/a = 1$; SSPRK2; PLM of the primitive variables with the van Leer limiter, LLF and a Courant number of 0.9 in Honghu's sum over directions (AthenaK's 0.3 of the minimum over directions, on cubic cells); or Honghu's default, PPM and HLLC, at the same 0.9 and at 0.4 |
 | Reference | the initial condition |
 | Run | [`linear_wave`](reference/problems.qmd#linear_wave)`(n = 64, amplitude = 1e-6, reconstruction = PLM(VanLeer()), riemann = LLF(), cfl = 0.9)` |
 
@@ -139,14 +139,14 @@ The wave moves along $-\hat{\mathbf k}$ at $a$, and after one period the exact s
 
 ![The RMS of the $L_1$ errors after one period, over the amplitude, against $n$; left the sound wave, right the fast wave of [the MHD version](tests-mhd.md#linear-fast-wave-in-3d).](figures/linear_wave.png)
 
-| $n$ | PLM (van Leer), LLF | order | Honghu's default (PPM, HLLC) | order |
-|---:|---:|---:|---:|---:|
-| 16 | $2.22\times10^{-1}$ |  | $1.54\times10^{-1}$ |  |
-| 32 | $7.88\times10^{-2}$ | 1.49 | $4.32\times10^{-2}$ | 1.84 |
-| 64 | $2.24\times10^{-2}$ | 1.81 | $1.22\times10^{-2}$ | 1.82 |
-| 128 | $6.11\times10^{-3}$ | 1.88 | $3.42\times10^{-3}$ | 1.83 |
+| $n$ | PLM (van Leer), LLF, 0.9 | order | Honghu's default (PPM, HLLC, 0.9) | order | PPM, HLLC, 0.4 | order |
+|---:|---:|---:|---:|---:|---:|---:|
+| 16 | $2.22\times10^{-1}$ |  | $1.89\times10^{-1}$ |  | $1.54\times10^{-1}$ |  |
+| 32 | $7.88\times10^{-2}$ | 1.49 | $6.93\times10^{-2}$ | 1.45 | $4.32\times10^{-2}$ | 1.84 |
+| 64 | $2.24\times10^{-2}$ | 1.81 | $2.96\times10^{-2}$ | 1.23 | $1.22\times10^{-2}$ | 1.82 |
+| 128 | $6.11\times10^{-3}$ | 1.88 | $1.65\times10^{-2}$ | 0.84 | $3.42\times10^{-3}$ | 1.83 |
 
-Both schemes converge at close to second order, the order of SSPRK2, with no floor repairs: 1.88 and 1.83 between the two finest grids. PLM with LLF gets there more slowly (1.49 from $n = 16$ to 32), and its error at $n = 128$ is 1.8 times that of the default, whose PPM and HLLC are both less dissipative than PLM with the van Leer limiter and LLF.
+The last figure of each column head is the Courant number. PLM with LLF at 0.9, and PPM with HLLC at 0.4, converge at close to second order, the order of SSPRK2. The default does not: at 0.9 its error is the smaller of the two at 0.9 up to $n = 32$, but its order falls to 0.84 between the two finest grids, where its error is 4.8 times that at 0.4 and 2.7 times that of PLM. The wave does not run away: over ten periods at $n = 32$ and 128 its amplitude decays and the error at 0.9 builds up no faster than in proportion to time, as it does at 0.4 (`notes/cfl-sweep/periods.jl`). For a smooth flow whose accuracy matters, use `cfl = 0.4`, or `integrator = SSPRK3()`, whose error at 0.9 is $2.5\times10^{-3}$ at $n = 128$, below that of SSP-RK2 at 0.4. No run has a floor repair.
 
 ## 6. Driven turbulence
 
@@ -165,18 +165,18 @@ Quokka's driven-turbulence test: gas at rest in a periodic box, stirred by [turb
 
 ![Top: the volume-weighted velocity dispersion against time, in turnover times, of Honghu and of Quokka, with the target and Quokka's tolerance. Bottom: the relative difference of the two.](figures/turbulence_vdisp.png)
 
-The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1920, 4.0% below the target and inside Quokka's 7.5%, after 2953 steps with no floor repair.
+The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1921, 3.9% below the target and inside Quokka's 7.5%, after 1314 steps with no floor repair.
 
-Quokka's run follows the same curve, through the same overshoot (0.261 against 0.266), and ends at 0.1916 against 0.1920. Until the first change of pattern, at $0.1\,t_\mathrm{turb}$, the two agree to about 0.1%. The difference then jumps to 5% and falls below 0.5% by $t_\mathrm{turb}/2$: each code starts the new pattern, nearly five times stronger, at its first call after the pattern's time, up to a step late, and with an amplitude adjusted from the small dispersion of that moment. At $0.108\,t_\mathrm{turb}$ it is 4.5%, and 3.3% with half of Honghu's time step. After $t_\mathrm{turb}$ the curves stay within 2.2% of each other. The codes share the forcing but not the rest: Quokka's gas is isothermal, its hydrodynamics has an artificial viscosity of 0.1 in this test, and it takes 1524 steps.
+Quokka's run follows the same curve, through the same overshoot (0.261 against 0.266), and ends at 0.1916 against 0.1921. Until the first change of pattern, at $0.1\,t_\mathrm{turb}$, the two agree to better than 0.01%: at the default Courant number Honghu's step in gas at rest is Quokka's. Up to $t_\mathrm{turb}$ they stay within 0.6%. The steps matter there, because each code starts a new pattern, the first one nearly five times stronger, at its first call after the pattern's time, up to a step late, and with an amplitude adjusted from the dispersion of that moment: at $0.108\,t_\mathrm{turb}$ the difference is 0.2%, and 3.0% with half of Honghu's time step. After $t_\mathrm{turb}$ the curves stay within 2.1% of each other. The codes share the forcing but not the rest: Quokka's gas is isothermal, its hydrodynamics has an artificial viscosity of 0.1 in this test, and it takes 1524 steps.
 
 The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean but its momentum does not, where the density correlates with it. The table runs the box for four turnover times at Mach 0.2 with the natural mix, and at Mach 2 with compressive driving, with and without `remove_mean_flow`, and gives the mean velocity of the gas, its momentum over its mass, against the dispersion:
 
 | driving | `remove_mean_flow` | dispersion at $4\,t_\mathrm{turb}$ | mean gas velocity / dispersion | floor repairs |
 |:---|:---|---:|---:|---:|
-| Mach 0.2, natural mix | `false` (Quokka's default) | 0.192 | $3.7\times10^{-3}$ | 0 |
-| Mach 0.2, natural mix | `true` (Honghu's default) | 0.192 | $3.1\times10^{-16}$ | 0 |
-| Mach 2, compressive | `false` (Quokka's default) | 2.201 | $9.2\times10^{-2}$ | 0 |
-| Mach 2, compressive | `true` (Honghu's default) | 2.163 | $3.8\times10^{-16}$ | 0 |
+| Mach 0.2, natural mix | `false` (Quokka's default) | 0.192 | $3.6\times10^{-3}$ | 0 |
+| Mach 0.2, natural mix | `true` (Honghu's default) | 0.192 | $1.1\times10^{-16}$ | 0 |
+| Mach 2, compressive | `false` (Quokka's default) | 2.209 | $9.4\times10^{-2}$ | 0 |
+| Mach 2, compressive | `true` (Honghu's default) | 2.183 | $2.8\times10^{-16}$ | 0 |
 
 In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, close to the 10% at which Quokka warns. Removing it leaves round-off, and changes the dispersion by 2% or less.
 
@@ -187,12 +187,13 @@ The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0
 The unit tests check:
 
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
-- second-order convergence of the 3D linear sound wave of section 5 with the default scheme, from $n = 16$ to 32, without floor repairs;
+- second-order convergence of the 3D linear sound wave of section 5 with the default scheme at a Courant number of 0.4, from $n = 16$ to 32, its error at the default 0.9, and in 1D its convergence at the default 0.3, all without floor repairs;
+- the default Courant number in gas moving along an axis at Mach 30 and 100, with and without a magnetic field: a sound wave with noise does not grow over 500 steps, and at 1.1 it does;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
 - conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$;
 - the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, an amplitude factor and its adjustment to a given dispersion, to $10^{-14}$ of the field (measured $8\times10^{-16}$);
 - the velocity dispersion weighted by volume and by mass against exact values, with a bulk flow that must not count, and that the amplitude is adjusted to the weighting asked for;
-- the time step under driving at Mach 20 from rest: the Courant number after each step stays within 1.25 of $C$ (measured 1.003; 9.6 without the driving's limit), and asking for the time step does not change the run;
+- the time step under driving at Mach 20 from rest, with $C = 0.4$: the Courant number after each step stays within 1.25 of $C$ (measured 1.003; 9.6 without the driving's limit) with no floor repair, and asking for the time step does not change the run;
 - the projection of each mode: normal to $\mathbf k$ with solenoidal weight 1 and parallel to it with weight 0, to round-off;
 - the stationary variance of the Ornstein-Uhlenbeck process, to 3% over 400 patterns (measured 0.4%);
 - the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box over whole steps with hydrodynamics and MHD, and in a single kick with the adaptive Boris correction (whose advance conserves $(\rho+\rho_A)\mathbf u$, not $\rho\mathbf u$); it changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;

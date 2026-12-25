@@ -38,7 +38,7 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
                  riemann = HLLC(),                  # HLLC() (the default) or LLF()
                  integrator = SSPRK2(),             # ForwardEuler(), SSPRK2() (the default) or SSPRK3()
                  flattening = false,                # true: Quokka's shock flattening (PLM and PPM)
-                 cfl = 0.4)
+                 cfl = 0.6)                         # the default in 2D (0.3 per active direction)
 ```
 
 `flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka. It runs on a GPU too (`Honghu.on_backend`), where the Riemann kernel flattens the interface states as it reads them.
@@ -337,7 +337,8 @@ table = read_cooling_table()
 L = 128 * CGS.parsec
 sim = Simulation(n = 16, xlo = (-L/2, -L/2, -L/2), xhi = (L/2, L/2, L/2),
                  eos = TabulatedEOS(table), cooling = Cooling(ResampledCooling(table)),
-                 boundaries = Boundaries(Periodic()), flattening = true, cfl = 0.3,
+                 boundaries = Boundaries(Periodic()), flattening = true,
+                 cfl = 0.3,                # so that the first step ends before `tmax`
                  particles = (MassiveStar(scheme = SNThermalOrThermalMomentum()),))
 rho = 1.0 * CGS.m_u / 0.716                                  # n_H = 1 with X_H = 0.716
 set_initial_conditions!((x, y, z) -> (rho = rho, T = 1e3), sim)
@@ -348,7 +349,7 @@ sim.particles.star.stage, sim.diag.supernovae                # ([2], 1): SN_REMN
 radial_momentum(sim, (4, 4, 4) .* CGS.parsec) / (CGS.M_sun * 1e5)   # M_sun km/s
 ```
 
-New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. `sim.diag` counts the supernovae, and the ejecta and the energy lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
+New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. In quiet gas the default step can be longer than the time to the explosion, or the whole run: take a smaller `cfl`, or pass `step!` its step. `sim.diag` counts the supernovae, and the ejecta and the energy lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
 
 ## Add photoionization chemistry
 
@@ -446,7 +447,7 @@ run!(sim; tmax = 3 * sim.turbulence.t_turb)
 sqrt(sum(abs2, velocity_dispersion(sim)))      # near 2
 ```
 
-`solenoidal_weight` is 1 for divergence-free driving, 0 for curl-free and 0.5, the default, for the natural mix; the first two hold exactly with `auto_amplitude = false`, since the automatic adjustment gives each direction its own amplitude. `spectrum` is `:paraboloid` (the default), `:band` or `:power_law`; `updates_per_turnover` sets how often the pattern changes; `stop_time` ends the driving; `dispersion_weighting = :mass` adjusts the amplitude to the mass-weighted dispersion instead. To drive with a fixed amplitude, pass `auto_amplitude = false` and set `amplitude`; the field scales as `amplitude^1.5`, TurbGen's convention. With the same `seed` and parameters the forcing pattern is the one Quokka's TurbGen makes (except that TurbGen drops some of the modes with $|k|$ exactly `k_min` or `k_max` at some box lengths, by round-off), so `seed`, `wavenumbers`, `driving_wavenumber`, `solenoidal_weight`, `spectrum` and `updates_per_turnover` translate Quokka's `turbulence.random_seed`, `k_min`/`k_max`, `k_driv`, `sol_weight`, `spect_form` and `nsteps_per_t_turb`; Quokka's `remove_mean_flow` is off by default and Honghu's on. The driving runs on a GPU too, and its state is in checkpoints, so a restart continues the same random sequence. `Honghu.Problems.turbulent_box` is Quokka's test box.
+`solenoidal_weight` is 1 for divergence-free driving, 0 for curl-free and 0.5, the default, for the natural mix; the first two hold exactly with `auto_amplitude = false`, since the automatic adjustment gives each direction its own amplitude. `spectrum` is `:paraboloid` (the default), `:band` or `:power_law`; `updates_per_turnover` sets how often the pattern changes; `stop_time` ends the driving; `dispersion_weighting = :mass` adjusts the amplitude to the mass-weighted dispersion instead. To drive with a fixed amplitude, pass `auto_amplitude = false` and set `amplitude`; the field scales as `amplitude^1.5`, TurbGen's convention. With the same `seed` and parameters the forcing pattern is the one Quokka's TurbGen makes (except that TurbGen drops some of the modes with $|k|$ exactly `k_min` or `k_max` at some box lengths, by round-off), so `seed`, `wavenumbers`, `driving_wavenumber`, `solenoidal_weight`, `spectrum` and `updates_per_turnover` translate Quokka's `turbulence.random_seed`, `k_min`/`k_max`, `k_driv`, `sol_weight`, `spect_form` and `nsteps_per_t_turb`; Quokka's `remove_mean_flow` is off by default and Honghu's on. The driving runs on a GPU too, and its state is in checkpoints, so a restart continues the same random sequence. `Honghu.Problems.turbulent_box` is Quokka's test box. Above Mach 2 pass `cfl = 0.4` and check `nrepaired(sim)`; from Mach 5 the solver is not robust ([limitations](hydrodynamics.md#limitations)).
 
 ## Add a source term
 

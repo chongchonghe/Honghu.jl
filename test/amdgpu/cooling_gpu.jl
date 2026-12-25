@@ -33,14 +33,15 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 128)
-nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=128)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 # The agreement asked of the device: the cell kernels are the CPU's, but the device's
 # `log1p` (in `ExactCooling`) and `^` (in the power law) are its own library's, which
 # differ from Julia's in the last bit for some arguments. `ExactCooling` turns that into
 # round-off; `HeunEulerCooling` can turn it into a different substep sequence, a
 # difference of the pair's own error, small for the smooth power law here. 500 steps of
-# a shock may grow either; 1e-10 of each variable's scale is the project's margin.
+# a shock may grow either, the more so the longer the steps (`notes/cfl-sweep/twins.jl`),
+# so the runs take a Courant number of 0.3; 1e-10 of each variable's scale is the project's margin.
 const TOL = 1e-10
 const TEST = "cooling"
 const TABLE = read_cooling_table()   # the cooling table that comes with Honghu

@@ -32,8 +32,8 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 64)
-nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=64)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 # The agreement asked of the device: the pattern and the kick are the CPU's arithmetic per
 # cell, but the dispersion and the mean acceleration the kick removes are sums in the
 # device's order, which differ from the CPU's in the last bits, and the flow is turbulent,

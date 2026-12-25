@@ -2,7 +2,7 @@
 
 The test problems of the MHD module and of the Boris correction, each with its setup, its reference solution and its results, then the properties the unit tests check. The equations and the method are in [Magnetohydrodynamics](mhd.md). All the test problems are listed in [Test problems](verification.md).
 
-Every problem here solves ideal MHD with constrained transport and an ideal gas; the field is in units in which the magnetic pressure is $|\mathbf b|^2/2$. Unless a row says otherwise, the scheme is the default of [`Simulation`](reference/simulation.qmd#Simulation) with `mhd = true`: the HLLD Riemann solver, PPM reconstruction of the primitive variables, SSP-RK2 in time, Quokka's EMF with LD04 averaging, and a Courant number of 0.4.
+Every problem here solves ideal MHD with constrained transport and an ideal gas; the field is in units in which the magnetic pressure is $|\mathbf b|^2/2$. Unless a row says otherwise, the scheme is the default of [`Simulation`](reference/simulation.qmd#Simulation) with `mhd = true`: the HLLD Riemann solver, PPM reconstruction of the primitive variables, SSP-RK2 in time, Quokka's EMF with LD04 averaging, and a Courant number of 0.3 per active direction (0.9 in 3D, 0.6 in 2D, 0.3 in 1D).
 
 The figures and the numbers in the tables are made by `julia --project=. -t auto docs/make_figures.jl mhd`, about half a minute on 8 threads.
 
@@ -61,7 +61,7 @@ An exact nonlinear solution of ideal MHD (Toth 2000), oblique to the grid, which
 | Physics | MHD, HLLD, $\gamma = 5/3$ |
 | Domain | $[0, 2]\times[0, 1]$, $2n \times n$ cells with $n$ = 16, 32, 64 and 128, periodic |
 | Initial condition | along $\mathbf k = 2\pi(1/2, 1)$: $\rho = 1$, $p = 0.1$, $b_\parallel = 1$, $u_\parallel = 0$; across it $\mathbf b_\perp = 0.1(\sin\phi, \cos\phi)$, $\mathbf u_\perp = -\mathbf b_\perp$, $\phi = \mathbf k\cdot\mathbf x$; $\mathbf b_\perp$ from a vector potential |
-| Evolution | one period, $t = 2/\sqrt5$; SSPRK2; PLM (Sweby, $\beta = 1.5$) or PPM; Courant number 0.4 |
+| Evolution | one period, $t = 2/\sqrt5$; SSPRK2; PLM (Sweby, $\beta = 1.5$) or PPM; Courant number 0.6 |
 | Reference | the initial condition |
 | Run | [`alfven_wave`](reference/problems.qmd#alfven_wave)`(n = 64, reconstruction = PLM(Sweby(1.5)), integrator = SSPRK2())` |
 
@@ -71,12 +71,12 @@ A circularly polarised Alfvén wave is an exact solution of ideal MHD at any amp
 
 | $n$ | PLM | order | PPM | order |
 |---:|---:|---:|---:|---:|
-| 16 | $7.27\times10^{-2}$ | | $4.71\times10^{-2}$ | |
-| 32 | $2.58\times10^{-2}$ | 1.49 | $1.23\times10^{-2}$ | 1.94 |
-| 64 | $7.05\times10^{-3}$ | 1.87 | $3.20\times10^{-3}$ | 1.94 |
-| 128 | $1.77\times10^{-3}$ | 2.00 | $8.24\times10^{-4}$ | 1.96 |
+| 16 | $7.52\times10^{-2}$ |  | $5.46\times10^{-2}$ |  |
+| 32 | $2.70\times10^{-2}$ | 1.48 | $1.49\times10^{-2}$ | 1.88 |
+| 64 | $7.46\times10^{-3}$ | 1.86 | $4.22\times10^{-3}$ | 1.82 |
+| 128 | $1.88\times10^{-3}$ | 1.98 | $1.28\times10^{-3}$ | 1.72 |
 
-Both converge at second order, the order of SSPRK2.
+PLM converges at second order, the order of SSPRK2; PPM at 1.7 to 1.9, with the smaller error at every resolution.
 
 ## 4. Linear fast wave in 3D
 
@@ -87,7 +87,7 @@ AthenaK's linear-wave test with MHD, the fast wave: as the [sound wave](tests-hy
 | Physics | MHD, $\gamma = 5/3$ |
 | Domain | as the sound wave: $[0, 3]\times[0, 1.5]\times[0, 1.5]$, $2n\times n\times n$ cubic cells, $n$ = 16, 32, 64 and 128, periodic |
 | Initial condition | $\mathbf W = \mathbf W_0 + A\sin(\mathbf k\cdot\mathbf x)\,\mathbf R_0$, $\mathbf W = (\rho, u_\parallel, u_{\perp 1}, u_{\perp 2}, p, b_{\perp 1}, b_{\perp 2})$ in the frame of the wave, $\mathbf k = 2\pi(1, 2, 2)/3$ as for the sound wave; background $\rho_0 = 1$, $p_0 = 0.6$, $\mathbf u_0 = 0$, $(b_\parallel, b_{\perp 1}, b_{\perp 2}) = (1, \sqrt2, 0.5)$; $\mathbf R_0 = \left(\tfrac{1}{\sqrt5}, -\tfrac{2}{\sqrt5}, \tfrac{2\sqrt2}{3\sqrt5}, \tfrac{1}{3\sqrt5}, \tfrac{1}{\sqrt5}, \tfrac{4\sqrt2}{3\sqrt5}, \tfrac{2}{3\sqrt5}\right)$, the left-going fast wave; $A = 10^{-6}$; the field from the vector potential below |
-| Evolution | one period, $t = \lambda/c_f = 0.5$; SSPRK2; PLM of the primitive variables with the van Leer limiter, `LLFMHD` and a Courant number of 0.9 (AthenaK's 0.3); or Honghu's default, PPM, HLLD and 0.4; Q26 EMF with LD04 averaging in both |
+| Evolution | one period, $t = \lambda/c_f = 0.5$; SSPRK2; PLM of the primitive variables with the van Leer limiter, `LLFMHD` and a Courant number of 0.9 (AthenaK's 0.3); or Honghu's default, PPM and HLLD, at the same 0.9 and at 0.4; Q26 EMF with LD04 averaging in both |
 | Reference | the initial condition |
 | Run | [`linear_wave`](reference/problems.qmd#linear_wave)`(n = 64, mhd = true, amplitude = 1e-6, reconstruction = PLM(VanLeer()), riemann = LLFMHD(), cfl = 0.9)` |
 
@@ -95,14 +95,14 @@ With $a^2 = \gamma p_0/\rho_0 = 1$, $v_A^2 = b_\parallel^2/\rho_0 = 1$ and $b_\p
 
 The field comes from AthenaK's vector potential, in the frame of the wave $\mathbf A = (0, A_{\perp 1}, A_{\perp 2})$ with $A_{\perp 1} = b_{\perp 2}x_\parallel - (\delta b_{\perp 2}/k)\cos(kx_\parallel)$ and $A_{\perp 2} = -b_{\perp 1}x_\parallel + (\delta b_{\perp 1}/k)\cos(kx_\parallel) + b_\parallel x_{\perp 1}$, where $x_\parallel = \hat{\mathbf k}\cdot\mathbf x$, $x_{\perp 1} = -x\sin\alpha_3 + y\cos\alpha_3$ and $\delta b_{\perp i} = A R_{0, b_{\perp i}}$, rotated to the grid as $A_x = -A_{\perp 1}\sin\alpha_3 - A_{\perp 2}\sin\alpha_2\cos\alpha_3$, $A_y = A_{\perp 1}\cos\alpha_3 - A_{\perp 2}\sin\alpha_2\sin\alpha_3$, $A_z = A_{\perp 2}\cos\alpha_2$. Each face takes the discrete curl of $\mathbf A$ from the edge centres, uniform part included, so $\nabla\cdot\mathbf b$ is round-off from the start: $6\times10^{-14}$ of $\max|\mathbf b|/\Delta x$ at $n = 32$, set by the part of $\mathbf A$ linear in $x_\parallel$, which reaches 5 across the box. The error is that of the sound wave with three more terms, the $L_1$ errors of the three components of the cell-centred field.
 
-| $n$ | PLM (van Leer), LLF | order | Honghu's default (PPM, HLLD) | order |
-|---:|---:|---:|---:|---:|
-| 16 | $2.57\times10^{-1}$ |  | $1.21\times10^{-1}$ |  |
-| 32 | $9.15\times10^{-2}$ | 1.49 | $2.94\times10^{-2}$ | 2.04 |
-| 64 | $2.61\times10^{-2}$ | 1.81 | $7.05\times10^{-3}$ | 2.06 |
-| 128 | $6.89\times10^{-3}$ | 1.92 | $1.77\times10^{-3}$ | 1.99 |
+| $n$ | PLM (van Leer), LLF, 0.9 | order | Honghu's default (PPM, HLLD, 0.9) | order | PPM, HLLD, 0.4 | order |
+|---:|---:|---:|---:|---:|---:|---:|
+| 16 | $2.57\times10^{-1}$ |  | $1.79\times10^{-1}$ |  | $1.21\times10^{-1}$ |  |
+| 32 | $9.15\times10^{-2}$ | 1.49 | $5.54\times10^{-2}$ | 1.69 | $2.94\times10^{-2}$ | 2.04 |
+| 64 | $2.61\times10^{-2}$ | 1.81 | $2.38\times10^{-2}$ | 1.22 | $7.05\times10^{-3}$ | 2.06 |
+| 128 | $6.89\times10^{-3}$ | 1.92 | $1.85\times10^{-2}$ | 0.37 | $1.77\times10^{-3}$ | 1.99 |
 
-Both converge at second order, with no floor repairs; the default, with HLLD, from the coarsest grid on and with errors 2.1 to 3.9 times smaller. $\nabla\cdot\mathbf b$ stays at its initial round-off (the unit test checks it at $n = 16$ and 32).
+The last figure of each column head is the Courant number. PLM with LLF at 0.9, and PPM with HLLD at 0.4, converge at second order. The default, PPM at 0.9, has the smaller error of the two at 0.9 up to $n = 64$, but its order falls to 0.37 between the two finest grids, where its error is 10 times that at 0.4. As for the [sound wave](tests-hydrodynamics.md#linear-sound-wave-in-3d), the wave does not run away: over 30 periods at $n = 128$ the error builds up no faster than in proportion to time, to 0.15 of the amplitude, and the largest density deviation rises from 0.45 to 0.51 of it (over 5 periods at 0.4 it stays at 0.45). `cfl = 0.4` buys the accuracy back. No run has a floor repair. $\nabla\cdot\mathbf b$ stays at its initial round-off (the unit test checks it at $n = 16$ and 32).
 
 ## 5. Orszag-Tang vortex
 
@@ -113,7 +113,7 @@ Interacting MHD shocks in 2D; the test of robustness and of $\nabla\cdot\mathbf 
 | Physics | MHD, HLLD, $\gamma = 5/3$ |
 | Domain | $[0, 1]^2$, $256^2$ cells, periodic |
 | Initial condition | $\rho = 25/(36\pi)$, $p = 5/(12\pi)$, $\mathbf u = (-\sin 2\pi y, \sin 2\pi x)$, $\mathbf b = (-\sin 2\pi y, \sin 4\pi x)/\sqrt{4\pi}$ |
-| Evolution | $t = 0$ to 0.5; SSPRK2; PPM; Courant number 0.4 |
+| Evolution | $t = 0$ to 0.5; SSPRK2; PPM; Courant number 0.6 |
 | Reference | none; Quokka's `OrszagTang` is the same vortex shifted by half the box |
 | Run | [`orszag_tang`](reference/problems.qmd#orszag_tang)`(n = 256, integrator = SSPRK2())` |
 
@@ -121,7 +121,7 @@ Interacting MHD shocks in 2D; the test of robustness and of $\nabla\cdot\mathbf 
 
 | steps | $\max\lvert\nabla\cdot\mathbf b\rvert\,\Delta x/\max\lvert\mathbf b\rvert$ | mass drift | energy drift | floor repairs |
 |---:|---:|---:|---:|---:|
-| 1440 | $1.5\times10^{-14}$ | $2.3\times10^{-13}$ | $1.9\times10^{-14}$ | 0 |
+| 960 | $1.2\times10^{-14}$ | $2.4\times10^{-13}$ | $1.3\times10^{-14}$ | 0 |
 
 ## 6. Boris correction
 
@@ -270,7 +270,7 @@ Gravity on a gas with Boris inertia ([Boris correction](boris.md#momentum-source
 
 | Setup | |
 |:---|:---|
-| Physics | MHD (PLM, HLLD, SSP-RK2, Courant number 0.4), $\gamma = 5/3$. Atmosphere: no Boris, or the adaptive Boris correction `AdaptiveBoris(2.0)`; gravity $g = -4\pi\sin 2\pi x$ through `strang_sources`. Jeans wave: self-gravity; no Boris, or the Boris correction `GlobalBoris(1.0)`. Old kick: the same gravity applied by hand before and after each step, into $\rho\mathbf u$ |
+| Physics | MHD (PLM, HLLD, SSP-RK2, Courant number 0.4; 0.9, the default, for the Jeans wave with the Boris correction), $\gamma = 5/3$. Atmosphere: no Boris, or the adaptive Boris correction `AdaptiveBoris(2.0)`; gravity $g = -4\pi\sin 2\pi x$ through `strang_sources`. Jeans wave: self-gravity; no Boris, or the Boris correction `GlobalBoris(1.0)`. Old kick: the same gravity applied by hand before and after each step, into $\rho\mathbf u$ |
 | Domain | $[0, 1]$, periodic. Atmosphere: 32 and 64 cells; Jeans wave: 64 cells |
 | Initial condition | Atmosphere: $\rho = p = \exp[2(\cos 2\pi x - 1)]$, from 1 at $x = 0$ to $e^{-4}$ at $x = 1/2$ (isothermal sound speed 1), at rest, $b_x = 1$; the adaptive Boris correction gives $\gamma_A = 1$ in the dense gas and up to 14.6 in the light gas. Jeans wave: $\rho = 1 + 10^{-4}\cos kx$, $p = \rho^\gamma/\gamma$, at rest, $b_x = 2$, with $k = 2\pi$, $\rho_0 = 1$, $c_s = 1$, and $G = \pi/4$ ($k_J/k = 1/2$, oscillating) or $4\pi$ ($k_J/k = 2$, growing); the Boris correction gives $\rho_A = b_x^2/c_{B0}^2 = 4$, so $\gamma_A = 5$ |
 | Boundary conditions | periodic |
@@ -352,7 +352,7 @@ The unit tests check:
 - HLLD's flux exact at a stationary contact and a rotational discontinuity, a contact that stays sharp with HLLD and smears with HLL and LLF, HLL equal to HLLD with its blending weight at zero, and LD04 equal to the HLL flux of $b_t$ in 1D;
 - radiation and chemistry steps in a magnetised cell that give the internal energy of the same run without a field;
 - a checkpoint, which holds the face-centred field as well as the cells, from which a run continues to the bit;
-- the comparisons with Quokka and the convergence of sections 1 to 4 (section 4 from $n = 16$ to 32 with the default scheme), and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
+- the comparisons with Quokka and the convergence of sections 1 to 4 (section 4 from $n = 16$ to 32 with the default scheme at a Courant number of 0.4, and its error at the default 0.9), and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
 
 ## References
 

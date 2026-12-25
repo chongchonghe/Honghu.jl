@@ -33,6 +33,31 @@ julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|P
 julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # on the CPU
 ```
 
+To run them all on the GPU, one after the other, in a fresh copy of the working tree and with
+one line per record and an exit status for the whole:
+
+```bash
+test/ci-gpu.sh                  # every script
+test/ci-gpu.sh sedov gravity    # some of them; --help lists the options
+```
+
+While developing, `--fast` makes this a smoke test, mostly compilation:
+
+```bash
+test/ci-gpu.sh --fast           # every script, or the ones named
+```
+
+Each script then takes 10 steps (50 in the MHD case of `sinks_gpu.jl`, which says why), in
+the agreement check and in the throughput, on throughput grids of at most 128^3 (so not the
+512x256x256 linear wave), against the same tolerances. It misses a slow drift and the
+branches rarely taken, and its sinks form but hardly grow, so the full run is the one for a
+pull request. Its records are named `<name>_fast`, so that they are never compared with the
+full run's. `--fast` works on one script too, on either backend:
+`sedov_gpu.jl --fast --backend=cpu`.
+
+It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
+itself.
+
 `sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
 each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
 throughput at `n^3` (default 256).
@@ -129,10 +154,10 @@ julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
 
 `sinks_gpu.jl` runs sinks in a self-gravitating collapse: Quokka's spherical collapse at
 32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
-clumps just below the Jeans density, so that sinks form as it contracts and accrete (17
-by step 100 with HLLC and reflecting walls, 11 with HLLD, a uniform field and outflow
-faces), each 100 steps against the CPU; then the throughput of the collapse at 128^3 with
-no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
+clumps just below the Jeans density, so that nearly all the sinks form in the first few
+steps and accrete from then on (17 by step 100 with HLLC and reflecting walls, 11 with
+HLLD, a uniform field and outflow faces), each 100 steps against the CPU on either backend; then the throughput of the
+collapse at 128^3 (64^3 on the CPU) with no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
 requests atomically and sums over their zones by its own reductions, so the runs agree
 to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
 sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their
@@ -185,6 +210,17 @@ taking 6 ms and a pattern 18 ms:
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu]
+```
+
+`sn_remnant_quokka.jl` is Honghu's side of the benchmark against Quokka in
+`docs/performance.md` ("A supernova remnant against Quokka"): `sn_remnant` at 64^3 to
+five shell-formation times, and the throughput at 64^3, 128^3 and 256^3. It compares with
+another code, not with the CPU, so it is not named `*_gpu.jl` and the collector skips it.
+`quokka_SNRemnant/` holds Quokka's side, the same problem as a Quokka problem, and its
+README says how to build and run it:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl [steps] [n ...]
 ```
 
 ## ROCm

@@ -220,6 +220,24 @@ end
                          per) < LIMIT
 end
 
+@testset "the initial conditions of the linear wave do not allocate per cell" begin
+    # `f` and `vector_potential` are called for every cell, face and edge. Those of
+    # `linear_wave` once captured variables assigned in several places, which boxed them:
+    # 12 kB per cell with MHD. The build is compared with the construction of the same
+    # `Simulation`, whose arrays are per cell.
+    P = Honghu.Problems
+    n = (48, 24, 24)
+    for mhd in (false, true)
+        wave() = P.linear_wave(; nx=n[1], ny=n[2], nz=n[3], mhd)
+        empty_sim() = Simulation(; n, mhd, xhi=(3.0, 1.5, 1.5), eos=IdealGas(; gamma=5 / 3),
+                                 boundaries=Boundaries(Periodic()))
+        wave()
+        empty_sim()                             # compile
+        setup = minimum(@allocated(wave()) for _ in 1:3) - minimum(@allocated(empty_sim()) for _ in 1:3)
+        @test setup / prod(n) < 8.0
+    end
+end
+
 @testset "radiation kernels do not allocate per cell" begin
     LIMIT = 8.0
 

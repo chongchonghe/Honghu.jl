@@ -42,7 +42,8 @@ Options:
   --in-place        run in this checkout with the `julia` on PATH and its depot (CI)
   -h, --help        this text
 Arguments after the options are test files to run, as runtests.jl takes them.
-Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci.
+Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci; for the documentation build
+a folder in $TMPDIR, default /tmp, removed at the end.
 EOF
 }
 
@@ -164,12 +165,14 @@ ensure_channel() {
         { echo "installing Julia $1 with juliaup"; juliaup add "$1"; }
 }
 
-# The tracked and untracked files of the working tree, without the ignored ones.
+# The tracked and untracked files of the working tree, without the ignored ones. An `if`,
+# not `&&`: when the last file is one deleted in the working tree, the status of `&&`
+# would be the loop's, and stop the script without a message.
 copy_tree() {
     rm -rf "$2"
     mkdir -p "$2"
     (cd "$1" && git ls-files -z --cached --others --exclude-standard |
-        while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
+        while IFS= read -r -d '' f; do if [[ -e $f ]]; then printf '%s\0' "$f"; fi; done |
         tar --null -T - -cf -) | tar -xf - -C "$2"
 }
 
@@ -177,8 +180,19 @@ copy_tree() {
 # (the version's bundled stdlib caches only, never ~/.julia), then the CI steps. The
 # bounds-checked suite has a depot of its own, since it runs beside the ordinary suite of
 # the same version, and two installs into one depot at once could collide.
+#
+# The docs task has its copy, and Quarto's cache, in a temporary folder of the local disk,
+# removed when the task ends: on a network file system, where a home folder and $base often
+# are, Quarto fails to open its cache (a database) or hangs as it renders.
 run_task() {
     local task=$1 v=$2 work="$base/work-$1-$2" depot="$base/depot-$2"
+    if [[ $task == docs ]]; then
+        scratch=$(mktemp -d "${TMPDIR:-/tmp}/honghu-docs.XXXXXX")
+        trap 'rm -rf "$scratch"' EXIT   # of the task's own subshell
+        work="$scratch/tree"
+        export XDG_CACHE_HOME="$scratch/cache"
+        mkdir "$XDG_CACHE_HOME"
+    fi
     [[ $task == bounds ]] && depot="$base/depot-$2-bounds" && suiteflags=("${BOUNDS_FLAGS[@]}")
     ensure_channel "$v"
     ((fresh)) && rm -rf "$depot"

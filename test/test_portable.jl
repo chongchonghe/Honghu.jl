@@ -503,7 +503,24 @@ end
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    # `ExactCooling` calls `log1p` and `expm1`, which are POCL's on KernelAbstractions' CPU
+    # backend and differ from Julia's in the last bit for some arguments. At some time steps a
+    # cell meets one: the energy of two cells differs in its last bit after a closing half
+    # step of the cooling, and the next step carries that to the other variables and the
+    # field (1.8e-16 of the energy's scale after three steps). So the two cases with cooling
+    # are compared to 1e-12 of each variable's scale, the others to the bit.
+    near(x, y) = all(v -> maximum(abs, view(x, v, :, :, :) .- view(y, v, :, :, :)) <=
+                          1e-12 * maximum(abs, view(y, v, :, :, :)), axes(y, 1))
+    nearb(x, y) = maximum(abs, x .- y) <= 1e-12 * maximum(abs, y)
     for (name, mk) in makers
+        exact = !startswith(name, "cooling")
+        same(x, y) = exact ? x.U == y.U && all(d -> x.B[d] == y.B[d], 1:3) :
+                     near(x.U, y.U) && all(d -> nearb(x.B[d], y.B[d]), 1:3)
+        # in units of the largest |b| over a cell: the cooling cases are in CGS, where the
+        # divergence itself is of order 1e-24
+        same_div(x, y) = exact ? Honghu.divergence_b(x) == Honghu.divergence_b(y) :
+                         maximum(abs, Honghu.divergence_b(x) .- Honghu.divergence_b(y)) * minimum(x.grid.dx) <=
+                         1e-12 * maximum(b -> maximum(abs, b), x.B.b)
         # the backend swapped on the host arrays: the three-pass sweeps of the CPU
         # path become fused ones off it, so this checks `FaceStates` in the MHD sweep
         a, b = mk(), mk()
@@ -513,33 +530,33 @@ end
             step!(a, dt)
             step!(b, dt)
         end
-        ok = a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
+        ok = same(b, a)
         ok || @info "MHD: KernelAbstractions and CPUThreads differ" name maximum(abs, a.U .- b.U)
         @test ok
-        @test Honghu.divergence_b(b) == Honghu.divergence_b(a)
+        @test same_div(b, a)
         for be in backends
             a = mk()
             b = Honghu.on_backend(mk(), be)
             for _ in 1:3
                 dt = Honghu.timestep(a)
-                @test Honghu.timestep(b) == dt
+                @test exact ? Honghu.timestep(b) == dt : isapprox(Honghu.timestep(b), dt; rtol=1e-12)
                 step!(a, dt)
                 step!(b, dt)
             end
             c = Honghu.on_backend(b, Honghu.CPUThreads())
             # flattening acted, and the device kept its fused right-hand side
-            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 &&
+            c.hw.chi === nothing || @test (exact ? c.hw.chi == a.hw.chi : c.hw.chi ≈ a.hw.chi) && minimum(a.hw.chi) < 1 &&
                                         Honghu._fuses_mhd_faces(b) && (b.nscalars > 0 || Honghu._fuses_mhd_rhs(b))
-            ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            ok = same(c, a)
             ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
             @test ok
             @test nrepaired(b) == nrepaired(a)
-            @test Honghu.divergence_b(b) == Honghu.divergence_b(a)
+            @test same_div(b, a)
             @test maximum(abs, Honghu.divergence_b(b)) < 1e-12
             # and back: the host copy continues the run as the CPU one does
             step!(a)
             step!(c)
-            @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            @test same(c, a)
         end
     end
 end
@@ -688,9 +705,10 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
     makers = [
         "periodic 3D" => () -> _gravity_blast(),
-        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened
+        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened, to 1e-10:
+        # its small amplitude puts 1e-11 at the round-off floor of the residual
         "jeans wave 3D" => () -> P.jeans_wave(; n=(16, 16, 16), kJ_over_k=0.5, amplitude=1e-2,
-                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-11, abstol=0.0))[1],
+                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-10, abstol=0.0))[1],
         "mixed (periodic x)" => () -> _gravity_blast(; bc=(Periodic(), Reflecting(), Reflecting())),
         "isolated 3D" => () -> _gravity_blast(; n=(16, 8, 8), bc=Reflecting()),
         "collapse" => () -> P.spherical_collapse(; n=16, gravity=tight)[1],

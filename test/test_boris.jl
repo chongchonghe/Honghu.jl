@@ -220,12 +220,17 @@ end
     @test all(isapprox.(rA[light], 1 / 4; rtol=1e-10))               # B^2 / c_B0^2
     # the default Courant factor with a Boris correction is 0.9/D: the scalar step lets the
     # directional Courant sum reach D C, and HLLD with SSP-RK2 grows a grid checkerboard above 1
-    # (review 2026-11-23); an explicit cfl is kept, and runs without a correction keep 0.4
+    # (review 2026-11-23); an explicit cfl is kept, and runs without a correction, whose
+    # step sums the directions itself, take 0.3D on cubic cells
     @test Simulation(n=(8, 8, 8), mhd=true, boris=AdaptiveBoris(1.0)).cfl ≈ 0.3
     @test Simulation(n=(8, 8, 1), mhd=true, boris=AdaptiveBoris(1.0)).cfl ≈ 0.45
     @test Simulation(n=(8, 1, 1), mhd=true, boris=GlobalBoris(1.0)).cfl ≈ 0.9
     @test Simulation(n=(8, 8, 8), mhd=true, boris=AdaptiveBoris(1.0), cfl=0.4).cfl == 0.4
-    @test Simulation(n=(8, 8, 8), mhd=true).cfl == 0.4
+    @test Simulation(n=(8, 8, 8), mhd=true).cfl ≈ 0.9
+    @test Simulation(n=(8, 8, 1)).cfl ≈ 0.6
+    @test Simulation(n=(8, 1, 1)).cfl ≈ 0.3
+    # cells four times longer in y and z: the same 0.3 along x, 0.3 (1 + 1/4 + 1/4) in the sum
+    @test Simulation(n=(8, 8, 8), xhi=(1.0, 4.0, 4.0)).cfl ≈ 0.45
     cb = Simulation(n=(8, 8, 8), mhd=true, boris=AdaptiveBoris(1.0), integrator=SSPRK2(), reconstruct_eint=true,
                     boundaries=Boundaries(Periodic()))
     set_initial_conditions!((x, y, z) -> (rho=1.0, bx=0.1, by=0.1, bz=0.1,

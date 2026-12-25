@@ -314,8 +314,10 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
 
     @testset "the time step counts the speed the driving adds" begin
         # gas at rest driven at Mach 20: with the step of the sound speed alone the Courant
-        # number after a step is well above the C asked for
-        s, _ = Honghu.Problems.turbulent_box(n=16, velocity_dispersion=20.0, amplitude=1.0)
+        # number after a step is well above the C asked for. At C = 0.4: at the default 0.9
+        # PPM leaves cells at this Mach number to the floors, whose sound speed then sets the
+        # step, and the test would measure those
+        s, _ = Honghu.Problems.turbulent_box(n=16, velocity_dispersion=20.0, amplitude=1.0, cfl=0.4)
         hydro_dt = q -> Honghu._hydro_timestep_cons(q.U, q.eos, q.grid, q.cfl)
         worst = 0.0
         for _ in 1:20
@@ -326,6 +328,7 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
             worst = max(worst, s.cfl * dt / hydro_dt(s))
         end
         @test worst < 1.25 * s.cfl
+        @test nrepaired(s) == 0
         # asking for the time step does not change the run: not before its first pattern,
         # nor where that pattern depends on the state (t > 0.1 t_turb)
         for t0 in (0.0, 0.5)

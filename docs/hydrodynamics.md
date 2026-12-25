@@ -53,7 +53,19 @@ with forward Euler (first order), SSPRK2 (Heun's method, second order, the defau
 
 $$\Delta t = C \Big/ \max_\mathrm{cells} \sum_d \frac{|v_d| + c_s}{\Delta x_d},$$
 
-with the Courant number $C = 0.4$ by default.
+with the Courant number $C = 0.3D$ by default, $D$ the number of active directions: 0.9 in 3D, 0.6 in 2D and 0.3 in 1D. That is for cubic cells; on others it is $C = 0.3\,\sum_d\Delta x_d^{-1}/\max_d\Delta x_d^{-1}$, the same 0.3 in the direction of the smallest cells in gas at rest. $C$ bounds a sum over directions, so $0.3D$ is 0.3 per direction where the gas is slow. Quokka's step, $C\,\Delta x/(|\mathbf v| + c_s)$, takes one signal speed, and its 0.3 is the same step in gas at rest. With a Boris correction the step takes one signal speed too, and its default is $0.9/D$ ([Boris correction](boris.md)).
+
+The default follows $D$ because a wave along an axis puts the whole Courant number on one direction, where PPM with SSP-RK2 is unstable at 0.9. The RMS $L_1$ error of a sound wave after one period, over its amplitude of $10^{-6}$ ([`linear_wave`](reference/problems.qmd#linear_wave) in 1D, HLLC; `docs/make_figures.jl courant`):
+
+| scheme | $C$ | 32 cells | 64 cells | 128 cells |
+|:---|---:|---:|---:|---:|
+| PPM, SSP-RK2 | 0.3 | $7.4\times10^{-2}$ | $2.0\times10^{-2}$ | $5.7\times10^{-3}$ |
+| PPM, SSP-RK2 | 0.6 | $1.1\times10^{-1}$ | $5.7\times10^{-2}$ | $2.9\times10^{-2}$ |
+| PPM, SSP-RK2 | 0.9 | $3.4\times10^{-1}$ | 430 | $6.6\times10^{4}$ |
+| PLM, SSP-RK2 | 0.9 | $1.5\times10^{-1}$ | $1.0\times10^{-1}$ | $5.1\times10^{-2}$ |
+| PPM, SSP-RK3 | 0.9 | $3.6\times10^{-2}$ | $7.9\times10^{-3}$ | $3.2\times10^{-3}$ |
+
+In 3D a wave oblique to the grid stays bounded at 0.9, but PPM with SSP-RK2 loses its second order there: at $n = 128$ the error of the sound wave is 4.8 times that at 0.4 ([Linear sound wave in 3D](tests-hydrodynamics.md#linear-sound-wave-in-3d)), and a wave in gas that moves along an axis at up to Mach 100, where that direction carries 0.88, does not grow over 1000 steps, with MHD either (`notes/cfl-sweep/axis.jl` and `axis_mhd.jl`; the suite checks 500 steps). SSP-RK3 or `cfl = 0.4` buys the accuracy back.
 
 ### 2.5 Positivity
 
@@ -106,6 +118,7 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 - Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
 - No dual energy: the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
 - No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
+- Turbulence driving far above Mach 2 is not robust, whatever the time step. In a $32^3$ box driven from rest with the natural mix at $\gamma = 1.001$, starting with `amplitude = 1` and run for up to two turnover times, the default scheme needs no floor repair at Mach 2 with the default Courant number of 0.9, nor at Mach 3 with `cfl = 0.4` (9 repairs at 0.9). At Mach 5 to 50 every run, with PPM or PLM and at 0.4 or 0.9, needed 100 floor repairs or more or became non-finite. Check `nrepaired(sim)`.
 - A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
 
 ## References
