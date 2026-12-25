@@ -1,9 +1,9 @@
 # Whether a small wave with noise grows over 1000 steps in gas moving along x, in 1D and 3D (CPU):
-#   julia --project=. -t 8 notes/cfl-sweep/axis.jl a|b
+#   julia --project=. -t 8 notes/cfl-sweep/axis.jl a|b|c
 using Honghu, Printf, Random
 part=ARGS[1]
 # sound wave along x (amplitude 1e-6) + transverse-uniform noise, gas moving along x at Mach M
-for M in (part=="a" ? (0.0,3.0) : (10.0,)), (nm,kw) in (("PPM RK2",(;)),("PLM RK2",(;reconstruction=PLM())),("PPM RK3",(;integrator=SSPRK3()))), c in (0.3,0.6,0.9), dims in (1,3)
+for M in (part=="a" ? (0.0,3.0) : part=="b" ? (10.0,) : (30.0,100.0)), (nm,kw) in (("PPM RK2",(;)),("PLM RK2",(;reconstruction=PLM())),("PPM RK3",(;integrator=SSPRK3()))), c in (0.3,0.6,0.9), dims in (1,3)
   rng=Xoshiro(1); n=dims==1 ? (64,1,1) : (64,8,8)
   s=Simulation(;n,xhi=(1.0,n[2]/64,n[3]/64),cfl=c,eos=IdealGas(;gamma=5/3),boundaries=Boundaries(Periodic()),kw...)
   set_initial_conditions!((x,y,z)->(rho=1+1e-6*(sinpi(2x)+0.1randn(rng)),p=0.6*(1+1e-6*sinpi(2x)*5/3),vx=M+1e-6*sinpi(2x)),s)

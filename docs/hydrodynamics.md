@@ -65,7 +65,7 @@ The default follows $D$ because a wave along an axis puts the whole Courant numb
 | PLM, SSP-RK2 | 0.9 | $1.5\times10^{-1}$ | $1.0\times10^{-1}$ | $5.1\times10^{-2}$ |
 | PPM, SSP-RK3 | 0.9 | $3.6\times10^{-2}$ | $7.9\times10^{-3}$ | $3.2\times10^{-3}$ |
 
-In 3D a wave oblique to the grid stays bounded at 0.9, but PPM with SSP-RK2 loses its second order there: at $n = 128$ the error of the sound wave is 4.8 times that at 0.4 ([Linear sound wave in 3D](tests-hydrodynamics.md#linear-sound-wave-in-3d)), and a wave in gas that moves along an axis at up to Mach 10 does not grow over 1000 steps (`notes/cfl-sweep/axis.jl`). SSP-RK3 or `cfl = 0.4` buys the accuracy back.
+In 3D a wave oblique to the grid stays bounded at 0.9, but PPM with SSP-RK2 loses its second order there: at $n = 128$ the error of the sound wave is 4.8 times that at 0.4 ([Linear sound wave in 3D](tests-hydrodynamics.md#linear-sound-wave-in-3d)), and a wave in gas that moves along an axis at up to Mach 100, where that direction carries 0.88, does not grow over 1000 steps (`notes/cfl-sweep/axis.jl`). SSP-RK3 or `cfl = 0.4` buys the accuracy back.
 
 ### 2.5 Positivity
 
