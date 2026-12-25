@@ -13,8 +13,8 @@
 #   test/ci-gpu.sh --list           # the names
 #
 # --fast takes 10 steps, and throughput grids of at most 128^3, so most of its time is
-# compilation. It misses a slow drift and the branches rarely taken, few sinks form in 10
-# steps, and its throughput is not the full run's: the full run is the one for a pull
+# compilation. It misses a slow drift and the branches rarely taken, its sinks form but
+# hardly grow, and its throughput is not the full run's: the full run is the one for a pull
 # request.
 #
 # Needs juliaup, python3 and ROCm, in $ROCM_PATH (default /opt/rocm). It exits non-zero

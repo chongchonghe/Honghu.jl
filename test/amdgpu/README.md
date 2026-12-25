@@ -47,12 +47,13 @@ While developing, `--fast` makes this a smoke test, mostly compilation:
 test/ci-gpu.sh --fast           # every script, or the ones named
 ```
 
-Each script then takes 10 steps, in the agreement check and in the throughput, on
-throughput grids of at most 128^3 (so not the 512x256x256 linear wave), against the same
-tolerances. It misses a slow drift and the branches rarely taken, and few sinks form in 10
-steps, so the full run is the one for a pull request. Its records are named `<name>_fast`,
-so that they are never compared with the full run's. `--fast` works on one script too, on
-either backend: `sedov_gpu.jl --fast --backend=cpu`.
+Each script then takes 10 steps (50 in the MHD case of `sinks_gpu.jl`, which says why), in
+the agreement check and in the throughput, on throughput grids of at most 128^3 (so not the
+512x256x256 linear wave), against the same tolerances. It misses a slow drift and the
+branches rarely taken, and its sinks form but hardly grow, so the full run is the one for a
+pull request. Its records are named `<name>_fast`, so that they are never compared with the
+full run's. `--fast` works on one script too, on either backend:
+`sedov_gpu.jl --fast --backend=cpu`.
 
 It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
 itself.

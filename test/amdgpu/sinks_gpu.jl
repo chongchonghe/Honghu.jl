@@ -16,9 +16,8 @@
 # gamma = 5/3), PLM, its density perturbed by 30% with six plane waves of random
 # direction and phase (fixed seed), so that it has no symmetry, and so no ties for a
 # sink to break by round-off, and at a pressure of 1, so that the Jeans density at 32^3,
-# 14, is just above the densest clumps: a few form sinks in the first steps, and more
-# form as the sphere contracts (16 to 18 by step 100 with hydro, 11 with MHD), all
-# of them accreting.
+# 14, is just above the densest clumps: nearly all the sinks form in the first few steps
+# (16 to 18 by step 100 with hydro, 11 with MHD), and they accrete from then on.
 # `Sink()` (r_acc = 3, Gaussian kernel, formation from the start).
 #
 # Agreement, each case 100 steps on `CPUThreads` and as many on the device, each taking
@@ -50,8 +49,10 @@ using Random
 
 nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_steps()
 # 100 steps on both backends, not `NAGREE`: the CPU reference of the tight solve is costly,
-# and by step 100 (but not much sooner) sinks have formed and grown in both cases.
-const NSINK = agreement_steps(100)
+# and by step 100 sinks have formed and grown in both cases. `--fast` takes 50 with MHD,
+# not 10: the transverse field starts at zero, and while it is still 1e-5 of `b_x` the
+# round-off of `b_x` is 1e-10 of its scale, which would test nothing but that ratio.
+sink_steps(mhd) = agreement_steps(100; fast=mhd ? 50 : FAST_STEPS)
 const TOL = 1e-10
 
 function collapse(n; mhd=false, sink=Sink(), tight=true, bc=Reflecting(), kw...)
@@ -90,7 +91,8 @@ agrees = true
 # --- agreement ---------------------------------------------------------------
 for (name, mhd, bc, sink) in (("hydro", false, Reflecting(), Sink()),
                               ("mhd", true, Outflow(), Sink(kernel=:uniform, max_alfven_speed=3.0)))
-    cpu, dev, tc, tg = run_pair(() -> collapse(32; mhd, bc, sink, flush_subnormals=false); nsteps=NSINK)
+    nst = sink_steps(mhd)
+    cpu, dev, tc, tg = run_pair(() -> collapse(32; mhd, bc, sink, flush_subnormals=false); nsteps=nst)
     host = host_sim(dev)
     worst, gas_same = state_diff(host, cpu)
     pa, pb = host.particles.sink, cpu.particles.sink
@@ -98,13 +100,13 @@ for (name, mhd, bc, sink) in (("hydro", false, Reflecting(), Sink()),
     sworst = same_count ? maximum(reldiff(getproperty(pa, c), getproperty(pb, c)) for c in COMPS) : Inf
     bit = gas_same && same_count && all(c -> getproperty(pa, c) == getproperty(pb, c), COMPS)
     @printf("%-6s 32^3, %d steps: sinks %d vs %d (formed %d vs %d), accreted %.6e vs %.6e, identical %s, max diff / scale gas %.2e sinks %.2e, t = %.6e vs %.6e, solves %d vs %d, CPU %.1f s, %s %.1f s\n",
-            name, NSINK, length(pa), length(pb), dev.diag.sinks_formed, cpu.diag.sinks_formed,
+            name, nst, length(pa), length(pb), dev.diag.sinks_formed, cpu.diag.sinks_formed,
             dev.diag.mass_accreted, cpu.diag.mass_accreted, bit, worst, sworst, dev.t, cpu.t,
             dev.diag.gravity_solves, cpu.diag.gravity_solves, tc, DEVICE_LABEL, tg)
     same_count || println("SINK COUNTS DIFFER: DEVICE $(length(pa)), CPU $(length(pb))")
     length(pb) > 0 || println("NO SINK FORMED: the case tests nothing")
     global agrees &= length(pb) > 0
-    global agrees &= record_agreement!("sinks", "32^3", "collapse $name " * schemeof(cpu), NSINK, bit,
+    global agrees &= record_agreement!("sinks", "32^3", "collapse $name " * schemeof(cpu), nst, bit,
                                        max(worst, sworst), TOL; sinks=length(pb))
 end
 

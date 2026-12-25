@@ -81,7 +81,7 @@ const BUILD_KW = ON_GPU ? (; tile=nothing) : (;)
 # script whose case needs a number of its own takes it through `agreement_steps`, and one
 # with an event at some step places it by the number of steps, so that `--fast` keeps it.
 const FAST_STEPS = 10
-agreement_steps(full) = FAST ? FAST_STEPS : full
+agreement_steps(full; fast=FAST_STEPS) = FAST ? fast : full
 const NAGREE = agreement_steps(ON_GPU ? 500 : 100)
 # The defaults of the throughput runs: the steps, and the cells along each side.
 throughput_steps() = FAST ? FAST_STEPS : ON_GPU ? 500 : 100
