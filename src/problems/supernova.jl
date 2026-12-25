@@ -64,7 +64,7 @@ box's centre, with `death_time = 0`. It explodes by `scheme` in the setup, at
 `t = 0`, as a step ending just after `t = 0` would make it. Cooling and heating are
 those of the resampled table ([`ResampledCooling`](@ref), integrated by
 [`ExactCooling`](@ref)), the temperature the table's ([`TabulatedEOS`](@ref)).
-PPM with shock flattening, HLLC, SSP-RK2, Courant number 0.3. With
+PPM with shock flattening, HLLC, SSP-RK2, the default Courant number, 0.9. With
 `gravitating = true` the star gravitates (`MassiveStar(; gravitating = true)`), which
 needs a `gravity = SelfGravity(; G = Honghu.CGS.G_grav)` among the keywords.
 
@@ -74,14 +74,14 @@ the radial momentum ([`radial_momentum`](@ref) about the star) has saturated.
 """
 function sn_remnant(; n_H=1.0, scheme::Honghu.AbstractSNScheme=SNThermalOrThermalMomentum(), n=64,
                     L=256 * Honghu.CGS.parsec, table=read_cooling_table(), tmax=nothing,
-                    cfl=0.3, gravitating::Bool=false, kwargs...)
+                    gravitating::Bool=false, kwargs...)
     CGS = Honghu.CGS
     nn = n isa Integer ? (n, n, n) : Tuple(n)
     h = L / 2
     sim = Simulation(; n=nn, xlo=(-h, -h, -h), xhi=(h, h, h), eos=TabulatedEOS(table),
                      cooling=Cooling(ResampledCooling(table)), boundaries=Boundaries(Periodic()),
                      reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), flattening=true,
-                     cfl, floors=Floors(rho=1e-30, pressure=1e-20),
+                     floors=Floors(rho=1e-30, pressure=1e-20),
                      particles=(MassiveStar(; scheme, gravitating),), kwargs...)
     rho = n_H * CGS.m_u / Honghu._SN_X_H
     p = rho * CGS.k_B * sn_ambient_temperature(n_H) / CGS.m_u

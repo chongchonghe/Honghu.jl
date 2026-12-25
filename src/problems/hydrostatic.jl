@@ -30,7 +30,7 @@ takes to cross the box along the stratification, at the adiabatic sound speed. U
 
 The reconstruction is [`PLM`](@ref) unless chosen: with [`PPM`](@ref), [`HLLC`](@ref)
 and [`SSPRK2`](@ref) together, the default scheme of [`Simulation`](@ref), the
-atmosphere grows a spurious flow, of Mach numbers up to 0.03, that does not converge
+atmosphere grows a spurious flow, of Mach numbers up to 0.01, that does not converge
 with resolution, which [`SSPRK3`](@ref), [`LLF`](@ref) or a Courant number of 0.1 each
 remove.
 """

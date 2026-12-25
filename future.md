@@ -71,7 +71,7 @@ The regression test to add is a `cell_state` at these temperatures. Note that "o
 
 ### `strang_sources` can invalidate the step it is given
 
-`step!` takes the step from the state before the first half-step of `strang_sources` (`src/simulation.jl`, the call of `timestep` before `apply_strang_sources!`). A strong source can then raise the speeds before the flux update starts: a constant acceleration at a requested `cfl = 0.3` reached an advective Courant number of 2.81 after the half-kick and amplified density noise elevenfold in one update (review of 2026-11-23). This predates the Boris correction, and the Boris paper's runs use an after-step hook, not this path.
+`step!` takes the step from the state before the first half-step of `strang_sources` (`src/simulation.jl`, the call of `timestep` before `apply_strang_sources!`). A strong source can then raise the speeds before the flux update starts: a constant acceleration at a requested `cfl = 0.3` reached an advective Courant number of 2.81 after the half-kick and amplified density noise elevenfold in one update (review of 2026-11-23). The default Courant number of 0.9 in 3D leaves less room for this than the 0.4 before it: the speed a kick adds grows with the step, so its part of the Courant number grows as the square. `gravity` and `external_gravity` take the same path. This predates the Boris correction, and the Boris paper's runs use an after-step hook, not this path.
 
 **Where to start.** Check the Courant number of the state after the first half-step and, if it exceeds the requested one, shorten the step and redo the half-step; Quokka's `addStrangSplitSources` has the same order, so compare with what it does before changing it.
 ---
