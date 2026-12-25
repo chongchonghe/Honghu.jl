@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Run the GPU checks that GitHub CI cannot, on a machine with an AMD GPU: every
+# test/amdgpu/*_gpu.jl, one after the other, each of which steps the device against the
+# CPU and then measures the device's throughput. The counterpart of test/ci.sh.
+#
+# As there, the scripts run in a copy of the working tree (tracked and untracked files,
+# not the ignored ones), with the environment resolved afresh in a depot of its own that
+# is kept between runs, so only the first run downloads and precompiles everything.
+#
+#   test/ci-gpu.sh                  # every script
+#   test/ci-gpu.sh sedov gravity    # sedov_gpu.jl and gravity_gpu.jl
+#   test/ci-gpu.sh --list           # the names
+#
+# Needs juliaup, python3 and ROCm, in $ROCM_PATH (default /opt/rocm). It exits non-zero
+# when a script fails, runs out of time, or leaves a record that fails: an agreement
+# outside its tolerance, or a state that is not finite. Throughput is reported, not judged.
+set -euo pipefail
+
+usage() {
+    sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+    cat <<'EOF'
+Options:
+  -v, --version V   the Julia version, a juliaup channel (default 1.13)
+  -t, --threads N   threads of the CPU reference (default 8)
+  --timeout MIN     the longest one script may take (default 30)
+  --fresh-depot     empty the depot first (a first install: slow)
+  --list            print the names of the scripts
+  -h, --help        this text
+Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci; logs and JSON records in gpu/.
+EOF
+}
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=1.13
+threads=8
+minutes=30
+fresh=0
+names=()
+all=()
+for f in "$root"/test/amdgpu/*_gpu.jl; do all+=("$(basename "$f" _gpu.jl)"); done
+need_value() { (($# >= 2)) || { echo "option $1 needs a value (see --help)" >&2; exit 2; }; }
+while (($#)); do
+    case $1 in
+        -v|--version) need_value "$@"; version=$2; shift 2 ;;
+        -t|--threads) need_value "$@"; threads=$2; shift 2 ;;
+        --timeout) need_value "$@"; minutes=$2; shift 2 ;;
+        --fresh-depot) fresh=1; shift ;;
+        --list) printf '%s\n' "${all[@]}"; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
+        *) [[ -e $root/test/amdgpu/$1_gpu.jl ]] || { echo "no script test/amdgpu/$1_gpu.jl (see --list)" >&2; exit 2; }
+           names+=("$1"); shift ;;
+    esac
+done
+((${#names[@]})) || names=("${all[@]}")
+
+for c in juliaup python3; do
+    command -v "$c" >/dev/null || { echo "test/ci-gpu.sh needs $c" >&2; exit 1; }
+done
+# Without the driver the scripts would choose the CPU and pass: not a GPU check.
+[[ -e /dev/kfd ]] || { echo "no AMD GPU on this machine (/dev/kfd is missing)" >&2; exit 1; }
+export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
+[[ -e $ROCM_PATH/lib/libamdhip64.so ]] ||
+    { echo "no ROCm in $ROCM_PATH (lib/libamdhip64.so is missing): set ROCM_PATH" >&2; exit 1; }
+
+base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
+work="$base/work-gpu"
+depot="$base/depot-$version-gpu"
+out="$base/gpu"
+mkdir -p "$base" "$out"
+
+# One run at a time: two would share the GPU, and the copy below.
+exec 9>"$base/gpu.lock"
+flock -n 9 || { echo "another test/ci-gpu.sh is running (lock: $base/gpu.lock)" >&2; exit 1; }
+
+# The CPUs of the GPU's NUMA node, and whether something else is on the GPU.
+pin=()
+for dev in /sys/class/drm/card*/device; do
+    [[ -r $dev/mem_info_vram_used && $(<"$dev/vendor") == 0x1002 ]] || continue
+    node=$(<"$dev/numa_node")
+    if ((node >= 0)) && command -v taskset >/dev/null; then
+        pin=(taskset -c "$(<"/sys/devices/system/node/node$node/cpulist")")
+    fi
+    used=$(($(<"$dev/mem_info_vram_used") >> 20))
+    ((used < 1024)) ||
+        echo "warning: $used MiB of GPU memory are in use: another program may slow this run" >&2
+    break
+done
+
+juliaup status | awk -v c="$version" 'NR > 2 && ($1 == "*" ? $2 : $1) == (c "") {f = 1} END {exit !f}' ||
+    { echo "installing Julia $version with juliaup"; juliaup add "$version"; }
+
+# The commit goes in the report; the copy has no .git.
+commit=$(git -C "$root" rev-parse HEAD)
+[[ -z $(git -C "$root" status --porcelain) ]] || commit+=" with uncommitted changes"
+
+((fresh)) && rm -rf "$depot"
+rm -rf "$work"
+mkdir -p "$work" "$depot"
+(cd "$root" && git ls-files -z --cached --others --exclude-standard |
+    while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
+    tar --null -T - -cf -) | tar -xf - -C "$work"
+cd "$work"
+
+share=$(julia +"$version" --startup-file=no -e 'print(normpath(Sys.BINDIR, "..", "share", "julia"))')
+export JULIA_DEPOT_PATH="$depot:$share"
+jl=(julia +"$version" --startup-file=no --project=test/amdgpu)
+
+echo "== install (log: $out/install.log)"
+# AMDGPU.jl reads its choice of ROCm when it loads, so each step is a process of its own.
+if ! { "${jl[@]}" -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.resolve(); Pkg.instantiate()' &&
+       "${jl[@]}" -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)' &&
+       "${jl[@]}" -e 'using AMDGPU; AMDGPU.versioninfo()
+                      AMDGPU.functional() && !isempty(AMDGPU.devices()) || error("AMDGPU finds no usable GPU")'
+     } >"$out/install.log" 2>&1; then
+    tail -n 30 "$out/install.log" >&2
+    echo "FAIL: the installation" >&2
+    exit 1
+fi
+
+report="$out/report.txt"
+{
+    echo "commit  $commit"
+    echo "date    $(date -u +%Y-%m-%dT%H:%MZ)   host  $(hostname -s)"
+    "${jl[@]}" -e 'using AMDGPU
+        println("device  ", AMDGPU.device(), "   HIP  ", AMDGPU.HIP.runtime_version(),
+                "   AMDGPU.jl  ", pkgversion(AMDGPU), "   Julia  ", VERSION)' 2>/dev/null
+} | tee "$report"
+
+# One line per record of a script, and exit status 1 if one fails or there is none.
+judge() {
+    python3 -I - "$1" <<'EOF'
+import json, sys
+try:
+    records = json.load(open(sys.argv[1]))
+except (OSError, ValueError) as e:
+    sys.exit(f"    no records: {e}")
+bad = not records
+for r in records:
+    if r["kind"] == "agreement":
+        w, tol = r["max_rel_diff"], r["tolerance"]
+        ok = w is not None and w <= tol
+        what = ("differs, not finite" if w is None else "identical" if r.get("bit_identical")
+                else f"max diff {w:.1e}") + f" (tolerance {tol:.0e})"
+    else:
+        ok = r.get("finite") is True
+        v = r.get("mzcps")
+        what = ("-" if v is None else f"{v:.1f} Mzcps") + ("" if ok else ", NOT FINITE")
+    if r.get("backend", "amdgpu") != "amdgpu":
+        ok, what = False, what + ", NOT ON THE GPU"
+    bad |= not ok
+    print(f"    {'ok  ' if ok else 'FAIL'} {r['kind']:<10} {r['grid']}  {r['scheme']}: {what}")
+sys.exit(bad)
+EOF
+}
+
+fail=0
+for name in "${names[@]}"; do
+    log="$out/$name.log" json="$out/$name.json"
+    rm -f "$json"
+    start=$SECONDS
+    rc=0
+    # No --backend: test/amdgpu/CLAUDE.md promises --json alone, and `auto` takes the GPU
+    # wherever /dev/kfd is, or stops.
+    ${pin[@]+"${pin[@]}"} timeout --kill-after=30 "${minutes}m" \
+        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" >"$log" 2>&1 || rc=$?
+    s=$((SECONDS - start))
+    lines=$(judge "$json" 2>&1) || ((rc)) || rc=record
+    case $rc in
+        0) status=pass ;;
+        124|137) status="FAIL (stopped: over $minutes min, or killed)" ;;
+        record) status="FAIL (a record)" ;;
+        *) status="FAIL (exit $rc)" ;;
+    esac
+    [[ $status == pass ]] || fail=1
+    printf '%-18s %3d min %02d s  %s\n%s\n' "$name" $((s / 60)) $((s % 60)) "$status" "$lines" | tee -a "$report"
+    [[ $status == pass ]] || { echo "    the end of $log:"; tail -n 15 "$log" | sed 's/^/    | /'; }
+done
+
+echo
+if ((fail)); then echo "GPU checks FAILED"; else echo "GPU checks passed"; fi | tee -a "$report"
+echo "report: $report"
+exit $fail
