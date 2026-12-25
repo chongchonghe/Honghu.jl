@@ -338,6 +338,7 @@ L = 128 * CGS.parsec
 sim = Simulation(n = 16, xlo = (-L/2, -L/2, -L/2), xhi = (L/2, L/2, L/2),
                  eos = TabulatedEOS(table), cooling = Cooling(ResampledCooling(table)),
                  boundaries = Boundaries(Periodic()), flattening = true,
+                 cfl = 0.3,                # so that the first step ends before `tmax`
                  particles = (MassiveStar(scheme = SNThermalOrThermalMomentum()),))
 rho = 1.0 * CGS.m_u / 0.716                                  # n_H = 1 with X_H = 0.716
 set_initial_conditions!((x, y, z) -> (rho = rho, T = 1e3), sim)
@@ -348,7 +349,7 @@ sim.particles.star.stage, sim.diag.supernovae                # ([2], 1): SN_REMN
 radial_momentum(sim, (4, 4, 4) .* CGS.parsec) / (CGS.M_sun * 1e5)   # M_sun km/s
 ```
 
-New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. `sim.diag` counts the supernovae, and the ejecta and the energy lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
+New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. In quiet gas the default step can be longer than the time to the explosion, or the whole run: take a smaller `cfl`, or pass `step!` its step. `sim.diag` counts the supernovae, and the ejecta and the energy lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
 
 ## Add photoionization chemistry
 

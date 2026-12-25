@@ -503,10 +503,12 @@ end
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
-    # With MHD and the cooling the two can differ in the last bit, at some time steps and not
-    # at others (1.8e-16 of the energy's scale was measured, probably from POCL's elementary
-    # functions, as for the power law above). So those two cases are compared to 1e-12 of
-    # each variable's scale, the others to the bit.
+    # `ExactCooling` calls `log1p` and `expm1`, which are POCL's on KernelAbstractions' CPU
+    # backend and differ from Julia's in the last bit for some arguments. At some time steps a
+    # cell meets one: the energy of two cells differs in its last bit after a closing half
+    # step of the cooling, and the next step carries that to the other variables and the
+    # field (1.8e-16 of the energy's scale after three steps). So the two cases with cooling
+    # are compared to 1e-12 of each variable's scale, the others to the bit.
     near(x, y) = all(v -> maximum(abs, view(x, v, :, :, :) .- view(y, v, :, :, :)) <=
                           1e-12 * maximum(abs, view(y, v, :, :, :)), axes(y, 1))
     nearb(x, y) = maximum(abs, x .- y) <= 1e-12 * maximum(abs, y)
