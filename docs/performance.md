@@ -1,6 +1,6 @@
 # Performance
 
-The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, its speed on a GPU, a full set of test runs on one CPU and GPU node, and its memory.
+The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, its speed on a GPU, a set of test runs on one CPU and GPU node, and its memory.
 
 ## Speed against Athena++
 
@@ -144,9 +144,9 @@ println(512 * 256 * 256 * 20 / t / 1e6, " Mcell-updates/s")
 
 With `mhd = true, riemann = LLFMHD()` in `linear_wave` the same lines run the MHD wave. `test/amdgpu/linear_wave_gpu.jl` (with `--mhd` for MHD) checks the device against the CPU and measures it; `test/amdgpu/README.md` says how to set up ROCm for AMDGPU.jl.
 
-## A full test run on a CPU and GPU node
+## A test run on a CPU and GPU node
 
-Every test that a node with an AMD GPU can run, on 2026-12-25 at commit `2337d37`: the test suite, the scripts of `test/amdgpu/` on the GPU and on the CPU, and the CPU benchmarks. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5 (1.13.4 for the CPU scripts and benchmarks). This is the record of one run on one machine, which no figure target makes; `test/ci-gpu.sh`, added after that commit, runs the same GPU scripts. Everything that ran passed:
+The test suite, the default checks of the `test/amdgpu/` scripts on the GPU and on the CPU, and two CPU benchmarks (`test/benchmarks_athenak.jl` and `test/benchmarks_parallel.jl`), run on 2026-12-25 at commit `2337d37`. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5 (1.13.4 for the CPU scripts and benchmarks). This is the record of one run on one machine, which no figure target makes; `test/ci-gpu.sh`, added after that commit, runs the same GPU scripts. Everything that ran passed:
 
 | Run | Result |
 |:---|:---|
@@ -156,7 +156,12 @@ Every test that a node with an AMD GPU can run, on 2026-12-25 at commit `2337d37
 | `test/amdgpu/` on the GPU, against `CPUThreads` | 12 of 12 scripts pass |
 | `test/amdgpu/` on the CPU, KernelAbstractions' CPU backend against `CPUThreads` | 11 of 11 scripts pass |
 
-Two sets did not run: `sinks_gpu.jl` on the CPU, because it has no CPU mode, and `test/gpu/`, which needs an NVIDIA GPU.
+This record does not cover:
+
+- `sn_gravity_gpu.jl --terminal`, the check of a supernova remnant's terminal momentum at $64^3$, which `test/ci-gpu.sh` does not run either;
+- `sinks_gpu.jl` on the CPU, because it has no CPU mode;
+- `test/gpu/`, which needs an NVIDIA GPU;
+- `test/benchmarks.jl`, the cost of a step on one thread.
 
 The GPU scripts make 33 comparisons with the CPU, most of them over 500 steps and the sinks and the outflow particles over 100. In 23 the two states are identical to the bit. The other ten have a multigrid solve, particles or a cooling law that calls the device's own `log1p` or `^`. They agree to round-off, within a tolerance of $10^{-10}$. The difference is the largest over each variable's scale:
 
