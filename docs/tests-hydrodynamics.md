@@ -160,12 +160,14 @@ Quokka's driven-turbulence test: gas at rest in a periodic box, stirred by [turb
 | Boundary conditions | periodic |
 | Source | `TurbulentDriving`: target dispersion $\sigma_v = 0.2$ (Mach 0.2), paraboloid spectrum between $k = 2$ and 3 (in $2\pi/L$, 96 modes), $k_\mathrm{driv} = 2$, solenoidal weight 0.5, amplitude factor starting at 0.2 and adjusted from the volume-weighted dispersion, 10 patterns per turnover, seed 140281: Quokka's `inputs/Turbulence.toml` |
 | Evolution | $t = 0$ to $4\,t_\mathrm{turb} = 10$, $t_\mathrm{turb} = L/(k_\mathrm{driv}\sigma_v)$ |
-| Reference | the target, within Quokka's tolerance of 7.5%; TurbGen's pattern, from `TurbGen.h` compiled on its own |
+| Reference | the target, within Quokka's tolerance of 7.5%; the dispersion against time of Quokka's own run of the test (commit ee7e2ed80, `test/data/quokka/turbulence_vdisp.txt`); TurbGen's pattern, from `TurbGen.h` compiled on its own |
 | Run | [`turbulent_box`](reference/problems.qmd#turbulent_box)`(n = 32)` |
 
-![The volume-weighted velocity dispersion against time, in turnover times, with the target and Quokka's tolerance.](figures/turbulence_vdisp.png)
+![Top: the volume-weighted velocity dispersion against time, in turnover times, of Honghu and of Quokka, with the target and Quokka's tolerance. Bottom: the relative difference of the two.](figures/turbulence_vdisp.png)
 
 The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1920, 4.0% below the target and inside Quokka's 7.5%, after 2953 steps with no floor repair.
+
+Quokka's run follows the same curve, through the same overshoot (0.261 against 0.266), and ends at 0.1916 against 0.1920. Until the first change of pattern, at $0.1\,t_\mathrm{turb}$, the two agree to about 0.1%. The difference then jumps to 5% and falls below 0.5% by $t_\mathrm{turb}/2$: each code starts the new pattern, nearly five times stronger, at its first call after the pattern's time, up to a step late, and with an amplitude adjusted from the small dispersion of that moment. At $0.108\,t_\mathrm{turb}$ it is 4.5%, and 3.3% with half of Honghu's time step. After $t_\mathrm{turb}$ the curves stay within 2.2% of each other. The codes share the forcing but not the rest: Quokka's gas is isothermal, its hydrodynamics has an artificial viscosity of 0.1 in this test, and it takes 1524 steps.
 
 The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean but its momentum does not, where the density correlates with it. The table runs the box for four turnover times at Mach 0.2 with the natural mix, and at Mach 2 with compressive driving, with and without `remove_mean_flow`, and gives the mean velocity of the gas, its momentum over its mass, against the dispersion:
 
@@ -178,7 +180,7 @@ The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean 
 
 In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, close to the 10% at which Quokka warns. Removing it leaves round-off, and changes the dispersion by 2% or less.
 
-The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.46 ms with the field kept, 14.0 ms when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 35.6 ms with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
+The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.22 ms with the field kept, 13.3 ms when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 25.9 ms with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
 
 ## 7. What the unit tests check
 
