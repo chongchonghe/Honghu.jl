@@ -73,20 +73,6 @@ mkdir -p "$base" "$out"
 exec 9>"$base/gpu.lock"
 flock -n 9 || { echo "another test/ci-gpu.sh is running (lock: $base/gpu.lock)" >&2; exit 1; }
 
-# The CPUs of the GPU's NUMA node, and whether something else is on the GPU.
-pin=()
-for dev in /sys/class/drm/card*/device; do
-    [[ -r $dev/mem_info_vram_used && $(<"$dev/vendor") == 0x1002 ]] || continue
-    node=$(<"$dev/numa_node")
-    if ((node >= 0)) && command -v taskset >/dev/null; then
-        pin=(taskset -c "$(<"/sys/devices/system/node/node$node/cpulist")")
-    fi
-    used=$(($(<"$dev/mem_info_vram_used") >> 20))
-    ((used < 1024)) ||
-        echo "warning: $used MiB of GPU memory are in use: another program may slow this run" >&2
-    break
-done
-
 juliaup status | awk -v c="$version" 'NR > 2 && ($1 == "*" ? $2 : $1) == (c "") {f = 1} END {exit !f}' ||
     { echo "installing Julia $version with juliaup"; juliaup add "$version"; }
 
@@ -98,7 +84,7 @@ commit=$(git -C "$root" rev-parse HEAD)
 rm -rf "$work"
 mkdir -p "$work" "$depot"
 (cd "$root" && git ls-files -z --cached --others --exclude-standard |
-    while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
+    while IFS= read -r -d '' f; do if [[ -e $f ]]; then printf '%s\0' "$f"; fi; done |
     tar --null -T - -cf -) | tar -xf - -C "$work"
 cd "$work"
 
@@ -127,6 +113,25 @@ report="$out/report.txt"
                 "   AMDGPU.jl  ", pkgversion(AMDGPU), "   Julia  ", VERSION)' 2>/dev/null
 } | tee "$report"
 
+# The device AMDGPU.jl uses, found in /sys by its PCI address: whether something else is on
+# it, and the CPUs beside it, for the CPU reference, where this job may use them.
+pin=()
+pci=$("${jl[@]}" -e 'using AMDGPU
+    id = zeros(UInt8, 32)
+    AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), AMDGPU.device().device)
+    print(lowercase(unsafe_string(pointer(id))))' 2>/dev/null) || pci=
+dev=/sys/bus/pci/devices/$pci
+if [[ -n $pci && -r $dev/mem_info_vram_used ]]; then
+    node=$(<"$dev/numa_node")
+    if ((node >= 0)); then
+        cpus=$(<"/sys/devices/system/node/node$node/cpulist")
+        if taskset -c "$cpus" true 2>/dev/null; then pin=(taskset -c "$cpus"); fi
+    fi
+    used=$(($(<"$dev/mem_info_vram_used") >> 20))
+    ((used < 1024)) ||
+        echo "warning: $used MiB of GPU memory are in use: another program may slow this run" >&2
+fi
+
 # One line per record of a script, and exit status 1 if one fails or there is none.
 judge() {
     python3 -I - "$1" <<'EOF'
@@ -154,6 +159,18 @@ sys.exit(bad)
 EOF
 }
 
+# `timeout` puts Julia in a process group of its own, which a Ctrl-C does not reach: each
+# script runs in the background, and an interrupt stops it and the run.
+child=
+# shellcheck disable=SC2329  # the trap calls it
+stop() {
+    trap - INT TERM
+    echo "stopped" >&2
+    if [[ -n $child ]]; then kill "$child" 2>/dev/null || true; wait "$child" || true; fi
+    exit 130
+}
+trap stop INT TERM
+
 fail=0
 for name in "${names[@]}"; do
     log="$out/$name.log" json="$out/$name.json"
@@ -163,7 +180,10 @@ for name in "${names[@]}"; do
     # No --backend: test/amdgpu/CLAUDE.md promises --json alone, and `auto` takes the GPU
     # wherever /dev/kfd is, or stops.
     ${pin[@]+"${pin[@]}"} timeout --kill-after=30 "${minutes}m" \
-        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" >"$log" 2>&1 || rc=$?
+        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" >"$log" 2>&1 &
+    child=$!
+    wait "$child" || rc=$?
+    child=
     s=$((SECONDS - start))
     lines=$(judge "$json" 2>&1) || ((rc)) || rc=record
     case $rc in

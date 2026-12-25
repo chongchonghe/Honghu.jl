@@ -1,6 +1,6 @@
 # Performance
 
-The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, and its memory.
+The speed of Honghu against Athena++ and AthenaK, the cost of one step per cell and per kernel, its scaling with threads, its speed on a GPU, a full set of test runs on one CPU and GPU node, and its memory.
 
 ## Speed against Athena++
 
@@ -143,6 +143,78 @@ println(512 * 256 * 256 * 20 / t / 1e6, " Mcell-updates/s")
 ```
 
 With `mhd = true, riemann = LLFMHD()` in `linear_wave` the same lines run the MHD wave. `test/amdgpu/linear_wave_gpu.jl` (with `--mhd` for MHD) checks the device against the CPU and measures it; `test/amdgpu/README.md` says how to set up ROCm for AMDGPU.jl.
+
+## A full test run on a CPU and GPU node
+
+Every test that a node with an AMD GPU can run, on 2026-12-25 at commit `2337d37`: the test suite, the scripts of `test/amdgpu/` on the GPU and on the CPU, and the CPU benchmarks. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5 (1.13.4 for the CPU scripts and benchmarks). Everything that ran passed:
+
+| Run | Result |
+|:---|:---|
+| Test suite, Julia 1.10 | 5953 of 5953 tests pass |
+| Test suite, Julia 1.13 | 5954 of 5954 tests pass |
+| Test suite, Julia 1.13, bounds checking on | 5840 of 5840 tests pass (without `test_performance.jl`) |
+| `test/amdgpu/` on the GPU, against `CPUThreads` | 12 of 12 scripts pass |
+| `test/amdgpu/` on the CPU, KernelAbstractions' CPU backend against `CPUThreads` | 11 of 11 scripts pass |
+
+Two sets did not run: `sinks_gpu.jl` on the CPU, because it has no CPU mode, and `test/gpu/`, which needs an NVIDIA GPU.
+
+The GPU scripts make 33 comparisons with the CPU, most of them over 500 steps and the sinks and the outflow particles over 100. In 23 the two states are identical to the bit. The other ten have a multigrid solve, particles or a cooling law that calls the device's own `log1p` or `^`. They agree to round-off, within a tolerance of $10^{-10}$. The difference is the largest over each variable's scale:
+
+| Script | Comparisons | Identical | Largest difference |
+|:---|---:|---:|---:|
+| `sedov` | 1 | 1 | 0 |
+| `linear_wave` | 1 | 1 | 0 |
+| `linear_wave_mhd` | 3 | 3 | 0 |
+| `boris` | 3 | 3 | 0 |
+| `flattening` | 4 | 4 | 0 |
+| `scalars_bcs` | 2 | 2 | 0 |
+| `tabulated_eos` | 4 | 4 | 0 |
+| `cooling` | 4 | 2 | $1.3\times10^{-12}$ |
+| `gravity` | 6 | 3 | $3.0\times10^{-12}$ |
+| `particles` | 2 | 0 | $5.5\times10^{-15}$ |
+| `sinks` | 2 | 0 | $5.6\times10^{-12}$ |
+| `sn_gravity` | 1 | 0 | $3.1\times10^{-14}$ |
+
+The throughput of the MI210, each the mean over 500 steps after two warm-up steps, with SSP-RK2 throughout:
+
+| Case | Grid | Mzcps |
+|:---|:---|---:|
+| Linear wave, PLM, LLF | $512\times256\times256$ | 452.8 |
+| Linear wave, MHD, PLM, LLFMHD | $512\times256\times256$ | 212.4 |
+| Sedov blast, PLM, HLLC | $256^3$ | 410.8 |
+| ... with self-gravity (isolated) | $256^3$ | 104.7 |
+| Blast in CGS units, tabulated equation of state, PLM, HLLC | $256^3$ | 407.6 |
+| Sedov blast, PPM, HLLC, shock flattening | $256^3$ | 299.7 |
+| Blast, PPM, HLLC, two mass scalars | $256^3$ | 201.5 |
+| Low-beta MHD blast, PPM, HLLD | $256^3$ | 167.0 |
+| ... with the adaptive Boris correction | $256^3$ | 150.4 |
+| Cooling supernova remnant, PPM, HLLC | $256^3$ | 299.7 |
+| Supernova remnant with cooling, self-gravity, a star and shock flattening | $256^3$ | 131.5 |
+| Jeans wave with self-gravity (periodic), PPM, HLLC | $256^3$ | 161.9 |
+| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 96.7 |
+| Collapse with 1000 sinks, PLM, HLLC | $128^3$ | 38.7 |
+
+On AthenaK's linear wave the MI210 runs at 98% (hydrodynamics) and 97% (MHD) of the speed measured on one GCD of an MI250X ([Speed against AthenaK](#speed-against-athenak)).
+
+The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script used cores of the other socket. The linear wave is `test/benchmarks_athenak.jl` at $128^3$, the best of three runs of 10 steps; the Sedov blast is `test/benchmarks_parallel.jl` at $128^3$, the best of seven steps:
+
+| Threads | Linear wave, hydro (Mzcps) | Linear wave, MHD (Mzcps) | Sedov blast (Mzcps) |
+|---:|---:|---:|---:|
+| 1 | 7.5 | 3.3 | 2.2 |
+| 8 | 25.0 | 5.3 | 13.3 |
+| 24 | 24.1 | 5.1 | 20.0 |
+
+The linear wave gains nothing beyond 8 threads. A STREAM-like triad on the same socket gives 28 GB/s on one thread and 30 to 32 GB/s on 4 to 24, so one core nearly fills the memory bandwidth of this socket, and more cores cannot help a step that waits for memory.
+
+To repeat the runs:
+
+```bash
+test/ci.sh -j --bounds                                                     # the suite
+test/ci-gpu.sh                                                             # test/amdgpu on the GPU, about 50 min
+julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # one of its scripts on the CPU
+taskset -c 0-23 julia --project=. test/benchmarks_athenak.jl --threads=1,8,24
+taskset -c 0-23 julia --project=. -t 24 test/benchmarks_parallel.jl 128
+```
 
 ## Memory
 

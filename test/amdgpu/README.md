@@ -6,7 +6,8 @@ states a reason for another, see `CLAUDE.md` here), then measures the throughput
 part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
 device path through KernelAbstractions' CPU backend.
 
-Every script runs unchanged on an AMD GPU and on the CPU, as AthenaK's one source runs on
+Every script but `sinks_gpu.jl`, which has no `--backend` and needs the GPU, runs unchanged
+on an AMD GPU and on the CPU, as AthenaK's one source runs on
 every Kokkos backend, chosen by `--backend`:
 
 - `--backend=auto` (the default) takes the GPU in a job given one (`SLURM_JOB_GPUS`,
