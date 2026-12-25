@@ -281,6 +281,7 @@ mutable struct TurbulenceDriver{T,A4<:AbstractArray{T,4},A3<:AbstractArray{T,3},
     amplitude::NTuple{3,Float64}
     bias::NTuple{3,Float64}
     valid::Bool                # `acc` holds the pattern of `step`
+    amax::T                    # the largest sum of |a_d| / dx_d in `acc`; NaN until asked for
     # on the simulation's backend
     const acc::A4              # the acceleration field, (3, grid.dims...)
     const tx::A3               # (cos, sin) of k_x x for each mode and x: (2, nmodes, dims[1])
@@ -330,7 +331,7 @@ function TurbulenceDriver(p::TurbulentDriving, g::CartesianGrid{T}) where {T}
     nrow = g.n[2] * g.n[3]
     d = TurbulenceDriver(p, ndim, t_turb, t_turb / p.updates_per_turnover, ou_var, sol_norm,
                          modes, ampl, ou, seed, -1, map(a -> a^1.5, p.amplitude),
-                         (0.0, 0.0, 0.0), false, allocate(g, 3), tabs[1], tabs[2], tabs[3],
+                         (0.0, 0.0, 0.0), false, T(NaN), allocate(g, 3), tabs[1], tabs[2], tabs[3],
                          zeros(T, 7, nm), zeros(T, 7, nm), Vector{NTuple{5,T}}(undef, nrow),
                          Vector{NTuple{14,T}}(undef, nrow))
     _decompose!(d)
@@ -438,6 +439,7 @@ function _evaluate_pattern!(d::TurbulenceDriver{T}, backend, box) where {T}
     launch!(backend, box, _turb_pattern_cell!, d.acc, d.tx, d.ty, d.tz, d.coef, nmodes(d),
             f...)
     d.valid = true
+    d.amax = T(NaN)
     return d
 end
 
@@ -585,6 +587,54 @@ function turbulence_step!(sim, t, dt)
     return sim
 end
 
+@inline _turb_rate_cell(i, j, k, acc, inv_dx) =
+    @inbounds abs(acc[1, i, j, k]) * inv_dx[1] + abs(acc[2, i, j, k]) * inv_dx[2] +
+              abs(acc[3, i, j, k]) * inv_dx[3]
+
+# The largest sum over directions of |a_d| / dx_d in the pattern of the step that starts
+# at `t`, reduced once per pattern. The call that ends a step has already moved on to the
+# pattern due at its end, so one is due here only where a run starts. `timestep` must not
+# change what the run does, and the amplitude is adjusted from the state the source call
+# sees, after the gravity kick and the cooling: that pattern is evaluated ahead, and the
+# driver put back as it was.
+function _turb_max_rate(sim, t)
+    d, g, backend = sim.turbulence, sim.grid, sim.hw.backend
+    T = eltype(sim.U)
+    box = interior_box(g)
+    old = nothing
+    if _pattern_due(d, t)
+        old = (copy(d.ou), d.seed, d.step, d.amplitude)
+        _advance_pattern!(d, t, velocity_dispersion(sim; weighting=d.params.dispersion_weighting))
+    end
+    d.valid || _evaluate_pattern!(d, backend, box)
+    if isnan(d.amax)
+        inv_dx = ntuple(a -> g.active[a] ? one(T) / g.dx[a] : zero(T), 3)
+        d.amax = launch_reduce(max, zero(T), backend, box, _turb_rate_cell, d.acc, inv_dx)
+    end
+    rate = d.amax
+    if old !== nothing
+        copyto!(d.ou, old[1])
+        d.seed, d.step, d.amplitude = old[2], old[3], old[4]
+        _decompose!(d)
+        d.valid = false
+    end
+    return rate
+end
+
+# The Courant step `dt = C / S`, S the largest sum over directions of the signal speeds
+# over dx, shortened for the speed that the driving adds within the step: the root of
+# (S + A dt) dt = C, A the driving's largest acceleration over dx (`_turb_max_rate`).
+# Without it, gas at rest under strong driving would take its first steps far above C.
+# It is C / S where A C << S^2, and sqrt(C / A) for gas with no speed of its own.
+_turbulence_timestep(::Nothing, sim, dt) = dt
+function _turbulence_timestep(d::TurbulenceDriver, sim, dt)
+    sim.t < d.params.stop_time || return dt
+    A = _turb_max_rate(sim, sim.t)
+    A == 0 && return dt
+    S = sim.cfl / dt
+    return 2 * sim.cfl / (S + sqrt(S * S + 4 * A * sim.cfl))
+end
+
 # Quokka's check: without `remove_mean_flow`, a net flow that the forcing has given the
 # gas past 10% of the dispersion is worth a warning.
 function _check_bias(d::TurbulenceDriver, t, vdisp)
@@ -605,7 +655,7 @@ function _turbulence_to(backend, d::TurbulenceDriver, g::CartesianGrid)
     nrow = host ? g.n[2] * g.n[3] : 0
     return TurbulenceDriver(d.params, d.ndim, d.t_turb, d.dt_pattern, d.ou_var, d.sol_norm,
                             copy(d.modes), copy(d.ampl), copy(d.ou), d.seed, d.step,
-                            d.amplitude, d.bias, false, mv(d.acc), mv(d.tx), mv(d.ty), mv(d.tz),
+                            d.amplitude, d.bias, false, T(NaN), mv(d.acc), mv(d.tx), mv(d.ty), mv(d.tz),
                             mv(d.coef), copy(d.coef_host), Vector{NTuple{5,T}}(undef, nrow),
                             Vector{NTuple{14,T}}(undef, nrow))
 end

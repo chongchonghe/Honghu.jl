@@ -250,5 +250,68 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         turbulence_step!(sim, 0.5 * d.t_turb, 1e-3)
         @test all(isfinite, sim.U)
     end
-end
 
+    @testset "the dispersion is weighted by volume, or by mass" begin
+        # half the box at rho = 1 with v = +-0.6 along x, half at rho = 3 with +-0.2, and a
+        # bulk flow of 5, which a variance about its own mean does not see:
+        # volume (0.36 + 0.04) / 2 = 0.2, mass (0.36 + 3 * 0.04) / 4 = 0.12
+        build = w -> begin
+            s = Simulation(n=(8, 8, 8), boundaries=Boundaries(Periodic()),
+                           turbulence=TurbulentDriving(velocity_dispersion=0.2, dispersion_weighting=w))
+            set_initial_conditions!((x, y, z) -> (rho=x < 0.5 ? 1.0 : 3.0, p=1.0,
+                                                  vx=5 + (y < 0.5 ? 1 : -1) * (x < 0.5 ? 0.6 : 0.2)), s)
+            s
+        end
+        s = build(:volume)
+        @test velocity_dispersion(s)[1] ≈ sqrt(0.2) rtol = 1e-12
+        @test velocity_dispersion(s; weighting=:mass)[1] ≈ sqrt(0.12) rtol = 1e-12
+        @test_throws ArgumentError velocity_dispersion(s; weighting=:density)
+        @test TurbulentDriving(velocity_dispersion=1).dispersion_weighting === :volume
+        # the adjustment aims with the weighting asked for: the lower dispersion drives harder
+        amps = map((:volume, :mass)) do w
+            q, ref = build(w), build(w).turbulence
+            t = 0.5 * ref.t_turb
+            Honghu._advance_pattern!(ref, t, velocity_dispersion(q; weighting=w))
+            turbulence_step!(q, t, 1e-6)
+            @test q.turbulence.amplitude == ref.amplitude
+            ref.amplitude[1]
+        end
+        @test amps[2] > amps[1]
+    end
+
+    @testset "the time step counts the speed the driving adds" begin
+        # gas at rest driven at Mach 20: with the step of the sound speed alone the Courant
+        # number after a step is well above the C asked for
+        s, _ = Honghu.Problems.turbulent_box(n=16, velocity_dispersion=20.0, amplitude=1.0)
+        hydro_dt = q -> Honghu._hydro_timestep_cons(q.U, q.eos, q.grid, q.cfl)
+        worst = 0.0
+        for _ in 1:20
+            dt = timestep(s)
+            S, A = s.cfl / hydro_dt(s), Honghu._turb_max_rate(s, s.t)
+            @test (S + A * dt) * dt ≈ s.cfl rtol = 1e-12
+            step!(s, dt)
+            worst = max(worst, s.cfl * dt / hydro_dt(s))
+        end
+        @test worst < 1.25 * s.cfl
+        # asking for the time step does not change the run: not before its first pattern,
+        # nor where that pattern depends on the state (t > 0.1 t_turb)
+        for t0 in (0.0, 0.5)
+            a, b = map(1:2) do _
+                q, _ = Honghu.Problems.turbulent_box(n=8, velocity_dispersion=2.0)
+                set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0, vx=sinpi(2y), vy=sinpi(2z),
+                                                      vz=sinpi(2x)), q)
+                q.t = t0 * q.turbulence.t_turb
+                q
+            end
+            for _ in 1:3
+                @test timestep(a) == timestep(a)
+                step!(a, 1e-3)
+                step!(b, 1e-3)
+            end
+            @test a.U == b.U && a.turbulence.seed == b.turbulence.seed
+        end
+        # and nothing is added once the driving has stopped
+        s, _ = Honghu.Problems.turbulent_box(n=8, velocity_dispersion=20.0, stop_time=0.0)
+        @test timestep(s) == hydro_dt(s)
+    end
+end

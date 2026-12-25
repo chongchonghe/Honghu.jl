@@ -93,6 +93,12 @@ The driving is a Strang-split source, applied for $\Delta t/2$ before the advanc
 
 The pattern is held constant over a step's two calls unless one falls due between them, so a new pattern starts at the first call at or after its time, up to one step late: the splitting is second order in $\Delta t$ while a pattern lasts, and first order across the changes of pattern.
 
+The time step counts the speed the driving adds within it. With $S$ the largest sum over directions of the signal speeds over $\Delta x_d$, and $A$ the largest $\sum_d|a_d|/\Delta x_d$ of the pattern, the step is the root of
+
+$$(S + A\,\Delta t)\,\Delta t = C,$$
+
+which is close to the Courant step $C/S$ once the gas moves at the target dispersion, and shorter for gas at rest under strong driving, which would otherwise take its first steps far above $C$. Quokka has no such limit. $A$ is one maximum over the grid per pattern.
+
 The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has 96 modes. It is evaluated once per pattern into an array of three values per cell; a source call between patterns is a sum over the cells and a kick. Quokka evaluates the sum in every call, two per step. The sin and cos of each mode along each direction are tabulated once, as in Quokka, so the sum needs no transcendental function.
 
 ## 4. Limitations
@@ -100,7 +106,6 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 - Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
 - No dual energy: the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
 - No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
-- The Courant condition does not see the acceleration of the turbulence driving. It limits the step by the speeds before the kick, so strong driving of gas at rest (a target of Mach 10 or more) takes its first steps at a Courant number above the one asked for, and at a high enough Mach number the run fails. Start such a run with `step!(sim, dt)` and a smaller `dt` until the gas moves.
 - A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
 
 ## References

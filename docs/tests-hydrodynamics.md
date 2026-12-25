@@ -165,20 +165,20 @@ Quokka's driven-turbulence test: gas at rest in a periodic box, stirred by [turb
 
 ![The volume-weighted velocity dispersion against time, in turnover times, with the target and Quokka's tolerance.](figures/turbulence_vdisp.png)
 
-The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1915, 4.3% below the target and inside Quokka's 7.5%, after 2952 steps with no floor repair.
+The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1920, 4.0% below the target and inside Quokka's 7.5%, after 2953 steps with no floor repair.
 
 The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean but its momentum does not, where the density correlates with it. The table runs the box for four turnover times at Mach 0.2 with the natural mix, and at Mach 2 with compressive driving, with and without `remove_mean_flow`, and gives the mean velocity of the gas, its momentum over its mass, against the dispersion:
 
 | driving | `remove_mean_flow` | dispersion at $4\,t_\mathrm{turb}$ | mean gas velocity / dispersion | floor repairs |
 |:---|:---|---:|---:|---:|
 | Mach 0.2, natural mix | `false` (Quokka's default) | 0.192 | $3.7\times10^{-3}$ | 0 |
-| Mach 0.2, natural mix | `true` (Honghu's default) | 0.191 | $1.2\times10^{-16}$ | 0 |
-| Mach 2, compressive | `false` (Quokka's default) | 2.207 | $9.2\times10^{-2}$ | 0 |
-| Mach 2, compressive | `true` (Honghu's default) | 2.166 | $7.8\times10^{-16}$ | 0 |
+| Mach 0.2, natural mix | `true` (Honghu's default) | 0.192 | $3.1\times10^{-16}$ | 0 |
+| Mach 2, compressive | `false` (Quokka's default) | 2.201 | $9.2\times10^{-2}$ | 0 |
+| Mach 2, compressive | `true` (Honghu's default) | 2.163 | $3.8\times10^{-16}$ | 0 |
 
 In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, close to the 10% at which Quokka warns. Removing it leaves round-off, and changes the dispersion by 2% or less.
 
-The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.56 ms with the field kept, 23.7 ms when it evaluates the mode sum, as Quokka's does in every call; a step takes 41.7 ms. Two calls per step that each sum the modes would cost more than the step. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
+The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.46 ms with the field kept, 14.0 ms when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 35.6 ms with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
 
 ## 7. What the unit tests check
 
@@ -189,6 +189,8 @@ The unit tests check:
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
 - conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$;
 - the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, an amplitude factor and its adjustment to a given dispersion, to $10^{-14}$ of the field (measured $8\times10^{-16}$);
+- the velocity dispersion weighted by volume and by mass against exact values, with a bulk flow that must not count, and that the amplitude is adjusted to the weighting asked for;
+- the time step under driving at Mach 20 from rest: the Courant number after each step stays within 1.25 of $C$ (measured 1.003; 9.6 without the driving's limit), and asking for the time step does not change the run;
 - the projection of each mode: normal to $\mathbf k$ with solenoidal weight 1 and parallel to it with weight 0, to round-off;
 - the stationary variance of the Ornstein-Uhlenbeck process, to 3% over 400 patterns (measured 0.4%);
 - the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box over whole steps with hydrodynamics and MHD, and in a single kick with the adaptive Boris correction (whose advance conserves $(\rho+\rho_A)\mathbf u$, not $\rho\mathbf u$); it changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;

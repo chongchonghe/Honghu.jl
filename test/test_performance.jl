@@ -358,6 +358,10 @@ end
         @allocated f()
     end
     @test per_pattern[2] <= per_pattern[1] + 1024
+    # the time step's limit: a maximum over the cached field, once per pattern
+    s, _ = P.turbulent_box(n=16)
+    step!(s)
+    @test bytes_per_cell(() -> (s.turbulence.amax = NaN; Honghu.timestep(s)), s) < 8.0
     @test per_pattern[2] / 32^3 < 8.0
 end
 

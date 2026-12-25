@@ -179,8 +179,8 @@ CPU) with 100 patterns per turnover, against `CPUThreads`, to `1e-10` of each va
 dispersion and the mean the kick removes are device reductions); the same patterns and
 amplitudes are reported. Then the throughput of the box at `n^3` (default 256, 64 on the CPU) with and
 without driving, and a source call and a pattern evaluation timed alone. On one MI250X
-GCD (ROCm 6.4.1) the three cases agree to 1.7e-14, 8.4e-12 and 6.5e-15; at 256^3 the box
-runs at 273.5 million cell updates per second, 356.0 without driving, a source call
+GCD (ROCm 6.4.1) the three cases agree to 2.4e-14, 5.3e-13 and 6.6e-15; at 256^3 the box
+runs at 273.3 million cell updates per second, 355.4 without driving, a source call
 taking 6 ms and a pattern 20 ms:
 
 ```bash

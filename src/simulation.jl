@@ -1324,7 +1324,8 @@ end
 """
     timestep(sim)
 
-The step size allowed by the CFL conditions of the enabled physics.
+The step size allowed by the CFL conditions of the enabled physics. With turbulence
+driving, the hydro condition counts the speed the driving adds within the step.
 
 With radiation enabled the hydro step is additionally capped so that it needs no
 more than `sim.max_radiation_substeps` radiation substeps.
@@ -1341,6 +1342,7 @@ function timestep(sim::Simulation{T}) where {T}
         else
             dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
         end
+        dt = _turbulence_timestep(sim.turbulence, sim, dt)
     end
     if has_radiation(sim)
         dtr = _rad_dt(sim)

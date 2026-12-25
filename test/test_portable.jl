@@ -1058,6 +1058,7 @@ end
         # compounded over 30 steps (measured 5e-13 of the momentum's scale)
         @test _close(a.U, b.U; rtol=1e-11)
         @test all(isapprox.(a.turbulence.amplitude, b.turbulence.amplitude; rtol=1e-12))
+        @test isapprox(Honghu.timestep(a), Honghu.timestep(b); rtol=1e-11)
         case === :boris && @test all(>(0), a.mw.rhoA[1, Honghu.interior_box(a.grid)...])
         # one kick on the device gives the gas no momentum (the mean is the device's sum)
         box = Honghu.interior_box(b.grid)
