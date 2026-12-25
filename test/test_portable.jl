@@ -516,8 +516,11 @@ end
         exact = !startswith(name, "cooling")
         same(x, y) = exact ? x.U == y.U && all(d -> x.B[d] == y.B[d], 1:3) :
                      near(x.U, y.U) && all(d -> nearb(x.B[d], y.B[d]), 1:3)
+        # in units of the largest |b| over a cell: the cooling cases are in CGS, where the
+        # divergence itself is of order 1e-24
         same_div(x, y) = exact ? Honghu.divergence_b(x) == Honghu.divergence_b(y) :
-                         maximum(abs, Honghu.divergence_b(x) .- Honghu.divergence_b(y)) < 1e-12
+                         maximum(abs, Honghu.divergence_b(x) .- Honghu.divergence_b(y)) * minimum(x.grid.dx) <=
+                         1e-12 * maximum(b -> maximum(abs, b), x.B.b)
         # the backend swapped on the host arrays: the three-pass sweeps of the CPU
         # path become fused ones off it, so this checks `FaceStates` in the MHD sweep
         a, b = mk(), mk()

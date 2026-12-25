@@ -216,6 +216,7 @@ end
         sim, tmax = P.linear_wave(; nx=n, ny=1, nz=1, amplitude=1e-6)
         U0 = copy(sim.U)
         run!(sim; tmax, verbose=false)
+        @test nrepaired(sim) == 0
         return P.linear_wave_errors(sim, U0).rms / 1e-6
     end
     e32, e64 = err(32), err(64)
@@ -239,6 +240,35 @@ end
     end
     @test growth() < 1.1
     @test growth(cfl=0.9) > 10           # the case the default avoids
+end
+
+@testset "the default Courant number is stable in fast flow along an axis" begin
+    # Gas moving along x at Mach M puts 0.9 (M + 1)/(M + 3) of the 3D default on x: 0.85 at
+    # Mach 30 and 0.88 at Mach 100. In gas at rest that share is unstable (above), here it is
+    # not: the largest density deviation of a sound wave with noise, over that at the start.
+    function growth(M; mhd, kw...)
+        sim = Simulation(; n=(64, 8, 8), xhi=(1.0, 1 / 8, 1 / 8), eos=IdealGas(gamma=5 / 3),
+                         boundaries=Boundaries(Periodic()), mhd, kw...)
+        B = mhd ? (bx=0.5, by=0.5, bz=0.0) : (;)
+        set_initial_conditions!(sim) do x, y, z
+            s = 1e-6 * (sinpi(2x) + 0.1sin(1e4x + 3e4y + 7e4z))
+            merge((rho=1 + s, vx=M + s, p=0.6 * (1 + 5 / 3 * s)), B)
+        end
+        dev() = maximum(abs, view(sim.U, 1, Honghu.interior_box(sim.grid)...) .- 1)
+        d0 = dev()
+        largest = 1.0
+        for _ in 1:500
+            step!(sim)
+            largest = max(largest, dev() / d0)
+            largest > 100 && break
+        end
+        return largest
+    end
+    for mhd in (false, true), M in (30.0, 100.0)
+        @test growth(M; mhd) < 1.1       # measured at most 1.013
+    end
+    # the measure sees an unstable step: at 1.1 the wave grows 1e4 times in about 100 steps
+    @test growth(30.0; mhd=false, cfl=1.1) > 100
 end
 
 @testset "integrators" begin
