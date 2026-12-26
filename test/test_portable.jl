@@ -1036,6 +1036,63 @@ end
                    rtol=1e-12)
 end
 
+# A driven box for the device-path test: Quokka's at 8^3, or a 2D one with the
+# amplitude adjusted from the mass-weighted dispersion.
+function _turb_box(case)
+    if case === :twod
+        s = Simulation(n=(16, 16, 1), boundaries=Boundaries(Periodic()),
+                       turbulence=TurbulentDriving(velocity_dispersion=0.2, updates_per_turnover=100,
+                                                   dispersion_weighting=:mass))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.3sinpi(2x), p=1.0), s)
+        return s
+    elseif case === :boris
+        # a field strong enough for an inertia in every cell, so that the kick and the
+        # sums it takes the mean from use `rhoA`
+        s = Simulation(n=(8, 8, 8), eos=IdealGas(gamma=1.001), boundaries=Boundaries(Periodic()),
+                       mhd=true, boris=AdaptiveBoris(0.5),
+                       turbulence=TurbulentDriving(velocity_dispersion=0.2, wavenumbers=(2, 3),
+                                                   amplitude=0.2, updates_per_turnover=100))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x), p=1 / 1.001, bx=2.0), s)
+        return s
+    end
+    return Honghu.Problems.turbulent_box(n=8, updates_per_turnover=100)[1]
+end
+
+@testset "turbulence driving on the device path" begin
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2))]
+    # 100 patterns per turnover, so that 30 steps see several, the last ones adjusted
+    for case in (:hydro, :boris, :twod), be in backends
+        a = _turb_box(case)
+        b = Honghu.on_backend(_turb_box(case), be)
+        for _ in 1:30
+            dt = Honghu.timestep(a)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        @test a.turbulence.step == b.turbulence.step > 3
+        # the pattern is the same arithmetic per cell, but the dispersion and the mean the
+        # kick removes are sums in the device's order: the state agrees to round-off
+        # compounded over 30 steps (measured 5e-13 of the momentum's scale)
+        @test _close(a.U, b.U; rtol=1e-11)
+        @test all(isapprox.(a.turbulence.amplitude, b.turbulence.amplitude; rtol=1e-12))
+        @test isapprox(Honghu.timestep(a), Honghu.timestep(b); rtol=1e-11)
+        case === :boris && @test all(>(0), a.mw.rhoA[1, Honghu.interior_box(a.grid)...])
+        # one kick on the device gives the gas no momentum (the mean is the device's sum)
+        box = Honghu.interior_box(b.grid)
+        mom() = [sum(b.U[v, box...]) for v in (Honghu.IMX, Honghu.IMY, Honghu.IMZ)]
+        p0, scale = mom(), sum(abs, b.U[Honghu.IMX, box...])
+        U0 = copy(b.U)
+        turbulence_step!(b, b.t, 0.01)
+        @test b.U != U0
+        @test maximum(abs, mom() .- p0) <= 1e-12 * scale
+        # and back to the host, which continues the run
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        step!(c, Honghu.timestep(c))
+        @test c.turbulence.step >= b.turbulence.step
+    end
+end
+
 _cell_dependent_length(u, x, y, z, t, dt, order) = x > 0.5 ? u : (u[1], u[2], u[3], u[4])
 _throws_on_ones(u, x, y, z, t, dt, order) =
     u[5] > u[1] ? Tuple(collect(u)) : throw(DomainError(u[5], "no internal energy"))

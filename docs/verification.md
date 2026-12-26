@@ -20,6 +20,7 @@ The example scripts are in [`examples/`](https://github.com/chongchonghe/Honghu.
 | [`linear_wave`](reference/problems.qmd#linear_wave) | AthenaK's 3D oblique linear wave (sound wave): second-order convergence in 3D; also AthenaK's performance test | the initial condition, after one period | | [performance](performance.md#speed-against-athenak) |
 | [`kelvin_helmholtz`](reference/problems.qmd#kelvin_helmholtz) | 2D shear instability, exact conservation | none | | |
 | [`sedov_blast`](reference/problems.qmd#sedov_blast) | 3D strong explosion, spherical symmetry on a Cartesian grid | the Sedov-Taylor radius | yes |  |
+| [`turbulent_box`](reference/problems.qmd#turbulent_box) | turbulence driving: the dispersion it settles at, the momentum it adds, its pattern against Quokka's TurbGen | the target dispersion, within Quokka's 7.5%; Quokka's own run, within 2.1% after one turnover; TurbGen's pattern to round-off | | [Hydrodynamics test problems](tests-hydrodynamics.md#driven-turbulence) |
 
 The setups and the results: [Hydrodynamics test problems](tests-hydrodynamics.md).
 

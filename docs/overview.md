@@ -1,6 +1,6 @@
 # Overview of the methods
 
-Honghu solves hydrodynamics or ideal MHD, coupled to radiation transport, self-gravity, particles, photochemistry and radiative cooling, on a uniform Cartesian grid in one, two or three dimensions. Each module has its own page; this page says what each solves and how a time step combines them.
+Honghu solves hydrodynamics or ideal MHD, coupled to radiation transport, self-gravity, particles, photochemistry, radiative cooling and turbulence driving, on a uniform Cartesian grid in one, two or three dimensions. Each module has its own page; this page says what each solves and how a time step combines them.
 
 ## What is solved
 
@@ -13,24 +13,26 @@ Honghu solves hydrodynamics or ideal MHD, coupled to radiation transport, self-g
 | Particles            | point masses that gravitate with the gas; sinks; massive stars that explode as supernovae | cloud-in-cell deposit and interpolation, kick-drift-kick; supernovae as heat plus the terminal momentum                        | [Particles](particles.md)                                    |
 | Photochemistry       | a chemical network lit by ionizing photons                                                | operator splitting, an error-controlled Rosenbrock integrator per cell                                                         | [Photochemistry](photochemistry.md)                          |
 | Radiative cooling    | optically thin cooling and heating, from a table resampled from Grackle or another law    | Strang splitting, exact integration of the table's rate per cell                                                               | [Radiative cooling](cooling.md)                              |
+| Turbulence driving   | a stochastic acceleration that stirs the gas towards a velocity dispersion                | Fourier modes driven by an Ornstein-Uhlenbeck process (Federrath et al. 2010), Strang splitting                               | [Hydrodynamics](hydrodynamics.md#turbulence-driving)       |
 
 ## The structure of a step
 
 The modules are combined by operator splitting. A step of length $\Delta t$ is
 
-$$K_{\Delta t/2}\;C_{\Delta t/2}\;S_{\Delta t/2}\;\big[H_{\Delta t}\;R_{\Delta t}\;D_{\Delta t}\big]\;S_{\Delta t/2}\;C_{\Delta t/2}\;K_{\Delta t/2}\;F,$$
+$$K_{\Delta t/2}\;C_{\Delta t/2}\;T_{\Delta t/2}\;S_{\Delta t/2}\;\big[H_{\Delta t}\;R_{\Delta t}\;D_{\Delta t}\big]\;S_{\Delta t/2}\;T_{\Delta t/2}\;C_{\Delta t/2}\;K_{\Delta t/2}\;F,$$
 
 applied from left to right:
 
 - $K$ is the gravity kick, $-\rho\nabla\phi$ on the gas and the particles, for half a step;
 - $C$ is the radiative cooling, for half a step, when `cooling` is set;
+- $T$ is the turbulence driving, for half a step, when `turbulence` is set, at the time of the step's start before the advance and of its end after it;
 - $S$ is the user's source terms, for half a step, in forward order before the advance and in reverse order after it;
 - $H$ is the hydrodynamic (or MHD) step, with its own Runge-Kutta stages;
 - $R$ is the radiation, in $N_\mathrm{sub} = \lceil \Delta t/\Delta t_\mathrm{rad}\rceil$ substeps of IMEX PD-ARS, with the chemistry after each substep;
 - $D$ is the drift of the particles, followed by the sinks' accretion and formation;
 - $F$ is the feedback of the particles: the supernovae of the stars whose death times fall in the step.
 
-The outer sequence is a palindrome, so gravity, the cooling and the user's sources are second order in time. The split between hydrodynamics and radiation inside the brackets is a Lie split, first order, as in Quokka. A radiation energy source, such as a star, is not one of the $S$: it is part of the implicit coupling, so that a stiff emission term stays stable.
+The outer sequence is a palindrome, so gravity, the cooling and the user's sources are second order in time, and so is the driving while a forcing pattern lasts; a new pattern starts at the first call after its time, which is first order ([Hydrodynamics](hydrodynamics.md#in-the-step)). The split between hydrodynamics and radiation inside the brackets is a Lie split, first order, as in Quokka. A radiation energy source, such as a star, is not one of the $S$: it is part of the implicit coupling, so that a stiff emission term stays stable.
 
 ## The time step
 
@@ -38,6 +40,7 @@ The step is the smallest of the limits of the active physics:
 
 - the hydrodynamic Courant condition, $\Delta t \le C/\max\sum_d(|v_d| + c_s)/\Delta x_d$ with $C = 0.3D$ by default on cubic cells, $D$ the number of active directions, the fast magnetosonic speed taking the place of $c_s$ with MHD;
 - with radiation, at most 10 radiation substeps per step: $\Delta t \le 10\,\Delta t_\mathrm{rad}$, with $\Delta t_\mathrm{rad} = C_\mathrm{rad}/(\hat c\sum_d 1/\Delta x_d)$ and $C_\mathrm{rad} = 0.3$;
+- with turbulence driving, the Courant condition counts the speed the driving adds within the step ([Hydrodynamics](hydrodynamics.md#in-the-step));
 - with particles, no particle may cross more than half of a cell.
 
 Self-gravity adds no limit of its own. The Courant condition does not see the gravitational acceleration, but it keeps the step below the free-fall time wherever the grid resolves the Jeans length $\lambda_J$: with the sound speed alone, $\Delta t/t_\mathrm{ff} \lesssim 3.3\,C\,\Delta x/\lambda_J$. Only a gas whose Jeans length the grid does not resolve, such as a nearly pressureless one, can take a longer step; such a run passes its own step to `step!`. Without hydrodynamics, the step is the radiation step.
@@ -58,6 +61,7 @@ Self-gravity adds no limit of its own. The Courant condition does not see the gr
 | Self-gravity                            | cell-centred geometric multigrid (V-cycles of red-black Gauss-Seidel, BiCGStab at the bottom); isolated boundaries by James (1977)                                                                                                                                           |
 | Particles                               | cloud-in-cell deposit, the same weights for the interpolation, kick-drift-kick; supernovae deposited over a sphere of 3 cells, with the terminal momentum where the kernel does not resolve the remnant (He et al. 2026)                                                     |
 | Photochemistry                          | networks generated by JAFF; a Rosenbrock integrator with error control, or one backward-Euler step                                                                                                                                                                           |
+| Turbulence driving                      | TurbGen's Fourier modes and Ornstein-Uhlenbeck process (Federrath et al. 2010, 2022), the same pattern as Quokka's for the same seed; the field kept between patterns, the mean momentum it gives removed                                                     |
 | Radiative cooling                       | Quokka's resampled Grackle table, bilinear in its fast logarithm; its rate integrated exactly per cell (Townsend 2009), or Quokka's Heun-Euler pair with error control for any law                                                                                           |
 
 ## Where Honghu departs from Quokka
@@ -73,6 +77,7 @@ Many of Honghu's methods are those of Quokka (Wibking & Krumholz 2022). Honghu d
 - **Particle storage.** Components are fields of a `NamedTuple`, resolved when the code compiles, in place of Quokka's per-type tables of indices kept by hand ([Particles](particles.md#particle-types-components-and-physics-modules)).
 - **Species fluxes with local Lax-Friedrichs.** The flux of a species is the mass flux times the upwind mass fraction, so a uniform $X_s$ is advected exactly; with LLF this is less diffusive than Quokka's flux ([Photochemistry](photochemistry.md#advection-of-the-species)).
 - **Integration of the cooling table.** Honghu integrates the table's interpolated rate exactly, piece by piece in its fast-log coordinate; Quokka integrates it with an explicit adaptive Heun-Euler pair. Over 480 cells of the table the pair with Quokka's tolerances misses the exact energy by up to $6\times10^{-3}$ and runs out of substeps in 28, while the exact solver has no failures and costs 30 times less ([Radiative cooling](cooling.md#choice-of-the-solver)). Quokka's pair remains as `HeunEulerCooling`, which reproduces Quokka's run of its cooling test to $10^{-4}$.
+- **Turbulence driving.** The forcing pattern is TurbGen's, as in Quokka, to round-off, except that a mode exactly on the shell's edge is always driven, where TurbGen drops some at some box lengths. Three changes: the net momentum that the density-weighted forcing gives the gas is removed in every call by default, where Quokka's default leaves it and warns; the acceleration field is evaluated once per pattern and kept, where Quokka sums the modes in every call; and the time step counts the speed the driving adds, without which gas at rest under strong driving takes its first steps far above the Courant number ([Hydrodynamics](hydrodynamics.md#in-the-step); the table in [Hydrodynamics test problems](tests-hydrodynamics.md#driven-turbulence)). `remove_mean_flow = false` gives Quokka's default back.
 - **MHD in one and two dimensions.** Quokka runs MHD in 3D only. Here a 2D run equals the same problem in a periodic box four cells deep to the bit ([Magnetohydrodynamics](mhd.md#one-and-two-dimensions)).
 
 Two methods were developed in Honghu first: the adaptive reduced speed of light ([Radiation transport](radiation.md#the-adaptive-rsla)) and the adaptive Boris correction ([Boris correction](boris.md)). What Quokka has and Honghu does not is listed below and under each module's limitations.

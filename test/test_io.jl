@@ -5,7 +5,7 @@
         f = save_checkpoint(sim, joinpath(dir, "chk"))
         @test isfile(f)
         @test endswith(f, ".honghu")
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        @test read(f)[1:8] == b"HONGHU\x00\x05"
 
         sim2, _ = P.sod_shock_tube(nx=64)
         load_checkpoint!(sim2, f)
@@ -39,7 +39,7 @@ end
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         v2 = joinpath(dir, "v2.honghu")
-        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[121:end]))
+        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[129:end]))
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, v2)
         @test sim2.U == sim.U
@@ -48,19 +48,44 @@ end
 end
 
 @testset "format-3 checkpoints still load" begin
-    # format 3 is format 4 without the particle block, here its count of types
+    # format 3 is format 4 without the particle block, here its count of types, and
+    # format 4 is format 5 without the turbulence flag (bytes 121 to 128)
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         v3 = joinpath(dir, "v3.honghu")
-        write(v3, vcat(b"HONGHU\x00\x03", raw[9:end-8]))
+        write(v3, vcat(b"HONGHU\x00\x03", raw[9:120], raw[129:end-8]))
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, v3)
         @test sim2.U == sim.U
         # it holds no particles, so a simulation with particle types refuses it
         b, _ = P.binary_orbit(n=16)
         @test_throws ErrorException load_checkpoint!(b, v3)
+    end
+end
+
+@testset "format-4 checkpoints still load, particles included" begin
+    # format 4 is format 5 without the turbulence flag (bytes 121 to 128)
+    mktempdir() do dir
+        a, _ = P.binary_orbit(n=16, separation=4)
+        for _ in 1:3
+            step!(a)
+        end
+        raw = read(save_checkpoint(a, joinpath(dir, "bin")))
+        v4 = joinpath(dir, "v4.honghu")
+        write(v4, vcat(b"HONGHU\x00\x04", raw[9:120], raw[129:end]))
+        b, _ = P.binary_orbit(n=16, separation=4)
+        @test b.particles.gravitating.data != a.particles.gravitating.data
+        load_checkpoint!(b, v4)
+        @test b.U == a.U && (b.t, b.step) == (a.t, a.step)
+        @test b.particles.gravitating.data == a.particles.gravitating.data
+        # it holds no driving, so a driven simulation refuses it
+        s, _ = P.sod_shock_tube(nx=8)
+        raw = read(save_checkpoint(s, joinpath(dir, "sod")))
+        write(v4, vcat(b"HONGHU\x00\x04", raw[9:120], raw[129:end]))
+        d = Simulation(n=(8, 1, 1), turbulence=TurbulentDriving(velocity_dispersion=0.2))
+        @test_throws "holds no turbulence driving" load_checkpoint!(d, v4)
     end
 end
 
@@ -115,7 +140,7 @@ end
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         old = joinpath(dir, "chk.h3d")
-        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[121:end]))
+        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[129:end]))
 
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, old)
@@ -132,7 +157,7 @@ end
         # works: the path is kept as given, and the file is in the new format
         f = save_checkpoint(sim, joinpath(dir, "run.h3d"))
         @test f == joinpath(dir, "run.h3d")
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        @test read(f)[1:8] == b"HONGHU\x00\x05"
         sim3, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim3, joinpath(dir, "run.h3d"))
         @test sim3.U == sim.U

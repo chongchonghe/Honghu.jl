@@ -197,6 +197,21 @@ julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps]
 julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal
 ```
 
+`turbulence_gpu.jl` runs turbulence driving: Quokka's driven box (`turbulent_box`) at
+32^3, compressive driving at Mach 2 with the mass-weighted dispersion at 32^3, and a
+driven MHD box with the adaptive Boris correction at 32x24x16, 500 steps each (100 on the
+CPU) with 100 patterns per turnover, against `CPUThreads`, to `1e-10` of each variable's scale (the
+dispersion and the mean the kick removes are device reductions); the same patterns and
+amplitudes are reported. Then the throughput of the box at `n^3` (default 256, 64 on the CPU) with and
+without driving, and a source call and a pattern evaluation timed alone. On one MI250X
+GCD (ROCm 6.4.1) the three cases agree to 2.4e-14, 5.3e-13 and 6.0e-15; at 256^3 the box
+runs at 273.0 million cell updates per second, 354.7 without driving, a source call
+taking 6 ms and a pattern 18 ms:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu]
+```
+
 `sn_remnant_quokka.jl` is Honghu's side of the benchmark against Quokka in
 `docs/performance.md` ("A supernova remnant against Quokka"): `sn_remnant` at 64^3 to
 five shell-formation times, and the throughput at 64^3, 128^3 and 256^3. It compares with
