@@ -161,6 +161,33 @@ function write_vtk(sim::Simulation{T}, path::AbstractString;
     return fn
 end
 
+# The number of the next snapshot of `run!` in the series `prefix_NNNNN.vti`, and whether the
+# last one already holds the state of `sim`, by its time and step. A simulation that has taken
+# no step starts a series at 0; one that has, continued or restarted from a checkpoint, goes on
+# after the highest number there, so that it never writes over the snapshots before it.
+function _next_snapshot(sim::Simulation, prefix::AbstractString)
+    dir, stem = dirname(prefix), Base.basename(prefix) * "_"
+    (sim.step == 0 || !isdir(dir)) && return 0, false
+    last, file = -1, ""
+    for f in readdir(dir)
+        startswith(f, stem) && endswith(f, ".vti") || continue
+        digits = chop(f; head=length(stem), tail=4)
+        length(digits) >= 5 && all(isdigit, digits) || continue
+        n = tryparse(Int, digits)
+        n !== nothing && n > last && ((last, file) = (n, f))
+    end
+    return last + 1, last >= 0 && _vtk_time_step(joinpath(dir, file)) == (Float64(sim.t), sim.step)
+end
+
+# The time and step a `.vti` file of `write_vtk` carries as field data, or `nothing`.
+function _vtk_time_step(path::AbstractString)
+    head = String(open(f -> read(f, 2048), path))    # the field data come first in the file
+    t = match(r"Name=\"TimeValue\"[^>]*>([^<]*)<", head)
+    c = match(r"Name=\"CYCLE\"[^>]*>([^<]*)<", head)
+    (t === nothing || c === nothing) && return nothing
+    return parse(Float64, t[1]), parse(Int, c[1])
+end
+
 """
     write_line(sim, path; dir = 1, at = nothing)
 
@@ -254,10 +281,13 @@ end
 
 # --- checkpoints -------------------------------------------------------------
 
+# Format 5 adds the box, `xlo` and `xhi`, after the magnetic-field flag, so that a file is
+# not read into a simulation with as many cells of another size or place.
+const _CHECKPOINT_MAGIC = b"HONGHU\x00\x05"
 # Format 4 appends the particles: the number of sets, and per set its name, its type, its
 # particle count and its components (name, kind, values per particle) followed by
 # their values. Formats 1 to 3 hold no particles.
-const _CHECKPOINT_MAGIC = b"HONGHU\x00\x04"
+const _CHECKPOINT_MAGIC_V4 = b"HONGHU\x00\x04"
 # Format 3 adds a flag for the magnetic field after the row counts, and after `R`
 # the three face-centred arrays of `sim.B`, ghost faces included, so that an MHD
 # run restarts with its field and a file with a field is not read into a
@@ -283,15 +313,16 @@ the state is the cell-centred `U` and the face-centred field `sim.B`, ghost
 faces included. The file extension `.honghu` is added unless the path already
 ends in `.honghu`, or in `.h3d`, the extension from the package's old name: a
 script that saves to and loads from a fixed `.h3d` path keeps working. The file
-is written in the current format either way, format 4:
+is written in the current format either way, format 5:
 
 | bytes | content |
 |:---|:---|
-| 8 | the magic `HONGHU\x00\x04` |
+| 8 | the magic `HONGHU\x00\x05` |
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
 | 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
+| 24, 24 | the edges of the box, `xlo` and `xhi`, three `Float64` each |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
@@ -312,6 +343,9 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
         write(f, Int64(has_radiation(sim) ? 1 : 0))
         write(f, Int64(size(sim.U, 1)), Int64(size(sim.R, 1)))
         write(f, Int64(has_mhd(sim) ? 1 : 0))
+        for x in (g.xlo..., g.xhi...)
+            write(f, Float64(x))
+        end
         write(f, sim.U)
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
@@ -342,7 +376,16 @@ _kind_code(c::Symbol) = (k = PARTICLE_COMPONENTS[c][1]; k === :real ? 0 : k === 
 _values_per_particle(::Vector{T}) where {T} = 1
 _values_per_particle(::Vector{SVec{N,T}}) where {N,T} = N
 
-# The particle header of a format-4 file, checked against the simulation's types,
+# Whether `lo` and `hi`, read from a checkpoint, are the edges of the grid's box, to the
+# round-off of the edges themselves: a setup may compute them in another order.
+function _same_box(g::CartesianGrid{T}, lo, hi) where {T}
+    return all(1:3) do d
+        tol = 8 * eps(max(abs(g.xlo[d]), abs(g.xhi[d])))
+        abs(T(lo[d]) - g.xlo[d]) <= tol && abs(T(hi[d]) - g.xhi[d]) <= tol
+    end
+end
+
+# The particle header of a file of format 4 or later, checked against the simulation's types,
 # skipping the values: returns the particle count of each type, or throws.
 function _read_particle_header(f, sim)
     nt = Int(read(f, Int64))
@@ -373,7 +416,7 @@ function _read_particle_header(f, sim)
     return counts
 end
 
-# Read the particles of a format-4 file, whose header `_read_particle_header` has
+# Read the particles of a file of format 4 or later, whose header `_read_particle_header` has
 # already checked: each component resized to its count and read.
 function _read_particles!(f, sim, counts)
     read(f, Int64)
@@ -398,10 +441,12 @@ end
     load_checkpoint!(sim, path) -> sim
 
 Restore a simulation from a checkpoint written by [`save_checkpoint`](@ref).
-The grid, floating-point precision, presence of radiation and of a magnetic
+The grid (its cell counts, ghost widths and, to round-off, the edges of its box),
+floating-point precision, presence of radiation and of a magnetic
 field, and the number of gas and radiation variables (hence of mass scalars) must
 match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step`
-or the state. A checkpoint of format 2 holds no magnetic field, so it loads only
+or the state. A checkpoint of format 1 to 4 does not hold the box, so that of `sim` is
+taken as it is: check that it is the one the file was written with. A checkpoint of format 2 holds no magnetic field, so it loads only
 into a simulation without MHD; one of format 1 and a `.h3d` checkpoint, written
 when the package was called Hydro3D, carry no variable counts either, so they
 load only into a simulation without MHD and with `nscalars == 0`. With a Boris correction the
@@ -414,9 +459,10 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     g = sim.grid
     open(path, "r") do f
         magic = read(f, length(_CHECKPOINT_MAGIC))
-        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2,
-                  _CHECKPOINT_MAGIC_V1, _CHECKPOINT_MAGIC_HYDRO3D) ||
+        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4, _CHECKPOINT_MAGIC_V3,
+                  _CHECKPOINT_MAGIC_V2, _CHECKPOINT_MAGIC_V1, _CHECKPOINT_MAGIC_HYDRO3D) ||
             error("$path is not a Honghu checkpoint")
+        hasparticles = magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V4)
         read(f, Int64) == sizeof(T) || error("checkpoint precision does not match the simulation")
         for d in 1:3
             read(f, Int64) == g.n[d] || error("checkpoint grid size does not match the simulation")
@@ -432,7 +478,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         hasrad = read(f, Int64) == 1
         hasrad == has_radiation(sim) ||
             error("checkpoint radiation setting does not match the simulation")
-        if magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2)
+        if hasparticles || magic in (_CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2)
             nu, nr = read(f, Int64), read(f, Int64)
             nu == size(sim.U, 1) ||
                 error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
@@ -442,13 +488,20 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
             sim.nscalars == 0 ||
                 error("checkpoint has no variable counts (format 1), so it cannot be read into a simulation with $(sim.nscalars) mass scalars")
         end
-        hasmhd = magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3) && read(f, Int64) == 1
+        hasmhd = (hasparticles || magic == _CHECKPOINT_MAGIC_V3) && read(f, Int64) == 1
         hasmhd == has_mhd(sim) ||
             error(hasmhd ? "checkpoint holds a magnetic field, the simulation has mhd = false" :
                   "checkpoint holds no magnetic field, the simulation has mhd = true")
+        if magic == _CHECKPOINT_MAGIC
+            lo = ntuple(_ -> read(f, Float64), 3)
+            hi = ntuple(_ -> read(f, Float64), 3)
+            _same_box(g, lo, hi) ||
+                error("checkpoint domain, $lo to $hi, does not match the simulation's, " *
+                      "$(g.xlo) to $(g.xhi)")
+        end
         # The particle header follows the grid data: check it before reading anything.
         counts = Int[]
-        if magic == _CHECKPOINT_MAGIC
+        if hasparticles
             start = position(f)
             skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
                     (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
@@ -465,7 +518,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
                 read!(f, sim.B.b[d])
             end
         end
-        magic == _CHECKPOINT_MAGIC && _read_particles!(f, sim, counts)
+        hasparticles && _read_particles!(f, sim, counts)
         sim.t, sim.dt, sim.step = t, dt, step
     end
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so

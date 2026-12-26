@@ -5,7 +5,7 @@
         f = save_checkpoint(sim, joinpath(dir, "chk"))
         @test isfile(f)
         @test endswith(f, ".honghu")
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        @test read(f)[1:8] == b"HONGHU\x00\x05"
 
         sim2, _ = P.sod_shock_tube(nx=64)
         load_checkpoint!(sim2, f)
@@ -33,13 +33,13 @@
 end
 
 @testset "format-2 checkpoints still load" begin
-    # format 2 has the variable counts and no MHD flag after the radiation flag
+    # format 2 has the variable counts, and no MHD flag or box after them
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         v2 = joinpath(dir, "v2.honghu")
-        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[121:end]))
+        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[169:end]))
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, v2)
         @test sim2.U == sim.U
@@ -48,13 +48,13 @@ end
 end
 
 @testset "format-3 checkpoints still load" begin
-    # format 3 is format 4 without the particle block, here its count of types
+    # format 3 has no box, and no particle block, here its count of types
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         v3 = joinpath(dir, "v3.honghu")
-        write(v3, vcat(b"HONGHU\x00\x03", raw[9:end-8]))
+        write(v3, vcat(b"HONGHU\x00\x03", raw[9:120], raw[169:end-8]))
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, v3)
         @test sim2.U == sim.U
@@ -105,17 +105,61 @@ end
     end
 end
 
+@testset "format-4 checkpoints still load" begin
+    # format 4 is format 5 without the box (six Float64 after the MHD flag), particles included
+    mktempdir() do dir
+        a, _ = P.binary_orbit(n=16)
+        step!(a)
+        raw = read(save_checkpoint(a, joinpath(dir, "chk")))
+        v4 = joinpath(dir, "v4.honghu")
+        write(v4, vcat(b"HONGHU\x00\x04", raw[9:120], raw[169:end]))
+        b, _ = P.binary_orbit(n=16)
+        load_checkpoint!(b, v4)
+        @test b.U == a.U
+        @test b.particles.gravitating.data == a.particles.gravitating.data
+        @test (b.t, b.step) == (a.t, a.step)
+    end
+end
+
+@testset "a checkpoint of another box is refused" begin
+    mktempdir() do dir
+        box(lo, hi; T=Float64) = set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0),
+            Simulation(; n=(16, 1, 1), xlo=(lo, 0.0, 0.0), xhi=(hi, 1.0, 1.0), T,
+                       eos=IdealGas(gamma=T(1.4), cv=one(T))))
+        a = box(0.1, 1.3)
+        step!(a, 1e-3)
+        f = save_checkpoint(a, joinpath(dir, "chk"))
+        # as many cells, but another size, or the same size elsewhere
+        for (lo, hi) in ((0.1, 13.0), (1.1, 2.3))
+            b = box(lo, hi)
+            U0 = copy(b.U)
+            @test_throws "domain" load_checkpoint!(b, f)
+            @test b.U == U0 && b.t == 0 && b.step == 0
+        end
+        # edges that differ by round-off, as another way of computing them gives, are the same box
+        c = box(nextfloat(0.1), prevfloat(1.3))
+        load_checkpoint!(c, f)
+        @test c.U == a.U
+        # single precision
+        s = box(0.1, 1.3; T=Float32)
+        step!(s, 1.0f-3)
+        s2 = box(0.1, 1.3; T=Float32)
+        load_checkpoint!(s2, save_checkpoint(s, joinpath(dir, "single")))
+        @test s2.U == s.U
+    end
+end
+
 @testset "checkpoints written as Hydro3D still load" begin
     # The package was called Hydro3D, and wrote `.h3d` files that began with the
     # magic `HYDRO3D\x01`; the bytes after it are laid out as format 1, that is
-    # as now without the two variable counts and the MHD flag that follow the
-    # radiation flag.
+    # as now without the two variable counts, the MHD flag and the box that follow
+    # the radiation flag.
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
         old = joinpath(dir, "chk.h3d")
-        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[121:end]))
+        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[169:end]))
 
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, old)
@@ -132,7 +176,7 @@ end
         # works: the path is kept as given, and the file is in the new format
         f = save_checkpoint(sim, joinpath(dir, "run.h3d"))
         @test f == joinpath(dir, "run.h3d")
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
+        @test read(f)[1:8] == b"HONGHU\x00\x05"
         sim3, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim3, joinpath(dir, "run.h3d"))
         @test sim3.U == sim.U
@@ -248,6 +292,59 @@ end
         @test times ≈ 0:0.025:0.1 atol = 8 * eps(0.1)   # run! lands on the output times to 8 eps
         @test eltype(read_vti(joinpath(dir, files[end]))[1]["density"]) == Float32
     end
+end
+
+@testset "a continued run adds to its snapshots" begin
+    mktempdir() do dir
+        vtis() = filter(endswith(".vti"), readdir(dir))
+        times() = [read_vti(joinpath(dir, f))[2]["TimeValue"] for f in vtis()]
+        run(sim, tmax; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
+        sim, _ = P.sod_shock_tube(nx=32)
+        run(sim, 0.04)
+        chk = save_checkpoint(sim, joinpath(dir, "chk"))
+        before = [read(joinpath(dir, f)) for f in vtis()]
+        @test length(before) == 3
+
+        # from a checkpoint into the same folder: the old files are untouched, the numbers go
+        # on, and the state at the restart, which data_00002 holds, is not written twice
+        sim2, _ = P.sod_shock_tube(nx=32)
+        load_checkpoint!(sim2, chk)
+        run(sim2, 0.08)
+        @test vtis() == ["data_0000$q.vti" for q in 0:4]
+        @test [read(joinpath(dir, f)) for f in vtis()[1:3]] == before
+        @test times() ≈ 0:0.02:0.08 atol = 8 * eps(0.1)
+
+        # the same simulation run on, after steps that wrote nothing: its state is a new snapshot
+        step!(sim2, 1e-3)
+        run(sim2, 0.11)
+        @test times()[6] ≈ 0.081
+        @test vtis()[end] == "data_00006.vti"
+
+        # other names in the folder do not count
+        run(sim2, 0.12; basename="data_00")
+        @test isfile(joinpath(dir, "data_00_00000.vti"))
+
+        # a new simulation starts its series again at 0, over the old one
+        sim3, _ = P.sod_shock_tube(nx=32)
+        run(sim3, 0.02)
+        @test read_vti(joinpath(dir, "data_00000.vti"))[2]["CYCLE"] == 0
+        @test read_vti(joinpath(dir, "data_00001.vti"))[2]["TimeValue"] == sim3.t
+    end
+end
+
+@testset "the summary counts the steps of its own run" begin
+    sim, _ = P.sod_shock_tube(nx=32)
+    summary(f) = mktemp() do path, io
+        redirect_stdout(f, io)
+        flush(io)
+        read(path, String)
+    end
+    first = summary(() -> run!(sim; tmax=1.0, maxsteps=5))
+    @test occursin("done: 5 steps, t =", first)
+    more = summary(() -> run!(sim; tmax=1.0, maxsteps=7))
+    @test occursin("done: 2 steps (7 in total), t =", more)
+    # 2 steps of 32 cells in 4 s
+    @test occursin("(16 cell-updates/s)", summary(() -> Honghu._print_summary(sim, 2, 4.0)))
 end
 
 @testset "callbacks and manual stepping" begin
