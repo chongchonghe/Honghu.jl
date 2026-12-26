@@ -26,7 +26,7 @@ const TESTFILES = [
     "test_chemistry.jl", "test_stromgren.jl", "test_cooling.jl",
     "test_mhd.jl",                      # after test_chemistry.jl, whose helpers it borrows
     "test_boris.jl", "test_gravity.jl", "test_hydrostatic.jl", "test_particles.jl",
-    "test_sinks.jl", "test_supernova.jl",
+    "test_sinks.jl", "test_supernova.jl", "test_turbulence.jl",
     "test_io.jl", "test_plotting.jl", "test_extensions.jl", "test_compare.jl",
     "test_parallel.jl", "test_portable.jl", "test_performance.jl", "test_metadata.jl",
     "test_quality.jl",

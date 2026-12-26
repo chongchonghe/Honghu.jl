@@ -360,6 +360,29 @@ end
     @test bytes_per_cell(() -> Honghu.cooling_step!(s, 1e10), s) < 8.0
 end
 
+@testset "turbulence driving does not allocate per cell" begin
+    # the kick and its sums, and a pattern update: the OU process, the dispersion and the
+    # mode sum into the cached field (`_evaluate_pattern!`)
+    # mode sum into the cached field (`_evaluate_pattern!`). A pattern update allocates
+    # per call (about 50 kB, measured at 16^3 and 32^3, serial or threaded), the
+    # same at every grid, so it is checked not to grow with the grid.
+    per_pattern = map((16, 32)) do n
+        s, _ = P.turbulent_box(n=n)
+        step!(s)
+        @test bytes_per_cell(() -> Honghu.turbulence_step!(s, s.t, 1e-3), s) < 8.0
+        t = Ref(s.t)
+        f = () -> Honghu.turbulence_step!(s, (t[] += s.turbulence.dt_pattern), 1e-3)
+        f(); f()
+        @allocated f()
+    end
+    @test per_pattern[2] <= per_pattern[1] + 1024
+    # the time step's limit: a maximum over the cached field, once per pattern
+    s, _ = P.turbulent_box(n=16)
+    step!(s)
+    @test bytes_per_cell(() -> (s.turbulence.amax = NaN; Honghu.timestep(s)), s) < 8.0
+    @test per_pattern[2] / 32^3 < 8.0
+end
+
 @testset "multigrid Poisson solve does not allocate per cell" begin
     # Serially a whole solve allocates nothing that scales with anything: every level,
     # the bottom solver's vectors and the reduction buffers are built with the solver.

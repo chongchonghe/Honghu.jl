@@ -148,7 +148,41 @@ The wave moves along $-\hat{\mathbf k}$ at $a$, and after one period the exact s
 
 The last figure of each column head is the Courant number. PLM with LLF at 0.9, and PPM with HLLC at 0.4, converge at close to second order, the order of SSPRK2. The default does not: at 0.9 its error is the smaller of the two at 0.9 up to $n = 32$, but its order falls to 0.84 between the two finest grids, where its error is 4.8 times that at 0.4 and 2.7 times that of PLM. The wave does not run away: over ten periods at $n = 32$ and 128 its amplitude decays and the error at 0.9 builds up no faster than in proportion to time, as it does at 0.4 (`notes/cfl-sweep/periods.jl`). For a smooth flow whose accuracy matters, use `cfl = 0.4`, or `integrator = SSPRK3()`, whose error at 0.9 is $2.5\times10^{-3}$ at $n = 128$, below that of SSP-RK2 at 0.4. No run has a floor repair.
 
-## 6. What the unit tests check
+## 6. Driven turbulence
+
+Quokka's driven-turbulence test: gas at rest in a periodic box, stirred by [turbulence driving](hydrodynamics.md#turbulence-driving), whose velocity dispersion must settle at the target. It checks the forcing pattern against TurbGen, Quokka's generator, and the momentum the forcing gives the gas.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, ideal gas with $\gamma = 1.001$ (Quokka's gas is isothermal; the heat of the dissipated turbulence raises the sound speed by at most 0.1%), turbulence driving |
+| Domain | $[0, 1]^3$, $32^3$ cells |
+| Initial condition | $\rho = 1$, $\mathbf v = 0$, $p = 1/\gamma$, so that the sound speed is 1 |
+| Boundary conditions | periodic |
+| Source | `TurbulentDriving`: target dispersion $\sigma_v = 0.2$ (Mach 0.2), paraboloid spectrum between $k = 2$ and 3 (in $2\pi/L$, 96 modes), $k_\mathrm{driv} = 2$, solenoidal weight 0.5, amplitude factor starting at 0.2 and adjusted from the volume-weighted dispersion, 10 patterns per turnover, seed 140281: Quokka's `inputs/Turbulence.toml` |
+| Evolution | $t = 0$ to $4\,t_\mathrm{turb} = 10$, $t_\mathrm{turb} = L/(k_\mathrm{driv}\sigma_v)$ |
+| Reference | the target, within Quokka's tolerance of 7.5%; the dispersion against time of Quokka's own run of the test (commit ee7e2ed80, `test/data/quokka/turbulence_vdisp.txt`); TurbGen's pattern, from `TurbGen.h` compiled on its own |
+| Run | [`turbulent_box`](reference/problems.qmd#turbulent_box)`(n = 32)` |
+
+![Top: the volume-weighted velocity dispersion against time, in turnover times, of Honghu and of Quokka, with the target and Quokka's tolerance. Bottom: the relative difference of the two.](figures/turbulence_vdisp.png)
+
+The dispersion rises over the first turnover and overshoots, to 0.27 at $1.4\,t_\mathrm{turb}$: the amplitude is adjusted from $0.1\,t_\mathrm{turb}$ on, over a time of order $t_\mathrm{turb}$, and the gas responds over a turnover time too, so the adjustment lags the flow. It then relaxes towards the target. At $t = 4\,t_\mathrm{turb}$ it is 0.1921, 3.9% below the target and inside Quokka's 7.5%, after 1314 steps with no floor repair.
+
+Quokka's run follows the same curve, through the same overshoot (0.261 against 0.266), and ends at 0.1916 against 0.1921. Until the first change of pattern, at $0.1\,t_\mathrm{turb}$, the two agree to better than 0.01%: at the default Courant number Honghu's step in gas at rest is Quokka's. Up to $t_\mathrm{turb}$ they stay within 0.6%. The steps matter there, because each code starts a new pattern, the first one nearly five times stronger, at its first call after the pattern's time, up to a step late, and with an amplitude adjusted from the dispersion of that moment: at $0.108\,t_\mathrm{turb}$ the difference is 0.2%, and 3.0% with half of Honghu's time step. After $t_\mathrm{turb}$ the curves stay within 2.1% of each other. The codes share the forcing but not the rest: Quokka's gas is isothermal, its hydrodynamics has an artificial viscosity of 0.1 in this test, and it takes 1524 steps.
+
+The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean but its momentum does not, where the density correlates with it. The table runs the box for four turnover times at Mach 0.2 with the natural mix, and at Mach 2 with compressive driving, with and without `remove_mean_flow`, and gives the mean velocity of the gas, its momentum over its mass, against the dispersion:
+
+| driving | `remove_mean_flow` | dispersion at $4\,t_\mathrm{turb}$ | mean gas velocity / dispersion | floor repairs |
+|:---|:---|---:|---:|---:|
+| Mach 0.2, natural mix | `false` (Quokka's default) | 0.192 | $3.6\times10^{-3}$ | 0 |
+| Mach 0.2, natural mix | `true` (Honghu's default) | 0.192 | $1.1\times10^{-16}$ | 0 |
+| Mach 2, compressive | `false` (Quokka's default) | 2.209 | $9.4\times10^{-2}$ | 0 |
+| Mach 2, compressive | `true` (Honghu's default) | 2.183 | $2.8\times10^{-16}$ | 0 |
+
+In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, close to the 10% at which Quokka warns. Removing it leaves round-off, and changes the dispersion by 2% or less.
+
+The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.22 ms with the field kept, 13.3 ms when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 25.9 ms with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
+
+## 7. What the unit tests check
 
 The unit tests check:
 
@@ -156,7 +190,15 @@ The unit tests check:
 - second-order convergence of the 3D linear sound wave of section 5 with the default scheme at a Courant number of 0.4, from $n = 16$ to 32, its error at the default 0.9, and in 1D its convergence at the default 0.3, all without floor repairs;
 - the default Courant number in gas moving along an axis at Mach 30 and 100, with and without a magnetic field: a sound wave with noise does not grow over 500 steps, and at 1.1 it does;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
-- conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$.
+- conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$;
+- the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, an amplitude factor and its adjustment to a given dispersion, to $10^{-14}$ of the field (measured $8\times10^{-16}$);
+- the velocity dispersion weighted by volume and by mass against exact values, with a bulk flow that must not count, and that the amplitude is adjusted to the weighting asked for;
+- the time step under driving at Mach 20 from rest, with $C = 0.4$: the Courant number after each step stays within 1.25 of $C$ (measured 1.003; 9.6 without the driving's limit) with no floor repair, and asking for the time step does not change the run;
+- the projection of each mode: normal to $\mathbf k$ with solenoidal weight 1 and parallel to it with weight 0, to round-off;
+- the stationary variance of the Ornstein-Uhlenbeck process, to 3% over 400 patterns (measured 0.4%);
+- the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box over whole steps with hydrodynamics and MHD, and in a single kick with the adaptive Boris correction (whose advance conserves $(\rho+\rho_A)\mathbf u$, not $\rho\mathbf u$); it changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;
+- a run restarted from a checkpoint repeats an uninterrupted one to the bit, the random sequence included, and the $16^3$ box settles within Quokka's 7.5% of the target;
+- on the device path (KernelAbstractions' CPU backend) the driven box agrees with the CPU to round-off after 30 steps and the same patterns.
 
 ## References
 

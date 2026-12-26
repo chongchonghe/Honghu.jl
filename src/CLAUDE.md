@@ -45,7 +45,7 @@ Each file's header says what it holds and why: `head -n 20 src/*.jl src/riemann/
 
 ## Sources and the order of a step
 
-The step is a palindrome: gravity, cooling, user sources, advance, user sources, cooling, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
+The step is a palindrome: gravity, cooling, turbulence driving, user sources, advance, user sources, turbulence driving, cooling, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
 
 - **`source` is a radiation energy source,** consumed inside `radiation_source_step!`, so a stiff emission term is implicit with the coupling.
 - **`strang_sources`, `f(sim, t, dt, order)`, is the general operator-split hook,** applied at `dt/2` either side of the advance: the trapezoid rule, exact for a linear `a(t)`, where one full-step kick would be first order (`test_hydro.jl`).

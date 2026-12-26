@@ -712,17 +712,6 @@ end
     end
 end
 
-# A checkpoint file in format 2, which holds no magnetic field: what main wrote before MHD.
-function write_format2(path, sim)
-    open(path, "w") do f
-        write(f, b"HONGHU\x00\x02", Int64(8))
-        foreach(d -> write(f, Int64(sim.grid.n[d])), 1:3)
-        foreach(d -> write(f, Int64(sim.grid.ng[d])), 1:3)
-        write(f, 0.0, 0.0, Int64(0), Int64(0), Int64(size(sim.U, 1)), Int64(0), sim.U)
-    end
-    return path
-end
-
 @testset "MHD checkpoints hold the face-centred field" begin
     mktempdir() do dir
         sim = orszag_tang(n=16)
@@ -730,14 +719,6 @@ end
             step!(sim)
         end
         f = save_checkpoint(sim, joinpath(dir, "ot"))
-        @test read(f)[1:8] == b"HONGHU\x00\x05"
-        # format 3, the same without the box and the particle block, still loads
-        raw = read(f)
-        v3 = joinpath(dir, "ot3.honghu")
-        write(v3, vcat(b"HONGHU\x00\x03", raw[9:120], raw[169:end-8]))
-        sim3 = orszag_tang(n=16)
-        load_checkpoint!(sim3, v3)
-        @test sim3.U == sim.U && all(sim3.B[d] == sim.B[d] for d in 1:3)
         sim2 = orszag_tang(n=16)
         load_checkpoint!(sim2, f)
         @test sim2.U == sim.U
@@ -762,7 +743,6 @@ end
         plain.t, mhd.t = 7.0, 7.0
         @test_throws ErrorException load_checkpoint!(plain, fm)
         @test_throws ErrorException load_checkpoint!(mhd, fp)
-        @test_throws ErrorException load_checkpoint!(mhd, write_format2(joinpath(dir, "v2.honghu"), mhd))
         @test plain.t == 7.0 && mhd.t == 7.0              # a refused file leaves the clock alone
     end
 end

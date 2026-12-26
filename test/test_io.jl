@@ -5,7 +5,7 @@
         f = save_checkpoint(sim, joinpath(dir, "chk"))
         @test isfile(f)
         @test endswith(f, ".honghu")
-        @test read(f)[1:8] == b"HONGHU\x00\x05"
+        @test read(f)[1:8] == b"HONGHU\x00\x06"
 
         sim2, _ = P.sod_shock_tube(nx=64)
         load_checkpoint!(sim2, f)
@@ -29,38 +29,6 @@
         rsim2, _ = P.radiation_diffusion(nx=32)
         load_checkpoint!(rsim2, fr)
         @test rsim2.R == rsim.R
-    end
-end
-
-@testset "format-2 checkpoints still load" begin
-    # format 2 has the variable counts, and no MHD flag or box after them
-    mktempdir() do dir
-        sim, _ = P.sod_shock_tube(nx=32)
-        run!(sim; tmax=0.02, verbose=false)
-        raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
-        v2 = joinpath(dir, "v2.honghu")
-        write(v2, vcat(b"HONGHU\x00\x02", raw[9:112], raw[169:end]))
-        sim2, _ = P.sod_shock_tube(nx=32)
-        load_checkpoint!(sim2, v2)
-        @test sim2.U == sim.U
-        @test (sim2.t, sim2.step) == (sim.t, sim.step)
-    end
-end
-
-@testset "format-3 checkpoints still load" begin
-    # format 3 has no box, and no particle block, here its count of types
-    mktempdir() do dir
-        sim, _ = P.sod_shock_tube(nx=32)
-        run!(sim; tmax=0.02, verbose=false)
-        raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
-        v3 = joinpath(dir, "v3.honghu")
-        write(v3, vcat(b"HONGHU\x00\x03", raw[9:120], raw[169:end-8]))
-        sim2, _ = P.sod_shock_tube(nx=32)
-        load_checkpoint!(sim2, v3)
-        @test sim2.U == sim.U
-        # it holds no particles, so a simulation with particle types refuses it
-        b, _ = P.binary_orbit(n=16)
-        @test_throws ErrorException load_checkpoint!(b, v3)
     end
 end
 
@@ -105,22 +73,6 @@ end
     end
 end
 
-@testset "format-4 checkpoints still load" begin
-    # format 4 is format 5 without the box (six Float64 after the MHD flag), particles included
-    mktempdir() do dir
-        a, _ = P.binary_orbit(n=16)
-        step!(a)
-        raw = read(save_checkpoint(a, joinpath(dir, "chk")))
-        v4 = joinpath(dir, "v4.honghu")
-        write(v4, vcat(b"HONGHU\x00\x04", raw[9:120], raw[169:end]))
-        b, _ = P.binary_orbit(n=16)
-        load_checkpoint!(b, v4)
-        @test b.U == a.U
-        @test b.particles.gravitating.data == a.particles.gravitating.data
-        @test (b.t, b.step) == (a.t, a.step)
-    end
-end
-
 @testset "a checkpoint of another box is refused" begin
     mktempdir() do dir
         box(lo, hi; T=Float64) = set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0),
@@ -149,37 +101,34 @@ end
     end
 end
 
-@testset "checkpoints written as Hydro3D still load" begin
-    # The package was called Hydro3D, and wrote `.h3d` files that began with the
-    # magic `HYDRO3D\x01`; the bytes after it are laid out as format 1, that is
-    # as now without the two variable counts, the MHD flag and the box that follow
-    # the radiation flag.
+@testset "only the current checkpoint format is read" begin
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, verbose=false)
         raw = read(save_checkpoint(sim, joinpath(dir, "chk")))
-        old = joinpath(dir, "chk.h3d")
-        write(old, vcat(b"HYDRO3D\x01", raw[9:96], raw[169:end]))
-
         sim2, _ = P.sod_shock_tube(nx=32)
-        load_checkpoint!(sim2, old)
-        @test sim2.U == sim.U
-        @test sim2.t == sim.t
-        @test sim2.step == sim.step
+        U0 = copy(sim2.U)
+        bad = joinpath(dir, "bad.honghu")
+        refused(magic, message) = begin
+            write(bad, vcat(magic, raw[9:end]))
+            @test_throws message load_checkpoint!(sim2, bad)
+            @test sim2.U == U0 && sim2.t == 0 && sim2.step == 0
+        end
+        # the earlier formats, and what the package wrote when it was called Hydro3D
+        for v in 0x01:0x05
+            refused(vcat(b"HONGHU\x00", v), "version that wrote it")
+        end
+        refused(b"HYDRO3D\x01", "version that wrote it")
+        # anything else
+        refused(b"NOTMAGIC", "not a Honghu checkpoint")
+        write(bad, "HON")
+        @test_throws "not a Honghu checkpoint" load_checkpoint!(sim2, bad)
 
-        # anything else is still refused
-        bad = joinpath(dir, "bad.h3d")
-        write(bad, vcat(b"NOTMAGIC", raw[9:end]))
-        @test_throws ErrorException load_checkpoint!(sim2, bad)
-
-        # a script that saves to a fixed `.h3d` path and loads it back still
-        # works: the path is kept as given, and the file is in the new format
+        # a script that saves to a fixed `.h3d` path and loads it back still works
         f = save_checkpoint(sim, joinpath(dir, "run.h3d"))
         @test f == joinpath(dir, "run.h3d")
-        @test read(f)[1:8] == b"HONGHU\x00\x05"
-        sim3, _ = P.sod_shock_tube(nx=32)
-        load_checkpoint!(sim3, joinpath(dir, "run.h3d"))
-        @test sim3.U == sim.U
+        load_checkpoint!(sim2, f)
+        @test sim2.U == sim.U
     end
 end
 
