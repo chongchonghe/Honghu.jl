@@ -1761,8 +1761,8 @@ Integrate to `tmax`.
     `<basename>_00000.vti`, `<basename>_00001.vti`, ... A simulation that has taken no
     step numbers them from 0, over any series of that name in `outdir`. One that has
     (run on, or restored by [`load_checkpoint!`](@ref)) goes on after the highest number
-    there and overwrites nothing; it writes its opening state only if the last file does
-    not hold it already, by its time and step.
+    there and overwrites nothing; it keeps its opening state only if the last files do
+    not hold the same already, byte for byte.
   - `output_precision` : `Float32` writes the VTK snapshots in single
     precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
@@ -1781,9 +1781,15 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        nout, written = _next_snapshot(sim, joinpath(outdir, basename))
-        if !written
-            _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
+        nout = _next_snapshot(sim, joinpath(outdir, basename))
+        path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
+        files = _write_snapshot(sim, path(nout), output_precision)
+        # A continued run opens on the state its last snapshot holds: drop the second copy.
+        # The files are compared, not their time and step, which a state edited in between
+        # and a file cut off while it was written share with it.
+        if nout > 0 && all(f -> _same_file(f, path(nout - 1) * chopprefix(f, path(nout))), files)
+            foreach(rm, files)
+        else
             nout += 1
         end
     end
@@ -1817,11 +1823,12 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     return sim
 end
 
-# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables.
+# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables. Returns
+# the paths written.
 function _write_snapshot(sim::Simulation, path, precision)
-    write_vtk(sim, path; precision)
-    has_particles(sim) && write_particles(sim, path)
-    return nothing
+    files = [write_vtk(sim, path; precision)]
+    has_particles(sim) && append!(files, write_particles(sim, path))
+    return files
 end
 
 # The summary of a call of `run!` that took `nsteps` steps in `elapsed` seconds. The counts of

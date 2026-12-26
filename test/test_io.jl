@@ -281,6 +281,49 @@ end
     end
 end
 
+@testset "a continued run skips its opening snapshot only for an identical file" begin
+    mktempdir() do dir
+        vtis() = filter(endswith(".vti"), readdir(dir))
+        run(sim, tmax; outdir=dir) = run!(sim; tmax, dtout=0.02, outdir, verbose=false)
+        sim, _ = P.sod_shock_tube(nx=32)
+        run(sim, 0.02)
+        # a state edited at the same time and step is a new snapshot
+        sim.U[Honghu.IRHO, :, :, :] .*= 2
+        run(sim, 0.04)
+        @test length(vtis()) == 4
+        @test read_vti(joinpath(dir, "data_00002.vti"))[1]["density"] ==
+              2 .* read_vti(joinpath(dir, "data_00001.vti"))[1]["density"]
+        # and so is one whose file was cut off while it was written
+        last = joinpath(dir, "data_00003.vti")
+        whole = read(last)
+        write(last, whole[1:end-100])
+        run(sim, 0.06)
+        @test read(joinpath(dir, "data_00004.vti")) == whole
+        @test length(vtis()) == 6
+
+        # the working directory given as an empty path
+        cd(dir) do
+            before = read("data_00000.vti")
+            run(sim, 0.08; outdir="")
+            @test read("data_00000.vti") == before && length(vtis()) == 7
+        end
+    end
+    # the particle tables belong to the snapshot
+    mktempdir() do dir
+        a, _ = P.binary_orbit(n=16)
+        step!(a)
+        run(; steps) = run!(a; tmax=1e3, maxsteps=a.step + steps, outdir=dir, verbose=false)
+        run(steps=1)
+        @test length(readdir(dir)) == 4
+        run(steps=1)
+        @test length(readdir(dir)) == 6                  # the opening state was there already
+        rm(joinpath(dir, "data_00002_gravitating.txt"))
+        run(steps=1)
+        @test isfile(joinpath(dir, "data_00003_gravitating.txt"))
+        @test isfile(joinpath(dir, "data_00004.vti"))
+    end
+end
+
 @testset "the summary counts the steps of its own run" begin
     sim, _ = P.sod_shock_tube(nx=32)
     summary(f) = mktemp() do path, io

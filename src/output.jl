@@ -161,31 +161,37 @@ function write_vtk(sim::Simulation{T}, path::AbstractString;
     return fn
 end
 
-# The number of the next snapshot of `run!` in the series `prefix_NNNNN.vti`, and whether the
-# last one already holds the state of `sim`, by its time and step. A simulation that has taken
-# no step starts a series at 0; one that has, continued or restarted from a checkpoint, goes on
-# after the highest number there, so that it never writes over the snapshots before it.
+# The number of the next snapshot of `run!` in the series `prefix_NNNNN.vti`. A simulation
+# that has taken no step starts a series at 0; one that has, continued or restarted from a
+# checkpoint, goes on after the highest number there, so that it never writes over the
+# snapshots before it.
 function _next_snapshot(sim::Simulation, prefix::AbstractString)
+    sim.step == 0 && return 0
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
-    (sim.step == 0 || !isdir(dir)) && return 0, false
-    last, file = -1, ""
+    isempty(dir) && (dir = ".")                      # `outdir = ""`, the working directory
+    isdir(dir) || return 0
+    last = -1
     for f in readdir(dir)
         startswith(f, stem) && endswith(f, ".vti") || continue
         digits = chop(f; head=length(stem), tail=4)
         length(digits) >= 5 && all(isdigit, digits) || continue
         n = tryparse(Int, digits)
-        n !== nothing && n > last && ((last, file) = (n, f))
+        n !== nothing && (last = max(last, n))
     end
-    return last + 1, last >= 0 && _vtk_time_step(joinpath(dir, file)) == (Float64(sim.t), sim.step)
+    return last + 1
 end
 
-# The time and step a `.vti` file of `write_vtk` carries as field data, or `nothing`.
-function _vtk_time_step(path::AbstractString)
-    head = String(open(f -> read(f, 2048), path))    # the field data come first in the file
-    t = match(r"Name=\"TimeValue\"[^>]*>([^<]*)<", head)
-    c = match(r"Name=\"CYCLE\"[^>]*>([^<]*)<", head)
-    (t === nothing || c === nothing) && return nothing
-    return parse(Float64, t[1]), parse(Int, c[1])
+# Whether two files hold the same bytes; false if either is missing.
+function _same_file(a::AbstractString, b::AbstractString)
+    isfile(a) && isfile(b) && filesize(a) == filesize(b) || return false
+    return open(a) do fa
+        open(b) do fb
+            while !eof(fa)
+                read(fa, 1 << 20) == read(fb, 1 << 20) || return false
+            end
+            return true
+        end
+    end
 end
 
 """
