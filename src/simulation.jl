@@ -1775,7 +1775,8 @@ Integrate to `tmax`.
     from 0, over any files of that name in `outdir`, so a script executed again replaces
     its own output. Run on, it goes on after the last snapshot it wrote there. Restored by
     [`load_checkpoint!`](@ref), it goes on after the last snapshot in `outdir` that is not
-    later than the checkpoint, by step number, and replaces the later ones. Either way it
+    later than the checkpoint, by step number, or after the checkpoint's own snapshot if it
+    is there, and replaces those that follow. Either way it
     writes its opening state only if the snapshot before does not hold the same already, byte
     for byte.
   - `output_precision` : `Float32` writes the VTK snapshots in single
@@ -1818,15 +1819,15 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     end
     # The output times are a running sum of `dtout`, off by its round-off. The one that should
     # be `tend`, number `nlast`, is set to it: otherwise a step of the difference follows the
-    # last snapshot, or that snapshot is missing. The tolerance on the number of intervals is
-    # the round-off of the two ends.
-    kout, nlast = 1, 0.0
-    if writing
-        intervals = (Float64(tend) - Float64(sim.t)) / Float64(dtout)
-        tol = max(sqrt(eps(T)), 4 * eps(tend) / Float64(dtout))
-        abs(intervals - round(intervals)) <= tol && (nlast = round(intervals))
-    end
-    tout = !writing || kout == nlast ? tend : sim.t + T(dtout)
+    # last snapshot, or that snapshot is missing. So is an earlier one that the sum puts past
+    # `tend`, as a long series in single precision can. The tolerance on the number of
+    # intervals is the round-off of the two ends.
+    kout = 1
+    intervals = writing ? (Float64(tend) - Float64(sim.t)) / Float64(dtout) : 0.0
+    tol = writing ? max(sqrt(eps(T)), 4 * eps(tend) / Float64(dtout)) : 0.0
+    nlast = abs(intervals - round(intervals)) <= tol ? round(intervals) : 0.0
+    next_output(t, k) = (s = t + T(dtout); k == nlast || (nlast > 0 && s > tend) ? tend : s)
+    tout = writing ? next_output(sim.t, kout) : tend
 
     verbose && _print_header(sim, tend)
     t0 = time()
@@ -1846,7 +1847,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
             sim.snapshots.last[series] = nout
             nout += 1
             kout += 1
-            tout = kout == nlast ? tend : tout + T(dtout)
+            tout = next_output(tout, kout)
         end
         if callback !== nothing && callback(sim) === false
             verbose && println("  stopped by callback")

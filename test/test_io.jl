@@ -513,6 +513,20 @@ end
             @test length(readdir(dir)) == n + 2
         end
     end
+    # A sum that drifts high by more than an interval passes tmax before its last output is due:
+    # the series is an output or two short, but still ends on tmax.
+    mktempdir() do dir
+        T = Float32
+        sim = Simulation(; n=(4, 1, 1), xhi=(1e3, 1.0, 1.0), boundaries=Boundaries(Periodic()),
+                         eos=IdealGas(gamma=T(1.4), cv=T(1)), T)
+        set_initial_conditions!((x, y, z) -> (rho=T(1), v=(T(0), T(0), T(0)), p=T(1)), sim)
+        sim.t = 1000
+        run!(sim; tmax=1100, dtout=0.05, outdir=dir, verbose=false)
+        files = readdir(dir)
+        @test sim.t == 1100
+        @test read_vti(joinpath(dir, files[end]))[2]["TimeValue"] == 1100
+        @test 1998 <= length(files) - 1 <= 2000
+    end
     # an interval longer than the run still writes the opening state alone
     mktempdir() do dir
         sim, _ = P.sod_shock_tube(nx=32)

@@ -58,12 +58,12 @@ The numbers of the snapshots follow the run, so a script that calls `run!` sever
 
 - **A new simulation** starts a series at `data_00000.vti` and replaces an old one of the same name, file by file.
 - **The same simulation, run on,** goes on after the last snapshot it wrote in that folder under that `basename`.
-- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step number that each `.vti` file holds. It overwrites none of those, but **replaces the later ones** as it reaches them: to keep them, give the restarted run another `basename` or folder.
+- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step number that each `.vti` file holds, or after the checkpoint's own snapshot if it is there. It overwrites none of those, but **replaces the ones that follow** as it reaches them: to keep them, give the restarted run another `basename` or folder.
 
 Clear the folder before you execute a script again in two cases, or old files stay among the new ones:
 
 - **The old series was longer:** its last files are not reached.
-- **The script restarts from a checkpoint that has no snapshot of its own,** because it was saved between two outputs or its state was edited after loading. An old file whose step is not later than the checkpoint's cannot be told from an earlier snapshot of the run, so it is kept. So is a file without a step number: a `.vti` of version 0.1.0, or a particle table whose `.vti` was deleted.
+- **The script restarts from a checkpoint that has no snapshot of its own,** because the checkpoint was saved between two outputs, its state was edited after loading, or the restarted run writes to a `basename` or folder of its own. An old file whose step is not later than the checkpoint's cannot be told from an earlier snapshot of the run, so it is kept. So is a file without a step number: a `.vti` of version 0.1.0, or a particle table whose `.vti` was deleted.
 
 Two simulations need a `basename` or a folder each, unless the second is restored from a checkpoint of the first.
 
