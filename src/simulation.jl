@@ -887,10 +887,6 @@ end
 
 # --- initial conditions ------------------------------------------------------
 
-# The equation of state with its tables on the host, for a state `U` that may not be.
-_host_tables(::Array, eos) = eos
-_host_tables(::AbstractArray, eos) = _tables_to(CPUThreads(), eos)
-
 @inline _field(nt::NamedTuple, ::Val{K}, default) where {K} =
     haskey(nt, K) ? getfield(nt, K) : default
 
@@ -984,7 +980,7 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
     g = sim.grid
     # `f` is the user's and runs on the host: for a simulation on a device the state is
     # set in host arrays, which are then copied there.
-    eos = _host_tables(sim.U, sim.eos)
+    eos = _map_tables(_host_array, sim.eos)
     U = _host_array(sim.U)
     B = _host_field(sim.B)
     z0 = zero(T)
@@ -1145,10 +1141,8 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     dlast = findlast(g.active)
     upd = update === nothing ? nothing : (update[1], update[2], update[3], U, update[4])
     if dfirst === nothing                                 # a single cell: no sweep at all
-        _fill!(backend, dU, zero(T))
-        upd === nothing ||
-            launch!(backend, interior_box(g), _combine_cell!, U, upd[1], upd[2], upd[3], U,
-                    upd[5], dU, Val(nhydrovars(sim)))
+        fill!(dU, zero(T))                                # no ghosts: the arrays are the cell
+        upd === nothing || (U .= upd[1] .* upd[2] .+ upd[3] .* U .+ upd[5] .* dU)
     end
     if dfirst !== nothing && _fuses_rhs(sim)
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
@@ -1736,8 +1730,9 @@ host computes the deposit from it, and a kernel over the touched cells applies i
 the deposit is the CPU's to the bit), and refuses a simulation with anything else:
 radiation, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
-boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
-function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
+boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
+a `FunctionBC` whose function is not once its tables are moved ([`FunctionBC`](@ref)).
+On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1804,7 +1799,8 @@ function _check_device(sim::Simulation)
             no("a $(nameof(typeof(bc))) boundary, which has no cell kernel (a FunctionBC does)")
         bc isa FunctionBC || continue
         _device_ready(bc) ||
-            no("a FunctionBC whose function is not isbits, which a device kernel cannot take")
+            no("a FunctionBC whose function a device kernel cannot take: it is not isbits " *
+               "once its tables are moved (`_map_tables`)")
         # A fill checks the function's rows by calling it on the host, which it cannot once
         # the table is on the device: check here, at the cell of this face the fill would take.
         # A function may be defined at its own face only.
@@ -2042,7 +2038,7 @@ function _conserved_totals_device(sim::Simulation{T}) where {T}
             energy_rad=zero(T), energy_total=s[IEGAS],
             scalars=T[s[scalar_index(q)] for q in 1:sim.nscalars])
 end
-@inline _state_rows(i, j, k, U, ::Val{N}) where {N} = ntuple(n -> @inbounds(U[n, i, j, k]), Val(N))
+@inline _state_rows(i, j, k, U, nv) = _load_rows(U, nv, i, j, k)
 
 """
     primitives(sim)

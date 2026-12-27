@@ -106,7 +106,7 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
         return b[d, :, :, :], "$(String(name)[2]) magnetic field"
     elseif name === :gamma_A
         has_boris(sim) || throw(ArgumentError("field gamma_A needs a Boris correction"))
-        return 1 .+ _host_array(sim.mw.rhoA[1, ir, jr, kr]) ./ _host_array(sim.U[IRHO, ir, jr, kr]), "gamma_A"
+        return _host_array(1 .+ sim.mw.rhoA[1, ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr]), "gamma_A"
     elseif name === :phi
         has_gravity(sim) || throw(ArgumentError("field phi needs a simulation with self-gravity"))
         return gravitational_potential(sim), "gravitational potential"
@@ -130,7 +130,7 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
             # primitives carry rho X_s, not X_s.
             1 <= gr <= sim.nscalars ||
                 throw(ArgumentError("field $name asks for scalar $gr of $(sim.nscalars)"))
-            return _host_array(sim.U[scalar_index(gr), ir, jr, kr]) ./ _host_array(sim.U[IRHO, ir, jr, kr]),
+            return _host_array(sim.U[scalar_index(gr), ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr]),
                    "mass fraction $gr"
         end
         i = findfirst(v -> first(v) === base, _RAD_VARS)
@@ -159,11 +159,11 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
         return sqrt.(prim[IVX, :, :, :] .^ 2 .+ prim[IVY, :, :, :] .^ 2 .+
                      prim[IVZ, :, :, :] .^ 2), "speed"
     elseif name === :internal_energy
-        return internal_energy.(Ref(_host_tables(sim.U, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
+        return internal_energy.(Ref(_map_tables(_host_array, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
                "internal energy"
     elseif name === :mach
         v = sqrt.(prim[IVX, :, :, :] .^ 2 .+ prim[IVY, :, :, :] .^ 2 .+ prim[IVZ, :, :, :] .^ 2)
-        return v ./ soundspeed.(Ref(_host_tables(sim.U, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
+        return v ./ soundspeed.(Ref(_map_tables(_host_array, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
                "Mach number"
     elseif name === :Erad
         _require_radiation(sim, name)

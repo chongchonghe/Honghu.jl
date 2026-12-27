@@ -81,14 +81,6 @@ function combine!(dst::AbstractArray{T,4}, a::T, A::AbstractArray{T,4},
     return nothing
 end
 
-# The same for one cell, a kernel for `launch!`.
-@inline function _combine_cell!(i, j, k, dst, a, A, b, B, c, C, ::Val{N}) where {N}
-    @inbounds for n in 1:N
-        dst[n, i, j, k] = a * A[n, i, j, k] + b * B[n, i, j, k] + c * C[n, i, j, k]
-    end
-    return nothing
-end
-
 # --- IMEX PD-ARS ------------------------------------------------------------
 #
 # Three-stage, second-order, asymptotic-preserving IMEX scheme (Chu et al. 2019;

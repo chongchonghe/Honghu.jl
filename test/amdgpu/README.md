@@ -2,7 +2,8 @@
 
 Each `*_gpu.jl` script here runs whole steps on a device against the CPU, which it must
 agree with to within its tolerance (`1e-10` of each variable's scale unless the script
-states a reason for another, see `CLAUDE.md` here), then measures the throughput. None is
+states a reason for another, see `CLAUDE.md` here), then measures the throughput (but for
+`diagnostics_gpu.jl`, whose cases say nothing about speed). None is
 part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
 device path through KernelAbstractions' CPU backend.
 
@@ -202,8 +203,7 @@ julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal
 
 `turbulence_gpu.jl` runs turbulence driving: Quokka's driven box (`turbulent_box`) at
 32^3, compressive driving at Mach 2 with the mass-weighted dispersion at 32^3 (at a Courant
-number of 0.4: at the default, 500 steps run until the flow has grown round-off past any
-tolerance, on the CPU too), and a
+number of 0.4, the script says why), and a
 driven MHD box with the adaptive Boris correction at 32x24x16, 500 steps each (100 on the
 CPU) with 100 patterns per turnover, against `CPUThreads`, to `1e-10` of each variable's scale (the
 dispersion and the mean the kick removes are device reductions); the same patterns and

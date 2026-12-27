@@ -21,7 +21,7 @@
 # The cases are a gas with a table (`TabulatedEOS`), an MHD box with everything a file can
 # hold (a Boris correction, scalars, gravity, particles, driving), the Bonnor-Ebert sphere,
 # whose boundary reads a table on the device, and a single cell. The last two are stepped
-# too. There is no throughput run: nothing here is on a step's path.
+# too. There is no throughput run: no case here measures the speed of a step.
 
 include(joinpath(@__DIR__, "common.jl"))
 
@@ -52,7 +52,6 @@ function table_gas()
 end
 
 # --- the reads ---------------------------------------------------------------
-flat(x::Number) = [Float64(x)]
 flat(x) = Float64.(vec(collect(Iterators.flatten(x))))
 # a momentum that is round-off has no scale of its own: the totals share the largest one
 totals(s) = (c = conserved_totals(s); vcat(c.mass, flat(c.momentum), c.energy_gas, flat(c.scalars)))
@@ -219,5 +218,4 @@ agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
               single_cell_steps("MHD"; mhd=true),
               agreement(TEST, "16^3", "PLM HLLC SSPRK2 Bonnor-Ebert", sphere; tol=TOL,
                         nsteps=agreement_steps(100))))
-println(agrees ? "$DEVICE_LABEL AGREES WITH CPU" : "$DEVICE_LABEL DIFFERS FROM CPU")
-exit(agrees ? 0 : 1)
+finish(agrees, true, 0)     # no throughput run, so no state of one to be finite

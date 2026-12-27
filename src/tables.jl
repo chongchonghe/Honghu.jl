@@ -143,7 +143,7 @@ end
 # `nothing`, say), which kernels receive. `_map_tables(f, x)` rebuilds `x` with `f` applied
 # to each of its arrays. `on_backend` moves the struct with `_tables_to` (`f = to_backend`,
 # and `Array` on the way back), keeping its host fields. The KernelAbstractions extension
-# gives every `AbstractEOS`, `AbstractCoolingFunction` and `Cooling` an
+# gives every `AbstractEOS`, `AbstractCoolingFunction`, `Cooling` and `FunctionBC` an
 # `Adapt.adapt_structure` that is `_map_tables(adapt, _kernel_form(x))`, which turns a
 # device array (a `ROCArray`, a `CuArray`) into the isbits form a kernel takes.
 # `_device_ready` checks that result, so a struct that would reach a kernel with a host

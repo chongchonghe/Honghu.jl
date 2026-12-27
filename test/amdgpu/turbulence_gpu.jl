@@ -21,7 +21,7 @@
 # `CPUThreads` and on the device, each taking its own time step, with 100 patterns per
 # turnover so that the run sees several: the box at 32^3; at 32^3 compressive driving at
 # Mach 2, its amplitude adjusted from the mass-weighted dispersion, at a Courant number of
-# 0.4, with which the run ends before its flow grows round-off past any tolerance; and at 32x24x16 with a
+# 0.4 (why is said at the case); and at 32x24x16 with a
 # magnetic field (PLM, HLLD) and the adaptive Boris correction. The states (and the face
 # field) are compared variable by variable, the largest difference over the largest
 # `|value|` of that variable, and the patterns and amplitudes must be the same; the script
