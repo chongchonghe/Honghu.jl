@@ -33,7 +33,10 @@ The first round reviews the whole change. A later one reviews only the commits s
 - **Report the class:** when a mistake can occur in several places, search for them all and report them as one finding.
 - **Do not repeat** a finding that was already fixed, or answered with evidence.
 - **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
+- **A bug that `main` already has** blocks only if the change makes it worse or relies on it. Report any other as not blocking, and say that it is on `main`.
+
+The **closing review** of a High tier pull request is a first round over again: it covers the whole change, and reports a finding again although the author's session dismissed it. The limits above on repeated findings and on unchanged code do not apply to it.
 
 ## Report
 
-Open the report with the full commit hash reviewed and the level; on a pull request, it goes in the status comment, not in the body. For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
+Open the report with the full commit hash reviewed and the level; on a pull request, it goes in the status comment, not in the body; the findings of a closing review are posted as threads. For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
