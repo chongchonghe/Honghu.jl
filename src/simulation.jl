@@ -1757,7 +1757,12 @@ Integrate to `tmax`.
     `dtout` of simulation time; the step size is trimmed to land exactly on the
     output times.
   - `outdir`   : directory for VTK output (and the particle tables of
-    [`write_particles`](@ref)); created if needed.
+    [`write_particles`](@ref)); created if needed. The files are
+    `<basename>_00000.vti`, `<basename>_00001.vti`, ... A simulation that has taken no
+    step numbers them from 0, over any series of that name in `outdir`. One that has
+    (run on, or restored by [`load_checkpoint!`](@ref)) goes on after the highest number
+    there and overwrites nothing; it keeps its opening state only if the last files do
+    not hold the same already, byte for byte.
   - `output_precision` : `Float32` writes the VTK snapshots in single
     precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
@@ -1772,11 +1777,21 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
     writing = outdir !== nothing && dtout !== nothing
+    step0 = sim.step
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
-        nout += 1
+        nout = _next_snapshot(sim, joinpath(outdir, basename))
+        path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
+        files = _write_snapshot(sim, path(nout), output_precision)
+        # A continued run opens on the state its last snapshot holds: drop the second copy.
+        # The files are compared, not their time and step, which a state edited in between
+        # and a file cut off while it was written share with it.
+        if nout > 0 && all(f -> _same_file(f, path(nout - 1) * chopprefix(f, path(nout))), files)
+            foreach(rm, files)
+        else
+            nout += 1
+        end
     end
     tout = writing ? sim.t + T(dtout) : tend
 
@@ -1804,25 +1819,29 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     if outdir !== nothing && !writing
         _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
     end
-    verbose && _print_summary(sim, time() - t0)
+    verbose && _print_summary(sim, sim.step - step0, time() - t0)
     return sim
 end
 
-# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables.
+# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables. Returns
+# the paths written.
 function _write_snapshot(sim::Simulation, path, precision)
-    write_vtk(sim, path; precision)
-    has_particles(sim) && write_particles(sim, path)
-    return nothing
+    files = [write_vtk(sim, path; precision)]
+    has_particles(sim) && append!(files, write_particles(sim, path))
+    return files
 end
 
-function _print_summary(sim::Simulation, elapsed)
+# The summary of a call of `run!` that took `nsteps` steps in `elapsed` seconds. The counts of
+# `sim.diag` below the first line are those of the simulation, earlier calls included.
+function _print_summary(sim::Simulation, nsteps::Integer, elapsed)
     d = sim.diag
     ncell = prod(sim.grid.n)
     # The grid loops are threaded over (j, k) rows, so a run uses at most one
     # thread per row: a 1D run is serial whatever `julia -t` asked for.
     nthr = min(Threads.nthreads(), sim.grid.n[2] * sim.grid.n[3])
-    @printf("done: %d steps, t = %.6g, %.2f s (%.3g cell-updates/s) on %d thread%s\n",
-            sim.step, sim.t, elapsed, elapsed > 0 ? ncell * sim.step / elapsed : 0.0,
+    total = nsteps == sim.step ? "" : " ($(sim.step) in total)"
+    @printf("done: %d steps%s, t = %.6g, %.2f s (%.3g cell-updates/s) on %d thread%s\n",
+            nsteps, total, sim.t, elapsed, elapsed > 0 ? ncell * nsteps / elapsed : 0.0,
             nthr, nthr == 1 ? "" : "s")
     # A handful of floor hits is normal wherever the solution genuinely reaches
     # vacuum (deep shadows, the interior of a blast). A count comparable to the
