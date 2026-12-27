@@ -67,7 +67,7 @@ end
 # its own, or move the assignments into a function that returns the value. Lowering makes
 # the boxes, the same way on every version, so the newest one is enough: the single method
 # table this walks, `Core.methodtable`, does not exist on Julia 1.10.
-if isdefined(Core, :methodtable)
+if VERSION >= v"1.13"
     @testset "no closure boxes a variable" begin
         control = filter(contains("test_quality.jl"), boxing_methods(Base.moduleroot(BoxControl)))
         @test length(control) == 1 && startswith(only(control), "boxes ")
