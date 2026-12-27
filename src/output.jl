@@ -213,26 +213,25 @@ function _run_point!(sim::Simulation)
     return RunPoint((sim.run.id, sim.run.written, sim.run.step))
 end
 
-# Rename a file of another run to `<stem>_<run ID><tail>`, never over an existing one.
-function _set_aside(sim::Simulation, path, stem, id, tail)
-    label = isempty(id) ? "noid-" * sim.run.id : id
-    target, q = string(stem, "_", label, tail), 1
+# Rename a file of another run to `<stem>_old<run ID><tail>`, never over an existing one.
+function _set_aside(path, stem, id, tail)
+    target, q = string(stem, "_old", id, tail), 1
     while ispath(target)
         q += 1
-        target = string(stem, "_", label, "-", q, tail)
+        target = string(stem, "_old", id, "-", q, tail)
     end
     return mv(path, target)
 end
 
 # Make way for the snapshots of `run!` in the series `prefix_NNNNN.vti`: the files of other runs
-# are set aside (`backup`), and the number after the last snapshot of this run is returned,
+# are set aside, and the number after the last snapshot of this run is returned,
 # with how many files were moved. The files say themselves which run they are of, so neither
 # their numbers nor the clock is taken for it. A text file is a particle table if it has the
 # name of a type of `sim` or the ID of a run: others are the user's. One without an ID goes
 # with the `.vti` of its number. Another number further on, `_NNNNN_`, is that of a table in a
 # series of another name, which starts with this one and a number, unless a type of `sim` has
 # such a name.
-function _open_series(sim::Simulation, prefix::AbstractString, backup::Bool)
+function _open_series(sim::Simulation, prefix::AbstractString)
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
     tables = ["_$(ps.name).txt" for ps in values(sim.particles)]
     next, others = 0, Tuple{String,String,String}[]
@@ -255,9 +254,10 @@ function _open_series(sim::Simulation, prefix::AbstractString, backup::Bool)
             push!(others, (path, run.id, string("_", m[1], m[2])))
         end
     end
-    backup || return next, 0
-    # after the loop, which reads the `.vti` files that would be gone
-    foreach(((path, id, tail),) -> _set_aside(sim, path, prefix, id, tail), others)
+    # After the loop, which reads the `.vti` files that would be gone. The files without an ID
+    # share a hash, so that they stay a series.
+    noid = _new_hash()
+    foreach(((path, id, tail),) -> _set_aside(path, prefix, isempty(id) ? noid : id, tail), others)
     return next, length(others)
 end
 
@@ -402,7 +402,7 @@ const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb
                             "angles_exponent", "seed")
 
 """
-    save_checkpoint(sim, path; backup = true) -> String
+    save_checkpoint(sim, path) -> String
 
 Write a raw binary checkpoint (grid metadata plus the full conserved state,
 ghost cells included) that [`load_checkpoint!`](@ref) can restore. With MHD
@@ -413,13 +413,12 @@ script that saves to and loads from a fixed `.h3d` path keeps working. The file
 is written in the same format either way, format 6.
 
 A checkpoint that another run left at `path` is kept: it is renamed with the ID of that run
-([`run_id`](@ref)), `restart.honghu` to `restart_<run ID>.honghu`. One of the same run is
+([`run_id`](@ref)), `restart.honghu` to `restart_old<run ID>.honghu`, or with a random hash if it holds no ID. One of the same run is
 replaced once the new one is complete (it is written as `restart.honghu.part`), so a run that
 saves to one name again and again keeps the last. The exception is one that is later than
 `sim`, which a copy of the simulation that went further has saved: it is set aside too, with
 the ID that both have. Each execution of a
-script that does so leaves one checkpoint: delete those you do not need, or pass
-`backup = false` to replace the file whatever run it is of.
+script that does so leaves one checkpoint: delete those you do not need.
 
 | bytes | content |
 |:---|:---|
@@ -436,7 +435,7 @@ script that does so leaves one checkpoint: delete those you do not need, or pass
 | ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left |
 | 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
-function save_checkpoint(sim::Simulation{T}, path::AbstractString; backup::Bool=true) where {T}
+function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
     fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
     g = sim.grid
     target = _link_target(fn)
@@ -484,12 +483,12 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString; backup::Bool=
         end
         _write_runs(f, sim)
     end
-    if backup && isfile(target)
+    if isfile(target)
         runs = _checkpoint_runs(target)
         p, now = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs), _run_point!(sim)
         stem, ext = splitext(target)
         p.id == now.id && p.count <= now.count && p.step <= now.step ||
-            _set_aside(sim, target, stem, p.id, ext)
+            _set_aside(target, stem, isempty(p.id) ? _new_hash() : p.id, ext)
     end
     mv(part, target; force=true)
     return fn

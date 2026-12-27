@@ -423,11 +423,11 @@ end
         @test [read(file(q)) for q in 0:2] == whole[1:3]
         @test read_vti(file(3))[2]["RunID"] == run_id(b)
         @test series(dir) == ["data_0000$q.vti" for q in 0:3]
-        aside(q) = joinpath(dir, "data_$(run_id(a))_0000$q.vti")
+        aside(q) = joinpath(dir, "data_old$(run_id(a))_0000$q.vti")
         @test [read(aside(q)) for q in 3:4] == whole[4:5]
         # a checkpoint of another run is set aside too, one of its own replaced
         save_checkpoint(b, chk)
-        @test read(joinpath(dir, "chk_$(run_id(a)).honghu")) == saved
+        @test read(joinpath(dir, "chk_old$(run_id(a)).honghu")) == saved
         n = length(readdir(dir))
         run(b, 0.08, dir)
         save_checkpoint(b, chk)
@@ -450,7 +450,7 @@ end
         write(file(4), whole[5])
         run(d, 0.04, dir)
         @test read(aside(4)) == whole[5]
-        @test isfile(joinpath(dir, "data_$(run_id(a))-2_00004.vti"))
+        @test isfile(joinpath(dir, "data_old$(run_id(a))-2_00004.vti"))
 
         # the checkpoint loaded into a simulation that goes on starts another run
         id = run_id(d)
@@ -490,18 +490,24 @@ end
         a = sod()
         run(a, 0.02, dir)
         save_checkpoint(a, joinpath(dir, "chk"))
-        @test read(joinpath(dir, "data_noid-$(run_id(a))_00000.vti"), String) == "old"
-        @test filesize(joinpath(dir, "data_noid-$(run_id(a))_00001.vti")) == 0
-        @test read(joinpath(dir, "chk_noid-$(run_id(a)).honghu"), String) == "old checkpoint"
+        # under a hash, one for the whole series
+        olds = filter(contains("_old"), readdir(dir))
+        @test length(olds) == 3
+        hashed(r) = match(r, only(filter(contains(r), olds)))[1]
+        h = hashed(r"^data_old([0-9A-F]{8})_00000\.vti$")
+        @test hashed(r"^data_old([0-9A-F]{8})_00001\.vti$") == h
+        @test read(joinpath(dir, "data_old$(h)_00000.vti"), String) == "old"
+        @test filesize(joinpath(dir, "data_old$(h)_00001.vti")) == 0
+        c = hashed(r"^chk_old([0-9A-F]{8})\.honghu$")
+        @test read(joinpath(dir, "chk_old$c.honghu"), String) == "old checkpoint"
         @test read(joinpath(dir, "data_notes.vti"), String) == "mine"
 
         # an ID that is not one is never part of a file name
         f = joinpath(dir, "data_00000.vti")
         s = replace(String(read(f)), r"(Name=\"RunID\"[^>]*>)[\d ]*" => s"\g<1>46 46 47 120 0")
         write(f, s)
-        b = sod()
-        run(b, 0.02, dir)
-        @test isfile(joinpath(dir, "data_noid-$(run_id(b))_00000.vti"))
+        run(sod(), 0.02, dir)
+        @test count(contains(r"^data_old[0-9A-F]{8}_00000\.vti$"), readdir(dir)) == 2
     end
     # a snapshot written after the checkpoint at the same step, of an edited state, is later
     mktempdir() do dir
@@ -569,7 +575,7 @@ end
             save_checkpoint(sim, link)
         end
         @test readdir(dir) == ["chk.honghu", "scratch"] && islink(link)
-        @test readdir(joinpath(dir, "scratch")) == ["far.honghu", "far_$(run_id(a)).honghu"]
+        @test readdir(joinpath(dir, "scratch")) == ["far.honghu", "far_old$(run_id(a)).honghu"]
     end
     # a copy goes on from its own state: what the original wrote since is another run's
     for copy in (deepcopy, sim -> Honghu.on_backend(sim, Honghu.CPUThreads()))
@@ -619,16 +625,13 @@ end
         @test [read(joinpath(dir, "data_0000$q.vti")) for q in 0:1] == kept
         @test survive([raw], dir)
     end
-    # without the backup, files are replaced one by one, as before
+    # `*_old*` matches every file of the earlier runs, and none of the last
     mktempdir() do dir
-        run(sod(), 0.06, dir)
-        save_checkpoint(sod(), joinpath(dir, "chk"))
-        n = length(readdir(dir))
-        a = sod()
-        run(a, 0.02, dir; backup=false)
-        save_checkpoint(a, joinpath(dir, "chk"); backup=false)
-        @test length(readdir(dir)) == n
-        @test read_vti(joinpath(dir, "data_00001.vti"))[2]["RunID"] == run_id(a)
+        script(d) = (a = sod(); run(a, 0.04, d); save_checkpoint(a, joinpath(d, "chk")))
+        fresh = mktempdir(d -> (script(d); readdir(d)))
+        foreach(_ -> script(dir), 1:3)
+        @test filter(!contains("_old"), readdir(dir)) == fresh
+        @test length(readdir(dir)) == 3 * length(fresh)
     end
 end
 
@@ -731,7 +734,7 @@ end
         run(b)
         @test survive(later, dir)
         @test isfile(joinpath(dir, "data_00001_gravitating.txt"))
-        @test isfile(joinpath(dir, "data_$(run_id(a))_00003_gravitating.txt"))
+        @test isfile(joinpath(dir, "data_old$(run_id(a))_00003_gravitating.txt"))
         @test read_vti(joinpath(dir, "data_00003.vti"))[2]["RunID"] == run_id(b)
     end
 end
@@ -774,7 +777,7 @@ end
         run(stars(2.0), dir)
         after = [read(f) for f in readdir(dir; join=true)]
         @test length(after) == 2 * length(before) && issubset(before, after)
-        @test isfile(joinpath(dir, "data_$(run_id(a))_00000_stars_10000_K.txt"))
+        @test isfile(joinpath(dir, "data_old$(run_id(a))_00000_stars_10000_K.txt"))
     end
     # a series whose name is that of another and a number
     mktempdir() do dir

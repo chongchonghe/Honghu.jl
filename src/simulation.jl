@@ -110,10 +110,10 @@ const _RUN_COUNT = Threads.Atomic{Int}(0)
 # separates runs that start in the same second, as the jobs of an array do. It takes nothing
 # from the random generator, which would change a user's seeded initial conditions. All
 # characters may stand in a file name.
-function _new_run_id()
+_new_run_id() = string(Dates.format(Dates.now(Dates.UTC), "yyyymmdd\\THHMMSS\\Z"), "-", _new_hash())
+function _new_hash()
     h = hash((gethostname(), getpid(), time_ns(), Threads.atomic_add!(_RUN_COUNT, 1)))
-    return string(Dates.format(Dates.now(Dates.UTC), "yyyymmdd\\THHMMSS\\Z"), "-",
-                  uppercase(string(h % UInt32; base=16, pad=8)))
+    return uppercase(string(h % UInt32; base=16, pad=8))
 end
 
 """
@@ -1792,7 +1792,7 @@ end
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
          outdir = nothing, basename = "data", output_precision = eltype(sim),
-         backup = true, verbose = true, callback = nothing)
+         verbose = true, callback = nothing)
 
 Integrate to `tmax`.
 
@@ -1807,10 +1807,10 @@ Integrate to `tmax`.
     are part of this run: its own, and for a simulation restored by
     [`load_checkpoint!`](@ref) those up to the checkpoint. The opening state is written only
     if the last of them does not hold it already.
-  - `backup`   : keep the files of any other run in the series, such as an earlier execution
-    of the same script, and those that a copy of `sim` which went further has written. They are renamed with the ID of their run ([`run_id`](@ref)), to
-    `<basename>_<run ID>_00000.vti`, ... With `false` they stay, and are replaced as their
-    numbers come up.
+    No file of another run is replaced, such as those of an earlier execution of the same
+    script, or of a copy of `sim` that went further: they are renamed with the ID of their
+    run ([`run_id`](@ref)) to `<basename>_old<run ID>_00000.vti`, ..., so that `*_old*`
+    matches all of them.
   - `output_precision` : `Float32` writes the VTK snapshots in single
     precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
@@ -1821,7 +1821,7 @@ Returns `sim`.
 function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax(Int),
               outdir=nothing, basename::AbstractString="data",
               output_precision::Type{<:Union{Float32,Float64}}=T,
-              backup::Bool=true, verbose::Bool=true, callback=nothing) where {T}
+              verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
     # `dtout` must move the clock at either end, or the loop would never end
@@ -1832,9 +1832,9 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        opening, aside = _open_series(sim, joinpath(outdir, basename), backup)
+        opening, aside = _open_series(sim, joinpath(outdir, basename))
         verbose && aside > 0 &&
-            println("kept $aside file(s) of earlier runs in $outdir as $(basename)_<run ID>_*")
+            println("kept $aside file(s) of earlier runs in $outdir as $(basename)_old*")
         path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
         files = _write_snapshot(sim, path(opening), output_precision)
         # A continued run opens on the state its last snapshot holds: drop the second copy.

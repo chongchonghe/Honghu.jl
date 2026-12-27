@@ -58,21 +58,21 @@ run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1)   # goes on with kh/data_0000
 
 Every simulation has a unique run ID, `run_id(sim)`: the time in UTC at which it was built and a suffix, such as `20261227T031522Z-3F9A1C07`. Its snapshots, particle tables and checkpoints all hold it, so a file says which run wrote it: `RunID` in the field data of a `.vti`, the second line of a table, the last lines of a checkpoint.
 
-A script can be executed again in the same folder, and nothing of the earlier run is lost. `run!` and `save_checkpoint` first rename its files with its ID:
+A script can be executed again in the same folder, and nothing of the earlier run is lost. `run!` and `save_checkpoint` first rename its files, to `_old` and its ID:
 
 ```
-kh/data_00000.vti ...                                the run you started last
-kh/data_20261227T031522Z-3F9A1C07_00000.vti ...      the run before, a series of its own in ParaView
-kh/restart_20261227T031522Z-3F9A1C07.honghu          its checkpoint
+kh/data_00000.vti ...                                   the run you started last
+kh/data_old20261227T031522Z-3F9A1C07_00000.vti ...      the run before, a series of its own in ParaView
+kh/restart_old20261227T031522Z-3F9A1C07.honghu          its checkpoint
 ```
 
 - **A new simulation** starts at `data_00000.vti` and sets every older snapshot of that `basename` aside.
 - **The same simulation, run on,** goes on after its last snapshot in the folder.
 - **A simulation restored from a checkpoint** is a new run that descends from the one that saved it. It goes on after the snapshots up to the checkpoint, and sets the later ones aside. `load_checkpoint!` gives it its new ID.
 
-A run that saves to one checkpoint name again and again keeps only its last. A copy of a simulation, by `deepcopy` or `on_backend`, has the run ID of the original: if both write, give each a `basename` or a folder. Files later than the simulation that writes, by snapshot number or step, are set aside even if they have its ID. Files without an ID, from an earlier version or cut off as they were written, are renamed with `noid-` and the ID of the run that found them.
+A run that saves to one checkpoint name again and again keeps only its last. A copy of a simulation, by `deepcopy` or `on_backend`, has the run ID of the original: if both write, give each a `basename` or a folder. Files later than the simulation that writes, by snapshot number or step, are set aside even if they have its ID. Files without an ID, from an earlier version or cut off as they were written, are renamed with a random hash in place of the ID, such as `data_old5D20E1B4_00000.vti`.
 
-Old runs take disk space until you delete them: `rm kh/*_20261227T031522Z-3F9A1C07*` removes one. To replace old files instead, pass `backup = false` to `run!` or `save_checkpoint`; the last files of a longer old series then stay among the new ones. Two simulations that run at the same time need a `basename` or a folder each.
+Old runs take disk space until you delete them: `rm kh/*_old*` removes all of them, and `rm kh/*_old20261227T031522Z-3F9A1C07*` one. Two simulations that run at the same time need a `basename` or a folder each.
 
 ## Plot and animate
 
