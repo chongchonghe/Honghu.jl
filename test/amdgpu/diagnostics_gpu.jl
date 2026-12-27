@@ -132,10 +132,11 @@ function run_output()
     ok = mktempdir() do dir
         dev = Honghu.on_backend(everything(), DEVICE)
         run!(dev; tmax=0.02, dtout=0.01, outdir=dir, verbose=false)
-        last = read(write_vtk(host_sim(dev), joinpath(dir, "again")))
+        # but for the count of snapshots written, which `run!` has raised since
+        last = write_vtk(host_sim(dev), joinpath(dir, "again"))
         length(filter(endswith(".vti"), readdir(dir))) == 4 &&
             length(filter(endswith(".txt"), readdir(dir))) == 3 &&
-            read(joinpath(dir, "data_00002.vti")) == last
+            Honghu._same_snapshot(joinpath(dir, "data_00002.vti"), last)
     end
     println("run! with outdir: ", ok ? "the files of the host copy" : "WRONG FILES")
     return record_agreement!(TEST, "16^3", "run! with outdir", 0, ok, ok ? 0.0 : Inf, TOL)
