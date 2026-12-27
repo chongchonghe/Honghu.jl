@@ -410,8 +410,8 @@ function _advance_pattern!(d::TurbulenceDriver{T}, t, vdisp::NTuple{3,Float64}) 
             (a <= ncmp && vdisp[a] > vmin && _drives(d, a)) || return f
             fnew = f * (p.velocity_dispersion / vdisp[a] / sqrt(ncmp))^1.5
             # approach it over a time ~ t_turb, so as not to over- and undershoot
-            damp = exp(-d.dt_pattern / (sqrt(fnew / f) * d.t_turb))
-            f * damp + (1.0 - damp) * fnew
+            relax = exp(-d.dt_pattern / (sqrt(fnew / f) * d.t_turb))
+            f * relax + (1.0 - relax) * fnew
         end
     end
     damp = exp(-d.dt_pattern / d.t_turb)

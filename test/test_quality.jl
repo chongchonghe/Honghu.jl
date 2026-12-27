@@ -42,3 +42,38 @@ end
         no_self_qualified_accesses=(; ignore=(:species_names, :network_reactions,
                                                :band_edges)))
 end
+
+# The methods of `mods` and of their submodules whose lowered code makes a `Core.Box`.
+function boxing_methods(mods...)
+    hits = String[]
+    Base.visit(Core.methodtable) do m
+        Base.moduleroot(m.module) in mods && isdefined(m, :source) || return
+        code = Base.uncompressed_ast(m).code
+        any(_makes_box, code) && push!(hits, "$(m.name) at $(m.file):$(m.line)")
+    end
+    return sort!(unique!(hits))
+end
+_makes_box(x) = x === Core.Box || x isa GlobalRef && x.mod === Core && x.name === :Box ||
+                x isa Expr && any(_makes_box, x.args)
+
+module BoxControl
+boxes(x) = (s = x; s += 1; ntuple(d -> d * s, 3))
+clean(x) = (s = x + 1; ntuple(d -> d * s, 3))
+end
+
+# A local that a closure captures and that is assigned more than once lives in a heap
+# `Core.Box`: it allocates and loses its type, and in a spawn loop the tasks share it and
+# race (traps 1 and 3 of "Performance rules" in src/CLAUDE.md). Give the closure a name of
+# its own, or move the assignments into a function that returns the value. Lowering makes
+# the boxes, the same way on every version, so the newest one is enough: the single method
+# table this walks, `Core.methodtable`, does not exist on Julia 1.10.
+if VERSION >= v"1.13"
+    @testset "no closure boxes a variable" begin
+        control = filter(contains("test_quality.jl"), boxing_methods(Base.moduleroot(BoxControl)))
+        @test length(control) == 1 && startswith(only(control), "boxes ")
+        exts = (Base.get_extension(Honghu, :HonghuKernelAbstractionsExt),
+                Base.get_extension(Honghu, :HonghuHDF5Ext))
+        @test !any(isnothing, exts)
+        @test boxing_methods(Honghu, exts...) == String[]
+    end
+end
