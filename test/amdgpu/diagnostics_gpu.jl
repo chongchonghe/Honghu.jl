@@ -177,16 +177,24 @@ function measures()
     set_initial_conditions!((x, y, z) -> (rho=1 + x, vx=0.3, p=1 + y), gas)
     wave = P.linear_wave(; n=8, mhd=true, kw...)[1]
     U0, B0 = copy(wave.U), deepcopy(wave.B)
+    cool, tcool = P.power_law_cooling(; kw...)
     w = 0.0
     for (sim, f) in ((gas, s -> field(s, :mach)[1]), (gas, s -> field(s, :internal_energy)[1]),
                      (wave, s -> P.linear_wave_errors(s, U0, B0)),
-                     (P.power_law_cooling(; kw...)[1], s -> P.power_law_cooling_exact(s, 0.0)),
+                     # at t = 0 the exact temperature would not depend on the density read
+                     (cool, s -> P.power_law_cooling_exact(s, tcool / 2)),
                      (P.binary_orbit(; n=16, kw...)[1], P.binary_state))
         step!(sim)
         w = max(w, reldiff(flat(f(Honghu.on_backend(sim, DEVICE))), flat(f(sim))))
     end
-    # the driver and the sponge of `stratified_layer` write the state after each step
+    # The driver and the sponge of `stratified_layer` write the state after each step. The
+    # wave does not reach the sponge in so few: gas moving there gives it something to damp.
     a, _, after! = P.stratified_layer(; n=120, boris=AdaptiveBoris(2.0), kw...)
+    top = (a.grid.hi[1]-11):a.grid.hi[1]
+    rho = a.U[1, top, 1, 1]
+    a.U[2, top, 1, 1] .= 0.05 .* rho
+    a.U[4, top, 1, 1] .= 0.1 .* rho
+    a.U[5, top, 1, 1] .+= (0.05^2 + 0.1^2) / 2 .* rho
     dev = Honghu.on_backend(a, DEVICE)
     for s in (a, dev), _ in 1:10
         step!(s)
