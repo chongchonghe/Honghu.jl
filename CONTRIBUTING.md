@@ -32,28 +32,69 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 ## Pull requests
 
-This section is the one place for these rules; the template and `CLAUDE.md` point here. A pull request lands on `main` as one squash commit, made of its title and body.
+This section is the one place for these rules; the template, `REVIEW.md` and `CLAUDE.md` point here. A pull request lands on `main` as one squash commit, made of its title and body.
 
-**Before you open it:**
+### The tier of a change
 
-1. Review the change and fix the real findings. An agent runs `/code-review <level>`: `medium` by default, `high` or `xhigh` for a new algorithm or a change to a hot kernel or a physics module.
-2. Run the checks by hand that the change reaches and CI does not run: the `docs/make_figures.jl` targets, the scripts of `test/amdgpu/`, and `test/benchmarks.jl` for a change on a step's code path.
+The files a change touches set how much process it gets. A pull request takes the highest tier among them, and the maintainer may raise it.
 
-**The title and the body hold only what stays true at every head.** The title is a Conventional Commit that states the result. The body follows `.github/pull_request_template.md` and gives:
+| Tier | Changes | Review before it is ready | Checks by hand |
+|:---|:---|:---|:---|
+| **Low** | the wording of docs, notes, comments and docstrings | none: CI | none |
+| **Medium** | scripts, examples, tests, plotting and output, dependencies, CI workflows, the rules for agents, a number or a formula in the docs, and anything no other row names | `/code-review medium` | the scripts it changes; the `docs/make_figures.jl` targets that make a number it changes |
+| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path |
 
-- what changed and why, in a few bullets (a doc tweak gets one or two sentences);
-- which results, defaults or interface change, and how to get the old behaviour back;
-- links to the evidence: the `@test` assertions, the `docs/make_figures.jl` targets, the GPU scripts. Their numbers, test counts, the hashes of the branch's commits and the history of checks stay out, since the next push makes them stale.
+A pull request of the Low tier opens ready, with no status comment. A new method, default or interface is settled with the maintainer, in an issue or a short draft, before the code is written.
 
-**Reports go in comments.** Once the pull request is open, post each review and each hand-run check as a comment of its own: the full commit hash checked (and a review's level), the result, and each finding with how it was resolved. An agent opens its comment with 🤖. Their items of the checklist start unticked; tick each when its comment is posted.
+### The title and the body
 
-**A later push** leaves a report standing as "checked at X". CI tests the push. Repeat the review when the commits since X change code (`src/`, `ext/`, the scripts), and a hand-run check when they reach it.
+They hold only what stays true at every head. The title is a Conventional Commit that states the result. The body follows `.github/pull_request_template.md`: what changes in a user's results, the main risk and how to undo the change; then, if that is not enough, what changed and why in a few bullets, with links to the evidence (the `@test` assertions, the `docs/make_figures.jl` targets, the GPU scripts). Their numbers, test counts, the hashes of the branch's commits and the history of checks stay out, since the next push makes them stale.
+
+### The status comment
+
+A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). It says where the pull request stands now, so it replaces a comment per review, check or push:
+
+```markdown
+## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
+
+**Tier:** Medium | High
+**Review:** the level, the round and the commit of each round; one line per real finding and its fix
+**Checks by hand:** each with its commit and result; what the tier asks for and was **not** run
+**Not verified:** claims that nothing checked, or "none"
+**For the maintainer:** open decisions, findings left open and failures the change did not cause, each with a link, or "none"
+```
+
+A long log goes in a `<details>` block, or in a comment of its own that the status comment links. The report a script writes is pasted as it is: a result retyped from memory can claim a run that did not happen.
+
+**The status is READY when, on this head,** all of these hold, and WORK IN PROGRESS as soon as one does not:
+
+- every change that needs a review has had one, and every check its tier asks for still stands;
+- no finding that blocks is open, and every review comment is answered;
+- the title and the body agree with the code;
+- no CI run has failed because of the change. CI may still be running.
+
+An edit sends no notification, so draft carries the status: the pull request leaves draft when it becomes READY, and goes back when it no longer is (`gh pr ready --undo`, and `gh pr merge --disable-auto` if auto-merge is on).
+
+### Rounds of review
+
+1. **The first round reviews the whole change** at the level of its tier.
+2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
+3. **A fourth round is the maintainer's decision.** If one is due, name the commits without a review in the status comment and ask: is the approach right, or is the rest a follow-up?
+
+- **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer".
+- **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
+
+### Working on an open pull request
 
 **Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
 
-**Answer every review comment,** Copilot's included. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve.
+**Answer every review comment,** Copilot's included. Copilot reviews only once a pull request has left draft. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve. An agent opens its comments with 🤖.
 
-**It is ready for the maintainer** when the review and the hand-run checks are reported, the real findings are fixed and every comment is answered. CI may still be running: the maintainer approves and enables auto-merge, and GitHub merges once CI has passed on the head and every thread is resolved. A failed run holds it back until it is fixed, or explained in a comment (a fault of the GitHub runner, say). A failure that shows up after the merge is fixed in a pull request of its own, merged before any other.
+**Leave other drafts alone.** A draft is its author's unfinished work: an agent does not review, comment on or change a draft other than its own, nor raise overlaps or conflicts with one, unless the maintainer asks.
+
+**The maintainer merges** a pull request that is READY, by enabling auto-merge: GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. A CI failure the change did not cause (a fault of the GitHub runner, say) is explained in the status comment.
+
+**When a bug reaches `main`,** it is fixed in a pull request of its own, merged before any other. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
 
 ## What CI checks
 
