@@ -1,0 +1,169 @@
+#!/usr/bin/env julia
+#
+# Output, diagnostics and initial conditions of a simulation on an AMD GPU, or on the CPU:
+# everything that reads or sets the state besides a step. Not part of the test suite:
+#
+#   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
+#   julia --project=test/amdgpu -t 8 test/amdgpu/diagnostics_gpu.jl [--backend=auto|cpu|amdgpu] [--json=PATH]
+#
+# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# without one (or with `--backend=cpu`) the same checks run on the CPU, whose arrays are the
+# host's, so that only a GPU shows an array indexed element by element.
+#
+# Each simulation is stepped a few times on the host and then copied to the device, so that
+# both hold the same state to the bit, and is read on both:
+#   - every `field`, `primitives` and `conserved_totals`, over the scale of each;
+#   - the files of `write_vtk`, `write_line`, `write_particles` and `save_checkpoint`, byte
+#     for byte;
+#   - the state after `set_initial_conditions!` and `load_checkpoint!` on the device;
+#   - the files of `run!` with `outdir`.
+# The cases are a gas with a table (`TabulatedEOS`), an MHD box with everything a file can
+# hold (a Boris correction, scalars, gravity, particles, driving), the Bonnor-Ebert sphere,
+# whose boundary reads a table on the device, and a single cell. The last two are stepped
+# too. There is no throughput run: nothing here is on a step's path.
+
+include(joinpath(@__DIR__, "common.jl"))
+
+# A sum in the device's order, and the device's own `exp` and `log`, differ from the host's
+# in the last bits; everything else is the same arithmetic. 1e-10 is the project's margin.
+const TOL = 1e-10
+const TEST = "diagnostics"
+const P = Honghu.Problems
+ON_GPU && Main.AMDGPU.allowscalar(false)
+
+init_all(x, y, z) = (rho=1 + 0.3sinpi(2x), vx=0.2, vy=-0.1sinpi(2z), p=1 + 0.2sinpi(2y),
+                     bx=1.0, by=0.3, X=(x, 1 - x))
+function everything(; outdir=nothing)
+    sim = Simulation(; n=(16, 16, 16), mhd=true, boris=AdaptiveBoris(1.0), nscalars=2,
+                     boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0),
+                     particles=(Gravitating(),), flush_subnormals=false,
+                     turbulence=TurbulentDriving(velocity_dispersion=0.3))
+    set_initial_conditions!(init_all, sim)
+    add_particles!(sim, :gravitating; x=[0.3, 0.7], y=[0.4, 0.2], z=[0.5, 0.6], mass=0.1, vx=0.1)
+    return sim
+end
+const TABLE = read_cooling_table()
+function table_gas()
+    pc = Honghu.CGS.parsec
+    sim = Simulation(; n=(16, 12, 8), xhi=(pc, pc, pc), eos=TabulatedEOS(TABLE), flush_subnormals=false)
+    set_initial_conditions!((x, y, z) -> (rho=1e-24 * (1 + x / pc), T=1e3 * (1 + y / pc)), sim)
+    return sim
+end
+
+# --- the reads ---------------------------------------------------------------
+flat(x::Number) = [Float64(x)]
+flat(x) = Float64.(vec(collect(Iterators.flatten(x))))
+# a momentum that is round-off has no scale of its own: the totals share the largest one
+totals(s) = (c = conserved_totals(s); vcat(c.mass, flat(c.momentum), c.energy_gas, flat(c.scalars)))
+
+function files(sim, dir)
+    write_vtk(sim, joinpath(dir, "s"))
+    write_line(sim, joinpath(dir, "line.txt"))
+    write_particles(sim, joinpath(dir, "p"))
+    save_checkpoint(sim, joinpath(dir, "c"))
+    return Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
+end
+
+function reads(name, mk; exact_files=true)
+    host = mk()
+    foreach(_ -> step!(host), 1:3)
+    dev = Honghu.on_backend(host, DEVICE)
+    U0 = copy(host.U)
+    w, same = reldiff(totals(dev), totals(host)), true
+    for (what, f) in ((v => (s -> field(s, v)[1]) for v in available_fields(host))...,
+                      :primitives => primitives)
+        a, b = f(dev), f(host)
+        a isa Array || error("$name: $what of a device simulation is a $(typeof(a)), not a host Array")
+        w = max(w, reldiff(a, b))
+        same &= a == b
+    end
+    fa, fb = mktempdir(d -> files(dev, d)), mktempdir(d -> files(host, d))
+    keys(fa) == keys(fb) || error("$name: the files differ: $(keys(fa)) and $(keys(fb))")
+    differ = [k for k in keys(fb) if fa[k] != fb[k]]
+    # a table's `exp` is the device's in the derived fields, never in the state of a checkpoint
+    allowed = exact_files ? String[] : ["s.vti", "line.txt"]
+    issubset(differ, allowed) || (w = Inf)
+    host_sim(dev).U == U0 || (w = Inf)               # a read changes nothing
+    @printf("%s: fields, totals and %d files: max diff / scale %.2e, files that differ: %s\n",
+            name, length(fb), w, isempty(differ) ? "none" : join(differ, ", "))
+    return record_agreement!(TEST, name, "reads and files", 3, same && isempty(differ), w, TOL)
+end
+
+# --- the writes --------------------------------------------------------------
+function particle_diff(a, b)
+    w = 0.0
+    for k in keys(b.particles), c in Honghu.components(b.particles[k])
+        w = max(w, reldiff(getproperty(a.particles[k], c), getproperty(b.particles[k], c)))
+    end
+    return w
+end
+
+function sets(name, mk, init)
+    a, b = mk(), mk()
+    foreach(_ -> step!(a), 1:3)
+    dev = Honghu.on_backend(mk(), DEVICE)
+    # a checkpoint of the stepped host simulation, loaded on the device
+    mktempdir() do dir
+        load_checkpoint!(dev, save_checkpoint(a, joinpath(dir, "c")))
+    end
+    h = host_sim(dev)
+    w, same = state_diff(h, a)
+    w = max(w, particle_diff(h, a))
+    dev.t == a.t && dev.step == a.step || (w = Inf)
+    # The run goes on as the one that wrote the file, which also checks what the state does
+    # not show: the driver's sequence, and its pattern on the device.
+    foreach(_ -> (step!(a); step!(dev)), 1:3)
+    h = host_sim(dev)
+    w1, same1 = state_diff(h, a)
+    w1 = max(w1, particle_diff(h, a))
+    h.turbulence.step == a.turbulence.step || (w1 = Inf)
+    # the initial state again, over the loaded one
+    set_initial_conditions!(init, dev)
+    w2, same2 = state_diff(host_sim(dev), b)
+    @printf("%s: load_checkpoint! %.2e, after 3 more steps %.2e, set_initial_conditions! %.2e\n",
+            name, w, w1, w2)
+    return record_agreement!(TEST, name, "checkpoint and initial conditions", 6,
+                             same && same1 && same2, max(w, w1, w2), TOL)
+end
+
+# `run!` writes the same number of snapshots, and the last holds the device's own state.
+function run_output()
+    ok = mktempdir() do dir
+        dev = Honghu.on_backend(everything(), DEVICE)
+        run!(dev; tmax=0.02, dtout=0.01, outdir=dir, verbose=false)
+        last = read(write_vtk(host_sim(dev), joinpath(dir, "again")))
+        length(filter(endswith(".vti"), readdir(dir))) == 4 &&
+            length(filter(endswith(".txt"), readdir(dir))) == 3 &&
+            read(joinpath(dir, "data_00002.vti")) == last
+    end
+    println("run! with outdir: ", ok ? "the files of the host copy" : "WRONG FILES")
+    return record_agreement!(TEST, "16^3", "run! with outdir", 0, ok, ok ? 0.0 : Inf, TOL)
+end
+
+# --- the steps no other script takes -------------------------------------------
+function single_cell(; kw...)
+    sim = Simulation(; n=(1, 1, 1), boundaries=Boundaries(Periodic()), flush_subnormals=false, kw...)
+    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.3, p=1.0), sim)
+    return sim
+end
+function single_cell_steps(name; kw...)
+    a, dev = single_cell(; kw...), Honghu.on_backend(single_cell(; kw...), DEVICE)
+    foreach(_ -> (step!(a, 0.1); step!(dev, 0.1)), 1:3)      # no direction bounds its step
+    w, same = state_diff(host_sim(dev), a)
+    @printf("1^3 %s: identical %s, max diff / scale %.2e\n", name, same, w)
+    return record_agreement!(TEST, "1^3", name, 3, same, w, TOL)
+end
+heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
+
+sphere() = P.bonnor_ebert(; n=16, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0), flush_subnormals=false)[1]
+
+agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
+              reads("16^3 everything", everything),
+              sets("16^3 everything", everything, init_all),
+              run_output(),
+              single_cell_steps("hydro, heated"; strang_sources=heat),
+              single_cell_steps("MHD"; mhd=true),
+              agreement(TEST, "16^3", "PLM HLLC SSPRK2 Bonnor-Ebert", sphere; tol=TOL,
+                        nsteps=agreement_steps(100))))
+println(agrees ? "$DEVICE_LABEL AGREES WITH CPU" : "$DEVICE_LABEL DIFFERS FROM CPU")
+exit(agrees ? 0 : 1)

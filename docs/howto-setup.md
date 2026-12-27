@@ -75,7 +75,7 @@ run!(sim; tmax = 0.2)
 
 The radiation has its own conditions, `radiation_boundaries`, which default to `boundaries`.
 
-On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. `on_backend` refuses one that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit.
+On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. A callable struct that reads a table runs too, if it has a method of `Honghu._map_tables` that rebuilds it with its arrays moved, as the boundary of [`bonnor_ebert`](reference/problems.qmd#bonnor_ebert) has (`src/problems/hydrostatic.jl`). `on_backend` refuses any other function that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit.
 
 ### Units
 

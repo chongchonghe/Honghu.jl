@@ -96,11 +96,18 @@ FunctionBC((x, y, z, t) -> (min(t, 1.0), 0.999 * min(t, 1.0), 0.0, 0.0))
 not in the cell loop and need not be allocation-free. On a device
 ([`on_backend`](@ref)) it is called inside a cell kernel, so there it must be
 `isbits` (a function, or a closure or callable struct holding only numbers and
-tuples), allocate nothing and compile for the device.
+tuples), allocate nothing and compile for the device. A closure over an array is
+refused there. A callable struct that reads a table can run: give it a method of
+`Honghu._map_tables` that rebuilds it with its arrays moved, as the boundary of
+`Honghu.Problems.bonnor_ebert` has.
 """
 struct FunctionBC{F} <: BoundaryCondition
     f::F
 end
+
+# The tables of its function where a kernel reads them (`_map_tables`, `tables.jl`).
+_map_tables(g, bc::FunctionBC) = FunctionBC(_map_tables(g, bc.f))
+_kernel_form(bc::FunctionBC) = FunctionBC(_kernel_form(bc.f))
 
 """
     Boundaries(x, y, z)
@@ -123,6 +130,10 @@ end
 
 Boundaries(bc::BoundaryCondition) = Boundaries((bc, bc), (bc, bc), (bc, bc))
 Boundaries(; x=(Outflow(), Outflow()), y=x, z=y) = Boundaries(x, y, z)
+
+_map_tables(g, b::Boundaries) = Boundaries(map(bc -> _map_tables(g, bc), b.x),
+                                           map(bc -> _map_tables(g, bc), b.y),
+                                           map(bc -> _map_tables(g, bc), b.z))
 
 @inline facebc(b::Boundaries, dir::Int, side::Int) =
     dir == 1 ? b.x[side] : dir == 2 ? b.y[side] : b.z[side]
@@ -205,13 +216,14 @@ _fill_face!(::CPUThreads, A, bc::Union{Periodic,Outflow,Reflecting}, g::Cartesia
 # A face held at a state, constant (`Fixed`) or of position and time (`FunctionBC`): one
 # cell kernel over the face's ghost cells, each computing its state on the spot, as
 # `fill_face!` does slab by slab on the CPU. The number of rows is checked here, on the
-# host, where a mismatch can be reported, before the kernel stores them.
+# host, where a mismatch can be reported, before the kernel stores them; a function whose
+# table is on the device cannot be called here, and `on_backend` has checked it.
 function _fill_face!(backend::AbstractBackend, A::AbstractArray{T,4}, bc::Union{Fixed,FunctionBC},
                      g::CartesianGrid, dir::Int, side::Int, t, momentum_blocks) where {T}
     ng, lo, hi = g.ng[dir], g.lo[dir], g.hi[dir]
     ghosts = side == 1 ? ((lo - ng):(lo - 1)) : ((hi + 1):(hi + ng))
     box = ntuple(d -> d == dir ? ghosts : (1:size(A, d + 1)), Val(3))
-    _check_rows(bc, size(A, 1), g, (first(box[1]), first(box[2]), first(box[3])), t)
+    isbits(bc) && _check_rows(bc, size(A, 1), g, (first(box[1]), first(box[2]), first(box[3])), t)
     launch!(backend, box, _held_ghost_cell!, A, bc, g, t, Val(size(A, 1)))
     return nothing
 end

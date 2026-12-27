@@ -424,8 +424,6 @@ end
 has_external_gravity(sim) = sim.external_gravity !== nothing
 
 # An array on the host: itself if it is one, a copy from the device otherwise.
-_host_array(A::Array) = A
-_host_array(A::AbstractArray) = Array(A)
 
 # Whether a step kicks anything by gravity, self-gravity or external.
 _has_kick(sim) = has_gravity(sim) || has_external_gravity(sim)

@@ -93,7 +93,9 @@ The exact temperature at time `t` of [`power_law_cooling`](@ref): for `alpha != 
 """
 function power_law_cooling_exact(sim, t)
     law = sim.cooling.f
-    rho = sim.U[Honghu.IRHO, sim.grid.lo[1], sim.grid.lo[2], sim.grid.lo[3]]
+    lo = sim.grid.lo
+    # a range, so that a state on a device is copied, not indexed
+    rho = only(Honghu._host_array(sim.U[Honghu.IRHO, lo[1]:lo[1], lo[2], lo[3]]))
     tc = _power_law_tc(law, sim.eos, rho)
     a = law.alpha
     return law.T0 * (1 - (1 - a) * t / tc)^(1 / (1 - a))

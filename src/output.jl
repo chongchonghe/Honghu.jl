@@ -252,7 +252,7 @@ next to every VTK snapshot when the simulation has particles.
 """
 function write_particles(sim::Simulation, path::AbstractString)
     paths = String[]
-    for ps in values(sim.particles)
+    for ps in map(_host_set, values(sim.particles))
         fn = string(path, "_", ps.name, ".txt")
         open(fn, "w") do f
             print(f, "#")
@@ -340,15 +340,15 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
             write(f, Float64(x))
         end
         _write_turbulence(f, sim.turbulence)
-        write(f, sim.U)
+        write(f, _host_array(sim.U))
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
             for d in 1:3
-                write(f, sim.B.b[d])
+                write(f, _host_array(sim.B.b[d]))
             end
         end
         write(f, Int64(length(sim.particles)))
-        for ps in values(sim.particles)
+        for ps in map(_host_set, values(sim.particles))
             _write_name(f, ps.name)
             _write_name(f, nameof(typeof(ps.type)))
             write(f, Int64(length(ps)), Int64(length(components(ps))))
@@ -416,8 +416,12 @@ end
 _write_name(f, s::Symbol) = (b = codeunits(String(s)); write(f, Int64(length(b))); write(f, b))
 _read_name(f) = Symbol(String(read(f, Int(read(f, Int64)))))
 _kind_code(c::Symbol) = (k = PARTICLE_COMPONENTS[c][1]; k === :real ? 0 : k === :int ? 1 : 2)
-_values_per_particle(::Vector{T}) where {T} = 1
-_values_per_particle(::Vector{SVec{N,T}}) where {N,T} = N
+_values_per_particle(::AbstractVector{T}) where {T} = 1
+_values_per_particle(::AbstractVector{SVec{N,T}}) where {N,T} = N
+
+# `read!(f, A)`, through the host for an array on a device.
+_read_array!(f, A::Array) = read!(f, A)
+_read_array!(f, A::AbstractArray) = copyto!(A, read!(f, Array{eltype(A)}(undef, size(A))))
 
 # Whether `lo` and `hi`, read from a checkpoint, are the edges of the grid's box, to the
 # round-off of the edges themselves: a setup may compute them in another order.
@@ -472,10 +476,12 @@ function _read_particles!(f, sim, counts)
             read(f, Int64)
             read(f, Int64)
         end
-        for c in components(ps)
-            v = getproperty(ps, c)
-            resize!(v, np)
-            read!(f, v)
+        _edit_on_host!(ps) do hps
+            for c in components(hps)
+                v = getproperty(hps, c)
+                resize!(v, np)
+                read!(f, v)
+            end
         end
     end
 end
@@ -549,11 +555,11 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
                 (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
         counts = _read_particle_header(f, sim)
         seek(f, start)
-        read!(f, sim.U)
+        _read_array!(f, sim.U)
         hasrad && read!(f, sim.R)
         if hasmhd
             for d in 1:3
-                read!(f, sim.B.b[d])
+                _read_array!(f, sim.B.b[d])
             end
         end
         _read_particles!(f, sim, counts)

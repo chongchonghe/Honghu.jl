@@ -74,4 +74,6 @@ Inner loops are allocation-free and threaded loops race-free. Three traps have b
 
 **Every device is a target, CUDA included.** `src/` and `ext/` use KernelAbstractions (its `@atomic` for atomics) and generic array operations (`mapreduce`, broadcasting, `copyto!`), and read a device array by a kernel or a whole-array copy. Vendor packages stay in `test/amdgpu/` and `test/gpu/`.
 
+**A diagnostic, an output or a setter takes a simulation on a device:** it runs a kernel on `sim.hw.backend` or copies whole arrays with `_host_array`, and returns host `Array`s. KernelAbstractions' CPU backend keeps host arrays, so only `test/amdgpu/diagnostics_gpu.jl` catches an element read of a device array: add a new accessor there.
+
 **A module runs on a device** once `on_backend` moves its state and `_check_device` (`simulation.jl`) stops refusing it.

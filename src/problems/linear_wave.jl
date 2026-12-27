@@ -172,11 +172,13 @@ function linear_wave_errors(sim, U0, B0=nothing)
     g = sim.grid
     rr = (g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3])
     ncell = prod(length, rr)
-    l1(q) = sum(abs(sim.U[q, i, j, k] - U0[q, i, j, k]) for k in rr[3], j in rr[2], i in rr[1]) / ncell
+    U, V = Honghu._host_array(sim.U), Honghu._host_array(U0)     # either may be on a device
+    l1(q) = sum(abs(U[q, i, j, k] - V[q, i, j, k]) for k in rr[3], j in rr[2], i in rr[1]) / ncell
     e = (rho=l1(Honghu.IRHO), m1=l1(Honghu.IMX), m2=l1(Honghu.IMY), m3=l1(Honghu.IMZ), E=l1(Honghu.IEGAS))
     if B0 !== nothing
         cc = Honghu.cell_centred_field
-        lb(d) = sum(abs(cc(sim.B, d, i, j, k) - cc(B0, d, i, j, k))
+        b, b0 = Honghu._host_field(sim.B), Honghu._host_field(B0)
+        lb(d) = sum(abs(cc(b, d, i, j, k) - cc(b0, d, i, j, k))
                     for k in rr[3], j in rr[2], i in rr[1]) / ncell
         e = merge(e, (b1=lb(1), b2=lb(2), b3=lb(3)))
     end

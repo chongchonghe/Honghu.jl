@@ -44,6 +44,8 @@ write_line(sim, "kh/cut_x.txt"; dir = 1)         # a text table along x through 
 save_checkpoint(sim, "kh/restart")               # kh/restart.honghu, the whole state
 ```
 
+All of these, `run!` with `outdir`, `load_checkpoint!` below and `field` take a simulation on a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) as they take one on the CPU. They copy what they need to the host, so each costs a transfer of the state.
+
 A checkpoint restores a simulation built with the same grid and physics, and the run continues to the bit:
 
 ```julia

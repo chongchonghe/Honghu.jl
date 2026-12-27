@@ -20,7 +20,8 @@
 # in the device's order. Three cases run NAGREE steps (500 on the GPU, 100 on the CPU) on
 # `CPUThreads` and on the device, each taking its own time step, with 100 patterns per
 # turnover so that the run sees several: the box at 32^3; at 32^3 compressive driving at
-# Mach 2, its amplitude adjusted from the mass-weighted dispersion; and at 32x24x16 with a
+# Mach 2, its amplitude adjusted from the mass-weighted dispersion, at a Courant number of
+# 0.4, with which the run ends before its flow grows round-off past any tolerance; and at 32x24x16 with a
 # magnetic field (PLM, HLLD) and the adaptive Boris correction. The states (and the face
 # field) are compared variable by variable, the largest difference over the largest
 # `|value|` of that variable, and the patterns and amplitudes must be the same; the script
@@ -75,9 +76,15 @@ function turb_agreement(grid, mk)
                              amplitude_rel_diff=da) && patterns
 end
 
+# Supersonic turbulence is chaotic, and grows round-off whatever runs it. At the default
+# Courant number of 0.9, 500 steps of the Mach 2 box reach t = 1.13, where a CPU run whose
+# energy was changed by one unit of round-off after its first step differs from the
+# unchanged run by 4e-5: no device could agree to 1e-10. At 0.4 they end at t = 0.62, where
+# that same change has grown to 4.0e-13, and the difference of an MI210 from the CPU is 5.3e-13.
 agrees = all((turb_agreement("32^3", () -> box(32; updates_per_turnover=100)),
                turb_agreement("32^3", () -> box(32; velocity_dispersion=2.0, solenoidal_weight=0.0,
-                                                 dispersion_weighting=:mass, updates_per_turnover=100)),
+                                                 dispersion_weighting=:mass, updates_per_turnover=100,
+                                                 cfl=0.4)),
                turb_agreement("32x24x16", box_mhd)))
 
 # --- throughput --------------------------------------------------------------
