@@ -1831,19 +1831,19 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        nout, aside = _open_series(sim, joinpath(outdir, basename), backup)
+        opening, aside = _open_series(sim, joinpath(outdir, basename), backup)
         verbose && aside > 0 &&
             println("kept $aside file(s) of earlier runs in $outdir as $(basename)_<run ID>_*")
         path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
+        files = _write_snapshot(sim, path(opening), output_precision)
         # A continued run opens on the state its last snapshot holds: drop the second copy.
         # The files are compared, not their time and step, which a state edited in between
         # and a file cut off while it was written share with it.
-        files = _write_snapshot(sim, path(nout), output_precision)
-        if nout > 0 && all(f -> _same_snapshot(f, path(nout - 1) * chopprefix(f, path(nout))), files)
-            foreach(rm, files)
-        else
-            nout += 1
+        repeated = opening > 0 && all(files) do f
+            _same_snapshot(f, path(opening - 1) * chopprefix(f, path(opening)))
         end
+        repeated && foreach(rm, files)
+        nout = repeated ? opening : opening + 1
     end
     # The output times are a running sum of `dtout`, in double precision so that a long series in
     # single precision does not drift. The one that should be `tend`, number `nlast`, is set to
