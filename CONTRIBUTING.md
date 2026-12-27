@@ -84,7 +84,7 @@ A pull request of the Medium or High tier has **one** status comment, which ever
 ```markdown
 ## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
 
-**Review:** the level, the round and the commit of each round; one line per real finding and its fix, and per dismissed finding and the reason
+**Review:** the level, the round and the commit of each round; one line per real finding and its fix, and per dismissed finding and the reason; the commits **without a review**, and why
 **Checks by hand:** each with its commit and result; what the tier asks for and was **not** run
 **Not verified:** claims that nothing checked, or "none"
 **For the maintainer:** open decisions, findings left open and failures the change did not cause, each with a link, or "none"
@@ -103,15 +103,15 @@ An edit sends no notification, so draft carries the status: the pull request lea
 
 ### Rounds of review
 
-Rounds come in series of at most three. The first series starts with a review of the whole change; in the High tier, the closing review starts a second one. A series **ends** when nothing is left to review: its last round had no real finding that blocks, or the fixes need no round of their own (rule 2).
+Rounds come in series of at most three. The first series starts with a review of the whole change; in the High tier, the closing review starts a second one. A series **ends** when nothing is left to review: its last round had no real finding that blocks, the fixes need no round of their own (rule 2), or rule 3 ends it.
 
 1. **The first round reviews the whole change** at the level of its tier.
 2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. The exception is a fix to docs or rules that only answers a finding: reading its diff is enough. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
-3. **If the third round does not end the series, run no fourth:** fix its findings, repeat the checks the fixes reach, and decide whether the maintainer is needed.
-   - **Go on without asking when you are confident:** every finding is resolved, and a check that passes on the head would fail without each fix that changes what code or a test does (reading the diff is enough for wording). The series has ended, and the routine goes on at its next step.
-   - **Ask when you are not:** a finding is open or its fix is a guess, a fix changes results or the design in a way no check covers, or the rounds keep finding serious problems in the same part, which puts the approach in doubt. Say what the doubt is. "Go on" from the maintainer starts a new series, on the commits without a review alone; "follow-up" accepts them as they are, and the series has ended.
+3. **If the third round does not end the series, run no fourth,** in the closing series either: fix its findings, push, repeat the checks that the commits without a review reach, and decide whether the maintainer is needed.
+   - **Go on without asking when you are confident:** no finding that blocks is open, and a check covers each of those commits that changes what code or a test does. For a fix, the check fails with the bug put back; for a merge of `main`, it runs the code where the two sides meet; for a change that keeps results, the existing checks pass. For wording, reading the diff is enough. The series has ended, and the routine goes on at its next step.
+   - **Ask when you are not:** a fix is a guess, no check covers it, a fix to physics or numerics is held only by a test of your own reading (not by an invariant, an exact solution or a reference), or the rounds keep finding serious problems in the same part, which puts the approach in doubt. Say what the doubt is. "Go on" from the maintainer starts a new series, on the commits without a review alone; "follow-up" accepts them as they are, and the series has ended.
 
-   Either way the status comment names the commits without a review, and why you were confident or what you asked.
+   A new method, default, interface or result is the maintainer's choice however well it is tested ("The routine"). Either way the status comment names the commits without a review, and why you were confident or what you asked.
 
 - **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
 - **Do not patch the same point twice.** When a round finds a problem in the fix of an earlier finding, make it simpler; ask the maintainer only if that changes the design.
