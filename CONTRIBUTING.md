@@ -90,6 +90,8 @@ An edit sends no notification, so draft carries the status: the pull request lea
 
 **Answer every review comment,** Copilot's included. Copilot reviews only once a pull request has left draft. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve. An agent opens its comments with 🤖.
 
+**Leave other drafts alone.** A draft is its author's unfinished work: an agent does not review, comment on or change a draft other than its own, nor raise overlaps or conflicts with one, unless the maintainer asks.
+
 **The maintainer merges** a pull request that is READY, by enabling auto-merge: GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. A CI failure the change did not cause (a fault of the GitHub runner, say) is explained in the status comment.
 
 **When a bug reaches `main`,** it is fixed in a pull request of its own, merged before any other. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
