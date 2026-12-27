@@ -32,7 +32,7 @@ The first round reviews the whole change. A later one reviews only the commits s
 
 - **Report the class:** when a mistake can occur in several places, search for them all and report them as one finding.
 - **Do not repeat** a finding that was already fixed, or answered with evidence.
-- **In code unchanged since the first round,** report only what can change results, lose data or let a check pass falsely, and say that the code is old.
+- **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
 
 ## Report
 

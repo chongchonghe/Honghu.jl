@@ -41,10 +41,10 @@ The files a change touches set how much process it gets. A pull request takes th
 | Tier | Changes | Review before it is ready | Checks by hand |
 |:---|:---|:---|:---|
 | **Low** | the wording of docs, notes, comments and docstrings | none: CI | none |
-| **Medium** | scripts, examples, tests, plotting and output, CI workflows, the rules for agents, a number or a formula in the docs | `/code-review medium` | the scripts it changes |
-| **High** | physics, numerics or a kernel in `src/` or `ext/`; a default; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path |
+| **Medium** | scripts, examples, tests, plotting and output, dependencies, CI workflows, the rules for agents, a number or a formula in the docs, and anything no other row names | `/code-review medium` | the scripts it changes; the `docs/make_figures.jl` targets that make a number it changes |
+| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path |
 
-A new method, default or interface is settled with the maintainer, in an issue or a short draft, before the code is written.
+A pull request of the Low tier opens ready, with no status comment. A new method, default or interface is settled with the maintainer, in an issue or a short draft, before the code is written.
 
 ### The title and the body
 
@@ -64,13 +64,13 @@ A pull request of the Medium or High tier has **one** status comment, which ever
 **For the maintainer:** open decisions, findings left open and failures the change did not cause, each with a link, or "none"
 ```
 
-A long log goes in a `<details>` block, or in a comment of its own that the status comment links. The report a script writes is pasted as it is: a result retyped from memory can claim a run that did not happen. An edit sends no notification, so the pull request leaves draft when, and only when, the status is READY.
+A long log goes in a `<details>` block, or in a comment of its own that the status comment links. The report a script writes is pasted as it is: a result retyped from memory can claim a run that did not happen. An edit sends no notification, so draft carries the status: the pull request leaves draft when the status is READY, and goes back (`gh pr ready --undo`, and `gh pr merge --disable-auto` if auto-merge is on) as soon as a push or a finding makes it WORK IN PROGRESS again.
 
 ### Rounds of review
 
 1. **The first round reviews the whole change** at the level of its tier.
-2. **A later round reviews only the commits since the last one,** and only when they change code (`src/`, `ext/`, the scripts); for docs and tests, read the diff. A hand-run check is repeated when they reach it.
-3. **After the third round, stop.** Put the question in the status comment: is the approach right, or is the rest a follow-up? The maintainer decides whether there is a fourth.
+2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. A hand-run check is repeated when they reach it.
+3. **After the third round, stop.** Put the question in the status comment: is the approach right, or is the rest a follow-up? The status stays WORK IN PROGRESS, with the commits that no round has reviewed named, until the maintainer decides.
 
 - **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
 - **A late finding in code that has not changed since the first round** holds the pull request back only if it can change results, lose data or let a check pass falsely. Any other goes under "For the maintainer".
@@ -79,9 +79,9 @@ A long log goes in a `<details>` block, or in a comment of its own that the stat
 
 **Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
 
-**Answer every review comment,** Copilot's included. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve. An agent opens its comments with 🤖.
+**Answer every review comment,** Copilot's included. Copilot reviews only once a pull request has left draft: a real finding then takes the status back to WORK IN PROGRESS. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve. An agent opens its comments with 🤖.
 
-**It is ready for the maintainer** when the review and the checks of its tier are in the status comment, the real findings are fixed and every comment is answered. CI may still be running: the maintainer enables auto-merge, and GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. A failed run holds it back until it is fixed, or explained in the status comment (a fault of the GitHub runner, say).
+**It is ready for the maintainer** when the review and the checks of its tier are in the status comment, no change that needs a review is without one, the real findings are fixed and every comment is answered. (Low: when it opens.) CI may still be running: the maintainer enables auto-merge, and GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. A failed run holds it back until it is fixed, or explained in the status comment (a fault of the GitHub runner, say).
 
 **When a bug reaches `main`,** it is fixed in a pull request of its own, merged before any other. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
 

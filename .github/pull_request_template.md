@@ -26,6 +26,7 @@ Medium and High:
 
 - [ ] `/code-review` at the level of the tier, real findings fixed
 - [ ] A test that fails without the change
+- [ ] A number or a figure in the docs: made by its `docs/make_figures.jl` target
 - [ ] Results, defaults or interface change: an entry in `next-release.md`, with how to get the old behaviour back
 - [ ] Bug fix: Details gives the cause, the commit that brought it in, which runs change and by how much, and the check that should have caught it
 
