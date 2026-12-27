@@ -1731,8 +1731,8 @@ the deposit is the CPU's to the bit), and refuses a simulation with anything els
 radiation, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
 boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
-a `FunctionBC` whose function is not `isbits` even once its tables are moved
-([`FunctionBC`](@ref)). On the CPU, the tile of `tile = :auto` is chosen again.
+a `FunctionBC` whose function a kernel cannot take ([`FunctionBC`](@ref) says which can).
+On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)

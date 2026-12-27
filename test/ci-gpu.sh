@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run the GPU checks that GitHub CI cannot, on a machine with an AMD GPU: every
 # test/amdgpu/*_gpu.jl, one after the other, each of which steps the device against the
-# CPU and then measures the device's throughput (but for diagnostics_gpu.jl, which steps
-# too little to time). The counterpart of test/ci.sh.
+# CPU and then measures the device's throughput (but for diagnostics_gpu.jl, whose
+# cases say nothing about speed). The counterpart of test/ci.sh.
 #
 # As there, the scripts run in a copy of the working tree (tracked and untracked files,
 # not the ignored ones), with the environment resolved afresh in a depot of its own that

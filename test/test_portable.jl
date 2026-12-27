@@ -1319,7 +1319,7 @@ end
     heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
     for kw in ((; strang_sources=heat), (; mhd=true))
         mk() = (s = Simulation(; n=(1, 1, 1), boundaries=Boundaries(Periodic()), kw...);
-                set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.3, p=1.0), s))
+                set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.3, p=1.0, (haskey(kw, :mhd) ? (bx=0.1, by=0.2, bz=0.3) : (;))...), s))
         a, b = mk(), Honghu.on_backend(mk(), Honghu.KABackend(KernelAbstractions.CPU()))
         U0 = copy(a.U)
         foreach(_ -> (step!(a, 0.1); step!(b, 0.1)), 1:3)
@@ -1328,19 +1328,25 @@ end
         @test a.U[1:4, 1, 1, 1] == U0[1:4, 1, 1, 1]
         @test isapprox(a.U[5, 1, 1, 1] - U0[5, 1, 1, 1], haskey(kw, :mhd) ? 0.0 : 0.03; atol=1e-14)
         for s in (a, b)
-            U, dU = copy(s.U), fill(NaN, size(s.U))
-            Honghu.hydro_rhs!(dU, U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
-            @test iszero(dU) && U == 0.25 .* (2 .* s.U) .+ 0.75 .* s.U
+            U = copy(s.U)
+            B = haskey(kw, :mhd) ? map(copy, s.B.b) : ()
+            foreach((B0, b) -> B0 .= 2 .* b, haskey(kw, :mhd) ? s.mw.B0 : (), B)
+            Honghu.hydro_rhs!(similar(U), U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
+            @test U == 0.25 .* (2 .* s.U) .+ 0.75 .* s.U
+            @test all(d -> s.B.b[d] == 0.25 .* (2 .* B[d]) .+ 0.75 .* B[d], eachindex(B))
         end
     end
 end
 
-# A state from a table, defined at the high x face only: `sqrt` throws at the low one.
-struct _HighFace{V}
+# A state from a table, defined at the high x face only: `sqrt` throws at the low one. The
+# name is for the host, so a kernel receives the struct without it.
+struct _HighFace{V,S}
     state::V
+    name::S
 end
 (s::_HighFace)(x, y, z, t) = (sqrt(x); Tuple(s.state))
-Honghu._map_tables(f, s::_HighFace) = _HighFace(f(s.state))
+Honghu._map_tables(f, s::_HighFace) = _HighFace(f(s.state), s.name)
+Honghu._kernel_form(s::_HighFace) = _HighFace(s.state, nothing)
 
 # A boundary whose function reads a table: the table moves with the simulation.
 @testset "a boundary with a table on the device path" begin
@@ -1359,9 +1365,9 @@ Honghu._map_tables(f, s::_HighFace) = _HighFace(f(s.state))
     # A function with a table is called on the host once, to count its rows, and only at its
     # own face: `_HighFace` is defined at the high x face alone.
     move(state) = Honghu.on_backend(
-        Simulation(; n=8, boundaries=Boundaries(x=(Outflow(), FunctionBC(_HighFace(state))),
+        Simulation(; n=8, boundaries=Boundaries(x=(Outflow(), FunctionBC(_HighFace(state, "inflow"))),
                                                 y=(Outflow(), Outflow()))),
         Honghu.KABackend(KernelAbstractions.CPU()))
-    @test move([1.0, 0.0, 0.0, 0.0, 1.0]) isa Simulation
+    @test move([1.0, 0.0, 0.0, 0.0, 1.0]).boundaries.x[2].f.name == "inflow"
     @test_throws DimensionMismatch move([1.0, 0.0])
 end
