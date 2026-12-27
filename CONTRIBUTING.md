@@ -37,6 +37,29 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 This section is the one place for these rules; the template, `REVIEW.md` and `CLAUDE.md` point here. A pull request lands on `main` as one squash commit, made of its title and body.
 
+### The routine
+
+An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, the draft, the reviews, the fixes, the checks and leaving draft; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" ends it before step 7.
+
+1. **Write it** on a branch in its own worktree, with what "What a change is expected to include" asks for.
+2. **Push and open the pull request** as a draft, with its tier label and its status comment. One of the Low tier opens ready, and the routine ends here.
+3. **Start the checks by hand** that the tier asks for. They run beside the review.
+4. **Review, fix, push,** and review the fixes, until a round is clean ("Rounds of review").
+5. **High tier: the closing review,** then rounds on its fixes until one is clean.
+6. **Bring it up to date:** merge `main` if it conflicts or touches the same code, repeat the checks that later commits reach, make the title and the body agree with the code, and look at CI. Fix a failure that the change caused.
+7. **Set the status to READY, leave draft, and report** to the maintainer what changed, what was found, and what was not checked. End there.
+
+**Between two steps, do not ask.** The next step is already decided, so take it: whether to run a review or a check, which of the real findings to fix, and whether to leave draft are not questions. Do not offer a menu of next steps, not even with a recommendation: do what you would recommend. When a sub-agent reviews or a long check runs, go on as soon as it reports.
+
+**Stop for the maintainer only when:**
+
+- **a design choice is open:** the change needs a new method, default, interface or result that the task does not settle. Ask before writing that part. A choice that a user of Honghu would not see is yours: make it, and give the reason in the body.
+- **the third round of a series still has a real finding that blocks** ("Rounds of review"). Fix it, push, and then ask.
+- **a check that the tier asks for cannot run** on any machine you can reach. Name the command.
+- **the next step would destroy something** that the change did not make, or needs a permission you do not have.
+
+Finish every step that does not depend on the answer first. Then ask once: what is open, the options, and the one you would take. The pull request stays a draft, with the question under "For the maintainer".
+
 ### The tier of a change
 
 The files a change touches set how much process it gets. A pull request takes the highest tier among them and carries it as a label: `tier: low`, `tier: medium` or `tier: high`. The author's session sets the label when it opens the pull request (`gh pr create --label "tier: medium"`). After that it raises the label as soon as the table asks for a higher tier, and never lowers it. The maintainer lowers it with a comment that says so, which covers the change as it stood and the fixes to it, not what a later push adds. For a pull request from outside, the maintainer sets the label.
@@ -79,23 +102,25 @@ An edit sends no notification, so draft carries the status: the pull request lea
 
 ### Rounds of review
 
+Rounds come in series of at most three. The first series starts with a review of the whole change; in the High tier, the closing review starts a second one. A round is **clean** when it has no real finding that blocks, and a clean round ends its series.
+
 1. **The first round reviews the whole change** at the level of its tier.
 2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. The exception is a fix to docs or rules that only answers a finding: read its diff and stop. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
-3. **A fourth round is the maintainer's decision.** If one is due, name the commits without a review in the status comment and ask: is the approach right, or is the rest a follow-up?
+3. **After a third round that is not clean, stop:** fix its findings, name the commits without a review in the status comment, and ask the maintainer: is the approach right, or is the rest a follow-up? A closing review does not start before the first series has ended clean or the maintainer has answered.
 
 - **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
-- **Do not patch the same point twice.** When a round finds a problem in the fix of an earlier finding, make it simpler or ask the maintainer.
+- **Do not patch the same point twice.** When a round finds a problem in the fix of an earlier finding, make it simpler; ask the maintainer only if that changes the design.
 - **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
 
 ### The closing review of the High tier
 
 The session that wrote a change also judges the findings about it, so a finding it dismisses wrongly would go unseen. The last round of a High tier pull request therefore works in the open:
 
-1. When the findings of the earlier rounds are fixed, run `/code-review high <number> --include-pre-existing` on the whole change. It runs in a sub-agent that has not seen the session: give it nothing but these arguments. If the first round is still the only one due, because no commit that needs a review came after it, post that round instead.
+1. When the first series has ended, run `/code-review high <number> --include-pre-existing` on the whole change. It runs in a sub-agent that has not seen the session: give it nothing but these arguments. If the first round is still the only one due, because no commit that needs a review came after it, post that round instead.
 2. Post every finding word for word, before judging any, as one GitHub review with a thread for each (`gh api repos/chongchonghe/Honghu.jl/pulls/<number>/reviews --input review.json`, with `"event": "COMMENT"`; a finding outside the diff goes on the nearest line of it). The review's body names the commit, and says so when there is no finding. Each text opens with 🤖.
 3. Fix what is real and resolve its thread. Answer the rest with evidence and leave the thread open: the maintainer decides, and GitHub does not merge before that.
 
-It is a first round over again, not a later one: it covers the whole change, reports again what the session dismissed, every real finding about the change blocks, and it does not count towards the three rounds. Its fixes get one more round, on their commits alone.
+It is a first round over again, not a later one: it covers the whole change, reports again what the session dismissed, and every real finding about the change blocks. It is the first round of the second series: at most two more follow, each on the commits of the fixes alone.
 
 ### Working on an open pull request
 
@@ -103,7 +128,7 @@ It is a first round over again, not a later one: it covers the whole change, rep
 
 **Design changes are proposed, not written.** When a review or a comment calls for a new method, default, interface or result, give the options and their evidence first, and write the code once the maintainer has chosen.
 
-**CI runs the suite.** Every push runs it, so an agent runs locally only the test that proves its own fix. A failure the change caused is fixed when it shows up; one it did not cause (the runner, the network, a test that also fails on `main`) goes to the maintainer in the status comment.
+**CI runs the suite.** Every push runs it, so an agent runs locally only the test that proves its own fix. A failure the change caused is fixed when it shows up, without asking; one it did not cause (the runner, the network, a test that also fails on `main`) goes to the maintainer in the status comment.
 
 **Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
 
