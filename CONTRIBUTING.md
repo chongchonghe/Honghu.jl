@@ -39,7 +39,7 @@ This section is the one place for these rules; the template, `REVIEW.md` and `CL
 
 ### The tier of a change
 
-The files a change touches set how much process it gets. A pull request takes the highest tier among them, and the maintainer may raise it.
+The files a change touches set how much process it gets. A pull request takes the highest tier among them and carries it as a label: `tier: low`, `tier: medium` or `tier: high`. The author's session sets the label when it opens the pull request (`gh pr create --label "tier: medium"`). After that it raises the label as soon as the table asks for a higher tier, and never lowers it. The maintainer lowers it with a comment that says so, which covers the change as it stood and the fixes to it, not what a later push adds. For a pull request from outside, the maintainer sets the label.
 
 | Tier | Changes | Review before it is ready | Checks by hand |
 |:---|:---|:---|:---|
@@ -60,7 +60,6 @@ A pull request of the Medium or High tier has **one** status comment, which ever
 ```markdown
 ## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
 
-**Tier:** Medium | High
 **Review:** the level, the round and the commit of each round; one line per real finding and its fix, and per dismissed finding and the reason
 **Checks by hand:** each with its commit and result; what the tier asks for and was **not** run
 **Not verified:** claims that nothing checked, or "none"
