@@ -57,7 +57,7 @@ The numbers of the snapshots follow the run, so a script that calls `run!` sever
 
 - **A new simulation** starts a series at `data_00000.vti` and replaces an old one of the same name, file by file. Clear the folder first if the old series was longer, or its last files stay among the new ones.
 - **The same simulation, run on,** goes on after the last snapshot it wrote in that folder under that `basename`.
-- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step and time that each `.vti` file holds. It overwrites none of those, but **replaces the later ones**: to keep them, give the restarted run another `basename` or folder.
+- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step number that each `.vti` file holds. It overwrites none of those, but **replaces the later ones**: to keep them, give the restarted run another `basename` or folder.
 
 Two simulations need a `basename` or a folder each, unless the second is restored from a checkpoint of the first.
 

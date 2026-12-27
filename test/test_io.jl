@@ -422,6 +422,45 @@ end
     end
 end
 
+@testset "a restored run loses no snapshot it does not replace" begin
+    run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
+    contents(dir) = Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
+    function restored(chk)
+        sim, _ = P.sod_shock_tube(nx=32)
+        return load_checkpoint!(sim, chk)
+    end
+    # stopped before its first output, it leaves the folder as it was
+    mktempdir() do dir
+        sim, _ = P.sod_shock_tube(nx=32)
+        run(sim, 0.04, dir)
+        chk = save_checkpoint(sim, joinpath(dir, "chk"))
+        run(sim, 0.08, dir)
+        before = contents(dir)
+        run(restored(chk), 0.08, dir; maxsteps=0)
+        @test contents(dir) == before
+        run(restored(chk), 0.08, dir; callback=_ -> false)
+        @test contents(dir) == before
+    end
+    # a clock set back, as after a relaxation, does not end the series: its steps run on
+    mktempdir() do dir
+        sim, _ = P.sod_shock_tube(nx=32)
+        run(sim, 0.04, dir)
+        sim.t = 0
+        chk0 = save_checkpoint(sim, joinpath(dir, "chk0"))
+        before = contents(dir)
+        run(restored(chk0), 0.02, dir)
+        @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
+        @test isfile(joinpath(dir, "data_00004.vti"))
+
+        run(sim, 0.02, dir)
+        chk = save_checkpoint(sim, joinpath(dir, "chk"))
+        before = contents(dir)
+        run(restored(chk), 0.04, dir)
+        @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
+        @test isfile(joinpath(dir, "data_00005.vti"))
+    end
+end
+
 @testset "run! knows its series by the folder, however it is named" begin
     run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
     vtis(dir) = filter(endswith(".vti"), readdir(dir))

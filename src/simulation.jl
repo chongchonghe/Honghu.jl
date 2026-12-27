@@ -1796,13 +1796,18 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         series = _series_key(joinpath(outdir, basename))
         nout = _next_snapshot(sim, series)
         path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
-        files = _write_snapshot(sim, path(nout), output_precision)
         # A continued run opens on the state its last snapshot holds: drop the second copy.
         # The files are compared, not their time and step, which a state edited in between
-        # and a file cut off while it was written share with it.
-        if nout > 0 && all(f -> _same_file(f, path(nout - 1) * chopprefix(f, path(nout))), files)
+        # and a file cut off while it was written share with it. They are written under a name
+        # of their own first: a restored run may find a later snapshot at `path(nout)`, which
+        # it must not lose before it has another to put there.
+        opening = nout == 0 ? path(0) : joinpath(outdir, basename * "_opening")
+        files = _write_snapshot(sim, opening, output_precision)
+        at(f, n) = path(n) * chopprefix(f, opening)
+        if nout > 0 && all(f -> _same_file(f, at(f, nout - 1)), files)
             foreach(rm, files)
         else
+            nout > 0 && foreach(f -> mv(f, at(f, nout); force=true), files)
             nout += 1
         end
         sim.snapshots.last[series] = nout - 1
