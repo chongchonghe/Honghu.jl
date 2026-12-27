@@ -247,6 +247,9 @@ end
 # Whether every component is a host `Vector`.
 _on_host(ps::ParticleSet) = all(v -> v isa Array, values(getfield(ps, :data)))
 
+# The set to read on the host: itself there, a copy from a device.
+_host_set(ps::ParticleSet) = _on_host(ps) ? ps : _particle_set_to(CPUThreads(), ps)
+
 # `f(hps)` on a host copy `hps` of a set whose components live on a device, every
 # component then written back, resized: what an edit that adds, removes or reorders
 # particles does there (`add_particles!`, `remove_particles!`), at the cost

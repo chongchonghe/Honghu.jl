@@ -51,6 +51,10 @@ function MagneticField(g::CartesianGrid{T}) where {T}
     return MagneticField(b, o)
 end
 
+# The field with host arrays, to be read on the host (`_host_array`).
+_host_field(::Nothing) = nothing
+_host_field(B::MagneticField) = MagneticField(map(_host_array, B.b), B.o)
+
 Base.getindex(B::MagneticField, d::Integer) = B.b[d]
 Base.eltype(::MagneticField{T}) where {T} = T
 

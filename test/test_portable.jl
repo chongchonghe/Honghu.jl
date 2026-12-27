@@ -1272,3 +1272,104 @@ end
         @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
     end
 end
+
+# What reads or sets the state besides a step, on a simulation moved to the device path.
+# KernelAbstractions' CPU backend keeps host arrays, so this holds the kernels and the
+# round trips; `test/amdgpu/diagnostics_gpu.jl` runs the same on a GPU, where an element
+# read of a device array throws.
+@testset "diagnostics, output and initial conditions on the device path" begin
+    be = Honghu.KABackend(KernelAbstractions.CPU())
+    init(x, y, z) = (rho=1 + 0.3x, vx=0.2, p=1 + y, bx=1.0, by=0.3, X=(x, 1 - x))
+    function mk()
+        sim = Simulation(; n=(8, 8, 8), mhd=true, nscalars=2, boundaries=Boundaries(Periodic()),
+                         gravity=SelfGravity(G=1.0), particles=(Gravitating(),))
+        set_initial_conditions!(init, sim)
+        add_particles!(sim, :gravitating; x=[0.3, 0.7], y=0.4, z=0.5, mass=0.1, vx=0.1)
+        return sim
+    end
+    a = mk()
+    step!(a)
+    b = Honghu.on_backend(a, be)
+    for v in available_fields(a)
+        @test field(b, v)[1] == field(a, v)[1]
+    end
+    @test primitives(b) == primitives(a)
+    # the device's reduction, which `conserved_totals` takes for a state off the host: the
+    # same sums in another order
+    ta, tb = conserved_totals(a), Honghu._conserved_totals_device(b)
+    @test keys(ta) == keys(tb)
+    @test all(k -> all(isapprox.(ta[k], tb[k]; rtol=1e-13, atol=1e-15)), keys(ta))
+    mktempdir() do dir
+        fa, fb = save_checkpoint(a, joinpath(dir, "a")), save_checkpoint(b, joinpath(dir, "b"))
+        @test read(fa) == read(fb)
+        @test read(write_vtk(a, joinpath(dir, "a"))) == read(write_vtk(b, joinpath(dir, "b")))
+        c = Honghu.on_backend(mk(), be)
+        load_checkpoint!(c, fa)
+        @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3) && c.t == a.t
+        @test c.particles.gravitating.x == a.particles.gravitating.x
+        set_initial_conditions!(init, c)
+        @test c.U == mk().U
+    end
+end
+
+# A single cell has no sweep: the stage is the combination of the two states alone,
+# checked here on states that differ. That no host-only loop is left in the step shows only
+# on a device array, in `test/amdgpu/diagnostics_gpu.jl`.
+@testset "a single cell on the device path" begin
+    heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
+    for kw in ((; strang_sources=heat), (; mhd=true))
+        mk() = (s = Simulation(; n=(1, 1, 1), boundaries=Boundaries(Periodic()), kw...);
+                set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.3, p=1.0, (haskey(kw, :mhd) ? (bx=0.1, by=0.2, bz=0.3) : (;))...), s))
+        a, b = mk(), Honghu.on_backend(mk(), Honghu.KABackend(KernelAbstractions.CPU()))
+        U0 = copy(a.U)
+        foreach(_ -> (step!(a, 0.1); step!(b, 0.1)), 1:3)
+        @test a.U == b.U
+        # nothing flows: only the source changes the cell, by 0.1 t to round-off
+        @test a.U[1:4, 1, 1, 1] == U0[1:4, 1, 1, 1]
+        @test isapprox(a.U[5, 1, 1, 1] - U0[5, 1, 1, 1], haskey(kw, :mhd) ? 0.0 : 0.03; atol=1e-14)
+        for s in (a, b)
+            U = copy(s.U)
+            B = haskey(kw, :mhd) ? map(copy, s.B.b) : ()
+            foreach((B0, b) -> B0 .= 2 .* b, haskey(kw, :mhd) ? s.mw.B0 : (), B)
+            Honghu.hydro_rhs!(fill(NaN, size(U)), U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
+            @test U == 0.25 .* (2 .* s.U) .+ 0.75 .* s.U
+            @test all(d -> s.B.b[d] == 0.25 .* (2 .* B[d]) .+ 0.75 .* B[d], eachindex(B))
+        end
+    end
+end
+
+# A state from a table, defined at the high x face only: `sqrt` throws at the low one. The
+# name is for the host, so a kernel receives the struct without it.
+struct _HighFace{V,S}
+    state::V
+    name::S
+end
+(s::_HighFace)(x, y, z, t) = (sqrt(x); Tuple(s.state))
+Honghu._map_tables(f, s::_HighFace) = _HighFace(f(s.state), s.name)
+Honghu._kernel_form(s::_HighFace) = _HighFace(s.state, nothing)
+
+# A boundary whose function reads a table: the table moves with the simulation.
+@testset "a boundary with a table on the device path" begin
+    mk() = Honghu.Problems.bonnor_ebert(; n=8, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))[1]
+    a, b = mk(), Honghu.on_backend(mk(), Honghu.KABackend(KernelAbstractions.CPU()))
+    @test b.boundaries.x[1].f.psi !== a.boundaries.x[1].f.psi
+    @test b.boundaries.x[1].f.psi == a.boundaries.x[1].f.psi
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    # `exp` is POCL's on KernelAbstractions' CPU backend, and the potential is the solver's
+    # to its tolerance (reltol 1e-12)
+    @test _close(a.U, b.U; rtol=1e-10)
+    # A function with a table is called on the host once, to count its rows, and only at its
+    # own face: `_HighFace` is defined at the high x face alone.
+    move(state) = Honghu.on_backend(
+        Simulation(; n=8, boundaries=Boundaries(x=(Outflow(), FunctionBC(_HighFace(state, "inflow"))),
+                                                y=(Outflow(), Outflow()))),
+        Honghu.KABackend(KernelAbstractions.CPU()))
+    @test move([1.0, 0.0, 0.0, 0.0, 1.0]).boundaries.x[2].f.name == "inflow"
+    kernel_bc = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), FunctionBC(_HighFace([1.0], "inflow")))
+    @test kernel_bc.f.name === nothing && kernel_bc.f.state isa SubArray
+    @test_throws DimensionMismatch move([1.0, 0.0])
+end

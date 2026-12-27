@@ -115,10 +115,33 @@ _be_density(psi, inside, psiR, contrast) =
 # rho / rho_c at the dimensionless radius xi, by linear interpolation of psi
 function _be_density_at(xi, xi_max, table, contrast)
     h, psi, psiR = table
-    s = clamp(floor(Int, xi / h) + 1, 1, length(psi) - 1)
+    # truncation, the floor of a number that is not negative: `floor(Int, x)` can throw,
+    # which a device kernel cannot
+    s = clamp(unsafe_trunc(Int, xi / h) + 1, 1, length(psi) - 1)
     w = xi / h - (s - 1)
-    return _be_density((1 - w) * psi[s] + w * psi[s+1], xi < xi_max, psiR, contrast)
+    return @inbounds _be_density((1 - w) * psi[s] + w * psi[s+1], xi < xi_max, psiR, contrast)
 end
+
+# The equilibrium of `bonnor_ebert` at a point, `(rho, p)`, and as the boundary's function
+# the conserved state there. A struct and not a closure, so that its table moves to a device
+# with the simulation (`_map_tables`, `src/tables.jl`).
+struct _BonnorEbert{V<:AbstractVector{Float64}}
+    h::Float64        # the table of `_bonnor_ebert_table`
+    psi::V
+    psiR::Float64
+    a::Float64        # the unit of length of xi
+    xi_max::Float64
+    contrast::Float64
+    gamma::Float64
+end
+@inline function _be_state(s::_BonnorEbert, x, y, z)
+    xi = sqrt(x^2 + y^2 + z^2) / s.a
+    rho = _be_density_at(xi, s.xi_max, (s.h, s.psi, s.psiR), s.contrast)
+    return rho, rho * (xi < s.xi_max ? 1.0 : s.contrast)
+end
+@inline (s::_BonnorEbert)(x, y, z, t) = _rest_state(_be_state(s, x, y, z)..., s.gamma)
+Honghu._map_tables(f, s::_BonnorEbert) =
+    _BonnorEbert(s.h, f(s.psi), s.psiR, s.a, s.xi_max, s.contrast, s.gamma)
 
 """
     bonnor_ebert(; n = 32, xi_max = 5.0, contrast = 10.0, box = 1.25, gamma = 1.001,
@@ -142,20 +165,19 @@ function bonnor_ebert(; n::Integer=32, xi_max::Real=5.0, contrast::Real=10.0, bo
                       gamma::Real=1.001, crossings::Real=2, reconstruction=PLM(), kwargs...)
     xi_max < 6.451 || throw(ArgumentError("xi_max = $xi_max is past the critical 6.451: " *
                                           "the sphere is unstable"))
+    xi_max, contrast = Float64(xi_max), Float64(contrast)     # the table's precision
     a = 1 / sqrt(4pi)
     R = xi_max * a
     half = box * R
     # out to the corner of the ghost cells, which reach a few cells past the box
     table = _bonnor_ebert_table(xi_max, contrast, sqrt(3) * (half + 10half / n) / a)
-    state(x, y, z) = (xi = sqrt(x^2 + y^2 + z^2) / a;
-                      rho = _be_density_at(xi, xi_max, table, contrast);
-                      (rho, rho * (xi < xi_max ? 1.0 : contrast)))
-    bc = FunctionBC((x, y, z, t) -> _rest_state(state(x, y, z)..., gamma))
+    state = _BonnorEbert(table..., a, xi_max, contrast, Float64(gamma))
+    bc = FunctionBC(state)
     sim = Simulation(; n=(n, n, n), xlo=(-half, -half, -half), xhi=(half, half, half),
                      eos=IdealGas(; gamma), boundaries=Boundaries(bc),
                      gravity=SelfGravity(G=1.0), reconstruction, kwargs...)
     set_initial_conditions!(sim) do x, y, z
-        rho, p = state(x, y, z)
+        rho, p = _be_state(state, x, y, z)
         (rho=rho, p=p)
     end
     return sim, crossings * R

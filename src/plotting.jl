@@ -106,7 +106,7 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
         return b[d, :, :, :], "$(String(name)[2]) magnetic field"
     elseif name === :gamma_A
         has_boris(sim) || throw(ArgumentError("field gamma_A needs a Boris correction"))
-        return 1 .+ sim.mw.rhoA[1, ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr], "gamma_A"
+        return _host_array(1 .+ sim.mw.rhoA[1, ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr]), "gamma_A"
     elseif name === :phi
         has_gravity(sim) || throw(ArgumentError("field phi needs a simulation with self-gravity"))
         return gravitational_potential(sim), "gravitational potential"
@@ -130,7 +130,7 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
             # primitives carry rho X_s, not X_s.
             1 <= gr <= sim.nscalars ||
                 throw(ArgumentError("field $name asks for scalar $gr of $(sim.nscalars)"))
-            return sim.U[scalar_index(gr), ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr],
+            return _host_array(sim.U[scalar_index(gr), ir, jr, kr] ./ sim.U[IRHO, ir, jr, kr]),
                    "mass fraction $gr"
         end
         i = findfirst(v -> first(v) === base, _RAD_VARS)
@@ -159,11 +159,11 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
         return sqrt.(prim[IVX, :, :, :] .^ 2 .+ prim[IVY, :, :, :] .^ 2 .+
                      prim[IVZ, :, :, :] .^ 2), "speed"
     elseif name === :internal_energy
-        return internal_energy.(Ref(sim.eos), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
+        return internal_energy.(Ref(_map_tables(_host_array, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
                "internal energy"
     elseif name === :mach
         v = sqrt.(prim[IVX, :, :, :] .^ 2 .+ prim[IVY, :, :, :] .^ 2 .+ prim[IVZ, :, :, :] .^ 2)
-        return v ./ soundspeed.(Ref(sim.eos), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
+        return v ./ soundspeed.(Ref(_map_tables(_host_array, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
                "Mach number"
     elseif name === :Erad
         _require_radiation(sim, name)
@@ -294,9 +294,13 @@ plotcompare(::Any...; kwargs...) = error("plotcompare: ", _PLOTS_HINT)
 # The cell-centred magnetic field over the interior, `(3, nx, ny, nz)`.
 function _cell_centred_field(sim::Simulation{T}) where {T}
     g = sim.grid
-    out = Array{T,4}(undef, 3, g.n...)
-    for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1], d in 1:3
-        out[d, i, j, k] = cell_centred_field(sim.B, d, i + g.ng[1], j + g.ng[2], k + g.ng[3])
+    out = similar(sim.U, T, 3, g.n...)
+    launch!(sim.hw.backend, interior_box(g), _output_field_cell!, out, sim.B, g.ng)
+    return _host_array(out)
+end
+@inline function _output_field_cell!(i, j, k, out, B, ng)
+    @inbounds for d in 1:3
+        out[d, i-ng[1], j-ng[2], k-ng[3]] = cell_centred_field(B, d, i, j, k)
     end
-    return out
+    return nothing
 end

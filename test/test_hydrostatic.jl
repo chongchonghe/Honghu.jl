@@ -107,6 +107,8 @@ end
     _, psi, psiR = Honghu.Problems._bonnor_ebert_table(6.451, 10.0, 8.0)
     @test exp(psiR) ≈ 14.04 rtol = 1e-3
     @test_throws ArgumentError bonnor_ebert(xi_max=7.0)
+    # any real parameters, a single-precision one included, give the same sphere
+    @test bonnor_ebert(n=8, xi_max=5.0f0, contrast=10)[1].U == bonnor_ebert(n=8)[1].U
 end
 
 @testset "Bonnor-Ebert: the sphere stays, closer with resolution" begin

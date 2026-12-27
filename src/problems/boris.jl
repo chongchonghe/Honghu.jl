@@ -289,7 +289,9 @@ function stratified_layer(; kind::Symbol=:alfven, amplitude=1e-3, n::Integer=480
     ell = L - sponge_xmin
     function after_step!(s)
         g = s.grid
-        U, B = s.U, s.B
+        # a few cells of a 1D problem: on the host, copied back for a simulation on a device
+        U, B = Honghu._host_array(s.U), Honghu._host_field(s.B)
+        rhoA = Honghu.has_boris(s) ? Honghu._host_array(s.mw.rhoA) : nothing
         v_drive = strat_driver(s.t; amplitude, period)
         j, k = g.lo[2], g.lo[3]
         for (ic, i) in enumerate(g.lo[1]:g.hi[1])
@@ -306,7 +308,7 @@ function stratified_layer(; kind::Symbol=:alfven, amplitude=1e-3, n::Integer=480
                 rho = U[1, i, j, k]
                 ux, uy, uz = U[2, i, j, k] / rho, U[3, i, j, k] / rho, U[4, i, j, k] / rho
                 P = (gam - 1) * (U[5, i, j, k] - rho * (ux^2 + uy^2 + uz^2) / 2 - (bx^2 + by^2 + bz^2) / 2)
-                gA = Honghu.has_boris(s) ? 1 + s.mw.rhoA[1, i, j, k] / rho : 1.0
+                gA = rhoA === nothing ? 1.0 : 1 + rhoA[1, i, j, k] / rho
                 sq = sqrt(rho * gA)                                 # sqrt of the inertia rho + rho_A
                 rate = sponge_strength * ((x - sponge_xmin) / ell)^2 / ell * s.dt
                 # Alfven pairs: an upward wave has u_t = -sign(Bx) B_t / sq; d is the downward part
@@ -327,6 +329,10 @@ function stratified_layer(; kind::Symbol=:alfven, amplitude=1e-3, n::Integer=480
                 U[5, i, j, k] = Pn / (gam - 1) + rho * (ux^2 + uy^2 + uz^2) / 2 + (bx^2 + by^2 + bz^2) / 2
                 B.b[2][1, i, j, k], B.b[3][1, i, j, k] = by, bz
             end
+        end
+        if U !== s.U
+            copyto!(s.U, U)
+            foreach(copyto!, s.B.b, B.b)
         end
         return nothing
     end

@@ -941,7 +941,8 @@ field key or a `vector_potential` given to a simulation without MHD is an
 `ArgumentError`.
 
 Ghost cells are filled from the boundary conditions afterwards, so `f` is only
-called on interior cells.
+called on interior cells. `f` runs on the host, also for a simulation on a device
+([`on_backend`](@ref)), whose state is then copied there.
 
 The radiation keys are *totals*, whatever the group structure: `Erad` and the
 fluxes are split over the frequency groups by the Planck spectrum at the
@@ -977,13 +978,16 @@ end
 function set_initial_conditions!(f::F, sim::Simulation{T};
                                  vector_potential=nothing) where {F,T}
     g = sim.grid
-    eos = sim.eos
-    U = sim.U
+    # `f` is the user's and runs on the host: for a simulation on a device the state is
+    # set in host arrays, which are then copied there.
+    eos = _map_tables(_host_array, sim.eos)
+    U = _host_array(sim.U)
+    B = _host_field(sim.B)
     z0 = zero(T)
     ch = sim.chemistry
     if has_mhd(sim)
         # the faces first: the energy of each cell includes the field's
-        _set_face_field!(f, sim.B, vector_potential, g, sim.boundaries)
+        _set_face_field!(f, B, vector_potential, g, sim.boundaries)
     elseif vector_potential !== nothing
         throw(ArgumentError("a vector_potential needs a simulation with mhd = true"))
     end
@@ -1016,7 +1020,7 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
         w = SVec(rho, T(_field(s, Val(:vx), z0)), T(_field(s, Val(:vy), z0)),
                  T(_field(s, Val(:vz), z0)), p)
         setstate!(U, prim2cons(eos, w), i, j, k)
-        has_mhd(sim) && (U[IEGAS, i, j, k] += magnetic_energy(sim.B, i, j, k))
+        has_mhd(sim) && (U[IEGAS, i, j, k] += magnetic_energy(B, i, j, k))
 
         if has_radiation(sim)
             phys = sim.radiation
@@ -1047,9 +1051,13 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
             end
         end
     end
+    if U !== sim.U
+        copyto!(sim.U, U)
+        has_mhd(sim) && foreach(copyto!, sim.B.b, B.b)
+    end
     # Ghosts first: `enforce_state!` sweeps the whole array, and until the
     # boundary conditions have run the ghost cells hold uninitialised memory.
-    _fill_gas_ghosts!(sim, U, sim.t)
+    _fill_gas_ghosts!(sim, sim.U, sim.t)
     has_radiation(sim) && fill_ghosts!(sim.R, sim.radiation_boundaries, g, sim.t)
     enforce_state!(sim)
     return sim
@@ -1133,9 +1141,8 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     dlast = findlast(g.active)
     upd = update === nothing ? nothing : (update[1], update[2], update[3], U, update[4])
     if dfirst === nothing                                 # a single cell: no sweep at all
-        threaded_fill!(dU, zero(T))
-        upd === nothing ||
-            combine!(U, upd[1], upd[2], upd[3], U, upd[5], dU, g, nhydrovars(sim))
+        fill!(dU, zero(T))                                # no ghosts: the arrays are the cell
+        upd === nothing || (U .= upd[1] .* upd[2] .+ upd[3] .* U .+ upd[5] .* dU)
     end
     if dfirst !== nothing && _fuses_rhs(sim)
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
@@ -1665,8 +1672,8 @@ end
 A copy of `sim` whose hydrodynamic state and scratch live where `backend` runs:
 `on_backend(sim, KABackend(ROCBackend()))` puts them on an AMD GPU as
 `ROCArray`s (with `using AMDGPU, KernelAbstractions`), and
-`on_backend(sim, CPUThreads())` brings them back to host `Array`s, for output,
-plots or any diagnostic. Everything else is shared with `sim`, and the copy
+`on_backend(sim, CPUThreads())` brings them back to host `Array`s, to index the
+state itself. Everything else is shared with `sim`, and the copy
 continues it: the same time, step count and (copied) diagnostics.
 
 Build a simulation and set its initial conditions on the CPU, then move it:
@@ -1678,8 +1685,14 @@ gpu = Honghu.on_backend(sim, Honghu.KABackend(ROCBackend()))
 while gpu.t < tend
     step!(gpu)
 end
-sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
+write_vtk(gpu, "blast")                             # output and diagnostics take either
+sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to index the state, sim.U
 ```
+
+The output ([`run!`](@ref) with `outdir`, [`write_vtk`](@ref), [`save_checkpoint`](@ref),
+...), [`load_checkpoint!`](@ref), [`set_initial_conditions!`](@ref) and the diagnostics
+([`field`](@ref), [`primitives`](@ref), [`conserved_totals`](@ref), ...) take a simulation
+on a device as they take one on the host: they copy what they need, and return host arrays.
 
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
@@ -1717,8 +1730,9 @@ host computes the deposit from it, and a kernel over the touched cells applies i
 the deposit is the CPU's to the bit), and refuses a simulation with anything else:
 radiation, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
-boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
-function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
+boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
+a `FunctionBC` whose function a kernel cannot take ([`FunctionBC`](@ref) says which can).
+On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1740,7 +1754,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                          hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid))
     return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
-                      sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
+                      _tables_to(backend, sim.boundaries), sim.radiation_boundaries, sim.source, sim.strang_sources,
                       _tables_to(backend, sim.cooling), _turbulence_to(backend, sim.turbulence, g), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
@@ -1775,7 +1789,7 @@ function _check_device(sim::Simulation)
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
-           "it is not isbits once its tables are moved (`_map_tables`)")
+           "it is not isbits once its tables are moved (`_map_tables`, `_kernel_form`)")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
     for d in 1:3, side in 1:2
@@ -1783,8 +1797,17 @@ function _check_device(sim::Simulation)
         bc = facebc(sim.boundaries, d, side)
         bc isa Union{Periodic,Outflow,Reflecting,Fixed,FunctionBC} ||
             no("a $(nameof(typeof(bc))) boundary, which has no cell kernel (a FunctionBC does)")
-        bc isa FunctionBC && !isbits(bc) &&
-            no("a FunctionBC whose function is not isbits, which a device kernel cannot take")
+        bc isa FunctionBC || continue
+        _device_ready(bc) ||
+            no("a FunctionBC whose function a device kernel cannot take: it is not isbits " *
+               "once its tables are moved (`_map_tables`, `_kernel_form`)")
+        # A fill checks the function's rows by calling it on the host, which it cannot once
+        # the table is on the device: check here, at the cell of this face the fill would take.
+        # A function may be defined at its own face only.
+        isbits(bc) && continue
+        g = sim.grid
+        cell = ntuple(e -> e != d ? 1 : side == 1 ? g.lo[d] - g.ng[d] : g.hi[d] + 1, 3)
+        _check_rows(_tables_to(CPUThreads(), bc), nhydrovars(sim), g, cell, sim.t)
     end
     return nothing
 end
@@ -1972,9 +1995,11 @@ Volume integrals of the conserved quantities over the interior, returned as a
 and is empty without scalars. With MHD, `energy_gas` is the cells' total energy,
 which then includes the magnetic energy. Useful as a conservation check; note that the
 total energy is only conserved exactly when every boundary is periodic or
-reflecting and there are no sources.
+reflecting and there are no sources. On a device ([`on_backend`](@ref)) the sums are
+its own reductions, equal to the host's to round-off.
 """
 function conserved_totals(sim::Simulation{T}) where {T}
+    sim.U isa Array || return _conserved_totals_device(sim)
     g = sim.grid
     dV = cellvolume(g)
     mass = zero(T)
@@ -2004,13 +2029,25 @@ function conserved_totals(sim::Simulation{T}) where {T}
      energy_total=(egas + erad) * dV, scalars=scalars .* dV)
 end
 
+# The same as one reduction on the device, where there is no radiation (`_check_device`).
+function _conserved_totals_device(sim::Simulation{T}) where {T}
+    N = nhydrovars(sim)
+    s = launch_reduce(_tadd, ntuple(_ -> zero(T), N), sim.hw.backend, interior_box(sim.grid),
+                      _state_rows, sim.U, Val(N)) .* cellvolume(sim.grid)
+    return (mass=s[IRHO], momentum=(s[IMX], s[IMY], s[IMZ]), energy_gas=s[IEGAS],
+            energy_rad=zero(T), energy_total=s[IEGAS],
+            scalars=T[s[scalar_index(q)] for q in 1:sim.nscalars])
+end
+@inline _state_rows(i, j, k, U, nv) = _load_rows(U, nv, i, j, k)
+
 """
     primitives(sim)
 
 A fresh `(nhydrovars(sim), nx, ny, nz)` array of interior primitive variables
 `(rho, vx, vy, vz, p)`, followed by one row per mass scalar. Those rows hold the
 conserved density `rho X_s`, not the mass fraction `X_s`, exactly as the
-reconstruction sees them. Convenience for analysis and plotting.
+reconstruction sees them. Convenience for analysis and plotting. A host `Array`,
+also for a simulation on a device.
 
 Does not modify `sim`. This is load-bearing, not incidental: it used to apply
 the positivity floors to `sim.U` as a side effect, so a run that was plotted
@@ -2018,8 +2055,8 @@ every ten steps and one that was not could quietly disagree.
 """
 function primitives(sim::Simulation{T}) where {T}
     g = sim.grid
-    cons2prim!(sim.hw.prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B)
-    sim.hw.prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]
+    cons2prim!(sim.hw.prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B, backend=sim.hw.backend)
+    _host_array(sim.hw.prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
 end
 
 """
@@ -2032,29 +2069,33 @@ is wrong in partially ionized gas; otherwise it is the equation of state's.
 """
 function gas_temperature(sim::Simulation{T}) where {T}
     g = sim.grid
-    out = Array{T,3}(undef, g.n...)
     ch = sim.chemistry
     if ch === nothing
-        @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-            ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
-            u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
-            out[i, j, k] = temperature(sim.eos, u[IRHO],
-                                       internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
+        dst = similar(sim.U, T, g.n...)
+        launch!(sim.hw.backend, interior_box(g), _temperature_cell!, dst, sim.U, sim.eos, sim.B, g.ng)
+        return _host_array(dst)
+    end
+    # the network's temperature: with chemistry, which runs on the CPU only
+    out = Array{T,3}(undef, g.n...)
+    net = ch.network
+    n = Vector{T}(undef, nspecies(net))
+    @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
+        ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
+        u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
+        for s in 1:nspecies(net)
+            n[s] = sim.U[scalar_index(s), ii, jj, kk] / species_mass(net, s)
         end
-    else
-        net = ch.network
-        n = Vector{T}(undef, nspecies(net))
-        @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-            ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
-            u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
-            for s in 1:nspecies(net)
-                n[s] = sim.U[scalar_index(s), ii, jj, kk] / species_mass(net, s)
-            end
-            out[i, j, k] = network_temperature(net, n,
-                                               internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
-        end
+        out[i, j, k] = network_temperature(net, n,
+                                           internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
     end
     out
+end
+
+@inline function _temperature_cell!(i, j, k, out, U, eos, B, ng)
+    u = getstate(U, Val(NHYDRO), i, j, k)
+    @inbounds out[i-ng[1], j-ng[2], k-ng[3]] =
+        temperature(eos, u[IRHO], internal_energy(u) - magnetic_energy(B, i, j, k))
+    return nothing
 end
 
 """
