@@ -46,7 +46,7 @@ mesh's) potential energy of the pair, `-G m^2 / r` in 3D and `2 G (m / L_z) m ln
 in 2D, and its angular momentum about the centre of mass, along `z`.
 """
 function binary_state(sim)
-    s = sim.particles.gravitating
+    s = Honghu._host_set(sim.particles.gravitating)       # its vectors may be on a device
     dx, dy = s.x[2] - s.x[1], s.y[2] - s.y[1]
     r = hypot(dx, dy)
     xc, yc = (s.x[1] + s.x[2]) / 2, (s.y[1] + s.y[2]) / 2

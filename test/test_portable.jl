@@ -1312,7 +1312,9 @@ end
     end
 end
 
-# A single cell has no sweep: the stage is the combination of the two states alone.
+# A single cell has no sweep: the stage is the combination of the two states alone. This
+# holds that kernel's arithmetic; that no host-only loop is left in the step shows only on a
+# device array, in `test/amdgpu/diagnostics_gpu.jl`.
 @testset "a single cell on the device path" begin
     heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
     for kw in ((; strang_sources=heat), (; mhd=true))

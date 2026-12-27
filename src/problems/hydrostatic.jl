@@ -165,12 +165,13 @@ function bonnor_ebert(; n::Integer=32, xi_max::Real=5.0, contrast::Real=10.0, bo
                       gamma::Real=1.001, crossings::Real=2, reconstruction=PLM(), kwargs...)
     xi_max < 6.451 || throw(ArgumentError("xi_max = $xi_max is past the critical 6.451: " *
                                           "the sphere is unstable"))
+    xi_max, contrast = Float64(xi_max), Float64(contrast)     # the table's precision
     a = 1 / sqrt(4pi)
     R = xi_max * a
     half = box * R
     # out to the corner of the ghost cells, which reach a few cells past the box
     table = _bonnor_ebert_table(xi_max, contrast, sqrt(3) * (half + 10half / n) / a)
-    state = _BonnorEbert(table..., a, Float64(xi_max), Float64(contrast), Float64(gamma))
+    state = _BonnorEbert(table..., a, xi_max, contrast, Float64(gamma))
     bc = FunctionBC(state)
     sim = Simulation(; n=(n, n, n), xlo=(-half, -half, -half), xhi=(half, half, half),
                      eos=IdealGas(; gamma), boundaries=Boundaries(bc),

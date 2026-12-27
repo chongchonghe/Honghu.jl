@@ -16,7 +16,8 @@
 #   - the files of `write_vtk`, `write_line`, `write_particles` and `save_checkpoint`, byte
 #     for byte;
 #   - the state after `set_initial_conditions!` and `load_checkpoint!` on the device;
-#   - the files of `run!` with `outdir`.
+#   - the files of `run!` with `outdir`;
+#   - the measures of the built-in problems that read the state themselves.
 # The cases are a gas with a table (`TabulatedEOS`), an MHD box with everything a file can
 # hold (a Boris correction, scalars, gravity, particles, driving), the Bonnor-Ebert sphere,
 # whose boundary reads a table on the device, and a single cell. The last two are stepped
@@ -155,12 +156,53 @@ function single_cell_steps(name; kw...)
 end
 heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
 
+# --- the measures and the driver of the built-in problems ------------------------
+# An equation of state that reads a table for its pressure, as a user's may: the fields
+# computed on the host need its table there.
+struct TableGas{V} <: Honghu.AbstractEOS
+    gamma::V
+end
+Honghu._map_tables(f, e::TableGas) = TableGas(f(e.gamma))
+@inline Honghu.adiabatic_index(e::TableGas) = @inbounds e.gamma[1]
+@inline Honghu.pressure(e::TableGas, rho, eint) = (Honghu.adiabatic_index(e) - 1) * eint
+@inline Honghu.internal_energy(e::TableGas, rho, p) = p / (Honghu.adiabatic_index(e) - 1)
+@inline Honghu.soundspeed(e::TableGas, rho, p) = sqrt(Honghu.adiabatic_index(e) * p / rho)
+@inline Honghu.temperature(e::TableGas, rho, eint) = eint / rho
+@inline Honghu.eint_from_temperature(e::TableGas, rho, T) = rho * T
+
+function measures()
+    kw = (; flush_subnormals=false)
+    gas = Simulation(; n=(16, 8, 1), eos=TableGas([1.4]), kw...)
+    set_initial_conditions!((x, y, z) -> (rho=1 + x, vx=0.3, p=1 + y), gas)
+    wave = P.linear_wave(; n=8, mhd=true, kw...)[1]
+    U0, B0 = copy(wave.U), deepcopy(wave.B)
+    w = 0.0
+    for (sim, f) in ((gas, s -> field(s, :mach)[1]), (gas, s -> field(s, :internal_energy)[1]),
+                     (wave, s -> P.linear_wave_errors(s, U0, B0)),
+                     (P.power_law_cooling(; kw...)[1], s -> P.power_law_cooling_exact(s, 0.0)),
+                     (P.binary_orbit(; n=16, kw...)[1], P.binary_state))
+        step!(sim)
+        w = max(w, reldiff(flat(f(Honghu.on_backend(sim, DEVICE))), flat(f(sim))))
+    end
+    # the driver and the sponge of `stratified_layer` write the state after each step
+    a, _, after! = P.stratified_layer(; n=120, boris=AdaptiveBoris(2.0), kw...)
+    dev = Honghu.on_backend(a, DEVICE)
+    for s in (a, dev), _ in 1:10
+        step!(s)
+        after!(s)
+    end
+    w = max(w, state_diff(host_sim(dev), a)[1])
+    @printf("measures and driver of the built-in problems: max diff / scale %.2e\n", w)
+    return record_agreement!(TEST, "problems", "measures and driver", 10, w == 0, w, TOL)
+end
+
 sphere() = P.bonnor_ebert(; n=16, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0), flush_subnormals=false)[1]
 
 agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
               reads("16^3 everything", everything),
               sets("16^3 everything", everything, init_all),
               run_output(),
+              measures(),
               single_cell_steps("hydro, heated"; strang_sources=heat),
               single_cell_steps("MHD"; mhd=true),
               agreement(TEST, "16^3", "PLM HLLC SSPRK2 Bonnor-Ebert", sphere; tol=TOL,

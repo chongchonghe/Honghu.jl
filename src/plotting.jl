@@ -159,11 +159,11 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
         return sqrt.(prim[IVX, :, :, :] .^ 2 .+ prim[IVY, :, :, :] .^ 2 .+
                      prim[IVZ, :, :, :] .^ 2), "speed"
     elseif name === :internal_energy
-        return internal_energy.(Ref(sim.eos), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
+        return internal_energy.(Ref(_host_tables(sim.U, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
                "internal energy"
     elseif name === :mach
         v = sqrt.(prim[IVX, :, :, :] .^ 2 .+ prim[IVY, :, :, :] .^ 2 .+ prim[IVZ, :, :, :] .^ 2)
-        return v ./ soundspeed.(Ref(sim.eos), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
+        return v ./ soundspeed.(Ref(_host_tables(sim.U, sim.eos)), prim[IRHO, :, :, :], prim[IPRE, :, :, :]),
                "Mach number"
     elseif name === :Erad
         _require_radiation(sim, name)
