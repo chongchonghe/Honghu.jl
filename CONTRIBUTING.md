@@ -39,22 +39,23 @@ This section is the one place for these rules; the template, `REVIEW.md` and `CL
 
 ### The routine
 
-An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, the draft, the reviews, the fixes, the checks and leaving draft; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" ends it before step 7.
+An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, the draft, the reviews, the fixes, the checks and leaving draft; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" ends it after step 6.
 
 1. **Write it** on a branch in its own worktree, with what "What a change is expected to include" asks for.
-2. **Push and open the pull request** as a draft, with its tier label and its status comment. One of the Low tier opens ready, and the routine ends here.
+2. **Push and open the pull request** as a draft, with its tier label and its status comment. One of the Low tier opens ready and goes on at step 8.
 3. **Start the checks by hand** that the tier asks for. They run beside the review.
-4. **Review, fix, push,** and review the fixes, until a round is clean ("Rounds of review").
-5. **High tier: the closing review,** then rounds on its fixes until one is clean.
-6. **Bring it up to date:** merge `main` if it conflicts or touches the same code, repeat the checks that later commits reach, make the title and the body agree with the code, and look at CI. Fix a failure that the change caused.
-7. **Set the status to READY, leave draft, and report** to the maintainer what changed, what was found, and what was not checked. End there.
+4. **Review, fix, push,** and review the fixes, until the series ends ("Rounds of review").
+5. **High tier: the closing review,** then rounds on its fixes until that series ends.
+6. **Bring it up to date:** merge `main` if it conflicts or touches the same code, repeat the checks that later commits reach, make the title and the body agree with the code, and fix a CI failure that the change caused. If this brings in something that needs a review, it gets a round of the current series; if that series has had its three, stop and ask.
+7. **Set the status to READY and leave draft.**
+8. **Wait for CI on the head,** in the background (`gh pr checks <number> --watch`), then answer the review comments that came in. If a fix that needs a review follows, go back to draft and to step 6. When CI has finished with no failure of the change's making and every comment is answered, report to the maintainer what changed, what was found and what was not checked, and end.
 
 **Between two steps, do not ask.** The next step is already decided, so take it: whether to run a review or a check, which of the real findings to fix, and whether to leave draft are not questions. Do not offer a menu of next steps, not even with a recommendation: do what you would recommend. When a sub-agent reviews or a long check runs, go on as soon as it reports.
 
 **Stop for the maintainer only when:**
 
 - **a design choice is open:** the change needs a new method, default, interface or result that the task does not settle. Ask before writing that part. A choice that a user of Honghu would not see is yours: make it, and give the reason in the body.
-- **the third round of a series still has a real finding that blocks** ("Rounds of review"). Fix it, push, and then ask.
+- **a series has had its three rounds and something still needs a review** ("Rounds of review"). Fix the findings, push, and then ask.
 - **a check that the tier asks for cannot run** on any machine you can reach. Name the command.
 - **the next step would destroy something** that the change did not make, or needs a permission you do not have.
 
@@ -93,7 +94,7 @@ A long log goes in a `<details>` block, or in a comment of its own that the stat
 
 **The status is READY when, on this head,** all of these hold, and WORK IN PROGRESS as soon as one does not:
 
-- every change that needs a review has had one, the closing review of the High tier included, and every check its tier asks for still stands;
+- every change that needs a review has had one, or the maintainer has accepted it without; the closing review of the High tier included, and every check its tier asks for still stands;
 - no finding that blocks is open, and every review comment is answered;
 - the change includes what "What a change is expected to include", above, asks of it, and the title and the body agree with the code;
 - no CI run has failed because of the change. CI may still be running.
@@ -102,11 +103,11 @@ An edit sends no notification, so draft carries the status: the pull request lea
 
 ### Rounds of review
 
-Rounds come in series of at most three. The first series starts with a review of the whole change; in the High tier, the closing review starts a second one. A round is **clean** when it has no real finding that blocks, and a clean round ends its series.
+Rounds come in series of at most three. The first series starts with a review of the whole change; in the High tier, the closing review starts a second one. A series **ends** when nothing is left to review: its last round had no real finding that blocks, or the fixes need no round of their own (rule 2).
 
 1. **The first round reviews the whole change** at the level of its tier.
-2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. The exception is a fix to docs or rules that only answers a finding: read its diff and stop. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
-3. **After a third round that is not clean, stop:** fix its findings, name the commits without a review in the status comment, and ask the maintainer: is the approach right, or is the rest a follow-up? A closing review does not start before the first series has ended clean or the maintainer has answered.
+2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. The exception is a fix to docs or rules that only answers a finding: reading its diff is enough. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
+3. **If the third round does not end the series, stop:** fix its findings, name the commits without a review in the status comment, and ask the maintainer: is the approach right, or is the rest a follow-up? "Go on" starts a new series, on those commits alone. "Follow-up" accepts them without a review, which the status comment says, and the series has ended. The routine then goes on at its next step.
 
 - **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
 - **Do not patch the same point twice.** When a round finds a problem in the fix of an earlier finding, make it simpler; ask the maintainer only if that changes the design.

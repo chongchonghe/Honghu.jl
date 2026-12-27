@@ -28,7 +28,7 @@ The body holds only what stays true at every head, and the checks report in one 
 
 ## Rounds
 
-The first round reviews the whole change. A later one reviews only the commits since the last round; `CONTRIBUTING.md`, "Rounds of review", says when there is one and when to stop. Say whether the round is clean: no real finding that blocks.
+The first round reviews the whole change. A later one reviews only the commits since the last round; `CONTRIBUTING.md`, "Rounds of review", says when there is one and when to stop. Say which findings block.
 
 - **Report the class:** when a mistake can occur in several places, search for them all and report them as one finding.
 - **Do not repeat** a finding that was already fixed, or answered with evidence.
