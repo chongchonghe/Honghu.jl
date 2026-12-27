@@ -99,7 +99,8 @@ not in the cell loop and need not be allocation-free. On a device
 tuples), allocate nothing and compile for the device. A closure over an array is
 refused there. A callable struct that reads a table can run: give it a method of
 `Honghu._map_tables` that rebuilds it with its arrays moved, as the boundary of
-`Honghu.Problems.bonnor_ebert` has.
+`Honghu.Problems.bonnor_ebert` has, and if it has a field for the host only (a name,
+say) one of `Honghu._kernel_form` that returns it with `nothing` there.
 """
 struct FunctionBC{F} <: BoundaryCondition
     f::F

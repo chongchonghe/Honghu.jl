@@ -1312,9 +1312,9 @@ end
     end
 end
 
-# A single cell has no sweep: the stage is the combination of the two states alone. This
-# holds its arithmetic; that no host-only loop is left in the step shows only on a
-# device array, in `test/amdgpu/diagnostics_gpu.jl`.
+# A single cell has no sweep: the stage is the combination of the two states alone,
+# checked here on states that differ. That no host-only loop is left in the step shows only
+# on a device array, in `test/amdgpu/diagnostics_gpu.jl`.
 @testset "a single cell on the device path" begin
     heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
     for kw in ((; strang_sources=heat), (; mhd=true))
@@ -1327,6 +1327,11 @@ end
         # nothing flows: only the source changes the cell, by 0.1 t to round-off
         @test a.U[1:4, 1, 1, 1] == U0[1:4, 1, 1, 1]
         @test isapprox(a.U[5, 1, 1, 1] - U0[5, 1, 1, 1], haskey(kw, :mhd) ? 0.0 : 0.03; atol=1e-14)
+        for s in (a, b)
+            U, dU = copy(s.U), fill(NaN, size(s.U))
+            Honghu.hydro_rhs!(dU, U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
+            @test iszero(dU) && U == 0.25 .* (2 .* s.U) .+ 0.75 .* s.U
+        end
     end
 end
 

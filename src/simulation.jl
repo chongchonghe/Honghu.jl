@@ -1731,8 +1731,8 @@ the deposit is the CPU's to the bit), and refuses a simulation with anything els
 radiation, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
 boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
-a `FunctionBC` whose function is not once its tables are moved ([`FunctionBC`](@ref)).
-On the CPU, the tile of `tile = :auto` is chosen again.
+a `FunctionBC` whose function is not `isbits` even once its tables are moved
+([`FunctionBC`](@ref)). On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1789,7 +1789,7 @@ function _check_device(sim::Simulation)
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
-           "it is not isbits once its tables are moved (`_map_tables`)")
+           "it is not isbits once its tables are moved (`_map_tables`, `_kernel_form`)")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
     for d in 1:3, side in 1:2
@@ -1800,7 +1800,7 @@ function _check_device(sim::Simulation)
         bc isa FunctionBC || continue
         _device_ready(bc) ||
             no("a FunctionBC whose function a device kernel cannot take: it is not isbits " *
-               "once its tables are moved (`_map_tables`)")
+               "once its tables are moved (`_map_tables`, `_kernel_form`)")
         # A fill checks the function's rows by calling it on the host, which it cannot once
         # the table is on the device: check here, at the cell of this face the fill would take.
         # A function may be defined at its own face only.
