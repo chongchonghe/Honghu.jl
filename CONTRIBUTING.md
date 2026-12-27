@@ -80,10 +80,11 @@ An edit sends no notification, so draft carries the status: the pull request lea
 ### Rounds of review
 
 1. **The first round reviews the whole change** at the level of its tier.
-2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
+2. **A later round reviews only the commits since the last one,** and is due only when they change code: `src/`, `ext/`, or what a script, a workflow or a test does, a tolerance included. For docs and rules one round is enough: fix the findings, read the diff and stop. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
 3. **A fourth round is the maintainer's decision.** If one is due, name the commits without a review in the status comment and ask: is the approach right, or is the rest a follow-up?
 
 - **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
+- **Do not patch the same point twice.** When a round finds a problem in the fix of an earlier finding, make it simpler or ask the maintainer.
 - **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
 
 ### The closing review of the High tier
