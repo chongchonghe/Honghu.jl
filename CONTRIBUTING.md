@@ -105,7 +105,7 @@ Every push to a pull request runs these on GitHub, on x86 Linux:
 - the suite on Julia 1.13 with bounds checking on (see "Other checks");
 - the documentation build.
 
-A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`).
+A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`), and ends with a report to paste into the pull request, which also names the scripts that did not run.
 
 Nothing has to run on your own computer first. To find a failure before you push, `test/pre-pr.sh` runs the same checks locally, at the same time where they can be:
 

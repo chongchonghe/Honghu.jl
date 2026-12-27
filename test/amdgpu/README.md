@@ -55,6 +55,9 @@ pull request. Its records are named `<name>_fast`, so that they are never compar
 full run's. `--fast` works on one script too, on either backend:
 `sedov_gpu.jl --fast --backend=cpu`.
 
+The results for a pull request are in `comment.md`, whose path the last line prints: a table of
+the scripts, those without a result, and the report. Paste it as it is.
+
 It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
 itself.
 
