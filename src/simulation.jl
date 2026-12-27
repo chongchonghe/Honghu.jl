@@ -1764,6 +1764,8 @@ end
 
 Integrate to `tmax`.
 
+  - `maxsteps` : stop once the simulation has taken this many steps in all (`sim.step`), those
+    of earlier calls and of the run before a checkpoint included.
   - `dtout`    : if given (together with `outdir`), write a snapshot every
     `dtout` of simulation time; the step size is trimmed to land exactly on the
     output times.
@@ -1773,8 +1775,9 @@ Integrate to `tmax`.
     from 0, over any files of that name in `outdir`, so a script executed again replaces
     its own output. Run on, it goes on after the last snapshot it wrote there. Restored by
     [`load_checkpoint!`](@ref), it goes on after the last snapshot in `outdir` that is not
-    later than the checkpoint, and replaces the later ones. Either way it writes its
-    opening state only if the snapshot before does not hold the same already, byte for byte.
+    later than the checkpoint, by step number, and replaces the later ones. Either way it
+    writes its opening state only if the snapshot before does not hold the same already, byte
+    for byte.
   - `output_precision` : `Float32` writes the VTK snapshots in single
     precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
@@ -1788,6 +1791,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
               verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
+    dtout === nothing || dtout > 0 || throw(ArgumentError("dtout must be positive, got $dtout"))
     writing = outdir !== nothing && dtout !== nothing
     step0 = sim.step
     nout = 0
@@ -1812,13 +1816,17 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         end
         sim.snapshots.last[series] = nout - 1
     end
-    # The output times are a running sum of `dtout`, off by its round-off. One that should be
-    # `tend` is set to it: otherwise a step of an ulp follows the last snapshot, and the next
-    # call opens on a state that differs from it. The margin is far below an interval, and
-    # above the round-off of the sum up to about 10^4 outputs (10^2 in single precision).
-    margin = writing ? sqrt(eps(T)) * min(T(dtout), tend - sim.t) : zero(T)
-    next_output(t) = (s = t + T(dtout); abs(tend - s) <= margin ? tend : s)
-    tout = writing ? next_output(sim.t) : tend
+    # The output times are a running sum of `dtout`, off by its round-off. The one that should
+    # be `tend`, number `nlast`, is set to it: otherwise a step of the difference follows the
+    # last snapshot, or that snapshot is missing. The tolerance on the number of intervals is
+    # the round-off of the two ends.
+    kout, nlast = 1, 0.0
+    if writing
+        intervals = (Float64(tend) - Float64(sim.t)) / Float64(dtout)
+        tol = max(sqrt(eps(T)), 4 * eps(tend) / Float64(dtout))
+        abs(intervals - round(intervals)) <= tol && (nlast = round(intervals))
+    end
+    tout = !writing || kout == nlast ? tend : sim.t + T(dtout)
 
     verbose && _print_header(sim, tend)
     t0 = time()
@@ -1827,8 +1835,8 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         dt = min(dt, tend - sim.t)
         writing && (dt = min(dt, tout - sim.t))
         step!(sim, dt)
-        # t + (tend - t) can round to an ulp below tend
-        tend - 8 * eps(tend) <= sim.t < tend && (sim.t = tend)
+        # t + (tend - t) can round to an ulp off tend
+        abs(tend - sim.t) <= 8 * eps(tend) && (sim.t = tend)
 
         if verbose && (sim.step % 10 == 0 || sim.t >= tend)
             @printf("  step %6d   t = %-12.6g dt = %-12.6g\n", sim.step, sim.t, sim.dt)
@@ -1837,14 +1845,15 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
             _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
             sim.snapshots.last[series] = nout
             nout += 1
-            tout = next_output(tout)
+            kout += 1
+            tout = kout == nlast ? tend : tout + T(dtout)
         end
         if callback !== nothing && callback(sim) === false
             verbose && println("  stopped by callback")
             break
         end
     end
-    if outdir !== nothing && !writing
+    if outdir !== nothing && !writing && sim.step > step0      # else the opening state is the last
         _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
         sim.snapshots.last[series] = nout
     end

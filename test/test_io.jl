@@ -404,21 +404,24 @@ end
         @test read(file(3)) == whole[4]
         @test [read(file(q)) for q in 0:2] == whole[1:3]
 
-        # a file whose step cannot be read is kept
+        # a file whose step cannot be read is kept before the checkpoint's own snapshot, and
+        # replaced after it
         sim2, _ = P.sod_shock_tube(nx=32)
         load_checkpoint!(sim2, chk)
+        write(file(1), "")
         write(file(3), "")
         run(sim2, 0.06, dir)
-        @test filesize(file(3)) == 0
-        @test clock(file(4)) == clock(file(2))
-        @test clock(file(5))["TimeValue"] == sim2.t
+        @test filesize(file(1)) == 0
+        @test read(file(3)) == whole[4]
+        @test length(vtis(dir)) == 5
 
-        # a checkpoint that is refused leaves the record as it was
-        n = length(vtis(dir))
+        # a checkpoint that is refused leaves the record as it was, which the folder, now
+        # empty, does not give
+        foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
         write(joinpath(dir, "bad"), "not a checkpoint")
         @test_throws ErrorException load_checkpoint!(sim2, joinpath(dir, "bad"))
         run(sim2, 0.08, dir)
-        @test length(vtis(dir)) == n + 1
+        @test vtis(dir) == ["data_00004.vti", "data_00005.vti"]
     end
 end
 
@@ -439,6 +442,8 @@ end
         run(restored(chk), 0.08, dir; maxsteps=0)
         @test contents(dir) == before
         run(restored(chk), 0.08, dir; callback=_ -> false)
+        @test contents(dir) == before
+        run!(restored(chk); tmax=0.08, maxsteps=5, outdir=dir, verbose=false)    # no `dtout`
         @test contents(dir) == before
     end
     # a clock set back, as after a relaxation, does not end the series: its steps run on
@@ -486,10 +491,12 @@ end
 end
 
 @testset "the last output falls on tmax" begin
-    # Sums of dtout that miss tmax by round-off: 0.5 + 5 x 0.1 is an ulp short of 1; in single
-    # precision a hundred terms are 5 ulp short. And 0.18 + (0.93 - 0.18), a single step, is an ulp short of 0.93.
+    # Sums of dtout that miss tmax by round-off: 0.5 + 5 x 0.1 is an ulp short of 1, and in
+    # single precision the sum drifts by up to 1% of an interval here. And t + (tmax - t), a
+    # single step, that rounds to an ulp below tmax (0.93) and above it (0.11).
     for (T, t1, t2, dtout, n) in ((Float64, 0.5, 1.0, 0.1, 5), (Float64, 0.18, 0.93, 0.75, 1),
-                                  (Float32, 0.0, 1.0, 0.01, 100))
+                                  (Float64, 0.04, 0.11, 0.07, 1), (Float32, 0.0, 1.0, 0.01, 100),
+                                  (Float32, 9.0, 10.0, 0.02, 50), (Float32, 0.0, 1.0, 0.001, 1000))
         mktempdir() do dir
             # cells so wide that only the output times limit the step
             sim = Simulation(; n=(8, 1, 1), xhi=(1e3, 1.0, 1.0), boundaries=Boundaries(Periodic()),
@@ -511,6 +518,11 @@ end
         sim, _ = P.sod_shock_tube(nx=32)
         run!(sim; tmax=0.02, dtout=1e10, outdir=dir, verbose=false)
         @test readdir(dir) == ["data_00000.vti"]
+        # one that is not positive would never end
+        for dtout in (0, -0.01, NaN)
+            @test_throws ArgumentError run!(sim; tmax=0.04, dtout, maxsteps=sim.step + 2,
+                                            outdir=dir, verbose=false)
+        end
     end
 end
 
@@ -529,6 +541,21 @@ end
             run(sim)
             @test read.(tables) == before
             @test length(filter(endswith(".txt"), readdir(dir))) == length(tables) + 2
+        end
+    end
+    # but not those after the checkpoint's own snapshot, which an execution before left
+    mktempdir() do dir
+        run(sim) = run!(sim; tmax=1e3, maxsteps=sim.step + 1, outdir=dir, verbose=false)
+        for _ in 1:2
+            foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
+            a, _ = P.binary_orbit(n=16)
+            run(a)
+            chk = save_checkpoint(a, joinpath(dir, "chk"))
+            b, _ = P.binary_orbit(n=16)
+            load_checkpoint!(b, chk)
+            run(b)
+            run(b)
+            @test filter(endswith(".vti"), readdir(dir)) == ["data_0000$q.vti" for q in 0:3]
         end
     end
 end

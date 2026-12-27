@@ -52,12 +52,18 @@ load_checkpoint!(sim2, "kh/restart.honghu")
 run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1)   # goes on with kh/data_00006.vti
 ```
 
-`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities or the boundary conditions: set those up as in the first run. 
+`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities or the boundary conditions: set those up as in the first run.
+
 The numbers of the snapshots follow the run, so a script that calls `run!` several times can be executed again in the same folder:
 
-- **A new simulation** starts a series at `data_00000.vti` and replaces an old one of the same name, file by file. Clear the folder first if the old series was longer, or its last files stay among the new ones.
+- **A new simulation** starts a series at `data_00000.vti` and replaces an old one of the same name, file by file.
 - **The same simulation, run on,** goes on after the last snapshot it wrote in that folder under that `basename`.
-- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step number that each `.vti` file holds. It overwrites none of those, but **replaces the later ones**: to keep them, give the restarted run another `basename` or folder.
+- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step number that each `.vti` file holds. It overwrites none of those, but **replaces the later ones** as it reaches them: to keep them, give the restarted run another `basename` or folder.
+
+Clear the folder before you execute a script again in two cases, or old files stay among the new ones:
+
+- **The old series was longer:** its last files are not reached.
+- **The script restarts from a checkpoint that has no snapshot of its own,** because it was saved between two outputs or its state was edited after loading. An old file whose step is not later than the checkpoint's cannot be told from an earlier snapshot of the run, so it is kept. So is a file without a step number: a `.vti` of version 0.1.0, or a particle table whose `.vti` was deleted.
 
 Two simulations need a `basename` or a folder each, unless the second is restored from a checkpoint of the first.
 

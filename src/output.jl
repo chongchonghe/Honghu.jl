@@ -184,9 +184,11 @@ end
 # The number of the last snapshot of a series that is not later than `clock`, the step and time
 # of a checkpoint; -1 if there is none. The steps of a series never go back, so the first file
 # of a later step, or of one before the last, ends it: what follows is of an earlier execution.
-# The time does not order it, since a user may set the clock back after a relaxation; it only
-# tells the snapshot of the checkpoint from a file of another run with the same step. A file
-# without a readable clock is kept, and so is a particle table without its `.vti` file.
+# The checkpoint's own snapshot ends it too, whatever comes next. Without one, a file of an
+# earlier execution between the last output and the checkpoint is kept: its time may be later
+# than the checkpoint's, but so is that of a snapshot before a clock set back by the user, and
+# that one must not be lost. A file without a readable clock is kept up to there as well, and
+# so is a particle table without its `.vti` file.
 function _last_snapshot(sim::Simulation, prefix::AbstractString, clock)
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
     tails = [".vti"; ["_$(ps.name).txt" for ps in values(sim.particles)]]
@@ -202,9 +204,9 @@ function _last_snapshot(sim::Simulation, prefix::AbstractString, clock)
     last, before = -1, (step=0, t=-Inf)
     for n in sort!(unique!(numbers))
         c = _snapshot_clock(@sprintf("%s_%05d.vti", prefix, n))
+        before == clock && c != clock && break
         if c !== nothing
             before.step <= c.step <= clock.step || break
-            before == clock && c.t > clock.t && break
             before = c
         end
         last = n
