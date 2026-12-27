@@ -55,7 +55,7 @@ They hold only what stays true at every head. The title is a Conventional Commit
 A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). It says where the pull request stands now, so it replaces a comment per review, check or push:
 
 ```markdown
-## 🤖 Status: READY | WORK IN PROGRESS, at `<full commit hash>`
+## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
 
 **Tier:** Medium | High
 **Review:** the level, the round and the commit of each round; one line per real finding and its fix
