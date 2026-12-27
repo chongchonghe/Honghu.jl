@@ -194,26 +194,31 @@ comment() {
     python3 -I - "$out" "$commit" "$fast" "${all[@]}" <<'EOF'
 import json, os, re, sys
 out, commit, fast, names = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4:]
-ran = [line.rstrip("\n").split("\t") for line in open(f"{out}/status.tsv")]
+ran = [line.rstrip("\n").split("\t") for line in open(f"{out}/status.tsv", encoding="utf-8")]
 passed = sum(status == "pass" for _, _, status in ran)
 missing = [n for n in names if n not in {name for name, _, _ in ran}]
-report = re.sub(r"   host  .*", "", open(f"{out}/report.txt").read()).strip()
+report = open(f"{out}/report.txt", encoding="utf-8").read().strip()
+report = re.sub(r"   host  .*", "", report).replace(out, "...").replace(os.path.expanduser("~"), "~")
 what = "`test/ci-gpu.sh --fast`, a smoke test and not the check for a pull request" if fast else "`test/ci-gpu.sh`"
 lines = [f"🤖 **{what}** at {commit}: {passed} of the {len(ran)} scripts that ran pass.", "",
-         "**Not run to the end:** " + (", ".join(f"`{n}`" for n in missing) if missing else "none, every script of `test/amdgpu/` ran") + ".", "",
+         "**No result:** " + (", ".join(f"`{n}`" for n in missing) if missing else "none, every script of `test/amdgpu/` has its row below") + ".", "",
          "| Script | Time | Status | Comparisons with the CPU | Identical | Largest difference |",
          "|:---|---:|:---|---:|---:|---:|"]
 for name, seconds, status in ran:
     try:
-        records = [r for r in json.load(open(f"{out}/{name}.json")) if r["kind"] == "agreement"]
-    except (OSError, ValueError):
-        records = []
-    diffs = [r["max_rel_diff"] for r in records]
-    worst = "-" if not diffs else "not finite" if None in diffs else f"{max(diffs):.1e}"
+        with open(f"{out}/{name}.json", encoding="utf-8") as f:
+            records = [r for r in json.load(f) if r["kind"] == "agreement"]
+        diffs = [r["max_rel_diff"] for r in records]
+        worst = "-" if not diffs else "not finite" if None in diffs else f"{max(diffs):.1e}"
+    except FileNotFoundError:
+        records, worst = [], "no records"
+    except (OSError, ValueError, KeyError, TypeError):
+        records, worst = [], "unreadable records"
     lines.append(f"| `{name}` | {int(seconds) // 60} min {int(seconds) % 60:02d} s | {status} | {len(records)} "
                  f"| {sum(bool(r.get('bit_identical')) for r in records)} | {worst} |")
 lines += ["", "<details><summary>Report</summary>", "", "```", report, "```", "", "</details>"]
-open(f"{out}/comment.md", "w").write("\n".join(lines) + "\n")
+with open(f"{out}/comment.md", "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
 EOF
 }
 # `timeout` puts Julia in a process group of its own, which neither a Ctrl-C
@@ -262,7 +267,7 @@ echo
 what="GPU checks"
 if ((fast)); then what="GPU smoke test (--fast)"; fi
 if ((fail)); then echo "$what FAILED"; else echo "$what passed"; fi | tee -a "$report"
-comment
 echo "report: $report"
-echo "for a pull request: $out/comment.md"
+# The checks decide the exit status, not the writing of their summary.
+if comment; then echo "for a pull request: $out/comment.md"; else echo "warning: no comment.md written" >&2; fi
 exit $fail
