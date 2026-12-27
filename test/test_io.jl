@@ -300,7 +300,9 @@ end
         whole = read(last)
         write(last, whole[1:end-100])
         run(sim, 0.06)
-        @test read(joinpath(dir, "data_00004.vti")) == whole
+        # the same but for its number in the run
+        unnumbered(raw) = replace(String(copy(raw)), r" *<DataArray [^\n]*Name=\"RunSnapshot\"[^\n]*\n" => "")
+        @test unnumbered(read(joinpath(dir, "data_00004.vti"))) == unnumbered(whole)
         @test length(vtis()) == 6
 
         # the working directory given as an empty path
@@ -331,7 +333,7 @@ series(dir, stem="data") = filter(f -> occursin(Regex("^\\Q$stem\\E_\\d{5}\\.vti
 # A snapshot without the ID of its run, which differs between two executions of a script.
 function snapshot(f)
     cells, clock, _ = read_vti(f)
-    return cells, delete!(clock, "RunID")
+    return cells, delete!(delete!(clock, "RunID"), "RunSnapshot")
 end
 # Whether every file of `before`, a list of contents, is still in the folder under some name.
 survive(before, dir) = issubset(before, [read(f) for f in readdir(dir; join=true)])
@@ -501,6 +503,46 @@ end
         run(b, 0.02, dir)
         @test isfile(joinpath(dir, "data_noid-$(run_id(b))_00000.vti"))
     end
+    # a snapshot written after the checkpoint at the same step, of an edited state, is later
+    mktempdir() do dir
+        a = sod()
+        run(a, 0.04, dir)
+        chk = save_checkpoint(a, joinpath(dir, "chk"))
+        a.U .*= 2
+        run(a, 0.06, dir)
+        @test length(series(dir)) == 5
+        b = load_checkpoint!(sod(), chk)
+        run(b, 0.06, dir)
+        @test [read_vti(joinpath(dir, f))[2]["RunID"] for f in series(dir)] == run_id.([a, a, a, b])
+    end
+    # a copy of a simulation is a run of its own from there on
+    for copy in (deepcopy, sim -> Honghu.on_backend(sim, Honghu.CPUThreads()))
+        mktempdir() do dir
+            a = sod()
+            b = copy(a)
+            run(a, 0.08, dir)
+            chk = save_checkpoint(a, joinpath(dir, "chk"))
+            before = [read(f) for f in readdir(dir; join=true)]
+            run(b, 0.04, dir)
+            save_checkpoint(b, chk)
+            @test series(dir) == ["data_0000$q.vti" for q in 0:2]
+            @test read_vti(joinpath(dir, "data_00002.vti"))[2]["TimeValue"] == b.t
+            @test survive(before, dir)
+        end
+    end
+    # a save that fails leaves the checkpoint before it as it was
+    mktempdir() do dir
+        a, _ = P.binary_orbit(n=16)
+        chk = save_checkpoint(a, joinpath(dir, "chk"))
+        before = read(chk)
+        mkpath(chk * ".part")                   # where the new file is written first
+        @test_throws SystemError save_checkpoint(a, chk)
+        @test read(chk) == before
+        rm(chk * ".part")
+        step!(a)
+        save_checkpoint(a, chk)
+        @test read(chk) != before && readdir(dir) == ["chk.honghu"]
+    end
     # a checkpoint written before there were IDs: its footer is missing
     mktempdir() do dir
         a = sod()
@@ -512,7 +554,7 @@ end
         # nor have the snapshots of that time, which are kept by their step
         for q in 0:1
             f = joinpath(dir, "data_0000$q.vti")
-            write(f, replace(String(read(f)), r" *<DataArray type=\"String\"[^\n]*\n" => ""))
+            write(f, replace(String(read(f)), r" *<DataArray [^\n]*Name=\"Run[^\n]*\n" => ""))
         end
         kept = [read(joinpath(dir, "data_0000$q.vti")) for q in 0:1]
         b = load_checkpoint!(sod(), old)
@@ -581,19 +623,23 @@ end
             @test length(readdir(dir)) == n + 2
         end
     end
-    # A sum that drifts high by more than an interval passes tmax before its last output is due:
-    # the series is an output or two short, but still ends on tmax.
-    mktempdir() do dir
-        T = Float32
-        sim = Simulation(; n=(4, 1, 1), xhi=(1e3, 1.0, 1.0), boundaries=Boundaries(Periodic()),
-                         eos=IdealGas(gamma=T(1.4), cv=T(1)), T)
-        set_initial_conditions!((x, y, z) -> (rho=T(1), v=(T(0), T(0), T(0)), p=T(1)), sim)
-        sim.t = 1000
-        run!(sim; tmax=1100, dtout=0.05, outdir=dir, verbose=false)
-        files = readdir(dir)
-        @test sim.t == 1100
-        @test read_vti(joinpath(dir, files[end]))[2]["TimeValue"] == 1100
-        @test 1998 <= length(files) - 1 <= 2000
+    # In single precision the output times of a long series are the exact ones rounded, not a sum
+    # that has drifted by intervals, low or high.
+    for (t1, dtout, n) in ((1000, 0.05, 2000), (0, 0.4, 2500))
+        mktempdir() do dir
+            T = Float32
+            sim = Simulation(; n=(4, 1, 1), xhi=(1e4, 1.0, 1.0), boundaries=Boundaries(Periodic()),
+                             eos=IdealGas(gamma=T(1.4), cv=T(1)), T)
+            set_initial_conditions!((x, y, z) -> (rho=T(1), v=(T(0), T(0), T(0)), p=T(1)), sim)
+            sim.t = t1
+            t2 = t1 + n * dtout
+            run!(sim; tmax=t2, dtout, outdir=dir, verbose=false)
+            files = readdir(dir)
+            @test length(files) == n + 1
+            times = [read_vti(joinpath(dir, f))[2]["TimeValue"] for f in files]
+            @test times[end] == T(t2)
+            @test maximum(abs, times .- (t1 .+ dtout .* (0:n))) <= 2 * eps(T(t2))
+        end
     end
     # an interval longer than the run still writes the opening state alone
     mktempdir() do dir
@@ -601,7 +647,7 @@ end
         run!(sim; tmax=0.02, dtout=1e10, outdir=dir, verbose=false)
         @test readdir(dir) == ["data_00000.vti"]
         # one that is not positive would never end
-        for dtout in (0, -0.01, NaN)
+        for dtout in (0, -0.01, NaN, 1e-20)     # the last is lost in the round-off of the time
             @test_throws ArgumentError run!(sim; tmax=0.04, dtout, maxsteps=sim.step + 2,
                                             outdir=dir, verbose=false)
         end
@@ -615,7 +661,7 @@ end
         run(a)
         lines = readlines(joinpath(dir, "data_00001_gravitating.txt"))
         @test startswith(lines[1], "# x y z mass")
-        @test startswith(lines[2], "# run = $(run_id(a)), step = 1,")
+        @test startswith(lines[2], "# run = $(run_id(a)), snapshot = 2, step = 1,")
         chk = save_checkpoint(a, joinpath(dir, "chk"))
         # without their .vti files, the tables of the run still count
         foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
@@ -631,6 +677,40 @@ end
         @test isfile(joinpath(dir, "data_00001_gravitating.txt"))
         @test isfile(joinpath(dir, "data_$(run_id(a))_00003_gravitating.txt"))
         @test read_vti(joinpath(dir, "data_00003.vti"))[2]["RunID"] == run_id(b)
+    end
+end
+
+@testset "particle tables stay with their snapshots" begin
+    run(sim, dir; kw...) = run!(sim; tmax=1e3, maxsteps=sim.step + 1, outdir=dir, verbose=false, kw...)
+    orbit() = P.binary_orbit(n=16)[1]
+    # a folder and a checkpoint of before there were IDs
+    mktempdir() do dir
+        a = orbit()
+        run(a, dir)
+        run(a, dir)
+        raw = read(save_checkpoint(a, joinpath(dir, "chk")))
+        n = Int(reinterpret(Int64, raw[end-15:end-8])[1])
+        write(joinpath(dir, "chk.honghu"), raw[1:end-16-n])
+        for f in readdir(dir; join=true)
+            endswith(f, ".honghu") && continue
+            write(f, replace(String(read(f)), r" *<DataArray [^\n]*Name=\"Run[^\n]*\n|# run = [^\n]*\n" => ""))
+        end
+        before = Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
+        b = load_checkpoint!(orbit(), joinpath(dir, "chk.honghu"))
+        run(b, dir)
+        # all kept in place, and no second copy of the opening state
+        @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
+        @test length(readdir(dir)) == length(before) + 2
+    end
+    # a series whose name is that of another and a number
+    mktempdir() do dir
+        a = orbit()
+        run(a, dir; basename="kh_20261227")
+        before = Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
+        run(a, dir; basename="kh")
+        @test isfile(joinpath(dir, "kh_00000.vti"))
+        run(orbit(), dir; basename="kh")
+        @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
     end
 end
 

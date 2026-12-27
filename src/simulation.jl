@@ -88,20 +88,24 @@ Base.@kwdef mutable struct Diagnostics
     sn_energy_lost::Float64 = 0.0
 end
 
-# The run a simulation belongs to: its ID, and the runs it descends from through checkpoints,
-# each with the step at which it was left. They say which files of a folder hold its past.
+# The run a simulation belongs to: its ID, how many snapshots `run!` has written for it, and the
+# runs it descends from, each with the number of its snapshots when it was left. They say which
+# files of a folder hold its past. The step could not: a state edited between two calls of
+# `run!` is written again at the same step.
 mutable struct RunRecord
     id::String
+    written::Int
     history::Vector{Pair{String,Int}}
 end
-RunRecord() = RunRecord(_new_run_id(), Pair{String,Int}[])
+RunRecord() = RunRecord(_new_run_id(), 0, Pair{String,Int}[])
+_child_run(r::RunRecord) = RunRecord(_new_run_id(), 0, vcat(r.id => r.written, r.history))
 
 const _RUN_COUNT = Threads.Atomic{Int}(0)
 
 # The time in UTC, so that IDs sort by it and mean the same on every machine, and a hash that
 # separates runs that start in the same second, as the jobs of an array do. It takes nothing
 # from the random generator, which would change a user's seeded initial conditions. All
-# characters are digits or upper case, which `write_vtk` needs (`_same_snapshot`).
+# characters may stand in a file name.
 function _new_run_id()
     h = hash((gethostname(), getpid(), time_ns(), Threads.atomic_add!(_RUN_COUNT, 1)))
     return string(Dates.format(Dates.now(Dates.UTC), "yyyymmdd\\THHMMSS\\Z"), "-",
@@ -113,7 +117,8 @@ end
 
 The unique ID of the run that `sim` belongs to, such as `20261227T031522Z-3F9A1C07`: the time
 in UTC at which the simulation was built, and a suffix that separates runs started in the same
-second. [`load_checkpoint!`](@ref) starts another run, with an ID of its own.
+second. [`load_checkpoint!`](@ref) starts another run, with an ID of its own, and so does the
+copy of a simulation that `on_backend` makes. One made by `deepcopy` keeps the ID.
 
 Every snapshot, particle table and checkpoint holds the ID of its run, and [`run!`](@ref) and
 [`save_checkpoint`](@ref) put it in the names of the files that they set aside. Use it to name
@@ -1737,7 +1742,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
-                      sim.flush_subnormals, deepcopy(sim.run), sim.t, sim.dt, sim.step)
+                      sim.flush_subnormals, _child_run(sim.run), sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.
@@ -1815,7 +1820,9 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
               backup::Bool=true, verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
-    dtout === nothing || dtout > 0 || throw(ArgumentError("dtout must be positive, got $dtout"))
+    # `dtout` must move the clock at either end, or the loop would never end
+    dtout === nothing || (sim.t + T(dtout) > sim.t && tend - T(dtout) < tend) ||
+        throw(ArgumentError("dtout must be positive and above the round-off of the time, got $dtout"))
     writing = outdir !== nothing && dtout !== nothing
     step0 = sim.step
     nout = 0
@@ -1835,17 +1842,18 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
             nout += 1
         end
     end
-    # The output times are a running sum of `dtout`, off by its round-off. The one that should
-    # be `tend`, number `nlast`, is set to it: otherwise a step of the difference follows the
-    # last snapshot, or that snapshot is missing. So is an earlier one that the sum puts past
-    # `tend`, as a long series in single precision can. The tolerance on the number of
-    # intervals is the round-off of the two ends.
-    kout = 1
-    intervals = writing ? (Float64(tend) - Float64(sim.t)) / Float64(dtout) : 0.0
-    tol = writing ? max(sqrt(eps(T)), 4 * eps(tend) / Float64(dtout)) : 0.0
-    nlast = abs(intervals - round(intervals)) <= tol ? round(intervals) : 0.0
-    next_output(t, k) = (s = t + T(dtout); k == nlast || (nlast > 0 && s > tend) ? tend : s)
-    tout = writing ? next_output(sim.t, kout) : tend
+    # The output times are a running sum of `dtout`, in double precision so that a long series in
+    # single precision does not drift. The one that should be `tend`, number `nlast`, is set to
+    # it: otherwise a step of the round-off follows the last snapshot, or that snapshot is
+    # missing. The tolerance on the number of intervals is the round-off of the two ends.
+    kout, nlast, tsum = 1, 0.0, Float64(sim.t)
+    if writing
+        intervals = (Float64(tend) - tsum) / Float64(dtout)
+        tol = max(sqrt(eps(T)), 4 * eps(tend) / Float64(dtout))
+        abs(intervals - round(intervals)) <= tol && (nlast = round(intervals))
+        tsum += Float64(dtout)
+    end
+    tout = !writing || kout == nlast ? tend : T(tsum)
 
     verbose && _print_header(sim, tend)
     t0 = time()
@@ -1864,7 +1872,8 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
             _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
             nout += 1
             kout += 1
-            tout = next_output(tout, kout)
+            tsum += Float64(dtout)
+            tout = kout == nlast ? tend : T(tsum)
         end
         if callback !== nothing && callback(sim) === false
             verbose && println("  stopped by callback")
@@ -1881,6 +1890,7 @@ end
 # A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables. Returns
 # the paths written.
 function _write_snapshot(sim::Simulation, path, precision)
+    sim.run.written += 1
     files = [write_vtk(sim, path; precision)]
     has_particles(sim) && append!(files, write_particles(sim, path))
     return files
