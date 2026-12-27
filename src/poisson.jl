@@ -137,6 +137,11 @@ function PoissonLevel(::Type{T}, n::NTuple{3,Int}, dx::NTuple{3,T}, periodic::NT
                     threaded && prod(n) >= POISSON_THREAD_CELLS)
 end
 
+# Whether a level of `n` cells has a coarser one, and the cells and widths of that level.
+_coarsens(n, active) = all(d -> !active[d] || (iseven(n[d]) && n[d] >= 4), 1:3)
+_coarsen(n, dx, active) = (ntuple(d -> active[d] ? n[d] ÷ 2 : 1, 3),
+                           ntuple(d -> active[d] ? 2dx[d] : dx[d], 3))
+
 function MultigridPoisson(n, dx; periodic, maxorder::Integer=3, threaded::Bool=true,
                           nu1::Integer=2, nu2::Integer=2, max_cycles::Integer=200,
                           bottom_reltol::Real=1e-4, bottom_maxiter::Integer=200)
@@ -151,9 +156,8 @@ function MultigridPoisson(n, dx; periodic, maxorder::Integer=3, threaded::Bool=t
     m, h = nn, dxT
     while true
         push!(levels, PoissonLevel(T, m, h, per, Int(maxorder), threaded))
-        all(d -> !active[d] || (iseven(m[d]) && m[d] >= 4), 1:3) || break
-        m = ntuple(d -> active[d] ? m[d] ÷ 2 : 1, 3)
-        h = ntuple(d -> active[d] ? 2h[d] : h[d], 3)
+        _coarsens(m, active) || break
+        m, h = _coarsen(m, h, active)
     end
     bot = last(levels)
     prod(bot.n) > 16^3 &&

@@ -96,12 +96,12 @@ function _bonnor_ebert_table(xi_max, contrast, xi_end; h=1e-3)
     for s in 2:nall                       # the step from xi = (s-1) h to s h
         inside = s <= nin
         inside || isnan(psiR) && (psiR = psi[s])
-        f(x, y) = (y[2], _be_density(y[1], inside, psiR, contrast) - 2y[2] / x)
+        f(x, y, psiR) = (y[2], _be_density(y[1], inside, psiR, contrast) - 2y[2] / x)
         x = (s - 1) * h
-        k1 = f(x, y)
-        k2 = f(x + h / 2, y .+ h / 2 .* k1)
-        k3 = f(x + h / 2, y .+ h / 2 .* k2)
-        k4 = f(x + h, y .+ h .* k3)
+        k1 = f(x, y, psiR)
+        k2 = f(x + h / 2, y .+ h / 2 .* k1, psiR)
+        k3 = f(x + h / 2, y .+ h / 2 .* k2, psiR)
+        k4 = f(x + h, y .+ h .* k3, psiR)
         y = y .+ h / 6 .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
         psi[s+1] = y[1]
     end

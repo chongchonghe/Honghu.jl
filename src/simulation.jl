@@ -1808,17 +1808,17 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        nout = _next_snapshot(sim, joinpath(outdir, basename))
+        opening = _next_snapshot(sim, joinpath(outdir, basename))
         path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
-        files = _write_snapshot(sim, path(nout), output_precision)
+        files = _write_snapshot(sim, path(opening), output_precision)
         # A continued run opens on the state its last snapshot holds: drop the second copy.
         # The files are compared, not their time and step, which a state edited in between
         # and a file cut off while it was written share with it.
-        if nout > 0 && all(f -> _same_file(f, path(nout - 1) * chopprefix(f, path(nout))), files)
-            foreach(rm, files)
-        else
-            nout += 1
+        repeated = opening > 0 && all(files) do f
+            _same_file(f, path(opening - 1) * chopprefix(f, path(opening)))
         end
+        repeated && foreach(rm, files)
+        nout = repeated ? opening : opening + 1
     end
     tout = writing ? sim.t + T(dtout) : tend
 

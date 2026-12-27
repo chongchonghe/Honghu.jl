@@ -74,6 +74,25 @@ const OPENBC_NMOM = (OPENBC_M + 1) * (OPENBC_M + 2) ÷ 2
 # the halo of coarse nodes the 8-point interpolation reaches beyond the face
 const OPENBC_P = 3
 
+# The side, in cells, of the blocks of the boundary moments in 3D, by AMReX's rule: double
+# it while the domain allows it and 4 b^2 <= N^(1/3).
+function _moment_block(n::NTuple{3,Int}, b::Int=8)
+    all(d -> n[d] % b == 0, 1:3) ||
+        throw(ArgumentError("isolated boundaries in 3D need every n[d] to be a multiple of 8 " *
+                            "(the blocks of the boundary moments, as in AMReX), got n = $n"))
+    n1d = round(Int, cbrt(prod(n)))
+    return all(d -> n[d] % (2b) == 0, 1:3) && 4 * (2b)^2 <= n1d ? _moment_block(n, 2b) : b
+end
+
+# The largest face diagonal of a cell over the active directions, 0 in 1D.
+function _max_face_diagonal(dx::NTuple{3,T}, active) where {T}
+    dmax = zero(T)
+    for d in 1:3, e in (d+1):3
+        active[d] && active[e] && (dmax = max(dmax, sqrt(dx[d]^2 + dx[e]^2)))
+    end
+    return dmax
+end
+
 function OpenBoundaryPoisson(n, dx; threaded::Bool=true)
     nn = _tuple3(n)
     T = float(eltype(dx))
@@ -85,29 +104,12 @@ function OpenBoundaryPoisson(n, dx; threaded::Bool=true)
     # 1D: the boundary values are exact for an order-2 ghost (see the header), which an
     # order-4 one would spoil wherever the source reaches the boundary.
     inner = MultigridPoisson(nn, dxT; periodic=nonper, maxorder=D == 1 ? 2 : 4, threaded)
-    b = 8
-    if D == 3
-        all(d -> nn[d] % 8 == 0, 1:3) ||
-            throw(ArgumentError("isolated boundaries in 3D need every n[d] to be a multiple of 8 " *
-                                "(the blocks of the boundary moments, as in AMReX), got n = $nn"))
-        # AMReX's rule: double the block while the domain allows it and 4 b^2 <= N^(1/3)
-        n1d = round(Int, cbrt(prod(nn)))
-        while all(d -> nn[d] % (2b) == 0, 1:3) && 4 * (2b)^2 <= n1d
-            b *= 2
-        end
-    end
-    if D == 1
-        ngrow = (0, 0, 0)
-        outer = nothing
-    else
-        # The enlarged domain: the largest face diagonal of a cell, in cells, times b.
-        dmax = zero(T)
-        for d in 1:3, e in (d+1):3
-            active[d] && active[e] && (dmax = max(dmax, sqrt(dxT[d]^2 + dxT[e]^2)))
-        end
-        ngrow = ntuple(d -> active[d] ? ceil(Int, dmax / dxT[d] - sqrt(eps(T))) * b : 0, 3)
-        outer = MultigridPoisson(nn .+ 2 .* ngrow, dxT; periodic=nonper, maxorder=4, threaded)
-    end
+    b = D == 3 ? _moment_block(nn) : 8
+    # The enlarged domain: the largest face diagonal of a cell, in cells, times b.
+    dmax = _max_face_diagonal(dxT, active)
+    ngrow = ntuple(d -> D > 1 && active[d] ? ceil(Int, dmax / dxT[d] - sqrt(eps(T))) * b : 0, 3)
+    outer = D == 1 ? nothing :
+            MultigridPoisson(nn .+ 2 .* ngrow, dxT; periodic=nonper, maxorder=4, threaded)
     nblocks = D == 3 ? sum(2 * (nn[_others(d)[1]] ÷ b) * (nn[_others(d)[2]] ÷ b) for d in 1:3) : 0
     nodes = ntuple(3) do d
         if D == 3
