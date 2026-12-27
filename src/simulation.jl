@@ -88,15 +88,38 @@ Base.@kwdef mutable struct Diagnostics
     sn_energy_lost::Float64 = 0.0
 end
 
-# The snapshots `run!` has written for a simulation: the number of the last one of each
-# series, by the series' path (`_series_key`), and the step and time of the checkpoint the
-# simulation was restored from, if any. The folder alone cannot tell them from those a
-# previous execution of the same script left there (`_next_snapshot`).
-mutable struct SnapshotRecord
-    const last::Dict{String,Int}
-    restored::Union{Nothing,@NamedTuple{step::Int, t::Float64}}
+# The run a simulation belongs to: its ID, and the runs it descends from through checkpoints,
+# each with the step at which it was left. They say which files of a folder hold its past.
+mutable struct RunRecord
+    id::String
+    history::Vector{Pair{String,Int}}
 end
-SnapshotRecord() = SnapshotRecord(Dict{String,Int}(), nothing)
+RunRecord() = RunRecord(_new_run_id(), Pair{String,Int}[])
+
+const _RUN_COUNT = Threads.Atomic{Int}(0)
+
+# The time in UTC, so that IDs sort by it and mean the same on every machine, and a hash that
+# separates runs that start in the same second, as the jobs of an array do. It takes nothing
+# from the random generator, which would change a user's seeded initial conditions. All
+# characters are digits or upper case, which `write_vtk` needs (`_same_snapshot`).
+function _new_run_id()
+    h = hash((gethostname(), getpid(), time_ns(), Threads.atomic_add!(_RUN_COUNT, 1)))
+    return string(Dates.format(Dates.now(Dates.UTC), "yyyymmdd\\THHMMSS\\Z"), "-",
+                  uppercase(string(h % UInt32; base=16, pad=8)))
+end
+
+"""
+    run_id(sim) -> String
+
+The unique ID of the run that `sim` belongs to, such as `20261227T031522Z-3F9A1C07`: the time
+in UTC at which the simulation was built, and a suffix that separates runs started in the same
+second. [`load_checkpoint!`](@ref) starts another run, with an ID of its own.
+
+Every snapshot, particle table and checkpoint holds the ID of its run, and [`run!`](@ref) and
+[`save_checkpoint`](@ref) put it in the names of the files that they set aside. Use it to name
+your own output, or to find which run a file came from.
+"""
+run_id(sim) = sim.run.id
 
 """
     reset_diagnostics!(sim) -> Diagnostics
@@ -566,7 +589,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const sw::SW
     const diag::Diagnostics
     const flush_subnormals::Bool
-    const snapshots::SnapshotRecord
+    const run::RunRecord
     t::T
     dt::T
     step::Int
@@ -696,7 +719,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                radiation_boundaries, source, strang_sources, cooling,
                turbulence === nothing ? nothing : TurbulenceDriver(turbulence, grid), chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, SnapshotRecord(), zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, RunRecord(), zero(T), zero(T), 0)
 end
 
 # A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
@@ -1714,7 +1737,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
-                      sim.flush_subnormals, deepcopy(sim.snapshots), sim.t, sim.dt, sim.step)
+                      sim.flush_subnormals, deepcopy(sim.run), sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.
@@ -1760,7 +1783,7 @@ end
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
          outdir = nothing, basename = "data", output_precision = eltype(sim),
-         verbose = true, callback = nothing)
+         backup = true, verbose = true, callback = nothing)
 
 Integrate to `tmax`.
 
@@ -1771,14 +1794,14 @@ Integrate to `tmax`.
     output times.
   - `outdir`   : directory for VTK output (and the particle tables of
     [`write_particles`](@ref)); created if needed. The files are
-    `<basename>_00000.vti`, `<basename>_00001.vti`, ... A simulation numbers a new series
-    from 0, over any files of that name in `outdir`, so a script executed again replaces
-    its own output. Run on, it goes on after the last snapshot it wrote there. Restored by
-    [`load_checkpoint!`](@ref), it goes on after the last snapshot in `outdir` that is not
-    later than the checkpoint, by step number, or after the checkpoint's own snapshot if it
-    is there, and replaces those that follow. Either way it
-    writes its opening state only if the snapshot before does not hold the same already, byte
-    for byte.
+    `<basename>_00000.vti`, `<basename>_00001.vti`, ... and go on after the snapshots that
+    are part of this run: its own, and for a simulation restored by
+    [`load_checkpoint!`](@ref) those up to the checkpoint. The opening state is written only
+    if the last of them does not hold it already.
+  - `backup`   : keep the files of any other run in the series, such as an earlier execution
+    of the same script. They are renamed with the ID of their run ([`run_id`](@ref)), to
+    `<basename>_<run ID>_00000.vti`, ... With `false` they stay, and are replaced as their
+    numbers come up.
   - `output_precision` : `Float32` writes the VTK snapshots in single
     precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
@@ -1789,7 +1812,7 @@ Returns `sim`.
 function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax(Int),
               outdir=nothing, basename::AbstractString="data",
               output_precision::Type{<:Union{Float32,Float64}}=T,
-              verbose::Bool=true, callback=nothing) where {T}
+              backup::Bool=true, verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
     dtout === nothing || dtout > 0 || throw(ArgumentError("dtout must be positive, got $dtout"))
@@ -1798,24 +1821,19 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        series = _series_key(joinpath(outdir, basename))
-        nout = _next_snapshot(sim, series)
+        nout, aside = _open_series(sim, joinpath(outdir, basename), backup)
+        verbose && aside > 0 &&
+            println("kept $aside file(s) of earlier runs in $outdir as $(basename)_<run ID>_*")
         path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
         # A continued run opens on the state its last snapshot holds: drop the second copy.
         # The files are compared, not their time and step, which a state edited in between
-        # and a file cut off while it was written share with it. They are written under a name
-        # of their own first: a restored run may find a later snapshot at `path(nout)`, which
-        # it must not lose before it has another to put there.
-        opening = nout == 0 ? path(0) : joinpath(outdir, basename * "_opening")
-        files = _write_snapshot(sim, opening, output_precision)
-        at(f, n) = path(n) * chopprefix(f, opening)
-        if nout > 0 && all(f -> _same_file(f, at(f, nout - 1)), files)
+        # and a file cut off while it was written share with it.
+        files = _write_snapshot(sim, path(nout), output_precision)
+        if nout > 0 && all(f -> _same_snapshot(f, path(nout - 1) * chopprefix(f, path(nout))), files)
             foreach(rm, files)
         else
-            nout > 0 && foreach(f -> mv(f, at(f, nout); force=true), files)
             nout += 1
         end
-        sim.snapshots.last[series] = nout - 1
     end
     # The output times are a running sum of `dtout`, off by its round-off. The one that should
     # be `tend`, number `nlast`, is set to it: otherwise a step of the difference follows the
@@ -1844,7 +1862,6 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         end
         if writing && sim.t >= tout - 8 * eps(tout)
             _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
-            sim.snapshots.last[series] = nout
             nout += 1
             kout += 1
             tout = next_output(tout, kout)
@@ -1856,7 +1873,6 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     end
     if outdir !== nothing && !writing && sim.step > step0      # else the opening state is the last
         _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
-        sim.snapshots.last[series] = nout
     end
     verbose && _print_summary(sim, sim.step - step0, time() - t0)
     return sim

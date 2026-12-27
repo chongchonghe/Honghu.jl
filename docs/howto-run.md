@@ -54,18 +54,25 @@ run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1)   # goes on with kh/data_0000
 
 `load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities or the boundary conditions: set those up as in the first run.
 
-The numbers of the snapshots follow the run, so a script that calls `run!` several times can be executed again in the same folder:
+### Run a script again
 
-- **A new simulation** starts a series at `data_00000.vti` and replaces an old one of the same name, file by file.
-- **The same simulation, run on,** goes on after the last snapshot it wrote in that folder under that `basename`.
-- **A simulation restored from a checkpoint** goes on after the last snapshot in the folder that is not later than the checkpoint, by the step number that each `.vti` file holds, or after the checkpoint's own snapshot if it is there. It overwrites none of those, but **replaces the ones that follow** as it reaches them: to keep them, give the restarted run another `basename` or folder.
+Every simulation has a unique run ID, `run_id(sim)`: the time in UTC at which it was built and a suffix, such as `20261227T031522Z-3F9A1C07`. Its snapshots, particle tables and checkpoints all hold it, so a file says which run wrote it: `RunID` in the field data of a `.vti`, the second line of a table, the last lines of a checkpoint.
 
-Clear the folder before you execute a script again in two cases, or old files stay among the new ones:
+A script can be executed again in the same folder, and nothing of the earlier run is lost. `run!` and `save_checkpoint` first rename its files with its ID:
 
-- **The old series was longer:** its last files are not reached.
-- **The script restarts from a checkpoint that has no snapshot of its own,** because the checkpoint was saved between two outputs, its state was edited after loading, or the restarted run writes to a `basename` or folder of its own. An old file whose step is not later than the checkpoint's cannot be told from an earlier snapshot of the run, so it is kept. So is a file without a step number: a `.vti` of version 0.1.0, or a particle table whose `.vti` was deleted.
+```
+kh/data_00000.vti ...                                the run you started last
+kh/data_20261227T031522Z-3F9A1C07_00000.vti ...      the run before, a series of its own in ParaView
+kh/restart_20261227T031522Z-3F9A1C07.honghu          its checkpoint
+```
 
-Two simulations need a `basename` or a folder each, unless the second is restored from a checkpoint of the first.
+- **A new simulation** starts at `data_00000.vti` and sets every older snapshot of that `basename` aside.
+- **The same simulation, run on,** goes on after its last snapshot in the folder.
+- **A simulation restored from a checkpoint** is a new run that descends from the one that saved it. It goes on after the snapshots up to the checkpoint, and sets the later ones aside. `load_checkpoint!` gives it its new ID.
+
+A run that saves to one checkpoint name again and again keeps only its last. Files without an ID, from an earlier version or cut off as they were written, are renamed with `noid-` and the ID of the run that found them.
+
+Old runs take disk space until you delete them: `rm kh/*_20261227T031522Z-3F9A1C07*` removes one. To replace old files instead, pass `backup = false` to `run!` or `save_checkpoint`; the last files of a longer old series then stay among the new ones. Two simulations that run at the same time need a `basename` or a folder each.
 
 ## Plot and animate
 

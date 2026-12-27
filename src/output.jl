@@ -96,7 +96,8 @@ fields, not the state itself, which [`save_checkpoint`](@ref) writes.
 
 The file carries the simulation time and step as field data: `TimeValue`, which
 ParaView reads as the time of the file, and `TIME` and `CYCLE`, which VisIt
-reads. A numbered series such as `data_00000.vti`, `data_00001.vti`, ... is
+reads. It also carries `RunID`, the ID of the run that wrote it ([`run_id`](@ref)). A
+numbered series such as `data_00000.vti`, `data_00001.vti`, ... is
 then a time series in simulation time, not in file number. ParaView may show only
 one of the files of a series that have the same time, so give files that are not a
 time series, such as the end states of a parameter study, names that do not differ
@@ -134,6 +135,8 @@ function write_vtk(sim::Simulation{T}, path::AbstractString;
     end
     @printf(io, "      <DataArray type=\"Int64\" Name=\"CYCLE\" NumberOfTuples=\"1\" format=\"ascii\">%d</DataArray>\n",
             sim.step)
+    println(io, "      <DataArray type=\"String\" Name=\"RunID\" NumberOfTuples=\"1\" format=\"ascii\">",
+            _vtk_string(sim.run.id), "</DataArray>")
     println(io, "    </FieldData>")
     @printf(io, "    <Piece Extent=\"0 %d 0 %d 0 %d\">\n", nx, ny, nz)
     println(io, "      <CellData Scalars=\"", scalars, "\" Vectors=\"", vectors, "\">")
@@ -161,76 +164,96 @@ function write_vtk(sim::Simulation{T}, path::AbstractString;
     return fn
 end
 
-# A series of snapshots by the full path of its folder, so that a relative `outdir` is the
-# same series, or another one, after a `cd`.
-function _series_key(prefix::AbstractString)
-    dir = dirname(prefix)
-    return joinpath(realpath(isempty(dir) ? "." : dir), Base.basename(prefix))
+# --- the run a file belongs to -----------------------------------------------
+
+const _RUN_ID = r"^\d{8}T\d{6}Z-[0-9A-F]{8}$"
+const _NO_RUN = (id="", step=nothing)
+
+# A string in an ascii array of VTK is the codes of its characters and a zero.
+_vtk_string(s) = join(Int.(codeunits(s)), ' ') * " 0"
+
+# The ID and the step of the run that wrote a snapshot or a particle table, from its first
+# lines. The ID is empty if there is none, and if it does not have the form of one: it becomes
+# part of a file name.
+function _file_run(path::AbstractString)
+    isfile(path) || return _NO_RUN
+    head = String(open(io -> read(io, 4096), path))     # both are written before the data
+    if endswith(path, ".vti")
+        m = match(r"Name=\"RunID\"[^>]*>([\d ]+) 0<", head)
+        codes = m === nothing ? Int[] : something.(tryparse.(Int, split(m[1])), 0)
+        id = String(Char.(filter(c -> 0 < c < 128, codes)))
+        m = match(r"Name=\"CYCLE\"[^>]*>(\d+)<", head)
+        step = m === nothing ? nothing : tryparse(Int, m[1])
+    else
+        m = match(r"^# run = (\S+), step = (\d+),"m, head)
+        m === nothing && return _NO_RUN
+        id, step = String(m[1]), tryparse(Int, m[2])
+    end
+    return (; id=occursin(_RUN_ID, id) ? id : "", step)
 end
 
-# The number of the next snapshot of `run!` in the series `prefix_NNNNN.vti`. It goes on after
-# the last one the simulation wrote there itself, and starts a series it has not written at 0:
-# files already there are a previous execution's, whatever their numbers. Only a simulation
-# restored from a checkpoint looks at the folder, since there the snapshots before it are
-# another simulation's.
-function _next_snapshot(sim::Simulation, prefix::AbstractString)
-    sim.step == 0 && return 0
-    last = get(sim.snapshots.last, prefix, nothing)
-    last === nothing || return last + 1
-    sim.snapshots.restored === nothing && return 0
-    return _last_snapshot(sim, prefix, sim.snapshots.restored) + 1
+# Whether a file is part of the past of `sim`: written by its own run, or by one it descends
+# from before the step at which it left it. A checkpoint of before there were IDs leaves an
+# empty one in the history, which files without one match only if their step is known.
+function _is_past(sim::Simulation, run)
+    run.id == sim.run.id && return true
+    return run.step !== nothing && any(h -> h.first == run.id && run.step <= h.second, sim.run.history)
 end
 
-# The number of the last snapshot of a series that is not later than `clock`, the step and time
-# of a checkpoint; -1 if there is none. The steps of a series never go back, so the first file
-# of a later step, or of one before the last, ends it: what follows is of an earlier execution.
-# The checkpoint's own snapshot ends it too, whatever comes next. Without one, a file of an
-# earlier execution between the last output and the checkpoint is kept: its time may be later
-# than the checkpoint's, but so is that of a snapshot before a clock set back by the user, and
-# that one must not be lost. A file without a readable clock is kept up to there as well, and
-# so is a particle table without its `.vti` file.
-function _last_snapshot(sim::Simulation, prefix::AbstractString, clock)
+# Rename a file of another run to `<stem>_<run ID><tail>`, never over an existing one.
+function _set_aside(sim::Simulation, path, stem, id, tail)
+    label = isempty(id) ? "noid-" * sim.run.id : id
+    target, q = string(stem, "_", label, tail), 1
+    while ispath(target)
+        q += 1
+        target = string(stem, "_", label, "-", q, tail)
+    end
+    return mv(path, target)
+end
+
+# Make way for the snapshots of `run!` in the series `prefix_NNNNN.vti`: the files of other runs
+# are set aside (`backup`), and the number after the last snapshot of this run is returned,
+# with how many files were moved. The files say themselves which run they are of, so neither
+# their numbers nor the clock is taken for it. A text file is a particle table if it has the
+# name of a type of `sim` or the ID of a run: others are the user's.
+function _open_series(sim::Simulation, prefix::AbstractString, backup::Bool)
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
-    tails = [".vti"; ["_$(ps.name).txt" for ps in values(sim.particles)]]
-    numbers = Int[]
-    for f in readdir(dir), tail in tails
-        startswith(f, stem) && endswith(f, tail) || continue
-        ncodeunits(f) > ncodeunits(stem) + ncodeunits(tail) || continue
-        digits = chop(f; head=length(stem), tail=length(tail))
-        length(digits) >= 5 && all(isdigit, digits) || continue
-        n = tryparse(Int, digits)
-        n === nothing || push!(numbers, n)
-    end
-    last, before = -1, (step=0, t=-Inf)
-    for n in sort!(unique!(numbers))
-        c = _snapshot_clock(@sprintf("%s_%05d.vti", prefix, n))
-        before == clock && c != clock && break
-        if c !== nothing
-            before.step <= c.step <= clock.step || break
-            before = c
+    tables = ["_$(ps.name).txt" for ps in values(sim.particles)]
+    next, aside = 0, 0
+    for f in readdir(isempty(dir) ? "." : dir)
+        startswith(f, stem) || continue
+        m = match(r"^(\d{5,})(\.vti|_.+\.txt)$", chopprefix(f, stem))
+        m === nothing && continue
+        path = joinpath(dir, f)
+        run = _file_run(path)
+        m[2] == ".vti" || m[2] in tables || !isempty(run.id) || continue
+        if _is_past(sim, run)
+            n = tryparse(Int, m[1])
+            n === nothing || (next = max(next, n + 1))
+        elseif backup
+            _set_aside(sim, path, prefix, run.id, string("_", m[1], m[2]))
+            aside += 1
         end
-        last = n
     end
-    return last
+    return next, aside
 end
 
-# The step and time in the header of a file of `write_vtk`, or `nothing`.
-function _snapshot_clock(path::AbstractString)
-    isfile(path) || return nothing
-    head = String(open(io -> read(io, 4096), path))     # the clock comes before the fields
-    step = match(r"Name=\"CYCLE\"[^>]*>(\d+)<", head)
-    t = match(r"Name=\"TIME\"[^>]*>([^<]+)<", head)
-    (step === nothing || t === nothing) && return nothing
-    step, t = tryparse(Int, step[1]), tryparse(Float64, t[1])
-    (step === nothing || t === nothing) && return nothing
-    return (; step, t)
-end
-
-# Whether two files hold the same bytes; false if either is missing.
-function _same_file(a::AbstractString, b::AbstractString)
+# Whether two snapshots, or two particle tables, hold the same but for the ID of their run; false
+# if either is missing. IDs have one length, in characters and in VTK's codes, so the files have
+# one size.
+function _same_snapshot(a::AbstractString, b::AbstractString)
     isfile(a) && isfile(b) && filesize(a) == filesize(b) || return false
+    ids = (_file_run(a).id, _file_run(b).id)
     return open(a) do fa
         open(b) do fb
+            blocks = map((fa, fb), ids) do f, id
+                block = read(f, 4096)
+                text = endswith(a, ".vti") ? _vtk_string(id) : id
+                at = isempty(id) ? nothing : findfirst(Vector{UInt8}(text), block)
+                at === nothing || (block[at] .= 0x00)
+                block
+            end
+            blocks[1] == blocks[2] || return false
             while !eof(fa)
                 read(fa, 1 << 20) == read(fb, 1 << 20) || return false
             end
@@ -291,8 +314,9 @@ end
 
 Write each particle type of `sim` as a whitespace-separated text table,
 `<path>_<name>.txt`: a header line of component names (`# x y z mass ...`, a
-component with one value per radiation group expanded as `name_1 ... name_NG`),
-then one row per particle. Returns the paths written. [`run!`](@ref) calls it
+component with one value per radiation group expanded as `name_1 ... name_NG`), a
+second comment line with the ID of the run ([`run_id`](@ref)), the step and the time, then
+one row per particle. Returns the paths written. [`run!`](@ref) calls it
 next to every VTK snapshot when the simulation has particles.
 """
 function write_particles(sim::Simulation, path::AbstractString)
@@ -312,6 +336,7 @@ function write_particles(sim::Simulation, path::AbstractString)
                 end
             end
             println(f)
+            @printf(f, "# run = %s, step = %d, time = %.17g\n", sim.run.id, sim.step, sim.t)
             for p in 1:length(ps)
                 lead = ""
                 for c in components(ps)
@@ -335,6 +360,8 @@ end
 # The first bytes of a checkpoint: a name, and the number of the layout that `save_checkpoint`
 # documents. Only this layout is read; a change to it takes the next number.
 const _CHECKPOINT_MAGIC = b"HONGHU\x00\x06"
+# The last bytes of a checkpoint that says which run wrote it (`_write_runs`).
+const _RUNS_MAGIC = b"HONGHURN"
 # The parameters of the driving's pattern in a file, in order (`_turb_pattern_params`).
 const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb",
                             "updates_per_turnover", "k_min", "k_max", "solenoidal_weight",
@@ -342,7 +369,7 @@ const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb
                             "angles_exponent", "seed")
 
 """
-    save_checkpoint(sim, path) -> String
+    save_checkpoint(sim, path; backup = true) -> String
 
 Write a raw binary checkpoint (grid metadata plus the full conserved state,
 ghost cells included) that [`load_checkpoint!`](@ref) can restore. With MHD
@@ -350,7 +377,13 @@ the state is the cell-centred `U` and the face-centred field `sim.B`, ghost
 faces included. The file extension `.honghu` is added unless the path already
 ends in `.honghu`, or in `.h3d`, the extension from the package's old name: a
 script that saves to and loads from a fixed `.h3d` path keeps working. The file
-is written in the same format either way, format 6:
+is written in the same format either way, format 6.
+
+A checkpoint that another run left at `path` is kept: it is renamed with the ID of that run
+([`run_id`](@ref)), `restart.honghu` to `restart_<run ID>.honghu`. One of the same run is
+replaced, so a run that saves to one name again and again keeps the last. Each execution of a
+script that does so leaves one checkpoint: delete those you do not need, or pass
+`backup = false` to replace the file whatever run it is of.
 
 | bytes | content |
 |:---|:---|
@@ -364,10 +397,18 @@ is written in the same format either way, format 6:
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
+| ... | a line of text per run, `<run ID> <step>`: the run that wrote the file, then those it descends from, each with the step at which it was left |
+| 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
-function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
+function save_checkpoint(sim::Simulation{T}, path::AbstractString; backup::Bool=true) where {T}
     fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
     g = sim.grid
+    if backup && isfile(fn)
+        runs = _checkpoint_runs(fn)
+        id = isempty(runs) ? "" : first(runs).first
+        stem, ext = splitext(fn)
+        id == sim.run.id || _set_aside(sim, fn, stem, id, ext)
+    end
     open(fn, "w") do f
         write(f, _CHECKPOINT_MAGIC)
         write(f, Int64(sizeof(T)))
@@ -405,8 +446,35 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
                 write(f, getproperty(ps, c))
             end
         end
+        _write_runs(f, sim)
     end
     return fn
+end
+
+# The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
+# where it was, and `_checkpoint_runs` finds them without reading the state.
+function _write_runs(f, sim::Simulation)
+    runs = vcat(sim.run.id => sim.step, sim.run.history)
+    text = join((string(id, " ", step, "\n") for (id, step) in runs))
+    write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
+end
+
+function _checkpoint_runs(path::AbstractString)
+    runs = Pair{String,Int}[]
+    open(path) do f
+        size = filesize(f)
+        size >= 16 || return
+        seek(f, size - 16)
+        n = read(f, Int64)
+        read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return
+        seek(f, size - 16 - n)
+        for line in split(String(read(f, n)), '\n'; keepempty=false)
+            m = match(r"^(\S*) (\d+)$", line)
+            m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
+            push!(runs, String(m[1]) => something(tryparse(Int, m[2]), 0))
+        end
+    end
+    return runs
 end
 
 # What fixes the modes, the pattern's interval and the OU variance. The state in a file
@@ -534,6 +602,10 @@ floating-point precision, presence of radiation and of a magnetic field, and the
 of gas and radiation variables (hence of mass scalars) must match those of `sim`, or it
 throws before touching `sim.t`, `sim.dt`, `sim.step` or the state.
 
+The simulation becomes a new run, with an ID of its own ([`run_id`](@ref)), that descends from
+the one that wrote the file: [`run!`](@ref) goes on after the snapshots of that run up to the
+checkpoint, and sets later ones aside.
+
 Only the current format, 6, is read: a file written by an earlier Honghu is refused, and
 can be continued only with the version that wrote it.
 
@@ -605,9 +677,10 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         set_turbulence!()
         sim.t, sim.dt, sim.step = t, dt, step
     end
-    # the snapshots it wrote before are of the state that was replaced
-    empty!(sim.snapshots.last)
-    sim.snapshots.restored = (step=sim.step, t=Float64(sim.t))
+    # Another run, even if `sim` has run before: what it wrote since is not the past of this state.
+    runs = _checkpoint_runs(path)
+    sim.run.id = _new_run_id()
+    sim.run.history = isempty(runs) ? ["" => sim.step] : runs
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
     has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))

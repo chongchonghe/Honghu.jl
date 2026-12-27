@@ -68,8 +68,8 @@ end
         @test paths == [joinpath(dir, "snap_gravitating.txt")]
         lines = readlines(paths[1])
         @test lines[1] == "# x y z mass vx vy vz"
-        @test length(lines) == 3
-        @test parse.(Float64, split(lines[2])) == [a.particles.gravitating.data[q][1] for q in 1:7]
+        @test length(lines) == 4                # names, run, two particles
+        @test parse.(Float64, split(lines[3])) == [a.particles.gravitating.data[q][1] for q in 1:7]
     end
 end
 
@@ -153,7 +153,9 @@ function read_vti(fn)
         cells[m[2]] = reshape(collect(reinterpret(T, raw[base+off+8:base+off+7+nbytes])), nc, n...)
         stop = max(stop, base + off + 8 + nbytes)
     end
-    fielddata = Dict(m[1] => parse(Float64, m[2]) for m in
+    # a string is the codes of its characters and a zero
+    value(name, x) = name == "RunID" ? String(Char.(parse.(Int, split(x))[1:end-1])) : parse(Float64, x)
+    fielddata = Dict{String,Any}(m[1] => value(m[1], m[2]) for m in
                      eachmatch(r"Name=\"(\w+)\" NumberOfTuples=\"1\" format=\"ascii\">([^<]*)<", head))
     # the last block ends where the closing tags begin: no bytes unaccounted for
     @test String(raw[stop:end]) == "\n  </AppendedData>\n</VTKFile>\n"
@@ -324,12 +326,20 @@ end
     end
 end
 
+# The files of a series, `<stem>_NNNNN.vti`, without those set aside from earlier runs.
+series(dir, stem="data") = filter(f -> occursin(Regex("^\\Q$stem\\E_\\d{5}\\.vti\$"), f), readdir(dir))
+# A snapshot without the ID of its run, which differs between two executions of a script.
+function snapshot(f)
+    cells, clock, _ = read_vti(f)
+    return cells, delete!(clock, "RunID")
+end
+# Whether every file of `before`, a list of contents, is still in the folder under some name.
+survive(before, dir) = issubset(before, [read(f) for f in readdir(dir; join=true)])
+
 @testset "a script that calls run! more than once can be executed again" begin
     sod(nx=32) = P.sod_shock_tube(; nx)[1]
     run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
-    contents(dir) = Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
     names(stem, last) = ["$(stem)_0000$q.vti" for q in 0:last]
-    vtis(dir) = filter(endswith(".vti"), readdir(dir))
 
     # Each script takes the resolution, so that the files it finds can be those of a run whose
     # steps were others: a script is edited between two executions.
@@ -350,119 +360,177 @@ end
         run(sim, 0.04, dir)
         run(sim, 0.08, dir)
     end
-    function restart(dir, nx)
+    function restart(dir, nx; between=false, amp=1, basename="data")
         sim = sod(nx)
         run(sim, 0.04, dir)
+        between && step!(sim, 1e-3)             # a checkpoint between two outputs
         chk = save_checkpoint(sim, joinpath(dir, "chk"))
         sim2 = sod(nx)
         load_checkpoint!(sim2, chk)
-        run(sim2, 0.06, dir)
-        run(sim2, 0.08, dir)
+        sim2.U .*= amp                          # a state edited after loading
+        run(sim2, 0.06, dir; basename)
+        run(sim2, 0.08, dir; basename)
     end
+    between(dir, nx) = restart(dir, nx; between=true)
+    edited(dir, nx) = restart(dir, nx; amp=1 + nx / 1000)
+    own_name(dir, nx) = restart(dir, nx; basename="b")
     for (script, files) in ((two_runs, names("data", 4)),
                             (two_names, [names("a", 4); names("b", 1)]),
                             (late_output, names("data", 3)),
-                            (restart, names("data", 4)))
+                            (restart, names("data", 4)),
+                            (between, names("data", 5)),
+                            (edited, names("data", 5)),
+                            (own_name, [names("b", 2); names("data", 2)]))
         @testset "$script, after a run with nx = $nx" for nx in (16, 32, 64)
             mktempdir() do dir
-                fresh = mktempdir(d -> (script(d, 32); contents(d)))
+                now(d) = [f => snapshot(joinpath(d, f)) for s in ("a", "b", "data") for f in series(d, s)]
+                fresh = mktempdir(d -> (script(d, 32); now(d)))
                 script(dir, nx)
+                before = [read(f) for f in readdir(dir; join=true)]
                 script(dir, 32)
-                @test vtis(dir) == files
-                @test contents(dir) == fresh
+                @test first.(now(dir)) == files
+                @test now(dir) == fresh
+                @test survive(before, dir)      # snapshots and checkpoint, set aside
             end
         end
     end
 end
 
-@testset "a restored run goes on after the snapshot of its checkpoint" begin
+@testset "the files of an earlier run are set aside under its ID" begin
     run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
-    vtis(dir) = filter(endswith(".vti"), readdir(dir))
-    clock(f) = read_vti(f)[2]
+    sod() = P.sod_shock_tube(nx=32)[1]
     mktempdir() do dir
         file(q) = joinpath(dir, "data_0000$q.vti")
-        sim, _ = P.sod_shock_tube(nx=32)
-        run(sim, 0.04, dir)
-        chk = save_checkpoint(sim, joinpath(dir, "chk"))
-        run(sim, 0.08, dir)
+        a = sod()
+        # the start time in UTC, and a suffix: runs that start in the same second differ
+        @test occursin(r"^\d{8}T\d{6}Z-[0-9A-F]{8}$", run_id(a))
+        @test allunique(run_id(sod()) for _ in 1:50)
+        run(a, 0.04, dir)
+        chk = save_checkpoint(a, joinpath(dir, "chk"))
+        run(a, 0.08, dir)
+        @test all(q -> read_vti(file(q))[2]["RunID"] == run_id(a), 0:4)
         whole = [read(file(q)) for q in 0:4]
-        # into the simulation that wrote the series: its record is of a later state
-        load_checkpoint!(sim, chk)
-        step!(sim, 1e-3)
-        run(sim, 0.05, dir)
+        saved = read(chk)
+
+        # restored: the snapshots up to the checkpoint stay, the later ones are set aside, and
+        # together they are still the whole series of the first run
+        b = sod()
+        load_checkpoint!(b, chk)
+        @test run_id(b) != run_id(a)
+        run(b, 0.06, dir)
         @test [read(file(q)) for q in 0:2] == whole[1:3]
-        @test clock(file(3))["CYCLE"] == clock(file(2))["CYCLE"] + 1     # the state it opened on
-        @test length(vtis(dir)) == 5
+        @test read_vti(file(3))[2]["RunID"] == run_id(b)
+        @test series(dir) == ["data_0000$q.vti" for q in 0:3]
+        aside(q) = joinpath(dir, "data_$(run_id(a))_0000$q.vti")
+        @test [read(aside(q)) for q in 3:4] == whole[4:5]
+        # a checkpoint of another run is set aside too, one of its own replaced
+        save_checkpoint(b, chk)
+        @test read(joinpath(dir, "chk_$(run_id(a)).honghu")) == saved
+        n = length(readdir(dir))
+        run(b, 0.08, dir)
+        save_checkpoint(b, chk)
+        @test length(readdir(dir)) == n + 1     # data_00004
 
-        # a file of another run, with the step of the checkpoint but a later time, is not kept
-        sim1, _ = P.sod_shock_tube(nx=32)
-        load_checkpoint!(sim1, chk)
-        sim1.t += 0.01
-        write_vtk(sim1, file(3))
-        load_checkpoint!(sim1, chk)
-        run(sim1, 0.06, dir)
-        @test read(file(3)) == whole[4]
-        @test [read(file(q)) for q in 0:2] == whole[1:3]
+        # a run restored from a restored one keeps the snapshots of both
+        c = sod()
+        load_checkpoint!(c, chk)
+        run(c, 0.1, dir)
+        @test [read_vti(file(q))[2]["RunID"] for q in 0:5] ==
+              run_id.([a, a, a, b, b, c])
 
-        # a file whose step cannot be read is kept before the checkpoint's own snapshot, and
-        # replaced after it
-        sim2, _ = P.sod_shock_tube(nx=32)
-        load_checkpoint!(sim2, chk)
-        write(file(1), "")
-        write(file(3), "")
-        run(sim2, 0.06, dir)
-        @test filesize(file(1)) == 0
-        @test read(file(3)) == whole[4]
-        @test length(vtis(dir)) == 5
+        # a new simulation sets all of it aside, and the first run is whole again
+        d = sod()
+        run(d, 0.02, dir)
+        @test series(dir) == ["data_00000.vti", "data_00001.vti"]
+        @test [read(aside(q)) for q in 0:4] == whole
 
-        # a checkpoint that is refused leaves the record as it was, which the folder, now
-        # empty, does not give
-        foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
+        # a name that is taken is not written over
+        write(file(4), whole[5])
+        run(d, 0.04, dir)
+        @test read(aside(4)) == whole[5]
+        @test isfile(joinpath(dir, "data_$(run_id(a))-2_00004.vti"))
+
+        # the checkpoint loaded into a simulation that goes on starts another run
+        id = run_id(d)
+        load_checkpoint!(d, chk)
+        @test run_id(d) != id
+        # and one that is refused does not
+        id = run_id(d)
         write(joinpath(dir, "bad"), "not a checkpoint")
-        @test_throws ErrorException load_checkpoint!(sim2, joinpath(dir, "bad"))
-        run(sim2, 0.08, dir)
-        @test vtis(dir) == ["data_00004.vti", "data_00005.vti"]
+        @test_throws ErrorException load_checkpoint!(d, joinpath(dir, "bad"))
+        @test run_id(d) == id
     end
-end
-
-@testset "a restored run loses no snapshot it does not replace" begin
-    run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
-    contents(dir) = Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
-    function restored(chk)
-        sim, _ = P.sod_shock_tube(nx=32)
-        return load_checkpoint!(sim, chk)
-    end
-    # stopped before its first output, it leaves the folder as it was
+    # a run restored and stopped before its first output loses nothing
     mktempdir() do dir
-        sim, _ = P.sod_shock_tube(nx=32)
-        run(sim, 0.04, dir)
-        chk = save_checkpoint(sim, joinpath(dir, "chk"))
-        run(sim, 0.08, dir)
-        before = contents(dir)
-        run(restored(chk), 0.08, dir; maxsteps=0)
-        @test contents(dir) == before
-        run(restored(chk), 0.08, dir; callback=_ -> false)
-        @test contents(dir) == before
-        run!(restored(chk); tmax=0.08, maxsteps=5, outdir=dir, verbose=false)    # no `dtout`
-        @test contents(dir) == before
+        a = sod()
+        run(a, 0.04, dir)
+        chk = save_checkpoint(a, joinpath(dir, "chk"))
+        run(a, 0.08, dir)
+        before = [read(f) for f in readdir(dir; join=true)]
+        for kw in ((maxsteps=0,), (callback=_ -> false,), (maxsteps=5, dtout=nothing))
+            b = load_checkpoint!(sod(), chk)
+            run(b, 0.08, dir; kw...)
+            @test survive(before, dir)
+            @test series(dir)[1:3] == ["data_0000$q.vti" for q in 0:2]
+        end
+        # a clock set back by the user does not matter: the runs and their steps decide
+        a.t = 0
+        chk = save_checkpoint(a, joinpath(dir, "chk0"))
+        run(load_checkpoint!(sod(), chk), 0.02, dir)
+        @test survive(before, dir)
     end
-    # a clock set back, as after a relaxation, does not end the series: its steps run on
+    # files without an ID, of an earlier version or cut off as they were written
     mktempdir() do dir
-        sim, _ = P.sod_shock_tube(nx=32)
-        run(sim, 0.04, dir)
-        sim.t = 0
-        chk0 = save_checkpoint(sim, joinpath(dir, "chk0"))
-        before = contents(dir)
-        run(restored(chk0), 0.02, dir)
-        @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
-        @test isfile(joinpath(dir, "data_00004.vti"))
+        write(joinpath(dir, "data_00000.vti"), "old")
+        write(joinpath(dir, "data_00001.vti"), "")
+        write(joinpath(dir, "data_notes.vti"), "mine")
+        write(joinpath(dir, "chk.honghu"), "old checkpoint")
+        a = sod()
+        run(a, 0.02, dir)
+        save_checkpoint(a, joinpath(dir, "chk"))
+        @test read(joinpath(dir, "data_noid-$(run_id(a))_00000.vti"), String) == "old"
+        @test filesize(joinpath(dir, "data_noid-$(run_id(a))_00001.vti")) == 0
+        @test read(joinpath(dir, "chk_noid-$(run_id(a)).honghu"), String) == "old checkpoint"
+        @test read(joinpath(dir, "data_notes.vti"), String) == "mine"
 
-        run(sim, 0.02, dir)
-        chk = save_checkpoint(sim, joinpath(dir, "chk"))
-        before = contents(dir)
-        run(restored(chk), 0.04, dir)
-        @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
-        @test isfile(joinpath(dir, "data_00005.vti"))
+        # an ID that is not one is never part of a file name
+        f = joinpath(dir, "data_00000.vti")
+        s = replace(String(read(f)), r"(Name=\"RunID\"[^>]*>)[\d ]*" => s"\g<1>46 46 47 120 0")
+        write(f, s)
+        b = sod()
+        run(b, 0.02, dir)
+        @test isfile(joinpath(dir, "data_noid-$(run_id(b))_00000.vti"))
+    end
+    # a checkpoint written before there were IDs: its footer is missing
+    mktempdir() do dir
+        a = sod()
+        run(a, 0.02, dir)
+        raw = read(save_checkpoint(a, joinpath(dir, "chk")))
+        n = Int(reinterpret(Int64, raw[end-15:end-8])[1])
+        old = joinpath(dir, "old.honghu")
+        write(old, raw[1:end-16-n])
+        # nor have the snapshots of that time, which are kept by their step
+        for q in 0:1
+            f = joinpath(dir, "data_0000$q.vti")
+            write(f, replace(String(read(f)), r" *<DataArray type=\"String\"[^\n]*\n" => ""))
+        end
+        kept = [read(joinpath(dir, "data_0000$q.vti")) for q in 0:1]
+        b = load_checkpoint!(sod(), old)
+        @test b.U == a.U && b.step == a.step
+        run(b, 0.04, dir)
+        @test [read(joinpath(dir, "data_0000$q.vti")) for q in 0:1] == kept
+        @test survive([raw], dir)
+    end
+    # without the backup, files are replaced one by one, as before
+    mktempdir() do dir
+        run(sod(), 0.06, dir)
+        save_checkpoint(sod(), joinpath(dir, "chk"))
+        n = length(readdir(dir))
+        a = sod()
+        run(a, 0.02, dir; backup=false)
+        save_checkpoint(a, joinpath(dir, "chk"); backup=false)
+        @test length(readdir(dir)) == n
+        @test read_vti(joinpath(dir, "data_00001.vti"))[2]["RunID"] == run_id(a)
     end
 end
 
@@ -540,37 +608,29 @@ end
     end
 end
 
-@testset "particle tables count without their .vti files" begin
+@testset "particle tables belong to the run that wrote them" begin
     mktempdir() do dir
         a, _ = P.binary_orbit(n=16)
         run(sim) = run!(sim; tmax=1e3, maxsteps=sim.step + 1, outdir=dir, verbose=false)
         run(a)
+        lines = readlines(joinpath(dir, "data_00001_gravitating.txt"))
+        @test startswith(lines[1], "# x y z mass")
+        @test startswith(lines[2], "# run = $(run_id(a)), step = 1,")
         chk = save_checkpoint(a, joinpath(dir, "chk"))
+        # without their .vti files, the tables of the run still count
+        foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
+        before = [read(f) for f in readdir(dir; join=true)]
+        run(a)
+        @test isfile(joinpath(dir, "data_00003.vti"))
+        later = [before; [read(f) for f in readdir(dir; join=true)]]
+        # restored: the tables up to the checkpoint stay, the later files are set aside
         b, _ = P.binary_orbit(n=16)
         load_checkpoint!(b, chk)
-        for sim in (a, b)               # run on, and restored
-            foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
-            tables = filter(endswith(".txt"), readdir(dir; join=true))
-            before = read.(tables)
-            run(sim)
-            @test read.(tables) == before
-            @test length(filter(endswith(".txt"), readdir(dir))) == length(tables) + 2
-        end
-    end
-    # but not those after the checkpoint's own snapshot, which an execution before left
-    mktempdir() do dir
-        run(sim) = run!(sim; tmax=1e3, maxsteps=sim.step + 1, outdir=dir, verbose=false)
-        for _ in 1:2
-            foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
-            a, _ = P.binary_orbit(n=16)
-            run(a)
-            chk = save_checkpoint(a, joinpath(dir, "chk"))
-            b, _ = P.binary_orbit(n=16)
-            load_checkpoint!(b, chk)
-            run(b)
-            run(b)
-            @test filter(endswith(".vti"), readdir(dir)) == ["data_0000$q.vti" for q in 0:3]
-        end
+        run(b)
+        @test survive(later, dir)
+        @test isfile(joinpath(dir, "data_00001_gravitating.txt"))
+        @test isfile(joinpath(dir, "data_$(run_id(a))_00003_gravitating.txt"))
+        @test read_vti(joinpath(dir, "data_00003.vti"))[2]["RunID"] == run_id(b)
     end
 end
 

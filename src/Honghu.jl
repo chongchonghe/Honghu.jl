@@ -51,7 +51,7 @@ run!(sim; tmax, outdir = "kh", dtout = 0.2)
 module Honghu
 
 using Printf: @printf, @sprintf
-using Dates: Dates   # provenance timestamps only (`compare.jl`); a stdlib, not a package
+using Dates: Dates   # timestamps only (`compare.jl`, run IDs); a stdlib, not a package
 # Two names, not the package: `DenseSolve` factorises the coupling's Newton
 # matrix with them (see `newton.jl`). Imported selectively because LinearAlgebra
 # exports `dot` and `norm`, which `staticvec.jl` defines for `SVec` as its own --
@@ -203,7 +203,7 @@ export ForwardEuler, SSPRK2, SSPRK3
 export Boundaries, Periodic, Outflow, Reflecting, Fixed, FunctionBC
 
 # output
-export write_vtk, write_line, write_particles, save_checkpoint, load_checkpoint!
+export write_vtk, write_line, write_particles, save_checkpoint, load_checkpoint!, run_id
 
 # metrics and comparison
 export relative_l1, relative_l2, default_metrics
