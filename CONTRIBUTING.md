@@ -24,8 +24,11 @@ What a change is expected to include:
 
 - **A test that would fail without it.** For physics, prefer invariants that must hold exactly (conservation on periodic boundaries, direction isotropy, positivity without floor repairs) over thresholds tuned to the current scheme. The section "Testing changes" in `CLAUDE.md` describes the patterns the suite uses.
 - **No allocation in hot loops.** `test/test_performance.jl` checks that every hot kernel allocates almost nothing per cell. Extend it if you add a kernel.
-- **Kernels that run on any device.** A kernel goes through `launch!`, `test/test_portable.jl` checks it against the threaded CPU, and nothing in `src/` or `ext/` depends on a GPU vendor's package.
+- **Kernels that run on any device.** A kernel goes through `launch!`, `test/test_portable.jl` checks it against the threaded CPU (`==`, or a stated `rtol` with its reason), `test/test_parallel.jl` checks that results are bit-identical across thread counts, and nothing in `src/` or `ext/` depends on a GPU vendor's package.
 - **A docstring for every exported name**, saying what it is for. Cross-references are written as ``[`name`](@ref)``, and the documentation build fails if `name` has no docstring.
+- **Its documentation.** A change to physics or a numerical method updates `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` together. A number or a figure in the docs is made by its `docs/make_figures.jl` target, which is run again when the change reaches it.
+- **A release note.** A change to results, defaults or the interface has an entry in `next-release.md`, with how to get the old behaviour back.
+- **For a bug fix, its history** in the pull request's body: the cause, the commit that brought it in, which runs change and by how much, and the check that should have caught it.
 - **Matching style.** Follow the code around the change, and keep comments to the reasons that are not obvious from the code. `src/CLAUDE.md` gives the invariants the code relies on, the performance rules and, through its index, the rules of each physics module.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`).
@@ -42,13 +45,13 @@ The files a change touches set how much process it gets. A pull request takes th
 |:---|:---|:---|:---|
 | **Low** | the wording of docs, notes, comments and docstrings | none: CI | none |
 | **Medium** | scripts, examples, tests, plotting and output, dependencies, CI workflows, the rules for agents, a number or a formula in the docs, and anything no other row names | `/code-review medium` | the scripts it changes; the `docs/make_figures.jl` targets that make a number it changes |
-| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm; the last round is the closing review | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path |
+| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm; the last round is the closing review | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path, on `main` and on the branch with the same machine and thread count, a slowdown beyond noise explained |
 
 A pull request of the Low tier opens ready, with no status comment. A new method, default or interface is settled with the maintainer, in an issue or a short draft, before the code is written.
 
 ### The title and the body
 
-They hold only what stays true at every head. The title is a Conventional Commit that states the result. The body follows `.github/pull_request_template.md`: what changes in a user's results, the main risk and how to undo the change; then, if that is not enough, what changed and why in a few bullets, with links to the evidence (the `@test` assertions, the `docs/make_figures.jl` targets, the GPU scripts). Their numbers, test counts, the hashes of the branch's commits and the history of checks stay out, since the next push makes them stale.
+They hold only what stays true at every head. The title is a Conventional Commit that states the result. The body follows `.github/pull_request_template.md`: what changes in a user's results, the main risk and how to undo the change; then, if that is not enough, what changed and why in a few bullets, with links to the evidence (the `@test` assertions, the `docs/make_figures.jl` targets, the GPU scripts). Their numbers, test counts, the hashes of the branch's commits and any list of checks, done or not, stay out, since the next push makes them stale.
 
 ### The status comment
 
@@ -70,7 +73,7 @@ A long log goes in a `<details>` block, or in a comment of its own that the stat
 
 - every change that needs a review has had one, the closing review of the High tier included, and every check its tier asks for still stands;
 - no finding that blocks is open, and every review comment is answered;
-- the title and the body agree with the code;
+- the change includes what "What a change is expected to include", above, asks of it, and the title and the body agree with the code;
 - no CI run has failed because of the change. CI may still be running.
 
 An edit sends no notification, so draft carries the status: the pull request leaves draft when it becomes READY, and goes back when it no longer is (`gh pr ready --undo`, and `gh pr merge --disable-auto` if auto-merge is on).
