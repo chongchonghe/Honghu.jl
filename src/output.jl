@@ -161,24 +161,64 @@ function write_vtk(sim::Simulation{T}, path::AbstractString;
     return fn
 end
 
-# The number of the next snapshot of `run!` in the series `prefix_NNNNN.vti`. A simulation
-# that has taken no step starts a series at 0; one that has, continued or restarted from a
-# checkpoint, goes on after the highest number there, so that it never writes over the
-# snapshots before it.
+# A series of snapshots by the full path of its folder, so that a relative `outdir` is the
+# same series, or another one, after a `cd`.
+function _series_key(prefix::AbstractString)
+    dir = dirname(prefix)
+    return joinpath(realpath(isempty(dir) ? "." : dir), Base.basename(prefix))
+end
+
+# The number of the next snapshot of `run!` in the series `prefix_NNNNN.vti`. It goes on after
+# the last one the simulation wrote there itself, and starts a series it has not written at 0:
+# files already there are a previous execution's, whatever their numbers. Only a simulation
+# restored from a checkpoint looks at the folder, since there the snapshots before it are
+# another simulation's.
 function _next_snapshot(sim::Simulation, prefix::AbstractString)
     sim.step == 0 && return 0
+    last = get(sim.snapshots.last, prefix, nothing)
+    last === nothing || return last + 1
+    sim.snapshots.restored === nothing && return 0
+    return _last_snapshot(sim, prefix, sim.snapshots.restored) + 1
+end
+
+# The number of the last snapshot of a series that is not later than `clock`, a step and time;
+# -1 if there is none. A series runs forward in both, so the first file that is later, or that
+# goes back, ends it: what follows is of an earlier execution. A file without a readable clock
+# is kept, and so is a particle table without its `.vti` file.
+function _last_snapshot(sim::Simulation, prefix::AbstractString, clock)
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
-    isempty(dir) && (dir = ".")                      # `outdir = ""`, the working directory
-    isdir(dir) || return 0
-    last = -1
-    for f in readdir(dir)
-        startswith(f, stem) && endswith(f, ".vti") || continue
-        digits = chop(f; head=length(stem), tail=4)
+    tails = [".vti"; ["_$(ps.name).txt" for ps in values(sim.particles)]]
+    numbers = Int[]
+    for f in readdir(dir), tail in tails
+        startswith(f, stem) && endswith(f, tail) || continue
+        ncodeunits(f) > ncodeunits(stem) + ncodeunits(tail) || continue
+        digits = chop(f; head=length(stem), tail=length(tail))
         length(digits) >= 5 && all(isdigit, digits) || continue
         n = tryparse(Int, digits)
-        n !== nothing && (last = max(last, n))
+        n === nothing || push!(numbers, n)
     end
-    return last + 1
+    last, before = -1, (step=0, t=-Inf)
+    for n in sort!(unique!(numbers))
+        c = _snapshot_clock(@sprintf("%s_%05d.vti", prefix, n))
+        if c !== nothing
+            before.step <= c.step <= clock.step && before.t <= c.t <= clock.t || break
+            before = c
+        end
+        last = n
+    end
+    return last
+end
+
+# The step and time in the header of a file of `write_vtk`, or `nothing`.
+function _snapshot_clock(path::AbstractString)
+    isfile(path) || return nothing
+    head = String(open(io -> read(io, 4096), path))     # the clock comes before the fields
+    step = match(r"Name=\"CYCLE\"[^>]*>(\d+)<", head)
+    t = match(r"Name=\"TIME\"[^>]*>([^<]+)<", head)
+    (step === nothing || t === nothing) && return nothing
+    step, t = tryparse(Int, step[1]), tryparse(Float64, t[1])
+    (step === nothing || t === nothing) && return nothing
+    return (; step, t)
 end
 
 # Whether two files hold the same bytes; false if either is missing.
@@ -560,6 +600,9 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         set_turbulence!()
         sim.t, sim.dt, sim.step = t, dt, step
     end
+    # the snapshots it wrote before are of the state that was replaced
+    empty!(sim.snapshots.last)
+    sim.snapshots.restored = (step=sim.step, t=Float64(sim.t))
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
     has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))

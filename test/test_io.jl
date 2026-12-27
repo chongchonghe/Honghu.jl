@@ -324,6 +324,176 @@ end
     end
 end
 
+@testset "a script that calls run! more than once can be executed again" begin
+    sod(nx=32) = P.sod_shock_tube(; nx)[1]
+    run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
+    contents(dir) = Dict(f => read(joinpath(dir, f)) for f in readdir(dir))
+    names(stem, last) = ["$(stem)_0000$q.vti" for q in 0:last]
+    vtis(dir) = filter(endswith(".vti"), readdir(dir))
+
+    # Each script takes the resolution, so that the files it finds can be those of a run whose
+    # steps were others: a script is edited between two executions.
+    function two_runs(dir, nx)
+        sim = sod(nx)
+        run(sim, 0.04, dir)
+        run(sim, 0.08, dir)
+    end
+    function two_names(dir, nx)
+        sim = sod(nx)
+        run(sim, 0.02, dir; basename="a")
+        run(sim, 0.04, dir; basename="b")
+        run(sim, 0.08, dir; basename="a")
+    end
+    function late_output(dir, nx)
+        sim = sod(nx)
+        run!(sim; tmax=0.02, verbose=false)
+        run(sim, 0.04, dir)
+        run(sim, 0.08, dir)
+    end
+    function restart(dir, nx)
+        sim = sod(nx)
+        run(sim, 0.04, dir)
+        chk = save_checkpoint(sim, joinpath(dir, "chk"))
+        sim2 = sod(nx)
+        load_checkpoint!(sim2, chk)
+        run(sim2, 0.06, dir)
+        run(sim2, 0.08, dir)
+    end
+    for (script, files) in ((two_runs, names("data", 4)),
+                            (two_names, [names("a", 4); names("b", 1)]),
+                            (late_output, names("data", 3)),
+                            (restart, names("data", 4)))
+        @testset "$script, after a run with nx = $nx" for nx in (16, 32, 64)
+            mktempdir() do dir
+                fresh = mktempdir(d -> (script(d, 32); contents(d)))
+                script(dir, nx)
+                script(dir, 32)
+                @test vtis(dir) == files
+                @test contents(dir) == fresh
+            end
+        end
+    end
+end
+
+@testset "a restored run goes on after the snapshot of its checkpoint" begin
+    run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
+    vtis(dir) = filter(endswith(".vti"), readdir(dir))
+    clock(f) = read_vti(f)[2]
+    mktempdir() do dir
+        file(q) = joinpath(dir, "data_0000$q.vti")
+        sim, _ = P.sod_shock_tube(nx=32)
+        run(sim, 0.04, dir)
+        chk = save_checkpoint(sim, joinpath(dir, "chk"))
+        run(sim, 0.08, dir)
+        whole = [read(file(q)) for q in 0:4]
+        # into the simulation that wrote the series: its record is of a later state
+        load_checkpoint!(sim, chk)
+        step!(sim, 1e-3)
+        run(sim, 0.05, dir)
+        @test [read(file(q)) for q in 0:2] == whole[1:3]
+        @test clock(file(3))["CYCLE"] == clock(file(2))["CYCLE"] + 1     # the state it opened on
+        @test length(vtis(dir)) == 5
+
+        # a file of another run, with the step of the checkpoint but a later time, is not kept
+        sim1, _ = P.sod_shock_tube(nx=32)
+        load_checkpoint!(sim1, chk)
+        sim1.t += 0.01
+        write_vtk(sim1, file(3))
+        load_checkpoint!(sim1, chk)
+        run(sim1, 0.06, dir)
+        @test read(file(3)) == whole[4]
+        @test [read(file(q)) for q in 0:2] == whole[1:3]
+
+        # a file whose step cannot be read is kept
+        sim2, _ = P.sod_shock_tube(nx=32)
+        load_checkpoint!(sim2, chk)
+        write(file(3), "")
+        run(sim2, 0.06, dir)
+        @test filesize(file(3)) == 0
+        @test clock(file(4)) == clock(file(2))
+        @test clock(file(5))["TimeValue"] == sim2.t
+
+        # a checkpoint that is refused leaves the record as it was
+        n = length(vtis(dir))
+        write(joinpath(dir, "bad"), "not a checkpoint")
+        @test_throws ErrorException load_checkpoint!(sim2, joinpath(dir, "bad"))
+        run(sim2, 0.08, dir)
+        @test length(vtis(dir)) == n + 1
+    end
+end
+
+@testset "run! knows its series by the folder, however it is named" begin
+    run(sim, tmax, dir; kw...) = run!(sim; tmax, dtout=0.02, outdir=dir, verbose=false, kw...)
+    vtis(dir) = filter(endswith(".vti"), readdir(dir))
+    mktempdir() do dir
+        mkpath(joinpath(dir, "sub"))
+        sim, _ = P.sod_shock_tube(nx=32)
+        cd(() -> run(sim, 0.02, "out"), dir)
+        before = read(joinpath(dir, "out", "data_00000.vti"))
+        # the same folder by another path, and by the empty one
+        cd(() -> run(sim, 0.04, joinpath("..", "out")), joinpath(dir, "sub"))
+        cd(() -> run(sim, 0.06, ""), joinpath(dir, "out"))
+        @test vtis(joinpath(dir, "out")) == ["data_0000$q.vti" for q in 0:3]
+        @test read(joinpath(dir, "out", "data_00000.vti")) == before
+        # the same path from elsewhere is another folder, with a series of its own
+        cd(() -> run(sim, 0.08, "out"), joinpath(dir, "sub"))
+        @test vtis(joinpath(dir, "sub", "out")) == ["data_00000.vti", "data_00001.vti"]
+        # a copy of the simulation, as for a device, goes on with the series
+        copy = Honghu.on_backend(sim, Honghu.CPUThreads())
+        run(copy, 0.1, joinpath(dir, "out"))
+        @test read(joinpath(dir, "out", "data_00000.vti")) == before
+        @test length(vtis(joinpath(dir, "out"))) == 6
+    end
+end
+
+@testset "the last output falls on tmax" begin
+    # Sums of dtout that miss tmax by round-off: 0.5 + 5 x 0.1 is an ulp short of 1; in single
+    # precision a hundred terms are 5 ulp short. And 0.18 + (0.93 - 0.18), a single step, is an ulp short of 0.93.
+    for (T, t1, t2, dtout, n) in ((Float64, 0.5, 1.0, 0.1, 5), (Float64, 0.18, 0.93, 0.75, 1),
+                                  (Float32, 0.0, 1.0, 0.01, 100))
+        mktempdir() do dir
+            # cells so wide that only the output times limit the step
+            sim = Simulation(; n=(8, 1, 1), xhi=(1e3, 1.0, 1.0), boundaries=Boundaries(Periodic()),
+                             eos=IdealGas(gamma=T(1.4), cv=T(1)), T)
+            set_initial_conditions!((x, y, z) -> (rho=T(1), v=(T(0), T(0), T(0)), p=T(1)), sim)
+            t1 > 0 && run!(sim; tmax=t1, verbose=false)
+            run!(sim; tmax=t2, dtout, outdir=dir, verbose=false)
+            @test sim.t == T(t2)
+            files = filter(endswith(".vti"), readdir(dir))
+            @test length(files) == n + 1
+            @test read_vti(joinpath(dir, files[end]))[2]["TimeValue"] == T(t2)
+            # so the next call has no second copy of that state to write
+            run!(sim; tmax=t2 + dtout, dtout, outdir=dir, verbose=false)
+            @test length(readdir(dir)) == n + 2
+        end
+    end
+    # an interval longer than the run still writes the opening state alone
+    mktempdir() do dir
+        sim, _ = P.sod_shock_tube(nx=32)
+        run!(sim; tmax=0.02, dtout=1e10, outdir=dir, verbose=false)
+        @test readdir(dir) == ["data_00000.vti"]
+    end
+end
+
+@testset "particle tables count without their .vti files" begin
+    mktempdir() do dir
+        a, _ = P.binary_orbit(n=16)
+        run(sim) = run!(sim; tmax=1e3, maxsteps=sim.step + 1, outdir=dir, verbose=false)
+        run(a)
+        chk = save_checkpoint(a, joinpath(dir, "chk"))
+        b, _ = P.binary_orbit(n=16)
+        load_checkpoint!(b, chk)
+        for sim in (a, b)               # run on, and restored
+            foreach(rm, filter(endswith(".vti"), readdir(dir; join=true)))
+            tables = filter(endswith(".txt"), readdir(dir; join=true))
+            before = read.(tables)
+            run(sim)
+            @test read.(tables) == before
+            @test length(filter(endswith(".txt"), readdir(dir))) == length(tables) + 2
+        end
+    end
+end
+
 @testset "the summary counts the steps of its own run" begin
     sim, _ = P.sod_shock_tube(nx=32)
     summary(f) = mktemp() do path, io

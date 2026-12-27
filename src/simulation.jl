@@ -88,6 +88,16 @@ Base.@kwdef mutable struct Diagnostics
     sn_energy_lost::Float64 = 0.0
 end
 
+# The snapshots `run!` has written for a simulation: the number of the last one of each
+# series, by the series' path (`_series_key`), and the step and time of the checkpoint the
+# simulation was restored from, if any. The folder alone cannot tell them from those a
+# previous execution of the same script left there (`_next_snapshot`).
+mutable struct SnapshotRecord
+    const last::Dict{String,Int}
+    restored::Union{Nothing,@NamedTuple{step::Int, t::Float64}}
+end
+SnapshotRecord() = SnapshotRecord(Dict{String,Int}(), nothing)
+
 """
     reset_diagnostics!(sim) -> Diagnostics
 
@@ -556,6 +566,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const sw::SW
     const diag::Diagnostics
     const flush_subnormals::Bool
+    const snapshots::SnapshotRecord
     t::T
     dt::T
     step::Int
@@ -685,7 +696,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                radiation_boundaries, source, strang_sources, cooling,
                turbulence === nothing ? nothing : TurbulenceDriver(turbulence, grid), chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, SnapshotRecord(), zero(T), zero(T), 0)
 end
 
 # A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
@@ -1703,7 +1714,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
-                      sim.flush_subnormals, sim.t, sim.dt, sim.step)
+                      sim.flush_subnormals, deepcopy(sim.snapshots), sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.
@@ -1758,11 +1769,12 @@ Integrate to `tmax`.
     output times.
   - `outdir`   : directory for VTK output (and the particle tables of
     [`write_particles`](@ref)); created if needed. The files are
-    `<basename>_00000.vti`, `<basename>_00001.vti`, ... A simulation that has taken no
-    step numbers them from 0, over any series of that name in `outdir`. One that has
-    (run on, or restored by [`load_checkpoint!`](@ref)) goes on after the highest number
-    there and overwrites nothing; it keeps its opening state only if the last files do
-    not hold the same already, byte for byte.
+    `<basename>_00000.vti`, `<basename>_00001.vti`, ... A simulation numbers a new series
+    from 0, over any files of that name in `outdir`, so a script executed again replaces
+    its own output. Run on, it goes on after the last snapshot it wrote there. Restored by
+    [`load_checkpoint!`](@ref), it goes on after the last snapshot in `outdir` that is not
+    later than the checkpoint, and replaces the later ones. Either way it writes its
+    opening state only if the snapshot before does not hold the same already, byte for byte.
   - `output_precision` : `Float32` writes the VTK snapshots in single
     precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
@@ -1781,7 +1793,8 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        nout = _next_snapshot(sim, joinpath(outdir, basename))
+        series = _series_key(joinpath(outdir, basename))
+        nout = _next_snapshot(sim, series)
         path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
         files = _write_snapshot(sim, path(nout), output_precision)
         # A continued run opens on the state its last snapshot holds: drop the second copy.
@@ -1792,8 +1805,15 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         else
             nout += 1
         end
+        sim.snapshots.last[series] = nout - 1
     end
-    tout = writing ? sim.t + T(dtout) : tend
+    # The output times are a running sum of `dtout`, off by its round-off. One that should be
+    # `tend` is set to it: otherwise a step of an ulp follows the last snapshot, and the next
+    # call opens on a state that differs from it. The margin is far below an interval, and
+    # above the round-off of the sum up to about 10^4 outputs (10^2 in single precision).
+    margin = writing ? sqrt(eps(T)) * min(T(dtout), tend - sim.t) : zero(T)
+    next_output(t) = (s = t + T(dtout); abs(tend - s) <= margin ? tend : s)
+    tout = writing ? next_output(sim.t) : tend
 
     verbose && _print_header(sim, tend)
     t0 = time()
@@ -1802,14 +1822,17 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         dt = min(dt, tend - sim.t)
         writing && (dt = min(dt, tout - sim.t))
         step!(sim, dt)
+        # t + (tend - t) can round to an ulp below tend
+        tend - 8 * eps(tend) <= sim.t < tend && (sim.t = tend)
 
         if verbose && (sim.step % 10 == 0 || sim.t >= tend)
             @printf("  step %6d   t = %-12.6g dt = %-12.6g\n", sim.step, sim.t, sim.dt)
         end
         if writing && sim.t >= tout - 8 * eps(tout)
             _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
+            sim.snapshots.last[series] = nout
             nout += 1
-            tout += T(dtout)
+            tout = next_output(tout)
         end
         if callback !== nothing && callback(sim) === false
             verbose && println("  stopped by callback")
@@ -1818,6 +1841,7 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
     end
     if outdir !== nothing && !writing
         _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
+        sim.snapshots.last[series] = nout
     end
     verbose && _print_summary(sim, sim.step - step0, time() - t0)
     return sim
