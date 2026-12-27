@@ -1352,7 +1352,8 @@ Honghu._map_tables(f, s::_HighFace) = _HighFace(f(s.state))
     # A function with a table is called on the host once, to count its rows, and only at its
     # own face: `_HighFace` is defined at the high x face alone.
     move(state) = Honghu.on_backend(
-        Simulation(; n=8, boundaries=Boundaries(x=(Outflow(), FunctionBC(_HighFace(state))))),
+        Simulation(; n=8, boundaries=Boundaries(x=(Outflow(), FunctionBC(_HighFace(state))),
+                                                y=(Outflow(), Outflow()))),
         Honghu.KABackend(KernelAbstractions.CPU()))
     @test move([1.0, 0.0, 0.0, 0.0, 1.0]) isa Simulation
     @test_throws DimensionMismatch move([1.0, 0.0])
