@@ -88,17 +88,20 @@ Base.@kwdef mutable struct Diagnostics
     sn_energy_lost::Float64 = 0.0
 end
 
+# A run and a point in it: how many snapshots `run!` had written, and the step. Both, since a
+# state edited between two calls of `run!` is written again at the same step, and a file that
+# the user writes with `write_vtk` does not count.
+const RunPoint = @NamedTuple{id::String, count::Int, step::Int}
+
 # The run a simulation belongs to: its ID, how many snapshots `run!` has written for it, and the
-# runs it descends from, each with the number of its snapshots when it was left. They say which
-# files of a folder hold its past. The step could not: a state edited between two calls of
-# `run!` is written again at the same step.
+# runs it descends from through checkpoints, each at the point where it was left. They say
+# which files of a folder hold its past.
 mutable struct RunRecord
     id::String
     written::Int
-    history::Vector{Pair{String,Int}}
+    history::Vector{RunPoint}
 end
-RunRecord() = RunRecord(_new_run_id(), 0, Pair{String,Int}[])
-_child_run(r::RunRecord) = RunRecord(_new_run_id(), 0, vcat(r.id => r.written, r.history))
+RunRecord() = RunRecord(_new_run_id(), 0, RunPoint[])
 
 const _RUN_COUNT = Threads.Atomic{Int}(0)
 
@@ -117,8 +120,8 @@ end
 
 The unique ID of the run that `sim` belongs to, such as `20261227T031522Z-3F9A1C07`: the time
 in UTC at which the simulation was built, and a suffix that separates runs started in the same
-second. [`load_checkpoint!`](@ref) starts another run, with an ID of its own, and so does the
-copy of a simulation that `on_backend` makes. One made by `deepcopy` keeps the ID.
+second. [`load_checkpoint!`](@ref) starts another run, with an ID of its own. A copy of a
+simulation, by `deepcopy` or `on_backend`, keeps the ID.
 
 Every snapshot, particle table and checkpoint holds the ID of its run, and [`run!`](@ref) and
 [`save_checkpoint`](@ref) put it in the names of the files that they set aside. Use it to name
@@ -1742,7 +1745,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
-                      sim.flush_subnormals, _child_run(sim.run), sim.t, sim.dt, sim.step)
+                      sim.flush_subnormals, deepcopy(sim.run), sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.

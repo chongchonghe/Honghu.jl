@@ -181,7 +181,7 @@ _vtk_string(s) = join(Int.(codeunits(s)), ' ') * " 0"
 function _file_run(path::AbstractString)
     isfile(path) || return _NO_RUN
     head = String(open(io -> read(io, 4096), path))     # all are written before the data
-    number(r) = (m = match(r, head); m === nothing ? nothing : tryparse(Int, m[1]))
+    number(r) = (q = match(r, head); q === nothing ? nothing : tryparse(Int, q[1]))
     if endswith(path, ".vti")
         m = match(r"Name=\"RunID\"[^>]*>([\d ]+) 0<", head)
         codes = m === nothing ? Int[] : something.(tryparse.(Int, split(m[1])), 0)
@@ -196,16 +196,17 @@ function _file_run(path::AbstractString)
 end
 
 # Whether a file is part of the past of `sim`: written by its own run, or by one it descends
-# from before it left that run. A `deepcopy` has the ID of the original but not its later
-# snapshots. A checkpoint of before there were IDs leaves an empty one in the history, with
-# its step, which the files of that time also have.
+# from before it left that run. A copy has the ID of the original but not what that wrote
+# later. A checkpoint of before there were IDs leaves an empty one in the history, with its
+# step, which the files of that time also have.
 function _is_past(sim::Simulation, run)
-    isempty(run.id) &&
-        return run.step !== nothing && any(h -> isempty(h.first) && run.step <= h.second, sim.run.history)
-    n = something(run.count, 0)
-    run.id == sim.run.id && return n <= sim.run.written
-    return any(h -> h.first == run.id && n <= h.second, sim.run.history)
+    isempty(run.id) && run.step === nothing && return false
+    count, step = something(run.count, 0), something(run.step, 0)
+    before(p) = p.id == run.id && count <= p.count && step <= p.step
+    return before(_run_point(sim)) || any(before, sim.run.history)
 end
+
+_run_point(sim::Simulation) = RunPoint((sim.run.id, sim.run.written, sim.step))
 
 # Rename a file of another run to `<stem>_<run ID><tail>`, never over an existing one.
 function _set_aside(sim::Simulation, path, stem, id, tail)
@@ -223,14 +224,15 @@ end
 # with how many files were moved. The files say themselves which run they are of, so neither
 # their numbers nor the clock is taken for it. A text file is a particle table if it has the
 # name of a type of `sim` or the ID of a run: others are the user's. One without an ID goes
-# with the `.vti` of its number. `_NNNNN_` after the number is a series of another name.
+# with the `.vti` of its number. Another number further on, `_NNNNN_`, is that of a table in a
+# series of another name, whose name starts with this one and a number.
 function _open_series(sim::Simulation, prefix::AbstractString, backup::Bool)
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
     tables = ["_$(ps.name).txt" for ps in values(sim.particles)]
     next, others = 0, Tuple{String,String,String}[]
     for f in readdir(isempty(dir) ? "." : dir)
         startswith(f, stem) || continue
-        m = match(r"^(\d{5,})(\.vti|_(?!\d{5,}_).+\.txt)$", chopprefix(f, stem))
+        m = match(r"^(\d{5,})(\.vti|_(?!(?:.*_)?\d{5,}_).+\.txt)$", chopprefix(f, stem))
         m === nothing && continue
         path = joinpath(dir, f)
         run = _file_run(path)
@@ -421,15 +423,18 @@ script that does so leaves one checkpoint: delete those you do not need, or pass
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
-| ... | a line of text per run, `<run ID> <snapshots>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written when it was left |
+| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left |
 | 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
 function save_checkpoint(sim::Simulation{T}, path::AbstractString; backup::Bool=true) where {T}
     fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
     g = sim.grid
+    target = _link_target(fn)
+    # `mv` would remove the folder
+    isdir(target) && throw(ArgumentError("cannot save a checkpoint to $fn: it is a folder"))
     # Written under another name first: a run that is killed as it saves over its last checkpoint
     # must not lose that one too.
-    part = fn * ".part"
+    part = target * ".part"
     open(part, "w") do f
         write(f, _CHECKPOINT_MAGIC)
         write(f, Int64(sizeof(T)))
@@ -469,26 +474,37 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString; backup::Bool=
         end
         _write_runs(f, sim)
     end
-    if backup && isfile(fn)
-        runs = _checkpoint_runs(fn)
-        id, count = isempty(runs) ? ("", 0) : first(runs)
-        stem, ext = splitext(fn)
-        id == sim.run.id && count <= sim.run.written || _set_aside(sim, fn, stem, id, ext)
+    if backup && isfile(target)
+        runs = _checkpoint_runs(target)
+        p, now = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs), _run_point(sim)
+        stem, ext = splitext(target)
+        p.id == now.id && p.count <= now.count && p.step <= now.step ||
+            _set_aside(sim, target, stem, p.id, ext)
     end
-    mv(part, isfile(fn) ? realpath(fn) : fn; force=true)        # through a link, as before
+    mv(part, target; force=true)
     return fn
+end
+
+# The file a path stands for, through links, whose target need not exist yet: a new file goes
+# where the link points, as does the one written before it takes its place.
+function _link_target(path::AbstractString)
+    for _ in 1:40                                   # the limit of Linux, against a loop of links
+        islink(path) || return path
+        path = joinpath(dirname(path), readlink(path))
+    end
+    throw(ArgumentError("$path: too many levels of symbolic links"))
 end
 
 # The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
 # where it was, and `_checkpoint_runs` finds them without reading the state.
 function _write_runs(f, sim::Simulation)
-    runs = vcat(sim.run.id => sim.run.written, sim.run.history)
-    text = join((string(id, " ", n, "\n") for (id, n) in runs))
+    runs = vcat(_run_point(sim), sim.run.history)
+    text = join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
     write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
 end
 
 function _checkpoint_runs(path::AbstractString)
-    runs = Pair{String,Int}[]
+    runs = RunPoint[]
     open(path) do f
         size = filesize(f)
         size >= 16 || return
@@ -497,9 +513,9 @@ function _checkpoint_runs(path::AbstractString)
         read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return
         seek(f, size - 16 - n)
         for line in split(String(read(f, n)), '\n'; keepempty=false)
-            m = match(r"^(\S*) (\d+)$", line)
+            m = match(r"^(\S*) (\d+) (\d+)$", line)
             m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
-            push!(runs, String(m[1]) => something(tryparse(Int, m[2]), 0))
+            push!(runs, RunPoint((m[1], something(tryparse(Int, m[2]), 0), something(tryparse(Int, m[3]), 0))))
         end
     end
     return runs
@@ -708,7 +724,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     # Another run, even if `sim` has run before: what it wrote since is not the past of this state.
     runs = _checkpoint_runs(path)
     sim.run.id, sim.run.written = _new_run_id(), 0
-    sim.run.history = isempty(runs) ? ["" => sim.step] : runs
+    sim.run.history = isempty(runs) ? [RunPoint(("", typemax(Int), sim.step))] : runs
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
     has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))

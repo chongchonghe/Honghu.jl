@@ -515,7 +515,48 @@ end
         run(b, 0.06, dir)
         @test [read_vti(joinpath(dir, f))[2]["RunID"] for f in series(dir)] == run_id.([a, a, a, b])
     end
-    # a copy of a simulation is a run of its own from there on
+    # nor is a file that the user wrote with `write_vtk`, which `run!` has not counted
+    mktempdir() do dir
+        a = sod()
+        for q in 0:4
+            write_vtk(a, joinpath(dir, "data_0000$q"))
+            q == 2 && save_checkpoint(a, joinpath(dir, "chk"))
+            step!(a)
+        end
+        b = load_checkpoint!(sod(), joinpath(dir, "chk.honghu"))
+        run(b, b.t + 0.02, dir)
+        @test [read_vti(joinpath(dir, f))[2]["RunID"] for f in series(dir)] == run_id.([a, a, a, b])
+    end
+    # a device run saves through copies on the host: they are the same run, and one file stays
+    mktempdir() do dir
+        a = sod()
+        for _ in 1:3
+            step!(a)
+            save_checkpoint(Honghu.on_backend(a, Honghu.CPUThreads()), joinpath(dir, "chk"))
+        end
+        @test readdir(dir) == ["chk.honghu"]
+        @test load_checkpoint!(sod(), joinpath(dir, "chk.honghu")).step == 3
+    end
+    # a folder with the name of the checkpoint is not replaced
+    mktempdir() do dir
+        mkpath(joinpath(dir, "kh.honghu"))
+        write(joinpath(dir, "kh.honghu", "mine"), "")
+        @test_throws ArgumentError save_checkpoint(sod(), joinpath(dir, "kh"))
+        @test readdir(dir) == ["kh.honghu"] && isfile(joinpath(dir, "kh.honghu", "mine"))
+    end
+    # through a link, everything is in the folder of its target, which need not exist yet
+    mktempdir() do dir
+        mkpath(joinpath(dir, "scratch"))
+        link = joinpath(dir, "chk.honghu")
+        symlink(joinpath("scratch", "far.honghu"), link)
+        a, b = sod(), sod()
+        for sim in (a, a, b)
+            save_checkpoint(sim, link)
+        end
+        @test readdir(dir) == ["chk.honghu", "scratch"] && islink(link)
+        @test readdir(joinpath(dir, "scratch")) == ["far.honghu", "far_$(run_id(a)).honghu"]
+    end
+    # a copy goes on from its own state: what the original wrote since is another run's
     for copy in (deepcopy, sim -> Honghu.on_backend(sim, Honghu.CPUThreads()))
         mktempdir() do dir
             a = sod()
@@ -711,6 +752,11 @@ end
         @test isfile(joinpath(dir, "kh_00000.vti"))
         run(orbit(), dir; basename="kh")
         @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
+        # with the files of that series that were set aside
+        run(orbit(), dir; basename="kh_20261227")
+        before = Dict(f => read(joinpath(dir, f)) for f in readdir(dir) if startswith(f, "kh_20261227_"))
+        run(orbit(), dir; basename="kh")
+        @test all(f -> isfile(joinpath(dir, f)) && read(joinpath(dir, f)) == before[f], keys(before))
     end
 end
 
