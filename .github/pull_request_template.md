@@ -32,7 +32,7 @@ Medium and High:
 
 High:
 
-- [ ] The independent review (label `independent-review`), every finding answered
+- [ ] The closing review, every finding posted as a thread and answered
 - [ ] `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together, and the figure targets it reaches run again
 - [ ] Device code: `test/ci-gpu.sh`, its report in the status comment
 - [ ] A step's code path: `test/benchmarks.jl` on `main` and on this branch, same machine and thread count; a slowdown beyond noise explained

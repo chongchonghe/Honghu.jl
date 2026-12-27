@@ -42,7 +42,7 @@ The files a change touches set how much process it gets. A pull request takes th
 |:---|:---|:---|:---|
 | **Low** | the wording of docs, notes, comments and docstrings | none: CI | none |
 | **Medium** | scripts, examples, tests, plotting and output, dependencies, CI workflows, the rules for agents, a number or a formula in the docs, and anything no other row names | `/code-review medium` | the scripts it changes; the `docs/make_figures.jl` targets that make a number it changes |
-| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm; then the independent review | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path |
+| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm; the last round is the closing review | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path |
 
 A pull request of the Low tier opens ready, with no status comment. A new method, default or interface is settled with the maintainer, in an issue or a short draft, before the code is written.
 
@@ -52,7 +52,7 @@ They hold only what stays true at every head. The title is a Conventional Commit
 
 ### The status comment
 
-A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). It says where the pull request stands now, so it replaces a comment per review, check or push (the independent review, below, is the one exception):
+A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). It says where the pull request stands now, so it replaces a comment per review, check or push (the threads of the closing review, below, are the one exception):
 
 ```markdown
 ## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
@@ -68,7 +68,7 @@ A long log goes in a `<details>` block, or in a comment of its own that the stat
 
 **The status is READY when, on this head,** all of these hold, and WORK IN PROGRESS as soon as one does not:
 
-- every change that needs a review has had one, the independent review of the High tier included, and every check its tier asks for still stands;
+- every change that needs a review has had one, the closing review of the High tier included, and every check its tier asks for still stands;
 - no finding that blocks is open, and every review comment is answered;
 - the title and the body agree with the code;
 - no CI run has failed because of the change. CI may still be running.
@@ -78,20 +78,21 @@ An edit sends no notification, so draft carries the status: the pull request lea
 ### Rounds of review
 
 1. **The first round reviews the whole change** at the level of its tier.
-2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
+2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. (The closing review, below, covers the whole change.) After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
 3. **A fourth round is the maintainer's decision.** If one is due, name the commits without a review in the status comment and ask: is the approach right, or is the rest a follow-up?
 
-- **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". Every real finding of the independent review blocks. A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
+- **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
 - **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
 
-### The independent review
+### The closing review of the High tier
 
-A pull request of the High tier also gets a review that its author's session has no part in, since that session picks the level, judges the findings and writes the status comment of its own reviews.
+The session that wrote a change also judges the findings about it, so a finding it dismisses wrongly would go unseen. The last round of a High tier pull request therefore works in the open:
 
-- **When:** the author's rounds are done and their findings fixed. The author's session then adds the label `independent-review`, and the pull request stays a draft.
-- **Who:** a script of the maintainer sees the label and starts a new, headless session. It runs `/code-review high` on the whole change, with the bugs of `main` that the change touches, judges anew the findings the author's session dismissed, and does not count towards the three rounds. The author's session does not start one itself.
-- **How it reports:** the session has no access to GitHub. The script posts its answer as one GitHub review, with a thread for each finding, and takes the label off. All of it opens with 🤖: it comes from the maintainer's account, and without the mark it would read as the maintainer's instructions. The label `agent-blocked` instead means that the review failed; tell the maintainer.
-- **Then:** the author's session answers every finding in its thread, as below. It reviews its fixes in a round of its own; the independent review is repeated only if the maintainer asks.
+1. When the findings of the earlier rounds are fixed, run `/code-review high <number> --include-pre-existing` on the whole change. It runs in a sub-agent that has not seen the session: give it nothing but these arguments. If the first round found nothing that led to a change, post that round instead of running another.
+2. Post every finding word for word, before judging any, as one GitHub review with a thread for each (`gh api repos/chongchonghe/Honghu.jl/pulls/<number>/reviews --input review.json`, with `"event": "COMMENT"`; a finding outside the diff goes on the nearest line of it). The review's body names the commit, and says so when there is no finding. Each text opens with 🤖.
+3. Fix what is real and resolve its thread. Answer the rest with evidence and leave the thread open: the maintainer decides, and GitHub does not merge before that.
+
+It counts as one of the three rounds, and its fixes are reviewed as a later round is.
 
 ### Working on an open pull request
 

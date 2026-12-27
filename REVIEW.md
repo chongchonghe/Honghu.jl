@@ -35,8 +35,8 @@ The first round reviews the whole change. A later one reviews only the commits s
 - **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
 - **A bug that `main` already has** blocks only if the change makes it worse or relies on it. Report any other as not blocking, and say that it is on `main`.
 
-The **independent review** of a High tier pull request is no later round: it reviews the whole change, judges anew what the author's session dismissed (listed in the status comment), and every real finding blocks but a bug of `main` as above.
+The **closing review** of a High tier pull request is the exception: it covers the whole change (`CONTRIBUTING.md`, "The closing review of the High tier").
 
 ## Report
 
-Open the report with the full commit hash reviewed and the level; on a pull request, it goes in the status comment, not in the body; an independent review posts its own (`CONTRIBUTING.md`, "The independent review"). For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
+Open the report with the full commit hash reviewed and the level; on a pull request, it goes in the status comment, not in the body; the findings of a closing review are posted as threads. For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
