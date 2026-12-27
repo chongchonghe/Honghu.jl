@@ -34,6 +34,8 @@ The first round reviews the whole change. A later one reviews only the commits s
 - **Do not repeat** a finding that was already fixed, or answered with evidence.
 - **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
 
+The **independent review** of a High tier pull request is no later round: it reviews the whole change, judges anew what the author's session dismissed, and every real finding blocks.
+
 ## Report
 
-Open the report with the full commit hash reviewed and the level; on a pull request, it goes in the status comment, not in the body. For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
+Open the report with the full commit hash reviewed and the level; on a pull request, it goes in the status comment, not in the body; an independent review posts its own (`CONTRIBUTING.md`, "The independent review"). For each finding give the claim, the evidence (file and line, a command and its output, a number), and what the evidence proves. Rank them by what they would do to a user's results.
