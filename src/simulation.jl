@@ -93,15 +93,16 @@ end
 # the user writes with `write_vtk` does not count.
 const RunPoint = @NamedTuple{id::String, count::Int, step::Int}
 
-# The run a simulation belongs to: its ID, how many snapshots `run!` has written for it, and the
-# runs it descends from through checkpoints, each at the point where it was left. They say
+# The run a simulation belongs to: its ID, how many snapshots `run!` has written for it, the
+# highest step at which it wrote a file, since a user may set `sim.step` back, and the runs it descends from through checkpoints, each at the point where it was left. They say
 # which files of a folder hold its past.
 mutable struct RunRecord
     id::String
     written::Int
+    step::Int
     history::Vector{RunPoint}
 end
-RunRecord() = RunRecord(_new_run_id(), 0, RunPoint[])
+RunRecord() = RunRecord(_new_run_id(), 0, 0, RunPoint[])
 
 const _RUN_COUNT = Threads.Atomic{Int}(0)
 
@@ -1807,7 +1808,7 @@ Integrate to `tmax`.
     [`load_checkpoint!`](@ref) those up to the checkpoint. The opening state is written only
     if the last of them does not hold it already.
   - `backup`   : keep the files of any other run in the series, such as an earlier execution
-    of the same script. They are renamed with the ID of their run ([`run_id`](@ref)), to
+    of the same script, and those that a copy of `sim` which went further has written. They are renamed with the ID of their run ([`run_id`](@ref)), to
     `<basename>_<run ID>_00000.vti`, ... With `false` they stay, and are replaced as their
     numbers come up.
   - `output_precision` : `Float32` writes the VTK snapshots in single

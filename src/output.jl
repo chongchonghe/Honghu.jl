@@ -137,7 +137,7 @@ function write_vtk(sim::Simulation{T}, path::AbstractString;
     @printf(io, "      <DataArray type=\"Int64\" Name=\"CYCLE\" NumberOfTuples=\"1\" format=\"ascii\">%d</DataArray>\n",
             sim.step)
     println(io, "      <DataArray type=\"String\" Name=\"RunID\" NumberOfTuples=\"1\" format=\"ascii\">",
-            _vtk_string(sim.run.id), "</DataArray>")
+            _vtk_string(_run_point!(sim).id), "</DataArray>")
     @printf(io, "      <DataArray type=\"Int64\" Name=\"RunSnapshot\" NumberOfTuples=\"1\" format=\"ascii\">%d</DataArray>\n",
             sim.run.written)
     println(io, "    </FieldData>")
@@ -203,10 +203,15 @@ function _is_past(sim::Simulation, run)
     isempty(run.id) && run.step === nothing && return false
     count, step = something(run.count, 0), something(run.step, 0)
     before(p) = p.id == run.id && count <= p.count && step <= p.step
-    return before(_run_point(sim)) || any(before, sim.run.history)
+    return before(_run_point!(sim)) || any(before, sim.run.history)
 end
 
-_run_point(sim::Simulation) = RunPoint((sim.run.id, sim.run.written, sim.step))
+# Where the run of `sim` is now. Whatever writes a file calls it, so that the step in the file
+# is never above the one recorded, also after `sim.step` is set back.
+function _run_point!(sim::Simulation)
+    sim.run.step = max(sim.run.step, sim.step)
+    return RunPoint((sim.run.id, sim.run.written, sim.run.step))
+end
 
 # Rename a file of another run to `<stem>_<run ID><tail>`, never over an existing one.
 function _set_aside(sim::Simulation, path, stem, id, tail)
@@ -225,19 +230,22 @@ end
 # their numbers nor the clock is taken for it. A text file is a particle table if it has the
 # name of a type of `sim` or the ID of a run: others are the user's. One without an ID goes
 # with the `.vti` of its number. Another number further on, `_NNNNN_`, is that of a table in a
-# series of another name, whose name starts with this one and a number.
+# series of another name, which starts with this one and a number, unless a type of `sim` has
+# such a name.
 function _open_series(sim::Simulation, prefix::AbstractString, backup::Bool)
     dir, stem = dirname(prefix), Base.basename(prefix) * "_"
     tables = ["_$(ps.name).txt" for ps in values(sim.particles)]
     next, others = 0, Tuple{String,String,String}[]
     for f in readdir(isempty(dir) ? "." : dir)
         startswith(f, stem) || continue
-        m = match(r"^(\d{5,})(\.vti|_(?!(?:.*_)?\d{5,}_).+\.txt)$", chopprefix(f, stem))
+        m = match(r"^(\d{5,})(\.vti|_.+\.txt)$", chopprefix(f, stem))
         m === nothing && continue
+        ours = m[2] == ".vti" || m[2] in tables
+        !ours && occursin(r"^_(?:.*_)?\d{5,}_", m[2]) && continue
         path = joinpath(dir, f)
         run = _file_run(path)
         if m[2] != ".vti" && isempty(run.id)
-            m[2] in tables || continue
+            ours || continue
             run = _file_run(string(prefix, "_", m[1], ".vti"))
         end
         if _is_past(sim, run)
@@ -360,7 +368,7 @@ function write_particles(sim::Simulation, path::AbstractString)
                 end
             end
             println(f)
-            @printf(f, "# run = %s, snapshot = %d, step = %d, time = %.17g\n", sim.run.id,
+            @printf(f, "# run = %s, snapshot = %d, step = %d, time = %.17g\n", _run_point!(sim).id,
                     sim.run.written, sim.step, sim.t)
             for p in 1:length(ps)
                 lead = ""
@@ -407,7 +415,9 @@ is written in the same format either way, format 6.
 A checkpoint that another run left at `path` is kept: it is renamed with the ID of that run
 ([`run_id`](@ref)), `restart.honghu` to `restart_<run ID>.honghu`. One of the same run is
 replaced once the new one is complete (it is written as `restart.honghu.part`), so a run that
-saves to one name again and again keeps the last. Each execution of a
+saves to one name again and again keeps the last. The exception is one that is later than
+`sim`, which a copy of the simulation that went further has saved: it is set aside too, with
+the ID that both have. Each execution of a
 script that does so leaves one checkpoint: delete those you do not need, or pass
 `backup = false` to replace the file whatever run it is of.
 
@@ -476,7 +486,7 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString; backup::Bool=
     end
     if backup && isfile(target)
         runs = _checkpoint_runs(target)
-        p, now = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs), _run_point(sim)
+        p, now = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs), _run_point!(sim)
         stem, ext = splitext(target)
         p.id == now.id && p.count <= now.count && p.step <= now.step ||
             _set_aside(sim, target, stem, p.id, ext)
@@ -498,7 +508,7 @@ end
 # The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
 # where it was, and `_checkpoint_runs` finds them without reading the state.
 function _write_runs(f, sim::Simulation)
-    runs = vcat(_run_point(sim), sim.run.history)
+    runs = vcat(_run_point!(sim), sim.run.history)
     text = join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
     write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
 end
@@ -723,7 +733,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     end
     # Another run, even if `sim` has run before: what it wrote since is not the past of this state.
     runs = _checkpoint_runs(path)
-    sim.run.id, sim.run.written = _new_run_id(), 0
+    sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
     sim.run.history = isempty(runs) ? [RunPoint(("", typemax(Int), sim.step))] : runs
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so

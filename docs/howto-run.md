@@ -70,7 +70,7 @@ kh/restart_20261227T031522Z-3F9A1C07.honghu          its checkpoint
 - **The same simulation, run on,** goes on after its last snapshot in the folder.
 - **A simulation restored from a checkpoint** is a new run that descends from the one that saved it. It goes on after the snapshots up to the checkpoint, and sets the later ones aside. `load_checkpoint!` gives it its new ID.
 
-A run that saves to one checkpoint name again and again keeps only its last. A copy of a simulation, by `deepcopy` or `on_backend`, has the run ID of the original: if both write, give each a `basename` or a folder. Files without an ID, from an earlier version or cut off as they were written, are renamed with `noid-` and the ID of the run that found them.
+A run that saves to one checkpoint name again and again keeps only its last. A copy of a simulation, by `deepcopy` or `on_backend`, has the run ID of the original: if both write, give each a `basename` or a folder. Files later than the simulation that writes, by snapshot number or step, are set aside even if they have its ID. Files without an ID, from an earlier version or cut off as they were written, are renamed with `noid-` and the ID of the run that found them.
 
 Old runs take disk space until you delete them: `rm kh/*_20261227T031522Z-3F9A1C07*` removes one. To replace old files instead, pass `backup = false` to `run!` or `save_checkpoint`; the last files of a longer old series then stay among the new ones. Two simulations that run at the same time need a `basename` or a folder each.
 

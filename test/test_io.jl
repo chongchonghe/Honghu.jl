@@ -527,6 +527,21 @@ end
         run(b, b.t + 0.02, dir)
         @test [read_vti(joinpath(dir, f))[2]["RunID"] for f in series(dir)] == run_id.([a, a, a, b])
     end
+    # a step set back by the user, so that `maxsteps` counts afresh, is the same run still
+    mktempdir() do dir
+        a = sod()
+        run(a, 0.04, dir)
+        chk = save_checkpoint(a, joinpath(dir, "chk"))
+        a.t, a.step = 0, 0
+        save_checkpoint(a, chk)
+        run(load_checkpoint!(sod(), chk), 0.02, dir)
+        @test series(dir) == ["data_0000$q.vti" for q in 0:4]
+        run(a, 0.02, mkpath(joinpath(dir, "a")))
+        a.t, a.step = 0, 0
+        run(a, 0.02, joinpath(dir, "a"))
+        @test readdir(joinpath(dir, "a")) == ["data_0000$q.vti" for q in 0:3]
+        @test count(endswith(".honghu"), readdir(dir)) == 1
+    end
     # a device run saves through copies on the host: they are the same run, and one file stays
     mktempdir() do dir
         a = sod()
@@ -742,6 +757,24 @@ end
         # all kept in place, and no second copy of the opening state
         @test all(f -> read(joinpath(dir, f)) == before[f], keys(before))
         @test length(readdir(dir)) == length(before) + 2
+    end
+    # a type whose name has a number in it, as the tables of another series do
+    mktempdir() do dir
+        function stars(m)
+            sim = Simulation(; n=(8, 8, 8), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0), hydro=false,
+                             gravity=SelfGravity(G=1.0), boundaries=Boundaries(Outflow()),
+                             particles=(Gravitating(name=:stars_10000_K),))
+            set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), sim)
+            add_particles!(sim, :stars_10000_K; x=[-0.4, 0.4], y=0.0, z=0.0, mass=m, vy=[-1.0, 1.0])
+            return sim
+        end
+        a = stars(1.0)
+        run(a, dir)
+        before = [read(f) for f in readdir(dir; join=true)]
+        run(stars(2.0), dir)
+        after = [read(f) for f in readdir(dir; join=true)]
+        @test length(after) == 2 * length(before) && issubset(before, after)
+        @test isfile(joinpath(dir, "data_$(run_id(a))_00000_stars_10000_K.txt"))
     end
     # a series whose name is that of another and a number
     mktempdir() do dir
