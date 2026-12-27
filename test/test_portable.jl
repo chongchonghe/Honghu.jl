@@ -1331,7 +1331,7 @@ end
             U = copy(s.U)
             B = haskey(kw, :mhd) ? map(copy, s.B.b) : ()
             foreach((B0, b) -> B0 .= 2 .* b, haskey(kw, :mhd) ? s.mw.B0 : (), B)
-            Honghu.hydro_rhs!(similar(U), U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
+            Honghu.hydro_rhs!(fill(NaN, size(U)), U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
             @test U == 0.25 .* (2 .* s.U) .+ 0.75 .* s.U
             @test all(d -> s.B.b[d] == 0.25 .* (2 .* B[d]) .+ 0.75 .* B[d], eachindex(B))
         end
@@ -1369,5 +1369,7 @@ Honghu._kernel_form(s::_HighFace) = _HighFace(s.state, nothing)
                                                 y=(Outflow(), Outflow()))),
         Honghu.KABackend(KernelAbstractions.CPU()))
     @test move([1.0, 0.0, 0.0, 0.0, 1.0]).boundaries.x[2].f.name == "inflow"
+    kernel_bc = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), FunctionBC(_HighFace([1.0], "inflow")))
+    @test kernel_bc.f.name === nothing && kernel_bc.f.state isa SubArray
     @test_throws DimensionMismatch move([1.0, 0.0])
 end

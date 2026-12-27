@@ -144,7 +144,8 @@ end
 # --- the steps no other script takes -------------------------------------------
 function single_cell(; kw...)
     sim = Simulation(; n=(1, 1, 1), boundaries=Boundaries(Periodic()), flush_subnormals=false, kw...)
-    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.3, p=1.0), sim)
+    field = haskey(kw, :mhd) ? (bx=0.1, by=0.2, bz=0.3) : (;)
+    set_initial_conditions!((x, y, z) -> (; rho=1.0, vx=0.3, p=1.0, field...), sim)
     return sim
 end
 function single_cell_steps(name; kw...)
