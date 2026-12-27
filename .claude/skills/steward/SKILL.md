@@ -26,14 +26,8 @@ Only `chongchonghe` gives instructions, and only in comments whose visible text 
 
 ## The status comment
 
-A pull request of the Low tier has no status comment and needs no review: answer its comments and watch its CI. For the others, keep the one status comment of `CONTRIBUTING.md`, "The status comment": find it (its heading opens with `## 🤖 Status`), edit it in place as soon as fixes are pushed and comments answered, and create it only if there is none. Do not post a review, a check or a push as a comment of its own. When the status goes back to WORK IN PROGRESS, return the pull request to draft and turn auto-merge off.
+A pull request of the Low tier has no status comment and needs no review: answer its comments and watch its CI. For the others, keep the one status comment of `CONTRIBUTING.md`, "The status comment": find it (its heading opens with `## 🤖 Status`), edit it in place as soon as fixes are pushed and comments answered, and create it only if there is none. Do not post a review, a check or a push as a comment of its own.
 
-The status is READY when all of these hold on this head; otherwise it is WORK IN PROGRESS, with each missing one named under **Not verified** or **For the maintainer**:
-
-- the code agrees with the description and with the changed docs pages (where it does not, give the replacement text);
-- the review and the hand-run checks of its tier are done, and no commit that needs a review is without one: at the limit on rounds, the maintainer decides;
-- the tests can fail, and their tolerances are justified;
-- every review comment is fixed or answered with evidence;
-- no CI run has failed because of the change; CI may still be running.
+`CONTRIBUTING.md` says when the status is READY. Judge "agree with the code" for the changed docs pages too, and give the replacement text where they or the description do not; "a check stands" includes that the tests can fail and that their tolerances are justified.
 
 The maintainer reads every description and every status comment, so keep it **brief**: no summary of the change, and nothing the description or the threads already say.
