@@ -20,6 +20,9 @@
 # Needs juliaup, python3 and ROCm, in $ROCM_PATH (default /opt/rocm). It exits non-zero
 # when a script fails, runs out of time, or leaves a record that fails: an agreement
 # outside its tolerance, or a state that is not finite. Throughput is reported, not judged.
+#
+# Besides the report it writes comment.md, the same results as Markdown to paste into a pull
+# request. It names the scripts that did not run, also after an interrupted run.
 set -euo pipefail
 
 usage() {
@@ -90,6 +93,9 @@ mkdir -p "$out"
 # One run at a time: two would share the GPU, and the copy below.
 exec 9>"$base/gpu.lock"
 flock -n 9 || { echo "another test/ci-gpu.sh is running (lock: $base/gpu.lock)" >&2; exit 1; }
+# No results of an earlier run may be taken for this one's.
+rm -f "$out/comment.md"
+: >"$out/status.tsv"
 
 juliaup status | awk -v c="$version" 'NR > 2 && ($1 == "*" ? $2 : $1) == (c "") {f = 1} END {exit !f}' ||
     { echo "installing Julia $version with juliaup"; juliaup add "$version"; }
@@ -181,6 +187,35 @@ sys.exit(bad)
 EOF
 }
 
+# The results as a comment for a pull request, in $out/comment.md: a summary from the records
+# and the statuses, the scripts of test/amdgpu that did not run, and the report, without the
+# name of this machine.
+comment() {
+    python3 -I - "$out" "$commit" "$fast" "${all[@]}" <<'EOF'
+import json, os, re, sys
+out, commit, fast, names = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4:]
+ran = [line.rstrip("\n").split("\t") for line in open(f"{out}/status.tsv")]
+passed = sum(status == "pass" for _, _, status in ran)
+missing = [n for n in names if n not in {name for name, _, _ in ran}]
+report = re.sub(r"   host  .*", "", open(f"{out}/report.txt").read()).strip()
+what = "`test/ci-gpu.sh --fast`, a smoke test and not the check for a pull request" if fast else "`test/ci-gpu.sh`"
+lines = [f"🤖 **{what}** at {commit}: {passed} of the {len(ran)} scripts that ran pass.", "",
+         "**Not run to the end:** " + (", ".join(f"`{n}`" for n in missing) if missing else "none, every script of `test/amdgpu/` ran") + ".", "",
+         "| Script | Time | Status | Comparisons with the CPU | Identical | Largest difference |",
+         "|:---|---:|:---|---:|---:|---:|"]
+for name, seconds, status in ran:
+    try:
+        records = [r for r in json.load(open(f"{out}/{name}.json")) if r["kind"] == "agreement"]
+    except (OSError, ValueError):
+        records = []
+    diffs = [r["max_rel_diff"] for r in records]
+    worst = "-" if not diffs else "not finite" if None in diffs else f"{max(diffs):.1e}"
+    lines.append(f"| `{name}` | {int(seconds) // 60} min {int(seconds) % 60:02d} s | {status} | {len(records)} "
+                 f"| {sum(bool(r.get('bit_identical')) for r in records)} | {worst} |")
+lines += ["", "<details><summary>Report</summary>", "", "```", report, "```", "", "</details>"]
+open(f"{out}/comment.md", "w").write("\n".join(lines) + "\n")
+EOF
+}
 # `timeout` puts Julia in a process group of its own, which neither a Ctrl-C
 # nor a closed terminal reaches: each script runs in the background, without the lock, and
 # either signal stops it and the run.
@@ -190,6 +225,8 @@ stop() {
     trap - INT TERM HUP
     echo "stopped" >&2 || true   # after a hangup there is no terminal to write to
     if [[ -n $child ]]; then kill "$child" 2>/dev/null || true; wait "$child" || true; fi
+    echo "stopped before the end" >>"$report"
+    comment || true
     exit 130
 }
 trap stop INT TERM HUP
@@ -216,6 +253,7 @@ for name in "${names[@]}"; do
         *) status="FAIL (exit $rc)" ;;
     esac
     [[ $status == pass ]] || fail=1
+    printf '%s\t%s\t%s\n' "$name" "$s" "$status" >>"$out/status.tsv"
     printf '%-18s %3d min %02d s  %s\n%s\n' "$name" $((s / 60)) $((s % 60)) "$status" "$lines" | tee -a "$report"
     [[ $status == pass ]] || { echo "    the end of $log:"; tail -n 15 "$log" | sed 's/^/    | /'; }
 done
@@ -224,5 +262,7 @@ echo
 what="GPU checks"
 if ((fast)); then what="GPU smoke test (--fast)"; fi
 if ((fail)); then echo "$what FAILED"; else echo "$what passed"; fi | tee -a "$report"
+comment
 echo "report: $report"
+echo "for a pull request: $out/comment.md"
 exit $fail
