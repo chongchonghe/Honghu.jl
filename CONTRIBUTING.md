@@ -81,7 +81,7 @@ An edit sends no notification, so draft carries the status: the pull request lea
 2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
 3. **A fourth round is the maintainer's decision.** If one is due, name the commits without a review in the status comment and ask: is the approach right, or is the rest a follow-up?
 
-- **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". Every real finding of the independent review blocks. A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and is fixed in a pull request of its own.
+- **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". Every real finding of the independent review blocks. A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
 - **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
 
 ### The independent review
@@ -89,7 +89,7 @@ An edit sends no notification, so draft carries the status: the pull request lea
 A pull request of the High tier also gets a review that its author's session has no part in, since that session picks the level, judges the findings and writes the status comment of its own reviews.
 
 - **When:** the author's rounds are done and their findings fixed. The author's session asks for it under "For the maintainer", and the pull request stays a draft.
-- **Who:** the maintainer starts it, in a new session that wrote none of the change, with the prompt "Do the independent review of #<number>, as `CONTRIBUTING.md` says". The session runs `/code-review high <number>`, then posts the findings itself. The review covers the whole change, judges anew the findings the author's session dismissed, and does not count towards the three rounds.
+- **Who:** the maintainer starts it, in a new session that wrote none of the change, with the prompt "Do the independent review of #<number>, as `CONTRIBUTING.md` says". The session runs `/code-review high <number> --include-pre-existing`, since a bug of `main` that the change relies on blocks too, then posts the findings itself. The review covers the whole change, judges anew the findings the author's session dismissed, and does not count towards the three rounds.
 - **How it reports:** on the pull request itself, not in the status comment: one GitHub review (`gh api repos/chongchonghe/Honghu.jl/pulls/<number>/reviews --input review.json`, with `"event": "COMMENT"`) that names the commit reviewed and has an inline comment, hence a thread, for each finding (on the nearest line of the diff when the finding is outside it); or says that there is none. Its body and every inline comment open with 🤖 when they are posted, not after an edit: they come from the maintainer's account, and without the mark they read as the maintainer's instructions. `/code-review --comment` does not promise the mark, so it is not used.
 - **Then:** the author's session answers every finding in its thread, as below. It reviews its fixes in a round of its own; the independent review is repeated only if the maintainer asks.
 
@@ -109,7 +109,7 @@ A pull request of the High tier also gets a review that its author's session has
 
 **The maintainer merges** a pull request that is READY, by enabling auto-merge: GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved.
 
-**When a bug reaches `main`,** it is fixed in a pull request of its own, merged before any other. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
+**When a bug reaches `main`,** it is fixed in a pull request of its own. If it changes results or loses data, that one merges first; otherwise the others need not wait. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
 
 ## What CI checks
 

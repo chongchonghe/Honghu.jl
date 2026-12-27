@@ -33,8 +33,9 @@ The first round reviews the whole change. A later one reviews only the commits s
 - **Report the class:** when a mistake can occur in several places, search for them all and report them as one finding.
 - **Do not repeat** a finding that was already fixed, or answered with evidence.
 - **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
+- **A bug that `main` already has** blocks only if the change makes it worse or relies on it. Report any other as not blocking, and say that it is on `main`.
 
-The **independent review** of a High tier pull request is no later round: it reviews the whole change, judges anew what the author's session dismissed (listed in the status comment), and every real finding about the change blocks.
+The **independent review** of a High tier pull request is no later round: it reviews the whole change, judges anew what the author's session dismissed (listed in the status comment), and every real finding blocks but a bug of `main` as above.
 
 ## Report
 
