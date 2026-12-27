@@ -32,6 +32,7 @@ Medium and High:
 
 High:
 
+- [ ] The independent review, started by the maintainer in a new session, every finding answered
 - [ ] `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` updated together, and the figure targets it reaches run again
 - [ ] Device code: `test/ci-gpu.sh`, its report in the status comment
 - [ ] A step's code path: `test/benchmarks.jl` on `main` and on this branch, same machine and thread count; a slowdown beyond noise explained
