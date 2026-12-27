@@ -46,7 +46,7 @@ An agent that is given a change to make takes it from the first commit to READY 
 3. **Start the checks by hand** that the tier asks for. They run beside the review.
 4. **Review, fix, push,** and review the fixes, until the series ends ("Rounds of review").
 5. **High tier: the closing review,** then rounds on its fixes until that series ends.
-6. **Bring it up to date:** merge `main` if it conflicts or touches the same code, repeat the checks that later commits reach, make the title and the body agree with the code, and fix a CI failure that the change caused. If this brings in something that needs a review, it gets a round of the current series; if that series has had its three, stop and ask.
+6. **Bring it up to date:** merge `main` if it conflicts or touches the same code, repeat the checks that later commits reach, make the title and the body agree with the code, and fix a CI failure that the change caused. If this brings in something that needs a review, it gets a round of the current series; if that series has had its three, decide as after a third round (rule 3 there).
 7. **Set the status to READY and leave draft.**
 8. **Wait for CI on the head,** in the background (`gh pr checks <number> --watch`), then answer the review comments that came in. If a fix that needs a review follows, go back to draft and to step 6. When CI has finished with no failure of the change's making and every comment is answered, report to the maintainer what changed, what was found and what was not checked, and end.
 
@@ -55,7 +55,7 @@ An agent that is given a change to make takes it from the first commit to READY 
 **Stop for the maintainer only when:**
 
 - **a design choice is open:** the change needs a new method, default, interface or result that the task does not settle. Ask before writing that part. A choice that a user of Honghu would not see is yours: make it, and give the reason in the body.
-- **a series has had its three rounds and something still needs a review** ("Rounds of review"). Fix the findings, push, and then ask.
+- **a series has had its three rounds and you are not confident in what no round has reviewed** ("Rounds of review", rule 3). When you are, go on without asking.
 - **a check that the tier asks for cannot run** on any machine you can reach. Name the command.
 - **the next step would destroy something** that the change did not make, or needs a permission you do not have.
 
@@ -94,7 +94,7 @@ A long log goes in a `<details>` block, or in a comment of its own that the stat
 
 **The status is READY when, on this head,** all of these hold, and WORK IN PROGRESS as soon as one does not:
 
-- every change that needs a review has had one, or the maintainer has accepted it without; the closing review of the High tier included, and every check its tier asks for still stands;
+- every change that needs a review has had one, or went without under rule 3 of "Rounds of review", or the maintainer has accepted it without; the closing review of the High tier included, and every check its tier asks for still stands;
 - no finding that blocks is open, and every review comment is answered;
 - the change includes what "What a change is expected to include", above, asks of it, and the title and the body agree with the code;
 - no CI run has failed because of the change. CI may still be running.
@@ -107,7 +107,11 @@ Rounds come in series of at most three. The first series starts with a review of
 
 1. **The first round reviews the whole change** at the level of its tier.
 2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. The exception is a fix to docs or rules that only answers a finding: reading its diff is enough. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
-3. **If the third round does not end the series, stop:** fix its findings, name the commits without a review in the status comment, and ask the maintainer: is the approach right, or is the rest a follow-up? "Go on" starts a new series, on those commits alone. "Follow-up" accepts them without a review, which the status comment says, and the series has ended. The routine then goes on at its next step.
+3. **If the third round does not end the series, run no fourth:** fix its findings, repeat the checks the fixes reach, and decide whether the maintainer is needed.
+   - **Go on without asking when you are confident:** every finding is resolved, and a check that passes on the head would fail without each fix that changes what code or a test does (reading the diff is enough for wording). The series has ended, and the routine goes on at its next step.
+   - **Ask when you are not:** a finding is open or its fix is a guess, a fix changes results or the design in a way no check covers, or the rounds keep finding serious problems in the same part, which puts the approach in doubt. Say what the doubt is. "Go on" from the maintainer starts a new series, on the commits without a review alone; "follow-up" accepts them as they are, and the series has ended.
+
+   Either way the status comment names the commits without a review, and why you were confident or what you asked.
 
 - **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
 - **Do not patch the same point twice.** When a round finds a problem in the fix of an earlier finding, make it simpler; ask the maintainer only if that changes the design.
