@@ -34,7 +34,7 @@ The first round reviews the whole change. A later one reviews only the commits s
 - **Do not repeat** a finding that was already fixed, or answered with evidence.
 - **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
 
-The **independent review** of a High tier pull request is no later round: it reviews the whole change, judges anew what the author's session dismissed, and every real finding blocks.
+The **independent review** of a High tier pull request is no later round: it reviews the whole change, judges anew what the author's session dismissed (listed in the status comment), and every real finding about the change blocks.
 
 ## Report
 
