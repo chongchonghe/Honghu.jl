@@ -193,14 +193,17 @@ function measures()
     top = (a.grid.hi[1]-11):a.grid.hi[1]
     rho = a.U[1, top, 1, 1]
     a.U[2, top, 1, 1] .= 0.05 .* rho
+    a.U[3, top, 1, 1] .= 0.07 .* rho
     a.U[4, top, 1, 1] .= 0.1 .* rho
-    a.U[5, top, 1, 1] .+= (0.05^2 + 0.1^2) / 2 .* rho
+    a.U[5, top, 1, 1] .+= (0.05^2 + 0.07^2 + 0.1^2) / 2 .* rho
     dev = Honghu.on_backend(a, DEVICE)
     for s in (a, dev), _ in 1:10
         step!(s)
         after!(s)
     end
     w = max(w, state_diff(host_sim(dev), a)[1])
+    all(q -> any(!iszero, view(a.U, q, :, :, :)), 2:4) && any(!iszero, a.B[2]) && any(!iszero, a.B[3]) ||
+        error("the layer has a component at rest, which would compare zero with zero")
     @printf("measures and driver of the built-in problems: max diff / scale %.2e\n", w)
     return record_agreement!(TEST, "problems", "measures and driver", 10, w == 0, w, TOL)
 end
