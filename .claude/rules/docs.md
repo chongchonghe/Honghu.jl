@@ -16,4 +16,4 @@ paths:
 - **A results table shows the scheme that fails beside the one that works,** as rows of the same table made by the same target.
 - **Boris labels** are exactly "no Boris", "Boris correction" (`GlobalBoris`) and "adaptive Boris correction" (`AdaptiveBoris`): the Boris correction is an approximation, so its absence is not "no correction".
 - **State the evidence, not a ranking:** what was chosen and what the test showed, never that Honghu is "ahead of" Quokka.
-- **`notes/` holds development records off the site.** A record meant for the site goes in `docs/` and under "Notes" in `SECTIONS`; Notes, now a single navbar link, then needs its sidebar back in `docs/_quarto.yml`.
+- **`notes/` holds development records off the site.** A record meant for the site goes in `docs/` and under "Notes" in `SECTIONS`. Notes has one page and is a plain navbar link, so a second page also needs a Notes sidebar in `docs/_quarto.yml`.
