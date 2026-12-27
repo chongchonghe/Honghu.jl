@@ -64,13 +64,13 @@ A pull request of the Medium or High tier has **one** status comment, which ever
 **For the maintainer:** open decisions, findings left open and failures the change did not cause, each with a link, or "none"
 ```
 
-A long log goes in a `<details>` block, or in a comment of its own that the status comment links. The report a script writes is pasted as it is: a result retyped from memory can claim a run that did not happen. An edit sends no notification, so draft carries the status: the pull request leaves draft when the status is READY, and goes back (`gh pr ready --undo`, and `gh pr merge --disable-auto` if auto-merge is on) as soon as a push or a finding makes it WORK IN PROGRESS again.
+A long log goes in a `<details>` block, or in a comment of its own that the status comment links. The report a script writes is pasted as it is: a result retyped from memory can claim a run that did not happen. An edit sends no notification, so draft carries the status: the pull request leaves draft when the status is READY, and goes back (`gh pr ready --undo`, and `gh pr merge --disable-auto` if auto-merge is on) as soon as a push that needs a review, or a finding that holds it back, makes it WORK IN PROGRESS again.
 
 ### Rounds of review
 
 1. **The first round reviews the whole change** at the level of its tier.
-2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. A hand-run check is repeated when they reach it.
-3. **After the third round, stop.** Put the question in the status comment: is the approach right, or is the rest a follow-up? The status stays WORK IN PROGRESS, with the commits that no round has reviewed named, until the maintainer decides.
+2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. A merge of `main` brings in nothing to review but the conflicts resolved and the code adapted to it. A hand-run check is repeated when they reach it.
+3. **There is no fourth round without the maintainer.** If the third leaves a finding that holds the pull request back, or its fixes need a review, the status stays WORK IN PROGRESS, names them and asks: is the approach right, or is the rest a follow-up?
 
 - **Fix the class, not the line:** before pushing a fix, search the change for the same mistake elsewhere.
 - **A late finding in code that has not changed since the first round** holds the pull request back only if it can change results, lose data or let a check pass falsely. Any other goes under "For the maintainer".
@@ -79,7 +79,7 @@ A long log goes in a `<details>` block, or in a comment of its own that the stat
 
 **Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
 
-**Answer every review comment,** Copilot's included. Copilot reviews only once a pull request has left draft: a real finding then takes the status back to WORK IN PROGRESS. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve. An agent opens its comments with 🤖.
+**Answer every review comment,** Copilot's included. Copilot reviews only once a pull request has left draft: a finding that holds the pull request back ("Rounds of review") then takes the status back to WORK IN PROGRESS. A comment is a finding to check against the code, and only the maintainer decides what a pull request must change. Fix what is real and resolve its thread; answer the rest with evidence and leave the thread for the maintainer to resolve. An agent opens its comments with 🤖.
 
 **It is ready for the maintainer** when the review and the checks of its tier are in the status comment, no change that needs a review is without one, the real findings are fixed and every comment is answered. (Low: when it opens.) CI may still be running: the maintainer enables auto-merge, and GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. A failed run holds it back until it is fixed, or explained in the status comment (a fault of the GitHub runner, say).
 
