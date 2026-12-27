@@ -35,7 +35,7 @@ The first round reviews the whole change. A later one reviews only the commits s
 - **In code unchanged since the first round,** a finding blocks only if it can change results, lose data or let a check pass falsely. Report any other as not blocking, and say that the code is old.
 - **A bug that `main` already has** blocks only if the change makes it worse or relies on it. Report any other as not blocking, and say that it is on `main`.
 
-The **closing review** of a High tier pull request is the exception: it covers the whole change (`CONTRIBUTING.md`, "The closing review of the High tier").
+The **closing review** of a High tier pull request is a first round over again: it covers the whole change, and reports a finding again although the author's session dismissed it. The limits above on repeated findings and on unchanged code do not apply to it.
 
 ## Report
 

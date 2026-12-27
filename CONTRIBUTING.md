@@ -78,7 +78,7 @@ An edit sends no notification, so draft carries the status: the pull request lea
 ### Rounds of review
 
 1. **The first round reviews the whole change** at the level of its tier.
-2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. (The closing review, below, covers the whole change.) After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
+2. **A later round reviews only the commits since the last one,** and is due when they hold a change of the Medium or High tier, a test's tolerance included. After a merge of `main`, review how the branch's code and `main`'s new code act on each other, not what `main` brought in. A hand-run check is repeated when the commits, merged ones included, reach it.
 3. **A fourth round is the maintainer's decision.** If one is due, name the commits without a review in the status comment and ask: is the approach right, or is the rest a follow-up?
 
 - **A real finding blocks,** with one exception: in code that has not changed since the first round, only a finding that can change results, lose data or let a check pass falsely does. Any other goes under "For the maintainer". A bug that `main` already has blocks only if the change makes it worse or relies on it: otherwise it goes under "For the maintainer", and "When a bug reaches `main`", below, applies.
@@ -88,11 +88,11 @@ An edit sends no notification, so draft carries the status: the pull request lea
 
 The session that wrote a change also judges the findings about it, so a finding it dismisses wrongly would go unseen. The last round of a High tier pull request therefore works in the open:
 
-1. When the findings of the earlier rounds are fixed, run `/code-review high <number> --include-pre-existing` on the whole change. It runs in a sub-agent that has not seen the session: give it nothing but these arguments. If the first round found nothing that led to a change, post that round instead of running another.
+1. When the findings of the earlier rounds are fixed, run `/code-review high <number> --include-pre-existing` on the whole change. It runs in a sub-agent that has not seen the session: give it nothing but these arguments. If the first round is still the only one due, because no commit that needs a review came after it, post that round instead.
 2. Post every finding word for word, before judging any, as one GitHub review with a thread for each (`gh api repos/chongchonghe/Honghu.jl/pulls/<number>/reviews --input review.json`, with `"event": "COMMENT"`; a finding outside the diff goes on the nearest line of it). The review's body names the commit, and says so when there is no finding. Each text opens with 🤖.
 3. Fix what is real and resolve its thread. Answer the rest with evidence and leave the thread open: the maintainer decides, and GitHub does not merge before that.
 
-It counts as one of the three rounds, and its fixes are reviewed as a later round is.
+It is a first round over again, not a later one: it covers the whole change, reports again what the session dismissed, every real finding about the change blocks, and it does not count towards the three rounds. Its fixes get one more round, on their commits alone.
 
 ### Working on an open pull request
 
