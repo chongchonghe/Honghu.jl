@@ -45,8 +45,8 @@ At finite $\hat c$ the full equation is the front equation of Shapiro et al. (20
 | 10 | 1.769 | 1.749 | +1.2% | 2.309 | −23.4% |
 | 30 | 2.903 | 2.880 | +0.8% | 3.243 | −10.5% |
 | 100 | 4.318 | 4.266 | +1.2% | 4.441 | −2.8% |
-| 200 | 5.011 | 4.934 | +1.6% | 5.017 | −0.1% |
-| 500 | 5.489 | 5.352 | +2.6% | 5.363 | +2.3% |
+| 200 | 5.012 | 4.934 | +1.6% | 5.017 | −0.1% |
+| 500 | 5.491 | 5.352 | +2.6% | 5.363 | +2.4% |
 
 The front follows the finite-$\hat c$ solution to within 2.6% at all times. Early on it lags the $\hat c = c$ curve, because many of the photons are still in flight at $\hat c$, and it catches up as the front slows. The excess of about 2.5% at late times does not depend on $\hat c$. The run had no failed chemistry solves.
 
@@ -98,7 +98,7 @@ Hosokawa & Inutsuka (2006) keep the inertia of the swept-up shell in the equatio
 | $t$ (Myr) | 10 | 30 | 100 | 200 | 300 | 400 | 500 |
 |:---|---:|---:|---:|---:|---:|---:|---:|
 | $r_I$ (kpc) | 1.637 | 2.275 | 4.160 | 5.802 | 7.101 | 8.221 | 9.220 |
-| $n_{\max}/n_0$ | 1.03 | 1.18 | 1.48 | 2.39 | 2.93 | 3.08 | 3.22 |
+| $n_{\max}/n_0$ | 1.03 | 1.18 | 1.48 | 2.39 | 2.94 | 3.08 | 3.22 |
 | median $T$ where $x > 0.9$ (K) | 17800 | 17000 | 14700 | 14100 | 13900 | 13800 | 13700 |
 
 The hot ionized gas pushes a shell of neutral gas ahead of the front: by 500 Myr the shell is 3.2 times denser than the ambient gas, and the centre has expanded to about a fifth of its initial density. The neutral gas ahead of the shell stays at 100 K, since this network neither heats nor cools neutral gas. The front stays 1 to 2 kpc behind both approximate solutions, which start at $r_S$ with no R-type phase and assume ionized gas at $10^4$ K; the single band overheats the gas here to about $1.4\times10^4$ K ([section 1.4 of Photochemistry](photochemistry.md#heating-and-cooling)), so this is a check of the expansion, not of its rate. The run had no failed chemistry solves and no density floors.
