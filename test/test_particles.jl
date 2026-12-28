@@ -99,6 +99,9 @@ end
     @test _nbody((8, 8, 8); warm_start=true).gw.params.warm_start === true
     @test Simulation(n=(8, 8, 8), gravity=SelfGravity(G=1.0, warm_start=false)).gw.params.warm_start === false
     @test_throws ArgumentError SelfGravity(G=1.0, warm_start=:hot)
+    # and so `solver = :auto` keeps no potential of an earlier position either
+    sim = _nbody((8, 8, 8); solver=:auto)
+    @test sim.gw.params.warm_start === false && sim.gw.solver isa Honghu.FFTPoisson
 end
 
 @testset "CIC deposit: mass and transpose" begin

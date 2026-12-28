@@ -1,7 +1,8 @@
 # Self-gravity: the multigrid Poisson solver, the isolated boundaries of James's
 # method, and the gravity source in a simulation.
 #
-# FFTW is the oracle, never the solver: on a periodic box (and with sine
+# FFTW is the oracle of the multigrid, and supplies the transforms of `FFTPoisson`, which is
+# checked against the multigrid and against the equations it solves: on a periodic box (and with sine
 # transforms along Dirichlet directions) it solves the same discrete equations as
 # the multigrid, so the two must agree to the solver tolerance.
 
@@ -374,6 +375,135 @@ end
     @test maximum(abs, p .- permutedims(p, (3, 2, 1))) < 1e-10 * s
 end
 
+# --- the direct solver by FFT ------------------------------------------------------
+
+# A solver on cells of size `dx` with a lumpy, sign-changing source, and its interior.
+function _fft_problem(n, dx, periodic)
+    fp = _H.FFTPoisson(n, dx; periodic)
+    r = _H.interior_ranges(fp)
+    b = [sin(0.9i + 0.2j * k) + 0.5cos(1.3j - 0.4i) + 0.3sin(0.7k) + 0.2 for i in 1:n[1], j in 1:n[2], k in 1:n[3]]
+    _H.poisson_rhs(fp)[r...] .= b
+    return fp, r, b
+end
+
+@testset "FFTPoisson equals the multigrid: periodic, and phi = 0 faces" begin
+    # with maxorder = 2 the multigrid's ghosts are the odd images, so the equations are the
+    # same and only the multigrid's tolerance is left; the ghost layer is compared too
+    for (n, dx, per) in (((16, 16, 16), (0.1, 0.1, 0.1), (true, true, true)),
+                         ((16, 12, 20), (0.1, 0.07, 0.05), (true, true, true)),
+                         ((16, 12, 20), (0.1, 0.07, 0.05), (false, true, false)),
+                         ((16, 12, 20), (0.1, 0.07, 0.05), (true, false, true)),
+                         ((1, 24, 16), (1.0, 0.1, 0.2), (true, true, false)),
+                         ((9, 15, 1), (0.1, 0.1, 1.0), (true, true, true)),
+                         ((1, 1, 32), (1.0, 1.0, 0.1), (true, true, true)))
+        fp, r, b = _fft_problem(n, dx, per)
+        mg = _H.MultigridPoisson(n, dx; periodic=per, maxorder=2)
+        mg.rhs[r...] .= b
+        _H.poisson_solve!(mg; reltol=1e-12)
+        st = _H.poisson_solve!(fp)
+        @test st.cycles == 0
+        @test _maxrel(fp.phi, mg.phi) < 1e-10
+    end
+end
+
+@testset "the lattice Green's function solves L G = delta" begin
+    for (n, dx) in (((12, 12, 12), (1.0, 1.0, 1.0)), ((12, 7, 10), (0.1, 0.03, 0.2)),
+                    ((20, 20, 1), (1.0, 1.0, 1.0)), ((9, 1, 14), (0.01, 1.0, 0.03)),
+                    ((1, 32, 1), (1.0, 0.1, 1.0)))
+        G = _H._lattice_green(n, dx)
+        act = filter(d -> n[d] > 1, 1:3)
+        at(I...) = G[(abs.(I) .+ 1)...]           # even in every direction
+        worst = 0.0
+        for I in Iterators.product((0:(n[d] > 1 ? n[d] - 1 : 0) for d in 1:3)...)
+            e(d) = ntuple(==(d), 3)
+            l = sum((at((I .+ e(d))...) + at((I .- e(d))...) - 2at(I...)) / dx[d]^2 for d in act)
+            worst = max(worst, abs(l - (I == (0, 0, 0))))
+        end
+        @test worst < 1e-10                       # 1e-13 at equal cell sizes
+    end
+    # Watson's integral, and on the square lattice G(1, 1) - G(0, 0) = 1 / pi in units of -L
+    @test _H._lattice_green((8, 8, 8), (1.0, 1.0, 1.0))[1] ≈ -0.252731009858663 rtol = 1e-12
+    G2 = _H._lattice_green((40, 40, 1), (1.0, 1.0, 1.0))
+    @test G2[2, 2, 1] - G2[1] ≈ 1 / pi rtol = 1e-12
+    # the constants are the continuum's: V times -1/(4 pi r) and ln(r) / 2 pi far away
+    G3 = _H._lattice_green((64, 8, 8), (0.1, 0.1, 0.1))
+    @test G3[65, 1, 1] ≈ -0.1^3 / (4pi * 6.4) rtol = 1e-4
+    @test G2[41, 41, 1] ≈ log(40sqrt(2)) / 2pi rtol = 1e-5
+end
+
+@testset "FFTPoisson, isolated: the multigrid's equations, without James's truncation" begin
+    # the potential satisfies L phi = f in every cell, its ghost layer included, at sizes
+    # that James's method refuses
+    for (n, dx) in (((16, 16, 16), (0.1, 0.1, 0.1)), ((10, 7, 12), (0.1, 0.05, 0.2)),
+                    ((15, 18, 1), (0.1, 0.2, 1.0)), ((1, 1, 32), (1.0, 1.0, 0.1)))
+        fp, r, b = _fft_problem(n, dx, (false, false, false))
+        _H.poisson_solve!(fp)
+        l = map(CartesianIndices(r)) do I
+            _H._laplacian(fp.phi, Tuple(I)..., ntuple(d -> n[d] > 1 ? dx[d]^-2 : 0.0, 3), Val(n .> 1))
+        end
+        @test _maxrel(l, b) < 1e-11
+    end
+    # James's method takes the boundary values from the continuum's Green's function, by
+    # truncated expansions and interpolation: 9.7e-6 of the potential here
+    n = 32
+    ob = _ob_problem((x, y, z) -> _bump(sqrt((x - 0.42)^2 + (y - 0.5)^2 + (z - 0.55)^2)), (n, n, n))
+    fp = _H.FFTPoisson((n, n, n), (1 / n, 1 / n, 1 / n); periodic=(false, false, false))
+    _H.poisson_rhs(fp) .= _H.poisson_rhs(ob)
+    _H.poisson_solve!(ob; reltol=1e-12)
+    _H.poisson_solve!(fp)
+    @test _maxrel(ob.phi, fp.phi) < 3e-5
+end
+
+@testset "FFTPoisson: errors, and single precision" begin
+    fp, r, b = _fft_problem((8, 8, 8), (0.1, 0.1, 0.1), (false, false, false))
+    _H.poisson_solve!(fp)
+    f32 = _H.FFTPoisson((8, 8, 8), (0.1f0, 0.1f0, 0.1f0); periodic=(false, false, false))
+    _H.poisson_rhs(f32)[r...] .= b
+    _H.poisson_solve!(f32)
+    @test eltype(f32.phi) === Float32
+    @test _maxrel(f32.phi, fp.phi) < 1e-5
+    _H.poisson_rhs(fp)[3, 4, 5] = NaN
+    @test_throws ErrorException _H.poisson_solve!(fp)
+    # an array that no loaded package transforms: an error that says what to load, where
+    # AbstractFFTs' own fallback would call itself without end
+    err = try
+        _H._fft_plans(reshape(1.0:8.0, 2, 2, 2), zeros(ComplexF64, 2, 2, 2), (1, 2, 3))
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("using FFTW", err.msg)
+end
+
+@testset "gravity: the solvers give the same run" begin
+    # tight on the multigrid's side, so that the difference is the solvers' and not the
+    # tolerance's; isolated, it is James's truncation
+    function run_with(solver, bc, reltol)
+        sim = Simulation(; n=(16, 16, 16), boundaries=bc,
+                         gravity=SelfGravity(; G=2.0, solver, reltol, abstol=0.0, maxorder=2))
+        set_initial_conditions!(sim) do x, y, z
+            (rho=1.2 + 0.3sin(7x + 3y^2 + 5z) + 0.2cos(11x * y), vx=0.1, p=1.0)
+        end
+        for _ in 1:5
+            step!(sim, 0.01)
+        end
+        return sim
+    end
+    mixed = Boundaries((Periodic(), Periodic()), (Outflow(), Outflow()), (Outflow(), Outflow()))
+    for (bc, tol) in ((Boundaries(Periodic()), 1e-10), (mixed, 1e-10), (Boundaries(Outflow()), 1e-5))
+        mg = run_with(:multigrid, bc, 1e-12)
+        fft = run_with(:fft, bc, 1e-12)
+        @test isapprox(fft.U, mg.U; rtol=tol)
+        @test fft.diag.gravity_solves == mg.diag.gravity_solves == 6
+        @test fft.diag.gravity_cycles == 0
+        # no density stays within 1e-12, so :auto is :fft; at 0.03 it keeps a potential
+        # over some steps, and the run changes by less than that
+        @test run_with(:auto, bc, 1e-12).U == fft.U
+        loose = run_with(:auto, bc, 0.03)
+        @test 1 < loose.diag.gravity_solves < 6
+        @test loose.U != fft.U && isapprox(loose.U, fft.U; rtol=0.03)
+    end
+end
+
 # --- self-gravity in a simulation --------------------------------------------------
 
 const _PG = Honghu.Problems
@@ -442,9 +572,9 @@ end
 @testset "gravity: a periodic box conserves momentum" begin
     # sum (L phi)(D phi) = 0 for the circulant Laplacian and central difference, so
     # a kick conserves momentum up to the solver's residual, whatever the density
-    for tol in (1e-6, 1e-12)
+    for (tol, solver) in ((1e-6, :multigrid), (1e-12, :multigrid), (1e-13, :fft))
         sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()),
-                         gravity=SelfGravity(G=2.0, reltol=tol, abstol=0.0))
+                         gravity=SelfGravity(; G=2.0, reltol=tol, abstol=0.0, solver))
         set_initial_conditions!(sim) do x, y, z
             (rho=1.2 + 0.3sin(7x + 3y^2 + 5z) + 0.2cos(11x * y) + 0.1z, p=1.0)
         end
@@ -477,9 +607,34 @@ end
     @test sim.diag.gravity_solves == 9
 end
 
+@testset "gravity: solver = :auto solves when the old potential fails the tolerance" begin
+    @test SelfGravity(G=1.0).solver === :multigrid
+    @test_throws ArgumentError SelfGravity(G=1.0, solver=:cg)
+    # 4 pi G rho on a periodic box, less its mean, has norm F; a change of the density by
+    # d leaves a residual of 4 pi G d
+    mk(; kw...) = _lumpy(; gravity=SelfGravity(; G=1.0, solver=:auto, reltol=1e-3, abstol=0.0, kw...))
+    sim = mk()
+    Honghu.update_potential!(sim)
+    rho = Honghu.primitives(sim)[Honghu.IRHO, :, :, :]
+    limit = 1e-3 * maximum(abs, rho .- sum(rho) / length(rho))
+    bump!(s, d) = (s.U[Honghu.IRHO, 8, 8, 8] += d; Honghu.update_potential!(s); s.diag.gravity_solves)
+    phi = copy(sim.gw.solver.phi)
+    @test bump!(sim, 0.4limit) == 1
+    @test sim.gw.solver.phi == phi
+    @test bump!(sim, 0.4limit) == 1
+    @test bump!(sim, 0.4limit) == 2               # the third small change passes the tolerance
+    @test sim.gw.solver.phi != phi
+    @test bump!(sim, 0.4limit) == 2               # counted from the new solve
+    @test bump!(sim, 1.1limit) == 3
+    # a potential kept is a potential of the past, which `warm_start = false` refuses
+    @test (s = mk(warm_start=false); Honghu.update_potential!(s); bump!(s, 1e-3limit)) == 2
+    @test_throws ErrorException bump!(sim, NaN)
+    @test_throws ErrorException bump!(sim, 0.0)   # and again: a failed solve is not kept
+end
+
 @testset "gravity: restart from a checkpoint" begin
-    for warm in (false, true)
-        mk() = _lumpy(gravity=SelfGravity(G=1.0, warm_start=warm))
+    for (warm, solver) in ((false, :multigrid), (true, :multigrid), (false, :fft), (false, :auto))
+        mk() = _lumpy(gravity=SelfGravity(; G=1.0, warm_start=warm, solver))
         a = mk()
         for _ in 1:3
             step!(a, 0.01)

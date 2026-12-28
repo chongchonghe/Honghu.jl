@@ -3,7 +3,8 @@
 #
 # The solver is chosen from the hydro boundaries as Quokka chooses it
 # (`calculateGpotAllLevels`): a periodic direction makes it multigrid, periodic
-# there and phi = 0 elsewhere; no periodic direction makes it James's method. The
+# there and phi = 0 elsewhere; no periodic direction makes it James's method. With
+# `solver = :fft` or `:auto` one FFT solver (`fft_poisson.jl`) covers all three. The
 # kick is Quokka's `applyPoissonGravityAtLevel`. Where it is applied is not: Quokka
 # solves once after the step and kicks a full dt, Honghu kicks dt/2 before the
 # advance and dt/2 after it (Strang), around the user's `strang_sources`. A kick
@@ -23,7 +24,8 @@
 # source, but it is not kicked.
 
 """
-    SelfGravity(; G, reltol = 1e-5, abstol = 1e-5, maxorder = 3, warm_start = :auto)
+    SelfGravity(; G, solver = :multigrid, reltol = 1e-5, abstol = 1e-5, maxorder = 3,
+                warm_start = :auto)
 
 Self-gravity for [`Simulation`](@ref)`(gravity = SelfGravity(G = ...))`: the
 potential of `lap phi = 4 pi G rho` and the source `-rho grad phi` in the
@@ -36,7 +38,23 @@ potential is periodic there and zero on the other faces (on a fully periodic box
 the source is `4 pi G (rho - mean rho)` and `phi` has zero mean); with none it is
 the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
 
-The solve stops when the max-norm residual is below
+`solver` chooses how the Poisson equation is solved:
+
+  - `:multigrid` (the default): V-cycles down to the tolerance ([`MultigridPoisson`](@ref),
+    [`OpenBoundaryPoisson`](@ref)), which needs no other package;
+  - `:fft`: a direct solve by fast Fourier transform whenever the density has changed
+    ([`FFTPoisson`](@ref)), exact to round-off, for any grid size;
+  - `:auto`: the previous potential for as long as it meets the tolerance for the current
+    density, and the FFT when it does not.
+
+The FFT solves the multigrid's difference equations, so the three agree to the tolerance;
+the exception is the faces with `phi = 0` of a box periodic along some directions only,
+where it has the ghost cells of `maxorder = 2` whatever `maxorder` says. It needs a
+package that supplies the transforms: on a GPU the device's own, which is loaded already;
+for a run on the CPU `using FFTW`, and `FFTW.set_num_threads(Threads.nthreads())` before the
+run, since FFTW uses one thread unless told otherwise.
+
+The multigrid stops when the max-norm residual is below
 `max(abstol * |min f|, reltol * |f|)`, `f = 4 pi G rho` (minus its mean on a
 periodic box), with Quokka's defaults. Quokka scales `abstol` by the minimum of
 `4 pi G rho` on a periodic box too, which there lets a small density
@@ -57,7 +75,8 @@ previous potential, an error of the same sign step after step, which made a
 particle binary drift by 1 to 7% in energy over three orbits, while particles
 that change cells every step leave a warm start almost nothing to save
 (`docs/particles.md`). The workspace's `params.warm_start` is the resolved
-choice.
+choice. The FFT starts from nothing, and with `warm_start = false` `:auto` solves for
+every change of the density, as `:fft` does.
 """
 struct SelfGravity{T<:AbstractFloat}
     G::T
@@ -65,17 +84,20 @@ struct SelfGravity{T<:AbstractFloat}
     abstol::T
     maxorder::Int
     warm_start::Union{Bool,Symbol}      # true, false, or :auto (resolved by the workspace)
+    solver::Symbol                      # :multigrid, :fft or :auto
 end
 
 function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::Integer=3,
-                     warm_start::Union{Bool,Symbol}=:auto)
+                     warm_start::Union{Bool,Symbol}=:auto, solver::Symbol=:multigrid)
+    solver in (:multigrid, :fft, :auto) ||
+        throw(ArgumentError("solver must be :multigrid, :fft or :auto, got :$solver"))
     warm_start isa Bool || warm_start === :auto ||
         throw(ArgumentError("warm_start must be true, false or :auto, got :$warm_start"))
     (isfinite(G) && G > 0) || throw(ArgumentError("SelfGravity needs a positive, finite G, got $G"))
     (reltol > 0 && abstol >= 0) ||
         throw(ArgumentError("SelfGravity needs reltol > 0 and abstol >= 0"))
     T = float(promote_type(typeof(G), typeof(reltol), typeof(abstol)))
-    SelfGravity{T}(T(G), T(reltol), T(abstol), Int(maxorder), warm_start)
+    SelfGravity{T}(T(G), T(reltol), T(abstol), Int(maxorder), warm_start, solver)
 end
 
 """
@@ -146,13 +168,14 @@ function GravityWorkspace(p::SelfGravity, grid::CartesianGrid{T}, boundaries::Bo
     # `:auto`: cold with gravitating particles, whose warm-started solves drift an
     # orbit (docs/particles.md), warm otherwise.
     warm = p.warm_start === :auto ? !particles : p.warm_start
-    params = SelfGravity{T}(T(p.G), T(p.reltol), T(p.abstol), p.maxorder, warm)
-    if any(per)
+    params = SelfGravity{T}(T(p.G), T(p.reltol), T(p.abstol), p.maxorder, warm, p.solver)
+    kind = !any(per) ? :isolated : all(d -> !grid.active[d] || per[d], 1:3) ? :periodic : :mixed
+    if p.solver !== :multigrid
+        solver = FFTPoisson(grid.n, grid.dx; periodic=per)
+    elseif any(per)
         solver = MultigridPoisson(grid.n, grid.dx; periodic=per, maxorder=p.maxorder)
-        kind = all(d -> !grid.active[d] || per[d], 1:3) ? :periodic : :mixed
     else
         solver = OpenBoundaryPoisson(grid.n, grid.dx)
-        kind = :isolated
     end
     g = _ghosts(grid.n)
     np = grid.n .+ 2 .* g
@@ -269,6 +292,8 @@ function _reset_guess!(s::OpenBoundaryPoisson)
     return s
 end
 
+_reset_guess!(s::FFTPoisson) = s         # a direct solve has no first guess
+
 _potential(gw::GravityWorkspace) = gw.solver.phi
 
 # The particles' density at a cell of the potential's index space; `false`, a zero of
@@ -319,6 +344,46 @@ _differs_any(rho, rs, rhop::AbstractArray, box) =
 @inline _differs(rho, rs) = !isequal(rho, rs)
 @inline _differs(rho, rhop, rs) = !isequal(rho + rhop, rs)
 
+# Whether the potential in the workspace serves the current density: that of the same
+# density, bit for bit, or, with `solver = :auto`, one that meets the tolerance for it. The
+# FFT's potential solves `L phi = f` for the density it was solved for, so for another
+# its residual is the difference of the two right-hand sides, and no Laplacian is needed
+# to know it. The density compared with stays that of the last solve, so slow changes add
+# up until they pass the tolerance. (On a periodic box the change of the mean, which is not
+# part of the residual, is counted too; the gas alone conserves it.)
+function _potential_holds(gw::GravityWorkspace{T}, U, n) where {T}
+    gw.solved || return false
+    p = gw.params
+    p.solver === :auto && p.warm_start === true || return !_density_changed(gw, U, n)
+    return 4 * T(pi) * p.G * _density_change(_backend(gw.solver), gw, U, n) <= gw.last.target
+end
+
+# The largest change of a cell's density, gas plus particles, since the last solve; NaN
+# if there is one, which no tolerance accepts.
+function _density_change(::_HostBackend, gw::GravityWorkspace{T}, U::Array{T,4}, n) where {T}
+    off, g = gw.offset, _ghosts(n)
+    rs, rhop = gw.rho_solved, _rhop(gw.pm)
+    return _reduce_rows(max, gw.rowbuf, (1:n[1], 1:n[2], 1:n[3]), true) do j, k
+        s = zero(T)
+        @inbounds for i in 1:n[1]
+            ip, jp, kp = i + g[1], j + g[2], k + g[3]
+            rho = U[IRHO, ip+off[1], jp+off[2], kp+off[3]] + _particle_density(rhop, ip, jp, kp)
+            s = max(s, abs(rho - rs[i, j, k]))
+        end
+        s
+    end
+end
+function _density_change(::KABackend, gw::GravityWorkspace{T}, U, n) where {T}
+    g, off = _ghosts(n), gw.offset
+    box = ntuple(d -> (1+g[d]):(n[d]+g[d]), 3)
+    rho = view(U, IRHO, box[1] .+ off[1], box[2] .+ off[2], box[3] .+ off[3])
+    rhop = _rhop(gw.pm)
+    rhop === nothing && return mapreduce(_change, max, rho, gw.rho_solved; init=zero(T))
+    return mapreduce(_change, max, rho, view(rhop, box...), gw.rho_solved; init=zero(T))
+end
+@inline _change(rho, rs) = abs(rho - rs)
+@inline _change(rho, rhop, rs) = abs(rho + rhop - rs)
+
 # The right-hand side `4 pi G rho` at cell (i, j, k) of the potential, and the density
 # it is built from, kept for the cache.
 @inline function _gravity_rhs_cell!(i, j, k, rhs, rs, U, rhop, off, g, fourpiG)
@@ -348,7 +413,7 @@ _rhs_min(::KABackend, gw::GravityWorkspace{T}, rhs, box) where {T} =
 
 Solve for the gravitational potential of the current density, unless the
 workspace already holds it (the density it was solved for is the current one, bit
-for bit). [`step!`](@ref) calls this; a diagnostic that reads the potential does
+for bit, or with `solver = :auto` close enough to it for the tolerance). [`step!`](@ref) calls this; a diagnostic that reads the potential does
 too, which may solve but never changes the state.
 """
 function update_potential!(sim)
@@ -356,7 +421,7 @@ function update_potential!(sim)
     gw === nothing && throw(ArgumentError("the simulation has no self-gravity"))
     n = sim.grid.n
     gw.pm === nothing || _deposit_if_moved!(gw.pm, sim)
-    gw.solved && !_density_changed(gw, sim.U, n) && return sim
+    _potential_holds(gw, sim.U, n) && return sim
     _solve_potential!(gw, sim.U, n)
     sim.diag.gravity_solves += 1
     sim.diag.gravity_cycles += gw.last.cycles

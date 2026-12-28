@@ -267,7 +267,7 @@ julia --project=. -t 8 examples/boris_paper.jl --outdir=DIR [section ...]
 
 ### Self-gravity
 
-`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. In 3D an isolated potential needs every `n` to be a multiple of 8. A cold sphere collapsing in an isolated box:
+`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. In 3D an isolated potential needs every `n` to be a multiple of 8 with the default solver. A cold sphere collapsing in an isolated box:
 
 ```julia
 using Honghu
@@ -281,6 +281,17 @@ phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
 ```
 
 The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
+
+The default solver is multigrid. A solver by fast Fourier transform is faster on most problems, on a GPU above all; `solver = :auto` uses it, and skips the solve while the previous potential still meets the tolerance (`solver = :fft` never skips). On a GPU the device's package has the transforms already. On the CPU it needs FFTW, which you add to your environment and load; FFTW uses one thread unless told otherwise.
+
+```julia
+using Honghu, FFTW
+FFTW.set_num_threads(Threads.nthreads())
+sim = Simulation(n = 32, gravity = SelfGravity(G = 1.0, solver = :auto),
+                 boundaries = Boundaries(Periodic()))
+```
+
+[The FFT solver and the choice of solver](gravity.md#the-fft-solver-and-the-choice-of-solver) says what differs.
 
 ### A uniform gravitational field
 

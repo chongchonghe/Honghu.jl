@@ -1160,6 +1160,70 @@ function table_gravity_warm_start(nsteps=40)
     end
 end
 
+# The solvers of `SelfGravity(solver = ...)` against each other. The isolated uniform sphere:
+# the errors of James's method, of the FFT with the lattice's Green's function (Honghu's)
+# and of the FFT with the continuum's at cell separations (Hockney & Eastwood 1988, the
+# cell average at zero), and what each leaves of L phi = f. Then what gravity adds to a step
+# of the three problems of `test/amdgpu/gravity_gpu.jl`, here on the CPU at 64^3.
+function table_gravity_solvers(nsteps=20)
+    R = 0.3
+    function frac(x, y, z, h; ns=16)
+        r = sqrt((x - 0.5)^2 + (y - 0.5)^2 + (z - 0.5)^2)
+        r < R - 0.87h && return 1.0
+        r > R + 0.87h && return 0.0
+        pts = [((a - 0.5) / ns - 0.5) * h - 0.5 for a in 1:ns]
+        return count(p -> (x + p[1])^2 + (y + p[2])^2 + (z + p[3])^2 < R^2, Iterators.product(pts, pts, pts)) / ns^3
+    end
+    # -1/(4 pi r) at the separations of the lattice's table, for a source of one cell
+    continuum(n, h) = [(r = h * sqrt(i^2 + j^2 + k^2); -h^3 / (4pi) * (r == 0 ? 2.3800774 / h : 1 / r))
+                       for i in 0:n, j in 0:n, k in 0:n]
+    println("  isolated uniform sphere: L1 errors of phi and |g|, max |L phi - f|")
+    for n in (32, 64, 128)
+        h = 1 / n
+        f = zeros(n, n, n)
+        Threads.@threads for k in 1:n
+            for j in 1:n, i in 1:n
+                f[i, j, k] = frac((i - 0.5)h, (j - 0.5)h, (k - 0.5)h, h)
+            end
+        end
+        for (lbl, mk) in (("James, multigrid", () -> Honghu.OpenBoundaryPoisson((n, n, n), (h, h, h))),
+                          ("FFT, lattice", () -> Honghu.FFTPoisson((n, n, n), (h, h, h); periodic=(false, false, false))),
+                          ("FFT, continuum", () -> begin
+                              fp = Honghu.FFTPoisson((n, n, n), (h, h, h); periodic=(false, false, false))
+                              fp.work = Honghu._fft_work(fp, continuum(n, h))
+                              fp
+                          end))
+            s = mk()
+            r = Honghu.interior_ranges(s)
+            Honghu.poisson_rhs(s)[r...] .= f
+            Honghu.poisson_solve!(s; reltol=1e-5)
+            ep, eg = _gravity_errors(s, (n, n, n), (h, h, h),
+                                     (i, j, k) -> h * sqrt((i - 0.5 - n / 2)^2 + (j - 0.5 - n / 2)^2 + (k - 0.5 - n / 2)^2),
+                                     r -> r < R ? r^2 / 6 - R^2 / 2 : -R^3 / (3r), r -> r < R ? r / 3 : R^3 / (3r^2))
+            res = maximum(I -> abs(Honghu._laplacian(s.phi, Tuple(I)..., (n^2.0, n^2.0, n^2.0), Val((true, true, true))) -
+                                   f[(Tuple(I) .- 1)...]), CartesianIndices(r))
+            @printf("    %3d^3 %-17s phi %.3e  g %.3e  residual %.1e\n", n, lbl, ep, eg, res)
+        end
+    end
+    println("  gravity per step, 64^3, $(Threads.nthreads()) threads")
+    grav(G, s) = s === nothing ? nothing : SelfGravity(; G, solver=s)
+    for (lbl, mk) in (("Jeans wave, periodic", s -> P.jeans_wave(n=(64, 64, 64), kJ_over_k=0.5, amplitude=1e-2, gravity=grav(3pi / 4, s))[1]),
+                      ("spherical collapse, isolated", s -> P.spherical_collapse(n=64, gravity=grav(1.0, s))[1]),
+                      ("Sedov blast, isolated", s -> P.sedov_blast(n=64, reconstruction=PLM(), gravity=grav(1.0, s))[1]))
+        t = map((nothing, :multigrid, :fft, :auto)) do s
+            sim = mk(s)
+            step!(sim); step!(sim)
+            solves = sim.diag.gravity_solves
+            dt = @elapsed for _ in 1:nsteps
+                step!(sim)
+            end
+            (1e3dt / nsteps, (sim.diag.gravity_solves - solves) / nsteps)
+        end
+        @printf("    %-29s step without %.1f ms; multigrid %.1f, FFT %.1f, auto %.1f ms more (auto: %.2f solves per step)\n",
+                lbl, t[1][1], (t[q][1] - t[1][1] for q in 2:4)..., t[4][2])
+    end
+end
+
 # --- Hydrostatic equilibrium: the isothermal atmosphere and the Bonnor-Ebert sphere ---
 
 # The isothermal atmosphere over three sound-crossing times: the largest mean Mach number
@@ -1884,13 +1948,19 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
 end
 (want("boris") || "boris_sources" in ARGS) && table_boris_sources()
 (want("boris") || "boris_radiation" in ARGS) && table_boris_radiation()
-# `gravity` makes all three, the warm-start and the reltol tables, `gravity_<name>` one of them
+# `gravity` makes all three, the warm-start, the reltol and the solvers tables, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
 gwant("reltol") && table_gravity_reltol()
+if gwant("solvers")        # with the transforms of FFTW, from the suite's environment
+    push!(LOAD_PATH, joinpath(@__DIR__, "..", "test", "ka"))
+    @eval import FFTW
+    @eval FFTW.set_num_threads(Threads.nthreads())   # its default is one
+    @eval table_gravity_solvers()
+end
 # `hydrostatic` makes both, `hydrostatic_<name>` one
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
 hwant("atmosphere") && figure_hydrostatic_atmosphere()

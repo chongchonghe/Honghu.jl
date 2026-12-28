@@ -42,7 +42,7 @@ them with [`reset_diagnostics!`](@ref).
 | `cool_max` | the most cooling work in any one cell |
 | `cool_failures` | cells whose cooling integration did not reach the end of its step |
 | `gravity_solves` | Poisson solves for the gravitational potential ([`SelfGravity`](@ref)) |
-| `gravity_cycles` | multigrid V-cycles summed over those solves |
+| `gravity_cycles` | multigrid V-cycles summed over those solves (none with the FFT solver) |
 | `particles_lost` | particles removed at an [`Outflow`](@ref) boundary |
 | `particle_mass_lost` | their mass |
 | `particle_momentum_lost` | their momentum, three components |
@@ -896,7 +896,8 @@ function Base.show(io::IO, sim::Simulation{T}) where {T}
         println(io, "  chemistry      : ", nameof(typeof(sim.chemistry.network)), ", ",
                 nameof(typeof(sim.chemistry.solver)))
     sim.gw === nothing ||
-        println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries")
+        println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries, solver :",
+                sim.gw.params.solver)
     sim.external_gravity === nothing ||
         println(io, "  external field : g = ", sim.external_gravity)
     for ps in values(sim.particles)
@@ -1765,7 +1766,8 @@ conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count, the time step and the cooling's work counts; with
 self-gravity the host also reads whether the density changed (once per kick) and the
 residual norm after every V-cycle, and solves the multigrid's bottom level itself,
-its right-hand side copied over and the answer back. Without cooling, self-gravity
+its right-hand side copied over and the answer back (the FFT solver has neither: it reads
+norms of the source and its mean, once per solve). Without cooling, self-gravity
 or a [`DualEnergy`](@ref) the state is that of a CPU run with `flush_subnormals = false` to
 the bit. The entropy of a `DualEnergy` takes the device's own `^`, so to round-off. With
 cooling the device's `log1p` and `^` are its own and differ from Julia's in the last
@@ -1777,7 +1779,8 @@ hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
 boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
 with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces,
 the EMFs, the induction update and `divergence_b` included), self-gravity (the
-multigrid solver, James's method for isolated boundaries and the kicks, its norms
+multigrid solver, James's method for isolated boundaries, the FFT solver with the
+device's own transforms, and the kicks, its norms
 and mean the device's own reductions, so that the potential agrees with the CPU's
 to the solver's tolerance rather than to the bit) and a uniform `external_gravity`,
 gravitating particles (`Gravitating`: their vectors move to the device, and the

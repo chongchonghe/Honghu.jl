@@ -7,6 +7,7 @@
 # KernelAbstractions comes from `test/ka`, which `runtests.jl` puts on the load
 # path; set it up with `julia --project=test/ka -e 'using Pkg; Pkg.resolve();
 # Pkg.instantiate()'`, and again when `test/ka/Project.toml` changes.
+import FFTW
 using KernelAbstractions: KernelAbstractions
 using Random: Random
 
@@ -739,6 +740,14 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         "collapse" => () -> P.spherical_collapse(; n=16, gravity=tight)[1],
         "isolated 2D" => () -> _gravity_blast(; n=(16, 12, 1), bc=Outflow()),
         "isolated 1D" => () -> _gravity_blast(; n=(32, 1, 1), bc=Outflow()),
+        "FFT, periodic" => () -> _gravity_blast(; gravity=SelfGravity(G=1.0, solver=:fft)),
+        "FFT, mixed" => () -> _gravity_blast(; bc=(Periodic(), Reflecting(), Reflecting()),
+                                             gravity=SelfGravity(G=1.0, solver=:fft)),
+        "FFT, isolated 3D" => () -> _gravity_blast(; bc=Outflow(), gravity=SelfGravity(G=1.0, solver=:fft)),
+        "FFT, isolated 2D" => () -> _gravity_blast(; n=(16, 12, 1), bc=Outflow(),
+                                                   gravity=SelfGravity(G=1.0, solver=:fft)),
+        # loose enough that a potential is kept over some of the steps
+        "auto" => () -> _gravity_blast(; gravity=SelfGravity(G=1.0, solver=:auto, reltol=0.05, abstol=0.0)),
         "self and external" => () -> _gravity_blast(; external_gravity=(0.0, -1.0, 0.5)),
         "external alone" => () -> _gravity_blast(; gravity=nothing, external_gravity=(0.2, -1.0, 0.5)),
         # the kicks write the momenta and the energy only: the scalar rows ride in U untouched
@@ -791,6 +800,10 @@ end
         ((40, 40, 40), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
         ((16, 16, 1), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
         ((32, 1, 1), (n, dx) -> Honghu.OpenBoundaryPoisson(n, dx)),
+        ((16, 10, 12), (n, dx) -> Honghu.FFTPoisson(n, dx; periodic=(true, true, true))),
+        ((16, 10, 12), (n, dx) -> Honghu.FFTPoisson(n, dx; periodic=(true, false, false))),
+        ((16, 10, 12), (n, dx) -> Honghu.FFTPoisson(n, dx; periodic=(false, false, false))),
+        ((16, 10, 1), (n, dx) -> Honghu.FFTPoisson(n, dx; periodic=(false, false, false))),
     ]
         dx = ntuple(d -> 1.0 / n[1], 3)
         a = mk(n, dx)

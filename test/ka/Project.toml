@@ -2,7 +2,8 @@
 # The suite runs as `julia --project=. test/runtests.jl`, not through `Pkg.test`,
 # so the `[extras]` of the root Project.toml are not there. KernelAbstractions is
 # for `test_portable.jl`; FFTW is the oracle `test_gravity.jl` checks the Poisson
-# solvers against (never a dependency of the package: multigrid is the solver);
+# solvers against, and supplies the transforms of `FFTPoisson` on the CPU (never a
+# dependency of the package: multigrid is the default solver);
 # HDF5 is for the HDF5 table reader of `test_cooling.jl` (a weak dependency);
 # Aqua and ExplicitImports are the checkers of `test_quality.jl`.
 [deps]

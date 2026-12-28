@@ -112,7 +112,7 @@ The check of the transliteration, on the central line at $32^3$:
 | max relative difference | $7.29\times10^{-6}$ | $3.61\times10^{-6}$ | $1.79\times10^{-6}$ |
 | ratio | | 2.02 | 2.01 |
 
-The potential of the initial state agrees with Quokka's to $2.2\times10^{-11}$, which checks the transliteration of James's method. Run in Quokka's order and with Quokka's current HLLC, which differs from Honghu's in its carbuncle blending and its Roe-averaged sound speed, Honghu reproduces Quokka to round-off for the first 10 steps (the tests hold it to $10^{-11}$ at $16^3$). After that a difference starts in the near-vacuum cells at the walls and grows there; its cause is not found yet (`future.md`). With Honghu's own HLLC the HLLC difference dominates. The difference of the Strang kicks from Quokka's ordering alone, measured at $16^3$ and $t = 0.004$ before the wall cells matter, is first order in $\Delta t$, as [section 2.4 of Self-gravity](gravity.md#the-kick-and-the-time-step) says.
+The potential of the initial state agrees with Quokka's to $2.2\times10^{-11}$, which checks the transliteration of James's method. Run in Quokka's order and with Quokka's current HLLC, which differs from Honghu's in its carbuncle blending and its Roe-averaged sound speed, Honghu reproduces Quokka to round-off for the first 10 steps (the tests hold it to $10^{-11}$ at $16^3$). After that a difference starts in the near-vacuum cells at the walls and grows there; its cause is not found yet (`future.md`). With Honghu's own HLLC the HLLC difference dominates. The difference of the Strang kicks from Quokka's ordering alone, measured at $16^3$ and $t = 0.004$ before the wall cells matter, is first order in $\Delta t$, as [section 2.5 of Self-gravity](gravity.md#the-kick-and-the-time-step) says.
 
 ## 4. Isothermal atmosphere
 
@@ -216,11 +216,35 @@ What the tolerance buys: the solver's share of the error, the $L_1$ norm of the 
 
 Under AMReX's rule the sphere's solver error grows with the resolution: the second solve of James's method has boundary values, and a cold start's residual carries them over $\Delta x^2$, 52, 274 and 1313 times the source at $32^3$, $64^3$ and $128^3$, so the target loosens as the grid is refined. Relative to the source it is at most 0.2% of the truncation error at `reltol = 1e-5`, for two to four more V-cycles. A periodic box has no boundary values, and a warm start a residual below the source, so there the two rules are the same. The default `reltol = 1e-5` is the loosest of these that keeps the solver's share at or below 10% of the truncation error on both problems at both resolutions.
 
-## 7. What the unit tests check
+## 7. The solvers compared
+
+The three choices of [`SelfGravity`](reference/gravity.qmd#SelfGravity)`(solver = ...)` ([The FFT solver and the choice of solver](gravity.md#the-fft-solver-and-the-choice-of-solver)). First the isolated uniform sphere of [§1](#analytic-potentials), at the default tolerance, by James's method with multigrid, and by FFT with the lattice's Green's function, which Honghu uses, and with the continuum's $-1/(4\pi r)$ sampled at the cell separations (Hockney & Eastwood 1988; at zero separation, its average over the cell):
+
+| | $L_1$ error of $\phi$, $32^3$ | $64^3$ | $128^3$ | $L_1$ error of $\lvert\mathbf g\rvert$, $32^3$ | $64^3$ | $128^3$ | $\max\lvert L\phi - f\rvert$, $128^3$ |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| James, multigrid (default; Quokka's method) | $3.61\times10^{-6}$ | $8.67\times10^{-7}$ | $1.99\times10^{-7}$ | $1.58\times10^{-4}$ | $3.78\times10^{-5}$ | $9.77\times10^{-6}$ | $1.3\times10^{-6}$ |
+| FFT, lattice Green's function | $3.40\times10^{-6}$ | $9.54\times10^{-7}$ | $2.09\times10^{-7}$ | $1.57\times10^{-4}$ | $3.74\times10^{-5}$ | $9.56\times10^{-6}$ | $2.0\times10^{-12}$ |
+| FFT, continuum Green's function | $9.21\times10^{-6}$ | $2.54\times10^{-6}$ | $5.79\times10^{-7}$ | $2.52\times10^{-4}$ | $6.26\times10^{-5}$ | $1.61\times10^{-5}$ | $1.1\times10^{-1}$ |
+
+All three converge at second order. With the lattice's Green's function the FFT has the errors of the multigrid, and satisfies the difference equations to round-off. The continuum's gives 2.5 to 2.9 times the error in $\phi$ and 1.6 to 1.7 times that in $\mathbf g$ on this problem, and a potential that is not a solution of $L\phi = f$ ($f = 1$ in the sphere), so a run would depend on the solver chosen.
+
+What gravity adds to a step, over 20 steps at $64^3$ on 8 threads (AMD EPYC 7413), FFTW on 8 threads too:
+
+| | step without gravity | multigrid | FFT | auto | solves per step, auto |
+|:---|---:|---:|---:|---:|---:|
+| Jeans wave, periodic | 22.7 ms | 31.8 ms | 4.1 ms | 4.0 ms | 1 |
+| spherical collapse, isolated | 28.6 ms | 10.0 ms | 9.7 ms | 0.7 ms | 0.05 |
+| Sedov blast, isolated | 18.2 ms | 76.9 ms | 12.8 ms | 14.0 ms | 1 |
+
+`:auto` is the cheapest or within the noise of it on each: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes both tables.
+
+## 8. What the unit tests check
 
 The unit tests check:
 
 - multigrid equal to FFTW's solution of the same discrete equations, periodic and with $\phi = 0$ faces, and the same to the bit on one thread and many;
+- the FFT solver equal to a converged multigrid solve, periodic, mixed (`maxorder = 2`) and in 1D, 2D and 3D; isolated, its potential solving the difference equations to round-off, and James's method within a bound of it; the lattice's Green's function against its defining equation and known values;
+- a run with `:multigrid`, `:fft` and `:auto` giving the same state to the tolerance, and `:auto` solving exactly when the density has moved by more than the tolerance since the last solve, small changes adding up;
 - second-order convergence for every boundary order $p$, the sphere, the 2D disk, the 1D slab equal to its discrete Green's function sum, and a symmetric source giving a symmetric potential;
 - the kick changes only momentum and kinetic energy (density, scalars, field and pressure untouched), and on a periodic box conserves momentum to the solver's residual;
 - one solve per step, and a new one after any change of density between steps, a floor included;

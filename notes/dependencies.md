@@ -20,11 +20,18 @@ extension mechanism makes that free: the methods appear when the user loads the
 package and are absent otherwise. `src/plotting.jl` is the pattern — stubs and
 docstrings in `src/`, implementations in `ext/`, and a fallback that tells the
 caller which package to load rather than throwing `MethodError`. **`Plots`** is
-the worked example, and now the only one: the four plotting entry points live in
+the worked example: the four plotting entry points live in
 `ext/HonghuPlotsExt.jl`, and a compute node never pays for the ~100-package
 plotting stack.
 
-`OrdinaryDiffEq` used to be the second, and is not any more. It is a hard
+**`AbstractFFTs`** is another weak dependency, for `SelfGravity(solver = :fft)` and
+`:auto`. It is the interface that FFTW, AMDGPU and CUDA all implement and load, so one
+extension serves the CPU and every device without naming any of them, and a run on a GPU
+needs no further package. FFTW itself is not a dependency: a user who wants the FFT solver
+on the CPU loads it, and the default solver needs no transform. The suite has FFTW in
+`test/ka`, as the reference solution for the multigrid and for the solver's own tests.
+
+`OrdinaryDiffEq` used to be another, and is not any more. It is a hard
 dependency, and the reasoning is worth keeping because it is what the tiers
 actually mean:
 

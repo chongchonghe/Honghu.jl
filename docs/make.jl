@@ -35,7 +35,7 @@ const PAGES = [
                 ["eos.jl", "hydro_system.jl", "dual_energy.jl", "tiling.jl", "limiters.jl", "reconstruction.jl", "flattening.jl",
                  "riemann/", "turbulence.jl"]),
     "mhd" => ("Magnetohydrodynamics", ["magnetic_field.jl", "mhd_system.jl", "boris.jl"]),
-    "gravity" => ("Self-gravity", ["gravity.jl", "poisson.jl", "openbc.jl"]),
+    "gravity" => ("Self-gravity", ["gravity.jl", "poisson.jl", "openbc.jl", "fft_poisson.jl"]),
     "particles" => ("Particles", ["particles.jl", "particle_mesh.jl", "sinks.jl", "supernova.jl"]),
     "radiation" => ("Radiation transport",
                     ["radiation_system.jl", "riemann_radiation.jl", "planck.jl", "opacity.jl"]),
