@@ -76,6 +76,48 @@ A run that saves to one checkpoint name again and again keeps only its last. A c
 
 Old runs take disk space until you delete them: `rm kh/*_old*` removes all of them, and `rm kh/*_old20261227T031522Z-3F9A1C07*` one. Two simulations that run at the same time need a `basename` or a folder each.
 
+### Start from a Quokka run
+
+[`read_quokka`](reference/output.qmd#read_quokka) reads the gas of a Quokka
+checkpoint (`chk*`) or plotfile (`plt*`), the whole domain or a cuboid of it:
+density, momentum, total energy and the passive scalars, with Quokka's time and
+step. [`quokka_to_checkpoint`](reference/output.qmd#quokka_to_checkpoint) writes
+it as a Honghu checkpoint, and
+[`load_quokka!`](reference/output.qmd#load_quokka-bang) loads it straight into a
+simulation. A checkpoint holds no geometry, so it needs the run's inputs file (or
+`xlo` and `xhi`); a plotfile carries its own.
+
+```julia
+using Honghu
+pc = Honghu.CGS.parsec
+# a 64-cell cube around (500 pc, 500 pc, 0), from a run in cgs
+file, s = quokka_to_checkpoint("run1/chk0766219", "restart"; inputs = "TallBoxSf.in",
+                               center = [500pc, 500pc, 0.0], box_size = 64)
+sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars,
+                 eos = IdealGas(gamma = 5 / 3))  # the gamma and the other physics of the run
+load_checkpoint!(sim, file)
+```
+
+For cold, fast-moving gas give the simulation `dual_energy = DualEnergy()`. Quokka keeps
+the temperature of such gas in an internal energy, Honghu in an entropy, and both
+ways of loading compute the one from the other. A plotfile without the field
+`gasInternalEnergy` gives a warning: the temperature is then the small difference of
+total and kinetic energy, which can be wrong in cold, fast-moving gas. A checkpoint always has it.
+For a run with `hydro.use_dual_energy = 0` pass `inputs`, for a plotfile too: its internal
+energy lacks the heat of shocks, and is then left out. If it was switched off on the command
+line, which the inputs file does not show, pass `internal_energy = false`.
+
+The cuboid is `corner` or `center`, and `box_size`. Integers are cells, counted
+from 1 (AMReX's index plus 1); floats are coordinates: the size is
+rounded to whole cells and the corner to the nearest cell face, and `s.xlo` and
+`s.xhi` give the box that was read. Without them the whole domain is read. Not read are derived plotfile
+fields, AMR levels above 0 and particles; radiation, dust, magnetic fields and isothermal runs are refused. A `gamma` other than
+Quokka's gives a warning, and so does output of before December 2026, which does not say its
+`gamma`: check yourself that such a run was not isothermal.
+The checkpoint loads only into a simulation without particles and turbulence
+driving; `load_quokka!` also takes one that has them. Either way the snapshots of
+`run!` start at `data_00000.vti`.
+
 ## Plot and animate
 
 `field(sim, name)` returns any named quantity as a plain `(nx, ny, nz)` array, with its label, and needs no plotting package:
