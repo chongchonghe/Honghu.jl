@@ -72,7 +72,11 @@ const _ENTROPY_ULPS = 8
 
 # Raised to `gamma - 1` twice a stage in every cell: `exp` of a `log` costs a device half of
 # what `^` does, and its error, a few units of round-off, is far below the scheme's.
-@inline _rho_gamma(rho, gm1) = rho * exp(gm1 * log(rho))
+# `rho^gamma` itself is never formed: in single precision it underflows at the densities of
+# interstellar gas in CGS units, where `K`, `rho` and `rho^(gamma - 1)` do not.
+@inline _rho_gm1(rho, gm1) = exp(gm1 * log(rho))
+@inline _entropy(rho, p, w) = p / rho / w           # `w` from `_rho_gm1`
+@inline _entropy_pressure(rho, K, w) = K * w * rho
 
 # The arrays of the formalism (`sim.hw.dual`). `K[1, ...]` is the state, `K = p / rho^gamma`,
 # in an array of its own: as a sixth row of the gas state it would cost every pass over the
@@ -140,11 +144,11 @@ end
         s, E = S[1, i, j, k], U[IEGAS, i, j, k]
         if compare | !(s > 0)
             rho, p = prim[IRHO, i, j, k], prim[IPRE, i, j, k]
-            w = _rho_gamma(rho, gm1)
+            w = _rho_gm1(rho, gm1)
             # false for a NaN of a ghost cell never filled, too
-            same = (s > 0) & (abs(internal_energy(eos, rho, p) - internal_energy(eos, rho, s * w)) <=
+            same = (s > 0) & (abs(internal_energy(eos, rho, p) - internal_energy(eos, rho, _entropy_pressure(rho, s, w))) <=
                               _ENTROPY_ULPS * eps(T) * E)
-            same || (S[1, i, j, k] = p / w)
+            same || (S[1, i, j, k] = _entropy(rho, p, w))
         end
         S[2, i, j, k] == E || (S[2, i, j, k] = E)
     end
@@ -228,11 +232,11 @@ end
     (rho > 0) & isfinite(E) || return zero(T), E, false
     bulk = (mx * mx + my * my + mz * mz) / (2rho) + emag
     eint = E - bulk
-    w = _rho_gamma(rho, gm1)
-    eint > eta * scale && return pressure(eos, rho, eint) / w, E, false
+    w = _rho_gm1(rho, gm1)
+    eint > eta * scale && return _entropy(rho, pressure(eos, rho, eint), w), E, false
     K = rhoK > 0 ? rhoK / rho : K0
     K > 0 || return zero(T), E, false
-    return K, bulk + internal_energy(eos, rho, K * w), true
+    return K, bulk + internal_energy(eos, rho, _entropy_pressure(rho, K, w)), true
 end
 
 """

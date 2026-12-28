@@ -173,15 +173,23 @@ with 8 CPUs (`srun -c8`), which the CPU reference uses.
 julia --project=test/amdgpu -t 8 test/amdgpu/sinks_gpu.jl [steps]
 ```
 
-`scalars_bcs_gpu.jl` checks three cases against the CPU, 500 steps at 64^3 each, to
+`scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
 `1e-10` of each variable's scale, then measures each at `n^3` (default 256): a periodic
 blast with two mass scalars, and the same gas with an inflow held at a constant state
 (`Fixed`), faces held at a state of position and time (`FunctionBC`), outflow and
-reflecting faces, and a user source of one cell (`CellSource`); and cold gas stirred at
-Mach 1000 with `DualEnergy`:
+reflecting faces, and a user source of one cell (`CellSource`):
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/scalars_bcs_gpu.jl [n] [steps]
+```
+
+`dual_energy_gpu.jl` runs cold gas with `DualEnergy`: stirred at Mach 1000, and in a strong
+field with MHD, on the GPU and on the CPU with two and with three stages a step, the entropy
+compared too; then the throughput of gas stirred at up to Mach 21 at `n^3` (default 256),
+hydrodynamics and MHD, with and without `DualEnergy`: what it costs where cells use it:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/dual_energy_gpu.jl [n] [steps]
 ```
 
 `sn_gravity_gpu.jl` runs the project's target: the supernova remnant of `sn_remnant`

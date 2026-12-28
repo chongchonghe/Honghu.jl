@@ -57,6 +57,41 @@ end
     @test Honghu.default_metrics(_P.cold_compression).entropy_error(sim) < 1e-8
 end
 
+@testset "the entropy is advected with the gas, whatever the stages" begin
+    # A sine of entropy carried once around the box at Mach 1000 and more, where the entropy
+    # gives every cell its pressure. A stage that read the entropy of another stage would
+    # carry it at the wrong speed, or not at all.
+    for (integrator, cfl) in ((SSPRK2(), 0.3), (SSPRK3(), 0.3), (ForwardEuler(), 0.02)), mhd in (false, true)
+        sim = Simulation(; n=(64, 1, 1), boundaries=Boundaries(Periodic()), reconstruction=PLM(), integrator,
+                         cfl, mhd, dual_energy=DualEnergy())
+        ic(x, y, z) = (rho=1.0, vx=1.0, p=4e-7 * (1 + 0.5sinpi(2x)))
+        set_initial_conditions!(ic, sim)
+        p0 = primitives(sim)[5, :, 1, 1]
+        run!(sim; tmax=1.0, verbose=false)
+        @test nrepaired(sim) == 0
+        # the truncation error of PLM at 64 cells: measured 0.0035
+        @test Honghu.relative_l1(primitives(sim)[5, :, 1, 1], p0) < 0.01
+        # The entropy stored is that of the new state, not of the step before: a stale one
+        # would be reset from `E`, which costs it digits and shows nowhere else. `E` holds the
+        # pressure to 1e-9 here; a step moves it by 1e-3.
+        q = primitives(sim)
+        K = view(sim.hw.dual.K, 1, Honghu.interior_box(sim.grid)...)
+        @test K ≈ q[5, :, :, :] ./ q[1, :, :, :] .^ sim.eos.gamma rtol = 1e-7
+    end
+end
+
+@testset "single precision at interstellar densities" begin
+    # rho^gamma is below the smallest normal Float32 here; rho^(gamma - 1) is not
+    sim = Simulation(; n=(32, 1, 1), T=Float32, eos=IdealGas(gamma=5.0f0 / 3, cv=1.0f0),
+                     boundaries=Boundaries(Periodic()), dual_energy=DualEnergy())
+    set_initial_conditions!((x, y, z) -> (rho=1.0f-24, vx=2.0f6 * sinpi(2x), p=1.0f-14), sim)
+    foreach(_ -> step!(sim), 1:5)
+    @test nrepaired(sim) == 0
+    # the flow has hardly moved: the pressure is still of its first size
+    @test all(p -> 1.0f-15 < p < 1.0f-13, primitives(sim)[5, :, 1, 1])
+    @test all(isfinite, view(sim.hw.dual.K, 1, Honghu.interior_box(sim.grid)...))
+end
+
 @testset "cold compression in a strong field" begin
     # plasma beta 1.3e-7, with the ideal solver, the diffusive one, and the Boris correction
     for kw in ((;), (; riemann=LLFMHD()), (; reconstruct_eint=true), (; flattening=true),
