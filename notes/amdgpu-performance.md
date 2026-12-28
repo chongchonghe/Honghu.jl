@@ -359,7 +359,7 @@ the best of three runs of 30 steps, but for the last row.
 | the entropy as a sixth row of the state, chosen in passes of its own | 450.8 | 232.6 | 214.1 | 101.8 |
 | the entropy in an array of its own, chosen in the update kernel | 450.8 | 397.5 | 214.1 | 197.5 |
 | ... and no stage copies a state or the entropy | 474.1 | 424.2 | 224.6 | 205.4 |
-| the same over 500 steps (`linear_wave_gpu.jl`) | 477.4 | 414.6 | 216.8 | 199.4 |
+| the final code, over 500 steps (`linear_wave_gpu.jl`) | 474.5 | 414.3 | 217.4 | 198.7 |
 
 What was kept:
 
