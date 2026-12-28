@@ -14,7 +14,8 @@ momentum.
 The numbers of `docs/performance.md` were measured on a workstation node with an MI210,
 from a checkout of Quokka `ee7e2ed80` with its submodules. ROCm 10.2 comes complete with
 AMDGPU.jl, as an artifact in `~/.julia/artifacts` (the folder with `bin/hipcc`), and Quokka's `<format>`
-needs the C++ library of GCC 13 or later, given here by the folder of its `crtbegin.o`:
+needs the C++ library of GCC 13 or later, given here by the folder of its `crtbegin.o`
+and that of its `libstdc++.so`:
 
 ```bash
 cp -r test/amdgpu/quokka_SNRemnant $QUOKKA/src/problems/SNRemnant   # CMakeLists of problems globs it
@@ -25,8 +26,10 @@ cd $QUOKKA && mkdir -p build/hip && cd build/hip
 cmake -S ../.. -B . -DCMAKE_BUILD_TYPE=Release -DQUOKKA_PYTHON=OFF -DAMReX_GPU_BACKEND=HIP \
       -DAMReX_AMD_ARCH=gfx90a -DAMReX_SPACEDIM=3 -DCMAKE_PREFIX_PATH=$ROCM_PATH \
       -DCMAKE_C_COMPILER=$ROCM_PATH/lib/llvm/bin/clang -DCMAKE_CXX_COMPILER=$ROCM_PATH/bin/hipcc \
-      -DCMAKE_C_FLAGS=--gcc-install-dir=<GCC 13> -DCMAKE_CXX_FLAGS=--gcc-install-dir=<GCC 13> -G Ninja
+      -DCMAKE_C_FLAGS=--gcc-install-dir=<GCC 13> -DCMAKE_CXX_FLAGS=--gcc-install-dir=<GCC 13> \
+      -DCMAKE_EXE_LINKER_FLAGS="-L<GCC 13 libstdc++> -Wl,-rpath,<GCC 13 libstdc++>" -G Ninja
 ninja SNRemnant
+export LD_LIBRARY_PATH=$ROCM_PATH/lib:<MPI>/lib:$LD_LIBRARY_PATH    # for the run
 ```
 
 There, `mpirun -n 1` takes the place of `srun -n1` below. On Setonix (ROCm 6.4.1), build it

@@ -176,13 +176,13 @@ julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl            # 2
 
 ## A test run on a CPU and GPU node
 
-The test suite, the default checks of the `test/amdgpu/` scripts on the GPU and on the CPU, and two CPU benchmarks (`test/benchmarks_athenak.jl` and `test/benchmarks_parallel.jl`), run on 2026-12-28. The GPU scripts ran at commit `a894768` of [pull request 107](https://github.com/chongchonghe/Honghu.jl/pull/107), whose later commits change only `DualEnergy`, and the suite and the benchmarks at its last, `a02eb02`. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5. This is the record of one run on one machine, which no figure target makes; `test/ci-gpu.sh` runs the GPU scripts. Everything that ran passed:
+The test suite, the default checks of the `test/amdgpu/` scripts on the GPU, and two CPU benchmarks (`test/benchmarks_athenak.jl` and `test/benchmarks_parallel.jl`), run on 2026-12-28. The GPU scripts ran at commit `a894768` of [pull request 107](https://github.com/chongchonghe/Honghu.jl/pull/107), whose later commits change only `DualEnergy`, and the suite and the benchmarks at its last, `a02eb02`. The node has two AMD EPYC 7413 CPUs (Zen 3, 24 cores each) and one AMD Instinct MI210 (gfx90a, 64 GB), with ROCm 10.2, AMDGPU.jl 2.13.1 and Julia 1.13.5. This is the record of one run on one machine, which no figure target makes; `test/ci-gpu.sh` runs the GPU scripts. Everything that ran passed:
 
 | Run | Result |
 |:---|:---|
-| Test suite, Julia 1.10 | 5953 of 5953 tests pass |
-| Test suite, Julia 1.13 | 5954 of 5954 tests pass |
-| Test suite, Julia 1.13, bounds checking on | 5840 of 5840 tests pass (without `test_performance.jl`) |
+| Test suite, Julia 1.10 | 31848 of 31848 tests pass |
+| Test suite, Julia 1.13 | 31852 of 31852 tests pass |
+| Test suite, Julia 1.13, bounds checking on | 31727 of 31727 tests pass (without `test_performance.jl`) |
 | `test/amdgpu/` on the GPU, against `CPUThreads` | 15 of 15 scripts pass |
 
 This record does not cover:
