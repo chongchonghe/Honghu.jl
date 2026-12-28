@@ -97,13 +97,19 @@ sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars)  # 
 load_checkpoint!(sim, file)
 ```
 
+For cold, fast-moving gas give the simulation `dual_energy = DualEnergy()`. Quokka keeps
+the temperature of such gas in an internal energy, Honghu in an entropy, and both
+ways of loading compute the one from the other. A plotfile without the field
+`gasInternalEnergy` gives a warning: the temperature there is then the small difference of
+total and kinetic energy, and wrong in cold, fast-moving gas. A checkpoint always has it.
+
 The cuboid is `corner` or `center`, and `box_size`. Integers are cells, counted
 from 1 (AMReX's index plus 1); floats are coordinates: the size is
 rounded to whole cells and the corner to the nearest cell face, and `s.xlo` and
 `s.xhi` give the box that was read. Without them the whole domain is read. Not read are derived plotfile
 fields, AMR levels above 0 and particles; radiation, dust and magnetic fields are refused.
-The checkpoint loads only into a simulation without particles, turbulence driving
-and `DualEnergy`; `load_quokka!` also takes one that has them. Either way the snapshots of
+The checkpoint loads only into a simulation without particles and turbulence
+driving; `load_quokka!` also takes one that has them. Either way the snapshots of
 `run!` start at `data_00000.vti`.
 
 ## Plot and animate

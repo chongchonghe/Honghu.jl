@@ -139,6 +139,14 @@ function quokka()
     dev.t == a.t == s.t && dev.step == a.step == s.step && nrepaired(dev) == nrepaired(a) > 0 || (w = Inf)
     foreach(_ -> (step!(a); step!(dev)), 1:3)
     w1, same1 = state_diff(host_sim(dev), a)
+    # the entropy of `DualEnergy`, for gas whose energy is nearly all kinetic
+    s.U[2, :, :, :] .= 1e7 .* s.U[1, :, :, :]
+    s.U[3:4, :, :, :] .= 0
+    s.U[5, :, :, :] .= s.U[1, :, :, :] .* 5e13 .+ s.eint
+    cold() = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars, dual_energy=DualEnergy(),
+                        boundaries=Boundaries(Periodic()), flush_subnormals=false)
+    ca, cdev = load_quokka!(cold(), s), load_quokka!(Honghu.on_backend(cold(), DEVICE), s)
+    any(>(0), ca.hw.dual.K) && Array(cdev.hw.dual.K) == ca.hw.dual.K && Array(cdev.U) == ca.U || (w = Inf)
     @printf("load_quokka! %.2e, after 3 more steps %.2e\n", w, w1)
     return record_agreement!(TEST, "16x8x8", "load_quokka!", 3, same && same1, max(w, w1), TOL)
 end

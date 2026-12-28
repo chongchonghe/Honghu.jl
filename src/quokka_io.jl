@@ -25,6 +25,8 @@ Fields:
 
   - `U` : the conserved state of the interior cells, `(NHYDRO + nscalars, nx, ny, nz)`:
     density, momentum, total energy, then the conserved scalar densities `rho X_s`
+  - `eint` : Quokka's internal energy density, `(nx, ny, nz)`, for the entropy of a
+    [`DualEnergy`](@ref); `nothing` from a plotfile without `gasInternalEnergy`
   - `n`, `xlo`, `xhi` : the cuboid's cell counts and physical extent, the
     `n`, `xlo` and `xhi` of the `Simulation` to load it into
   - `cell_lo` : the cuboid's first cell in the Quokka domain, counted from 1
@@ -37,6 +39,7 @@ Fields:
 """
 struct QuokkaSnapshot{T}
     U::Array{T,4}
+    eint::Union{Nothing,Array{T,3}}
     n::NTuple{3,Int}
     xlo::NTuple{3,Float64}
     xhi::NTuple{3,Float64}
@@ -226,8 +229,8 @@ function _read_fab!(U::Array{T,4}, file, offset, vlo, vhi, rlo, rhi, comps) wher
     return nothing
 end
 
-# The file's component (0-based) behind each row of Honghu's state, and the number
-# of scalars. A variable that would be lost or mistaken for another is an error, or, where the
+# The file's component (0-based) behind each row of Honghu's state, the number
+# of scalars, and the component of the internal energy or `nothing`. A variable that would be lost or mistaken for another is an error, or, where the
 # file cannot tell, a warning.
 function _quokka_components(h, ncomp, dir, nscalars)
     if h.kind === :checkpoint
@@ -248,7 +251,7 @@ function _quokka_components(h, ncomp, dir, nscalars)
         ns == extra || throw(ArgumentError(
             "$dir has $extra components after the 6 hydro variables, not $ns scalars: a " *
             "checkpoint with other variables is not read"))
-        return [0:4; 6:5+ns], ns
+        return [0:4; 6:5+ns], ns, 5
     end
     names = h.names
     # Quokka's own names (`defineComponentNames`; without the group in files of before October
@@ -266,7 +269,11 @@ function _quokka_components(h, ncomp, dir, nscalars)
     # a problem may give its scalars names of its own
     left = setdiff(names, want, ("gasInternalEnergy", "temperature", "gpot"))
     isempty(left) || @warn "$dir has fields that are not read: $(join(left, ", "))"
-    return indexin(want, names) .- 1, ns
+    e = findfirst(==("gasInternalEnergy"), names)
+    e === nothing && @warn "$dir has no internal energy (gasInternalEnergy): it is taken as the " *
+                           "total less the kinetic energy, so the temperature will be wrong in " *
+                           "cold, fast-moving gas. A checkpoint of the run has it."
+    return indexin(want, names) .- 1, ns, e === nothing ? nothing : e - 1
 end
 
 """
@@ -311,12 +318,15 @@ A checkpoint stores no geometry: give `xlo` and `xhi` (Quokka's
 `geometry.prob_lo` and `prob_hi`), or `inputs`, the path of the run's inputs
 file, which holds them. A plotfile carries its own, which these override.
 
+Quokka's dual-energy scheme evolves the internal energy, Honghu's
+[`DualEnergy`](@ref) an entropy. The snapshot keeps the internal energy, and loading
+it into a simulation with `DualEnergy` computes the entropy from it. A checkpoint
+always holds it. A plotfile may not (`gasInternalEnergy`): the total less the kinetic
+energy then stands in, with a warning, since that difference is wrong in cold,
+fast-moving gas.
+
 What is not read:
 
-  - the auxiliary internal energy of Quokka's dual-energy scheme. Nothing is lost:
-    after every stage Quokka writes it into the total energy of the cells that
-    use it (`SyncDualEnergy`), so the total less the kinetic energy is the
-    internal energy in cold, fast gas too;
   - derived plotfile fields (`temperature`, `gpot`, ...); one that is none of Quokka's
     own is named in a warning, since a problem may rename its scalars;
   - levels above 0 of an AMR run, with a warning: AMReX averages the fine levels
@@ -337,7 +347,7 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     h.finest > 0 && @warn "$dir has $(h.finest + 1) levels; reading level 0 only"
     parts = filter(p -> endswith(p, "_particles") && isdir(joinpath(dir, p)), readdir(dir))
     isempty(parts) || @warn "$dir holds particles ($(join(parts, ", "))), which are not read"
-    comps, ns = _quokka_components(h, v.ncomp, dir, nscalars)
+    comps, ns, ceint = _quokka_components(h, v.ncomp, dir, nscalars)
 
     dlo = reduce((a, b) -> min.(a, b), first.(v.boxes))
     dhi = reduce((a, b) -> max.(a, b), last.(v.boxes))
@@ -362,16 +372,20 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     lo, n = _quokka_region(N, plo, dx; corner, center, box_size)
 
     U = Array{T,4}(undef, NHYDRO + ns, n...)
+    e = Array{T,4}(undef, 1, (ceint === nothing ? (0, 0, 0) : n)...)
     rlo = dlo .+ lo .- 1
     rhi = rlo .+ n .- 1
     Threads.@threads :dynamic for b in eachindex(v.boxes)
         _read_fab!(U, v.fabs[b][1], v.fabs[b][2], v.boxes[b][1], v.boxes[b][2], rlo, rhi, comps)
+        ceint === nothing ||
+            _read_fab!(e, v.fabs[b][1], v.fabs[b][2], v.boxes[b][1], v.boxes[b][2], rlo, rhi, [ceint])
     end
+    eint = ceint === nothing ? nothing : reshape(e, n)
 
     # the domain's own faces where the cuboid reaches them, so the whole box keeps its extent to the bit
     rxlo = ifelse.(lo .== 1, plo, plo .+ (lo .- 1) .* dx)
     rxhi = ifelse.(lo .+ n .- 1 .== N, phi, plo .+ (lo .+ n .- 1) .* dx)
-    return QuokkaSnapshot{T}(U, n, rxlo, rxhi, lo, N, plo, phi, h.t, h.dt, h.step, ns, h.kind, dir)
+    return QuokkaSnapshot{T}(U, eint, n, rxlo, rxhi, lo, N, plo, phi, h.t, h.dt, h.step, ns, h.kind, dir)
 end
 
 """
@@ -386,6 +400,11 @@ continues the Quokka run in Honghu. Build `sim` with the snapshot's grid and sca
 the physics of the Quokka run; `sim` may be on a GPU. Its particles are left as they
 are. Turbulence driving starts a random sequence of its own, and a simulation whose
 driving has already begun is refused.
+
+With a [`DualEnergy`](@ref), which a run of cold, fast-moving gas should have, the entropy is
+set from Quokka's internal energy, by Quokka's own rule (`SyncDualEnergy`): where the
+total less the kinetic energy is under 1e-3 of the total, the internal energy counts and the total
+energy is rewritten to match, and elsewhere the total energy counts.
 
 Like [`set_initial_conditions!`](@ref) it fills the ghost cells from the boundary
 conditions of `sim` and applies its floors. Like [`load_checkpoint!`](@ref) it makes
@@ -411,6 +430,7 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
     U = _host_array(sim.U)
     _set_interior!(U, g, s.U)
     U === sim.U || copyto!(sim.U, U)
+    set_entropy!(sim, s.eint)
     sim.t, sim.dt, sim.step = T(s.t), T(s.dt), s.step
     # another run, as in `load_checkpoint!`; no Honghu run comes before it
     sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
@@ -426,6 +446,7 @@ _set_interior!(U, g::CartesianGrid, src) =
 
 """
     quokka_to_checkpoint(path, out; nghost = 3, T = Float64, kwargs...) -> (file, snapshot)
+    quokka_to_checkpoint(snapshot::QuokkaSnapshot, out; nghost = 3) -> (file, snapshot)
 
 Convert a Quokka checkpoint or plotfile, or a cuboid of it, into a Honghu
 checkpoint `out` (`.honghu` is added) that [`load_checkpoint!`](@ref) restores,
@@ -447,17 +468,21 @@ load_checkpoint!(sim, file)
 ```
 
 `nghost` must be the simulation's `sim.grid.ng[1]`: 3 for the default PPM, 2 for
-PLM, 4 with `flattening = true`. The file holds no particles, turbulence driving or
-entropy of a [`DualEnergy`](@ref), and `load_checkpoint!` refuses it for a simulation
-with any of them: use [`load_quokka!`](@ref) for those.
+PLM, 4 with `flattening = true`. The file holds neither particles nor turbulence
+driving, and `load_checkpoint!` refuses it for a simulation with either: use
+[`load_quokka!`](@ref) for those. It holds Quokka's internal energy, from which
+`load_checkpoint!` sets the entropy of a [`DualEnergy`](@ref) as `load_quokka!` does;
+a simulation without one loads the same file.
 
 The file has a run ID of its own ([`run_id`](@ref)). As with [`save_checkpoint`](@ref),
 a file that is already at `out` is renamed, not replaced, so converting again and again
 to one name leaves a file each time.
 """
-function quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost::Integer=3,
-                              T::Type{<:AbstractFloat}=Float64, kwargs...)
-    s = read_quokka(path; T, kwargs...)
+quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost::Integer=3,
+                     T::Type{<:AbstractFloat}=Float64, kwargs...) =
+    quokka_to_checkpoint(read_quokka(path; T, kwargs...), out; nghost)
+
+function quokka_to_checkpoint(s::QuokkaSnapshot{T}, out::AbstractString; nghost::Integer=3) where {T}
     g = CartesianGrid(; n=s.n, xlo=s.xlo, xhi=s.xhi, nghost, T)
     U = _set_interior!(allocate(g, size(s.U, 1)), g, s.U)
     # any valid state will do: the simulation fills the ghost cells from its boundary conditions
@@ -468,7 +493,8 @@ function quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost:
         _write_turbulence(f, nothing)
         write(f, U)
         write(f, Int64(0))      # no particle sets
-        _write_runs(f, [now]; converted=true)
+        s.eint === nothing || write(f, s.eint)
+        _write_runs(f, [now]; note=_CONVERTED * (s.eint === nothing ? "" : _WITH_EINT))
     end
     return fn, s
 end

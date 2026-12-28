@@ -93,10 +93,10 @@ end
     end
     @test_throws "no field gasEnergy" edited(d -> sub(d, "Header", "gasEnergy" => "E"), "plt0000004")
     # derived fields whose names begin alike are not those
-    s = @test_logs (:warn, r"not read: radial_velocity") edited(d -> sub(d, "Header", "gasInternalEnergy" => "radial_velocity"), "plt0000004")
-    @test s.U == read_quokka(joinpath(BLAST, "plt0000004")).U
+    s = @test_logs (:warn, r"not read: radial_velocity") (:warn, r"no internal energy.*wrong in cold") edited(d -> sub(d, "Header", "gasInternalEnergy" => "radial_velocity"), "plt0000004")
+    @test s.U == read_quokka(joinpath(BLAST, "plt0000004")).U && s.eint === nothing
     # a scalar that the problem has named cannot be told from a derived field
-    s = @test_logs (:warn, r"not read: metals") edited(d -> sub(d, "Header", "gasInternalEnergy" => "metals"), "plt0000004")
+    s = @test_logs (:warn, r"not read: metals") (:warn, r"no internal energy") edited(d -> sub(d, "Header", "gasInternalEnergy" => "metals"), "plt0000004")
     @test s.nscalars == 0
     @test_throws "magnetic field" edited(d -> touch(joinpath(d, "Level_0", "Face_x_H")), "chk0000004")
     @test_throws "radiation" edited(d -> sub(d, "metadata.yaml", "constants:" => "constants:\n  a_rad: 7.5e-15"), "chk0000004")
@@ -104,7 +104,7 @@ end
     h = (; kind=:checkpoint, names=nothing)
     chk = joinpath(BLAST, "chk0000004")
     @test_throws "pass nscalars = 4" Honghu._quokka_components(h, 10, chk, nothing)
-    @test Honghu._quokka_components(h, 10, chk, 4) == ([0, 1, 2, 3, 4, 6, 7, 8, 9], 4)
+    @test Honghu._quokka_components(h, 10, chk, 4) == ([0, 1, 2, 3, 4, 6, 7, 8, 9], 4, 5)
     @test Honghu._quokka_components(h, 9, chk, nothing)[2] == 3
 end
 
@@ -147,22 +147,60 @@ end
     step!(turb)
     @test turb.turbulence.step >= 0 && all(isfinite, turb.U)
     @test_throws "already begun" load_quokka!(turb, s)
-    # a snapshot has no entropy: a simulation with `DualEnergy` takes that of the energy loaded,
-    # whatever it held before. Round-off: an entropy that agrees with the energy to that is kept.
-    dual() = make(boundaries=Boundaries(Periodic()), dual_energy=DualEnergy())
-    fresh, used = load_quokka!(dual(), s), load_quokka!(dual(), s)
-    foreach(_ -> step!(used), 1:3)
-    load_quokka!(used, s)
-    @test used.U[:, used.grid.lo[1]:used.grid.hi[1], used.grid.lo[2]:used.grid.hi[2], used.grid.lo[3]:used.grid.hi[3]] == s.U
-    foreach(x -> (step!(x); step!(x)), (fresh, used))
-    @test primitives(used) ≈ primitives(fresh) rtol = 1e-12
-    mktempdir() do dir
-        file, _ = quokka_to_checkpoint(joinpath(BLAST, "plt0000004"), joinpath(dir, "c"))
-        @test_throws "holds no entropy" load_checkpoint!(dual(), file)
-    end
     # Float32 rounds the box and the state, and the box still matches
     f32 = load_quokka!(make(T=Float32), joinpath(BLAST, "plt0000004"))
     @test field(f32, :density)[1] == Float32.(s.U[1, :, :, :])
+end
+
+@testset "Quokka: the entropy of DualEnergy comes from the internal energy" begin
+    s = read_quokka(joinpath(PSCALAR, "plt0000004"))
+    c = read_quokka(joinpath(PSCALAR, "chk0000004"); inputs=joinpath(PSCALAR, "inputs.toml"))
+    @test s.eint == c.eint && size(s.eint) == s.n
+    # the fixture's gas is subsonic: Quokka's two energies agree to round-off of the total
+    ekin(U) = (U[2, :, :, :] .^ 2 .+ U[3, :, :, :] .^ 2 .+ U[4, :, :, :] .^ 2) ./ (2 .* U[1, :, :, :])
+    @test maximum(abs.(s.U[5, :, :, :] .- ekin(s.U) .- s.eint) ./ s.U[5, :, :, :]) < 1e-14
+
+    # Gas at Mach ~1e7: the total less the kinetic energy has about two digits left
+    gamma, v, e0 = 5 / 3, 1e7, 1.0
+    s.U[1, :, :, :] .= [1 + 0.5 * isodd(i + j + k) for i in 1:s.n[1], j in 1:s.n[2], k in 1:s.n[3]]
+    s.U[2, :, :, :] .= v .* s.U[1, :, :, :]
+    s.U[3:4, :, :, :] .= 0
+    s.U[5, :, :, :] .= s.U[1, :, :, :] .* v^2 ./ 2 .+ e0
+    s.eint .= e0
+    make(; T=Float64, kw...) = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars, T,
+                                          eos=IdealGas(gamma=gamma), boundaries=Boundaries(Periodic()), kw...)
+    inner(A, g) = A[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]
+    K(sim) = inner(sim.hw.dual.K, sim.grid)[1, :, :, :]
+    want = (gamma - 1) .* e0 ./ s.U[1, :, :, :] .^ gamma
+    a = load_quokka!(make(dual_energy=DualEnergy()), s)
+    # round-off of `exp` and `log`
+    @test K(a) ≈ want rtol = 1e-13
+    mktempdir() do dir
+        file, _ = quokka_to_checkpoint(s, joinpath(dir, "c"))
+        b = load_checkpoint!(make(dual_energy=DualEnergy()), file)
+        @test b.U == a.U && b.hw.dual.K == a.hw.dual.K && b.t == a.t && b.step == a.step
+        # the same file for a simulation without the formalism
+        @test inner(load_checkpoint!(make(), file).U, a.grid) == s.U
+        # without the internal energy the entropy is left to the total energy
+        none = Honghu.QuokkaSnapshot{Float64}(s.U, nothing, (getfield(s, q) for q in 3:fieldcount(typeof(s)))...)
+        file, _ = quokka_to_checkpoint(none, joinpath(dir, "d"))
+        @test all(iszero, K(load_checkpoint!(make(dual_energy=DualEnergy()), file)))
+        # whatever the simulation held before
+        used = load_quokka!(make(dual_energy=DualEnergy()), s)
+        @test all(iszero, K(load_quokka!(used, none)))
+    end
+    # A step keeps it: uniform velocity and pressure stay uniform, where the energy alone would
+    # give a pressure that is wrong by percents.
+    s.U[1, :, :, :] .= 1; s.U[2, :, :, :] .= v; s.U[5, :, :, :] .= v^2 / 2 + e0
+    a = load_quokka!(make(dual_energy=DualEnergy()), s)
+    foreach(_ -> step!(a), 1:3)
+    @test maximum(abs.(K(a) .- (gamma - 1) * e0)) < 1e-10
+    # where the total energy can tell, it counts: this one's internal energy is out of step
+    s.U[2, :, :, :] .= 1
+    s.U[5, :, :, :] .= 3
+    s.eint .= 100
+    a = load_quokka!(make(dual_energy=DualEnergy()), s)
+    @test inner(a.U, a.grid) == s.U && all(iszero, K(a))
 end
 
 @testset "Quokka: restart from a converted checkpoint" begin

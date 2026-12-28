@@ -398,6 +398,8 @@ const _RUNS_MAGIC = b"HONGHURN"
 # The first line of that text in a file that no simulation wrote (`quokka_to_checkpoint`), whose
 # state the floors of a simulation have not seen.
 const _CONVERTED = "converted\n"
+# The next line, where the internal energy of Quokka comes before the text.
+const _WITH_EINT = "internal energy\n"
 # The parameters of the driving's pattern in a file, in order (`_turb_pattern_params`).
 const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb",
                             "updates_per_turnover", "k_min", "k_max", "solenoidal_weight",
@@ -435,7 +437,8 @@ script that does so leaves one checkpoint: delete those you do not need.
 | ... | `U`, then the entropy `p / rho^gamma` with a `DualEnergy`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
-| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref) |
+| ... | only from [`quokka_to_checkpoint`](@ref): Quokka's internal energy density in the interior cells |
+| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref), and then `internal energy` if the entry above is there |
 | 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
 function save_checkpoint(sim::Simulation, path::AbstractString)
@@ -525,8 +528,8 @@ end
 
 # The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
 # where it was, and `_checkpoint_runs` finds them without reading the state.
-function _write_runs(f, runs; converted::Bool=false)
-    text = (converted ? _CONVERTED : "") * join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
+function _write_runs(f, runs; note::String="")
+    text = note * join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
     write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
 end
 
@@ -692,7 +695,8 @@ Only the current format, 6, is read: a file written by an earlier Honghu is refu
 can be continued only with the version that wrote it.
 
 The state is restored to the bit, but for a file of [`quokka_to_checkpoint`](@ref), to which the
-floors of `sim` are applied.
+floors of `sim` are applied, and which sets the entropy of a `DualEnergy` from Quokka's
+internal energy.
 
 With a Boris correction the extra inertia is not stored, so `field(sim, :gamma_A)` is NaN
 until the next step. With particles the types must match by name and by components, in
@@ -705,6 +709,8 @@ change. A file with driving does not load into a simulation without it, or the r
 """
 function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     g = sim.grid
+    note = _runs_text(path)
+    converted = startswith(note, _CONVERTED)
     open(path, "r") do f
         magic = read(f, length(_CHECKPOINT_MAGIC))
         if magic != _CHECKPOINT_MAGIC
@@ -733,7 +739,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         nu, nr = read(f, Int64), read(f, Int64)
         flags = read(f, Int64)
         hasmhd, hasdual = isodd(flags), flags & 2 != 0
-        hasdual == has_dual_energy(sim) ||
+        hasdual == has_dual_energy(sim) || converted ||       # it gets its entropy below
             error(hasdual ? "checkpoint holds the entropy of a DualEnergy, the simulation has none" :
                   "checkpoint holds no entropy, the simulation has a DualEnergy")
         nu == size(sim.U, 1) ||
@@ -764,6 +770,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
             end
         end
         _read_particles!(f, sim, counts)
+        converted && has_dual_energy(sim) &&
+            set_entropy!(sim, startswith(note, _CONVERTED * _WITH_EINT) ? read!(f, Array{T,3}(undef, g.n)) : nothing)
         set_turbulence!()
         sim.t, sim.dt, sim.step = t, dt, step
     end
@@ -771,7 +779,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     runs = _checkpoint_runs(path)
     sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
     sim.run.history = isempty(runs) ? [RunPoint(("", typemax(Int), sim.step))] : runs
-    if startswith(_runs_text(path), _CONVERTED)
+    if converted
         _fill_gas_ghosts!(sim, sim.U, sim.t)
         enforce_state!(sim)
     end

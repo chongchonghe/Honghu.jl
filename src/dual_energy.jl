@@ -125,6 +125,47 @@ struct _WideVanLeer <: AbstractLimiter end
     return same ? 2 * dL * (dR / (dL + dR)) : zero(T)
 end
 
+# --- from an internal energy ----------------------------------------------------------------
+
+# The threshold of Quokka's `SyncDualEnergy`.
+const _QUOKKA_ETA = 1e-3
+
+"""
+    set_entropy!(sim, eint)
+
+Set the entropy of a [`DualEnergy`](@ref) from the internal energy density `eint` of the interior
+cells, as another code evolved it beside the total energy. As in Quokka, `eint` counts where
+`E - E_kin` is at most 1e-3 of `E`, and `E` is then rewritten to match. In every other cell, and
+in all of them for `eint = nothing`, the next step takes the entropy from `E`. For a gas
+without a magnetic field; nothing without a `DualEnergy`.
+"""
+function set_entropy!(sim, eint)
+    dw = sim.hw.dual
+    dw === nothing && return nothing
+    # no entropy: `refresh_entropy!` sets it, whatever the simulation held before
+    fill!(dw.K, 0)
+    eint === nothing && return nothing
+    K, U = _host_array(dw.K), _host_array(sim.U)
+    launch!(CPUThreads(), interior_box(sim.grid), _set_entropy_cell!, K, U, eint, sim.eos,
+            eltype(U)(adiabatic_index(sim.eos)) - 1, sim.grid.lo)
+    K === dw.K || copyto!(dw.K, K)
+    U === sim.U || copyto!(sim.U, U)
+    return nothing
+end
+
+@inline function _set_entropy_cell!(i, j, k, K, U::AbstractArray{T,4}, eint, eos, gm1::T,
+                                    lo::NTuple{3,Int}) where {T}
+    @inbounds begin
+        rho, E, e = U[IRHO, i, j, k], U[IEGAS, i, j, k], eint[i-lo[1]+1, j-lo[2]+1, k-lo[3]+1]
+        ekin = (U[IMX, i, j, k]^2 + U[IMY, i, j, k]^2 + U[IMZ, i, j, k]^2) / (2rho)
+        if (rho > 0) & (e > 0) & !(E - ekin > T(_QUOKKA_ETA) * E)
+            K[1, i, j, k] = _entropy(rho, pressure(eos, rho, e), _rho_gm1(rho, gm1))
+            U[IEGAS, i, j, k] = ekin + e
+        end
+    end
+    return nothing
+end
+
 # --- before the sweeps ------------------------------------------------------------------
 
 """
