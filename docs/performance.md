@@ -250,7 +250,7 @@ The GPU scripts make 54 comparisons with the CPU, most of them over 500 steps an
 | `tabulated_eos` | 4 | 4 | 0 |
 | `cooling` | 4 | 2 | $1.3\times10^{-12}$ |
 | `gravity` | 10 | 3 | $3.1\times10^{-12}$ |
-| `particles` | 2 | 0 | $2.4\times10^{-13}$ |
+| `particles` | 2 | 0 | $5.5\times10^{-15}$ |
 | `sinks` | 2 | 0 | $5.6\times10^{-12}$ |
 | `sn_gravity` | 1 | 0 | $3.1\times10^{-14}$ |
 | `dual_energy` | 4 | 0 | $1.8\times10^{-13}$ |
@@ -276,7 +276,7 @@ The throughput of the MI210, each the mean over 500 steps after two warm-up step
 | Supernova remnant with cooling, self-gravity, a star and shock flattening | $256^3$ | 202.3 |
 | Jeans wave with self-gravity (periodic), PPM, HLLC | $256^3$ | 273.1 |
 | Driven turbulence at Mach 0.2, PPM, HLLC | $256^3$ | 274.7 |
-| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 220.0 |
+| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 229.4 |
 | Collapse with 1000 sinks, PLM, HLLC | $128^3$ | 148.9 |
 
 Self-gravity is solved by the default, `solver = :auto`.

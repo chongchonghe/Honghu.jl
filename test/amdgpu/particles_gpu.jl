@@ -152,7 +152,7 @@ end
 # --- throughput --------------------------------------------------------------
 n = throughput_grid(gpu=128, cpu=64)
 for np in (0, 1000, 100_000)
-    dev = device_sim(() -> cluster(n, Periodic(); np, tight=false))
+    dev = device_sim(() -> cluster(n, Periodic(); np))
     scheme = "periodic $np particles " * schemeof(dev)
     step!(dev)
     step!(dev)
