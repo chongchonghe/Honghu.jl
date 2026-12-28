@@ -520,9 +520,11 @@ end
                mul(mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z,
                    mul(kap, cdt / (c * c))) : zero(SVec{NG,T})
         # With dust, the kinetic energy of the impulse is paid by the dust, inside the
-        # solve, so it is lagged as the work is. To leading order in v/c the two are the
-        # same energy, seen from the gas, so the first estimate is the work's.
-        kinetic = dust isa NoDust ? zero(T) : c * sumvec(divide(work, chatv))
+        # solve, so it is lagged as the work is. The first estimate is the work of the old
+        # flux as the implicit update damps it, by `1 + tau`: undamped it exceeds the energy
+        # of a thick cell, and the solve then has no root.
+        kinetic = dust isa NoDust ? zero(T) :
+                  c * sumvec(divide(divide(work, mul(rho * cdt, kap) + one(T)), chatv))
         Eint = Eint0
         Erad = Erad0
         Fx = F0x

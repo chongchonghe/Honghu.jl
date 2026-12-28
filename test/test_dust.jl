@@ -116,13 +116,14 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         # Moving gas in a beam along its motion, uniform and periodic, so that only the
         # coupling acts. The dust absorbs the photons, so both `v . F` terms, the work in
         # the group energies and the kinetic energy of the gas, are the dust's.
-        function beam(; coefficient=nothing, groups=Honghu.GREY, dt=6.25e-4, n=5, kw...)
+        function beam(; coefficient=nothing, groups=Honghu.GREY, dt=6.25e-4, n=5, kappa0=30.0,
+                      vx=2.0, kw...)
             dust = coefficient === nothing ? Honghu.NoDust() : BateKetoDust(; coefficient)
             rad = RadiationPhysics(; c=20.0, chat=5.0, a_rad=1.0, groups, dust,
-                                   opacity=PowerLawOpacity(kappa0=30.0, n=-0.5), kw...)
+                                   opacity=PowerLawOpacity(; kappa0, n=-0.5), kw...)
             sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
                              boundaries=Boundaries(Periodic()))
-            set_initial_conditions!((x, y, z) -> (rho=0.16, vx=2.0, p=0.064, Erad=1.7, Fx=17.0),
+            set_initial_conditions!((x, y, z) -> (rho=0.16, vx, p=0.064, Erad=1.7, Fx=17.0),
                                     sim)
             foreach(_ -> step!(sim, dt), 1:n)
             return sim
@@ -143,7 +144,24 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
             gap(r) = abs(temp(beam(; coefficient=1e10, groups, dt=6.25e-4 / r, n=5r)) -
                          temp(beam(; groups, dt=6.25e-4 / r, n=5r)))
             @test gap(16) < gap(1) / 12
+            # The same up to an optical depth of 1e4 over a step, with the flux along the
+            # motion and against it. There the undamped work of the old flux is hundreds of
+            # times the energy of the cell; as the first estimate of what the dust pays it
+            # left the solve without a root. One step and five outer iterations: measured
+            # 2e-7 in temperature.
+            for kappa0 in (3e3, 3e5, 3e7), vx in (2.0, -2.0)
+                thick = beam(; coefficient=0.0, groups, kappa0, vx, n=1)
+                @test temp(thick) ≈ 0.4 rtol = 1e-6
+                @test thick.diag.newton_failures == 0
+            end
         end
+        # A solve without a root keeps the old state: the radiation is not spent on the
+        # kinetic energy, which the driver settles.
+        s0 = dust_cell()
+        s = typeof(s0)(ntuple(i -> getfield(s0, i), 16)..., 1e3)
+        r = solve_coupling(BracketedCoupling(), s)
+        @test !r.converged
+        @test r.Erad == s.Erad && r.Egas == s.Egas - s.kinetic
     end
 
     @testset "RadDust against the error-controlled solve" begin
