@@ -2,7 +2,8 @@
 # The Julia counterpart of Quokka's src/hydro/LLF.hpp, Toro (2009) eq. 10.56.
 #
 # Quokka's version carries a sixth flux component for the dual-energy internal
-# energy; there is no dual energy here, so that component is absent.
+# energy; the entropy of `DualEnergy` is advected with the mass flux outside the solver,
+# as the mass scalars are, so that component is absent.
 
 """
     LLF()

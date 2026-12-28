@@ -21,5 +21,5 @@ paths:
 - **The MHD sweep is untiled and reaches `mhd_riemann_ghosts` rows into the ghosts;** `Simulation` forces `tile = nothing` with MHD and accepts only PCM, PLM or PPM.
 - **Rotational discontinuities smear with either solver,** because LD04 gives `b` HLL-level dissipation (`docs/mhd.md`). Do not write a test that expects them sharp.
 - **Ghost cells of `U` need current ghost faces of `B`:** fill `B` first, then `U` through `_fill_gas_ghosts!` (`mhd_ghost_energy!`). `advance_hydro!` refills both at the end of a step, or `enforce_state!` counts repairs in stale ghost cells.
-- **The floors work to round-off at low beta** (`_floored_energy`); there is no dual energy.
+- **The floors work to round-off at low beta** (`_floored_energy`) but do not make the pressure right; `DualEnergy` does (`src/dual_energy.jl`).
 - **Agreement with Quokka is pinned in `test/data/quokka`** (`MHDBrioWuShockTube`, `MHDRyuJones2aShockTube`, `OrszagTang`; the header of each file has the Quokka commit and command). To round-off with PCM, and with PLM and PPM once `flattening = true` and `reconstruct_eint = true` (both off by default here so old results stay). To make a reference again, build the target in `quokka-local/build/3d-apple` with `ninja`, run the command in the header, and extract the line or slice with yt.

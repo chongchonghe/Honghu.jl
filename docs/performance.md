@@ -188,7 +188,7 @@ This record does not cover:
 - `test/gpu/`, which needs an NVIDIA GPU;
 - `test/benchmarks.jl`, the cost of a step on one thread.
 
-The GPU scripts make 33 comparisons with the CPU, most of them over 500 steps and the sinks and the outflow particles over 100. In 23 the two states are identical to the bit. The other ten have a multigrid solve, particles or a cooling law that calls the device's own `log1p` or `^`. They agree to round-off, within a tolerance of $10^{-10}$. The difference is the largest over each variable's scale:
+The GPU scripts make 34 comparisons with the CPU, most of them over 500 steps and the sinks and the outflow particles over 100. In 23 the two states are identical to the bit. The other eleven have a multigrid solve, particles, or a cooling law or the entropy of [`DualEnergy`](reference/hydro.qmd#DualEnergy), which call the device's own `log1p` or `^`. They agree to round-off, within a tolerance of $10^{-10}$. The difference is the largest over each variable's scale:
 
 | Script | Comparisons | Identical | Largest difference |
 |:---|---:|---:|---:|
@@ -197,7 +197,7 @@ The GPU scripts make 33 comparisons with the CPU, most of them over 500 steps an
 | `linear_wave_mhd` | 3 | 3 | 0 |
 | `boris` | 3 | 3 | 0 |
 | `flattening` | 4 | 4 | 0 |
-| `scalars_bcs` | 2 | 2 | 0 |
+| `scalars_bcs` | 3 | 2 | $2.0\times10^{-14}$ |
 | `tabulated_eos` | 4 | 4 | 0 |
 | `cooling` | 4 | 2 | $1.3\times10^{-12}$ |
 | `gravity` | 6 | 3 | $3.0\times10^{-12}$ |

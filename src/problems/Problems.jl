@@ -10,7 +10,8 @@ run!(sim; tmax)
 ```
 
 The hydrodynamic problems are the standard verification suite (Sod, smooth
-advection, Kelvin-Helmholtz, Sedov); the radiation problems exercise each limit
+advection, Kelvin-Helmholtz, Sedov) and a cold compression for the dual energy
+formalism; the radiation problems exercise each limit
 of the two-moment system in turn: free streaming, static diffusion, stiff
 matter coupling, dust-gas coupling, a Marshak wave, a shadow, and the Mach 3 radiative shock.
 The photoionization problem is the Stromgren sphere of Iliev et al. (2006), Tests 1 and 2.
@@ -66,7 +67,7 @@ include("turbulence.jl")
 include("dtype_front.jl")     # uses the source kernels of stromgren.jl
 include("metrics.jl")     # needs the problem functions it dispatches on
 
-export sod_shock_tube, smooth_advection, kelvin_helmholtz, sedov_blast
+export sod_shock_tube, smooth_advection, kelvin_helmholtz, sedov_blast, cold_compression
 export radiation_streaming, radiation_diffusion, matter_coupling, rad_dust
 export marshak_wave, radiation_shadow, radhydro_shock, radhydro_shock_super
 export marshak_vaytet, radhydro_pulse_dyn, total_erad

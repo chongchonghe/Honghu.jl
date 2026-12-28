@@ -114,6 +114,22 @@ end
     @test bytes_per_cell(() -> Honghu._user_source!(src, sim, 0.0, 0.1, SourceForward), sim) < LIMIT
 end
 
+@testset "dual energy kernels do not allocate per cell" begin
+    LIMIT = 8.0
+    for mhd in (false, true)
+        s = Simulation(n=(24, 24, 24), nscalars=1, mhd=mhd, dual_energy=DualEnergy(),
+                       boundaries=Boundaries(Periodic()))
+        set_initial_conditions!(s) do x, y, z
+            gas = (rho=1 + 0.2sinpi(2x), vx=sinpi(2y), p=1e-6, X=(0.5,))
+            mhd ? (; gas..., bx=0.5) : gas
+        end
+        g, be, dual = s.grid, s.hw.backend, s.dual_energy
+        box = Honghu.interior_box(g)
+        @test bytes_per_cell(() -> Honghu.refresh_entropy!(s.U, s.eos, dual, box, s.B, be), s) < LIMIT
+        @test bytes_per_cell(() -> Honghu.sync_dual_energy!(s.U, s.hw.dU, s.eos, dual, g, s.B, be), s) < LIMIT
+    end
+end
+
 @testset "MHD kernels do not allocate per cell" begin
     LIMIT = 8.0
     rad = RadiationPhysics(c=10.0, chat=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0),

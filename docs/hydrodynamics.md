@@ -75,6 +75,29 @@ After every stage the state is projected onto the admissible set. A cell whose d
 
 Ghost cells around the grid hold the boundary conditions: periodic, outflow (a copy of the adjacent interior cell), reflecting (the normal momentum reversed), a fixed state, or a user function.
 
+### 2.7 Dual energy
+
+In cold gas in fast bulk motion, or in a strong field, the internal energy $E - \rho v^2/2 - b^2/2$ is a small difference of large numbers. The truncation error of $E$ then appears as heat, or as a negative pressure that a floor has to repair. [`DualEnergy`](reference/hydro.qmd#DualEnergy), off by default, evolves a second thermal variable beside $E$, the modified entropy density of Ryu et al. (1993),
+
+$$S = \frac{P}{\rho^{\gamma - 1}}, \qquad \frac{\partial S}{\partial t} + \nabla\cdot(S\mathbf v) = 0 \quad\text{away from shocks.}$$
+
+Its flux is the mass flux times the upwind $S/\rho$, as for a passive scalar, so gas of one entropy keeps it to round-off. After every Runge-Kutta stage each cell takes its internal energy $e$ from one of the two:
+
+- from $E$, if $e_E = E - \rho v^2/2 - b^2/2 > \eta\,\max E$, the maximum over the cell and its face neighbours; $S$ is then reset from $e_E$, so that shocks heat the entropy;
+- from $S$ otherwise, and $E$ is rewritten as $S\rho^{\gamma-1}/(\gamma-1) + \rho v^2/2 + b^2/2$.
+
+A source, a floor or a boundary changes $E$ alone. Before $S$ is advected again it is reset from $E$ in every cell where the two internal energies differ by more than the round-off of $E$.
+
+Two choices differ from Quokka's method, which advects $e$ with the source $-P\,\nabla\cdot\mathbf v$ and compares $e_E$ with $10^{-3}$ of the cell's own $E$ (after Li et al. 2008). The entropy needs no source term, so compression is exact. The neighbours in the test are those of Enzo (Bryan et al. 2014): the error a cell receives through a face scales with the energy across it, so a cold cell beside an energetic one takes that error for heat if only its own energy is asked. In [cold gas that runs into itself](tests-hydrodynamics.md#cold-compression) at Mach 1000 Quokka's method leaves 6 to 10 cells more than 10% wrong, one by a factor of 2300, and `DualEnergy` none. $\eta = 0.01$ is the default because $3\times10^{-3}$ still leaves wrong cells at 64 and 128 cells.
+
+What it costs:
+
+- Energy is not conserved exactly: a rewritten cell drops the error it would have held as heat, and with it the first of the heating at a strong shock that runs into cold gas. A [Sedov blast](tests-hydrodynamics.md#cold-compression) loses 1.2% of its energy at $32^3$ and 3.2% at $96^3$. The loss grows about as the logarithm of the resolution, because every shell the shock crosses takes a part of what is left. With $\eta = 3\times10^{-3}$ it is 0.25% at $96^3$. Mass, momentum and magnetic flux are conserved as before.
+- A shock whose heating stays below $\eta$ of the total energy does not heat the gas: a weak shock in gas in fast bulk motion.
+- $E$ is still what the state holds, so an internal energy below the round-off of $E$, a Mach number above about $10^7$ in double precision and $10^3$ in single, is out of reach.
+
+It does not repair a negative density. PPM can leave one behind a very strong shock at more than 0.3 of a Courant number along one direction, with `DualEnergy` or without; PLM does not in the same flow.
+
 ## 3. Turbulence driving
 
 `turbulence = TurbulentDriving(...)` adds a stochastic acceleration $\mathbf a(\mathbf x, t)$ that stirs the gas towards a target velocity dispersion $\sigma_v$: the force density is $\mathbf f = \rho(\mathbf a - \bar{\mathbf a})$, and the energy gains $\mathbf f\cdot\mathbf v$, so the internal energy is untouched. The method is that of Federrath et al. (2010) as TurbGen implements it (Federrath et al. 2022), which Quokka, FLASH and AREPO run; AthenaK's driver sums Ornstein-Uhlenbeck modes the same way. It was chosen because a sum of Fourier modes is periodic on the box by construction and needs no FFT, and because its Ornstein-Uhlenbeck process correlates the forcing over a turnover time, where white-noise forcing (Alvelius 1999) changes it every step and makes the energy injected depend on the step. The pattern is TurbGen's to round-off: with the same seed and parameters a Honghu run and a Quokka run drive their gas with the same field ([Hydrodynamics test problems](tests-hydrodynamics.md#driven-turbulence)). The reference entry is [`TurbulentDriving`](reference/hydro.qmd#TurbulentDriving).
@@ -116,7 +139,7 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 ## 4. Limitations
 
 - Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
-- No dual energy: the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
+- Without [`DualEnergy`](#dual-energy), the default, the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it holds the truncation error of the kinetic energy.
 - No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
 - Turbulence driving far above Mach 2 is not robust, whatever the time step. In a $32^3$ box driven from rest with the natural mix at $\gamma = 1.001$, starting with `amplitude = 1` and run for up to two turnover times, the default scheme needs no floor repair at Mach 2 with the default Courant number of 0.9, nor at Mach 3 with `cfl = 0.4` (9 repairs at 0.9). At Mach 5 to 50 every run, with PPM or PLM and at 0.4 or 0.9, needed 100 floor repairs or more or became non-finite. Check `nrepaired(sim)`.
 - A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
@@ -125,13 +148,16 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 
 - Alvelius, K. 1999, Phys. Fluids, 11, 1880.
 - Batten, P., Clarke, N., Lambert, C. & Causon, D. M. 1997, SIAM J. Sci. Comput., 18, 1553.
+- Bryan, G. L., Norman, M. L., O'Shea, B. W., et al. 2014, ApJS, 211, 19.
 - Colella, P. & Woodward, P. R. 1984, J. Comput. Phys., 54, 174.
 - Federrath, C., Klessen, R. S., Iapichino, L. & Beattie, J. R. 2022, TurbGen: Turbulence generator, Astrophysics Source Code Library, ascl:2204.001.
 - Federrath, C., Roman-Duval, J., Klessen, R. S., Schmidt, W. & Mac Low, M.-M. 2010, A&A, 512, A81.
+- Li, S., Li, H. & Cen, R. 2008, ApJS, 174, 1.
 - Mignone, A. 2014, J. Comput. Phys., 270, 784.
 - Miller, G. H. & Colella, P. 2002, J. Comput. Phys., 183, 26.
 - Minoshima, T. & Miyoshi, T. 2021, J. Comput. Phys., 446, 110639.
 - Rider, W. J. 1999, Comput. Fluids, 28, 741.
+- Ryu, D., Ostriker, J. P., Kang, H. & Cen, R. 1993, ApJ, 414, 1.
 - Shu, C.-W. & Osher, S. 1988, J. Comput. Phys., 77, 439.
 - Toro, E. F. 2009, Riemann Solvers and Numerical Methods for Fluid Dynamics (Springer).
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430.

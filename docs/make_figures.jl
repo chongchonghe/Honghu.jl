@@ -1725,6 +1725,98 @@ function figure_turbulence()
             length(d.modes), Threads.nthreads(), 1e3t[1], 1e3t[2], 1e3t[3])
 end
 
+# --- Dual energy: the entropy method beside the total energy alone and Quokka's method ---
+#
+# Quokka's method (`AddInternalEnergyPdV` and `SyncDualEnergy` of its `hydro_system.hpp`,
+# commit a6c2f0f): the internal energy `e` is advected as a scalar with the source
+# `-p div u` on the face velocities of the Riemann solver, and a cell takes it where
+# `E - E_kin <= 1e-3 E` of its own. Here, in 1D, `e` is the mass scalar of the simulation,
+# and the face velocity is the mass flux over the upwind density.
+function quokka_dual_energy_step!(sim, dt; eta=1e-3)
+    H, U, hw, g = Honghu, sim.U, sim.hw, sim.grid
+    copyto!(hw.U0, U)
+    iq, ir = H.scalar_index(1), g.lo[1]:g.hi[1]
+    for (a, b, c) in H.tableau(sim.integrator)
+        H.hydro_rhs!(hw.dU, U, sim)
+        u(f) = (F = hw.flux[1, f, 1, 1]; F / (F > 0 ? hw.qL : hw.qR)[1, f, 1, 1])
+        for i in ir
+            hw.dU[iq, i, 1, 1] -= hw.prim[5, i, 1, 1] * (u(i + 1) - u(i)) / g.dx[1]
+        end
+        H.combine!(U, a, hw.U0, b, U, c * dt, hw.dU, g, size(U, 1))
+        for i in ir
+            kin = sum(abs2, U[2:4, i, 1, 1]) / (2U[1, i, 1, 1])
+            e = U[5, i, 1, 1] - kin
+            e > eta * U[5, i, 1, 1] ? (U[iq, i, 1, 1] = e) : (U[5, i, 1, 1] = kin + U[iq, i, 1, 1])
+        end
+    end
+    sim.t += dt
+    sim.step += 1
+    return sim
+end
+
+function table_dual_energy()
+    K(sim, K0) = (q = primitives(sim); g = sim.eos.gamma; q[5, :, 1, 1] ./ q[1, :, 1, 1] .^ g ./ K0)
+    function run_to!(sim, tmax, quokka)
+        quokka || return run!(sim; tmax, verbose=false)
+        while sim.t < tmax * (1 - 1e-14)
+            quokka_dual_energy_step!(sim, min(timestep(sim), tmax - sim.t))
+        end
+        return sim
+    end
+    schemes = (("total energy only", (;), false), ("Quokka's: e, own cell, 1e-3", (; nscalars=1), true),
+               ("DualEnergy(eta = 1e-3)", (; dual_energy=DualEnergy(eta=1e-3)), false),
+               ("DualEnergy(eta = 3e-3)", (; dual_energy=DualEnergy(eta=3e-3)), false),
+               ("DualEnergy()", (; dual_energy=DualEnergy()), false))
+    # the internal energy as Quokka's method starts it
+    seed!(sim, quokka) = quokka && (sim.U[6, :, :, :] .= sim.U[5, :, :, :] .-
+        (sim.U[2, :, :, :] .^ 2 .+ sim.U[3, :, :, :] .^ 2 .+ sim.U[4, :, :, :] .^ 2) ./ (2 .* sim.U[1, :, :, :]))
+    println("  cold compression at Mach 1000, t = 0.1, exact K/K0 = 1")
+    @printf("  %-28s %4s %10s %10s %6s %7s %10s\n", "scheme", "n", "min K/K0", "max K/K0", "off10%", "floors", "dE/E")
+    for (name, kw, quokka) in schemes, n in (64, 128, 256)
+        sim, tmax = P.cold_compression(; n, tile=nothing, kw...)
+        seed!(sim, quokka)
+        e0 = conserved_totals(sim).energy_gas
+        run_to!(sim, tmax, quokka)
+        k = K(sim, 0.6e-6)
+        @printf("  %-28s %4d %10.3g %10.3g %6d %7d %10.1e\n", name, n, extrema(k)...,
+                count(x -> abs(x - 1) > 0.1, k), nrepaired(sim), conserved_totals(sim).energy_gas / e0 - 1)
+    end
+    println("  Sod's tube and its mirror image in a periodic box moving at u0, t = 0.1, 512 cells: L1(p)")
+    for (name, kw, quokka) in schemes, u0 in (0.0, 30.0)
+        sim = Simulation(; n=(512, 1, 1), xhi=(2.0, 1.0, 1.0), eos=IdealGas(gamma=1.4),
+                         boundaries=Boundaries(Periodic()), tile=nothing, kw...)
+        set_initial_conditions!((x, y, z) -> 0.5 < x < 1.5 ? (rho=1.0, vx=u0, p=1.0) :
+                                             (rho=0.125, vx=u0, p=0.1), sim)
+        seed!(sim, quokka)
+        run_to!(sim, 0.1, quokka)
+        x = [mod(xi - u0 * sim.t, 2.0) for xi in coordinates(sim.grid, 1)]
+        ex = [P.sod_exact(xi < 1 ? 1 - xi : xi - 1, sim.t)[3] for xi in x]
+        @printf("  %-28s u0 = %2g  %.4f  floors %d\n", name, u0,
+                Honghu.relative_l1(primitives(sim)[5, :, 1, 1], ex), nrepaired(sim))
+    end
+    println("  cold compression in a field of 3 at 45 degrees (beta = 1.3e-7), n = 64")
+    for (name, kw) in (("total energy only", (;)), ("DualEnergy()", (; dual_energy=DualEnergy()))),
+        (scheme, b) in (("no Boris", nothing), ("adaptive Boris correction", AdaptiveBoris(5.0)))
+        sim, tmax = P.cold_compression(; n=64, field=3.0, boris=b, kw...)
+        e0 = conserved_totals(sim).energy_gas
+        run!(sim; tmax, verbose=false)
+        @printf("  %-20s %-26s K/K0 %.3g to %.3g, |K/K0 - 1| <= %.1e, floors %d, dE/E %.1e\n", name, scheme,
+                extrema(K(sim, 0.6e-6))..., maximum(abs, K(sim, 0.6e-6) .- 1), nrepaired(sim),
+                conserved_totals(sim).energy_gas / e0 - 1)
+    end
+    println("  Sedov blast, t = 0.05")
+    for (name, kw) in (("total energy only", (;)), ("DualEnergy(eta = 1e-3)", (; dual_energy=DualEnergy(eta=1e-3))),
+                       ("DualEnergy(eta = 3e-3)", (; dual_energy=DualEnergy(eta=3e-3))),
+                       ("DualEnergy()", (; dual_energy=DualEnergy()))), n in (32, 64, 96)
+        sim, tmax = P.sedov_blast(; n, kw...)
+        e0 = conserved_totals(sim).energy_gas
+        run!(sim; tmax, verbose=false)
+        @printf("  %-24s n = %d: dE/E %.1e, shock radius error %.1e, floors %d\n", name, n,
+                conserved_totals(sim).energy_gas / e0 - 1,
+                default_metrics(P.sedov_blast).radius_error(sim), nrepaired(sim))
+    end
+end
+
 want(name) = isempty(ARGS) || name in ARGS
 
 println("writing figures to $OUT")
@@ -1736,6 +1828,7 @@ want("radshock") && figure_radshock()
 want("shadow") && figure_shadow()
 want("kh") && figure_kh()
 want("sedov") && figure_sedov()
+want("dual_energy") && table_dual_energy()
 want("linear_wave") && figure_linear_wave()
 want("courant") && table_courant()
 for t in (1, 2)          # `stromgren` makes both, `stromgren1` or `stromgren2` one

@@ -32,7 +32,7 @@ const PAGES = [
     "simulation" => ("Simulation and grid",
                      ["simulation.jl", "grid.jl", "launch.jl", "variables.jl", "boundary.jl", "integrators.jl"]),
     "hydro" => ("Hydrodynamics",
-                ["eos.jl", "hydro_system.jl", "tiling.jl", "limiters.jl", "reconstruction.jl", "flattening.jl",
+                ["eos.jl", "hydro_system.jl", "dual_energy.jl", "tiling.jl", "limiters.jl", "reconstruction.jl", "flattening.jl",
                  "riemann/", "turbulence.jl"]),
     "mhd" => ("Magnetohydrodynamics", ["magnetic_field.jl", "mhd_system.jl", "boris.jl"]),
     "gravity" => ("Self-gravity", ["gravity.jl", "poisson.jl", "openbc.jl"]),

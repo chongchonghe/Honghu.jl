@@ -173,11 +173,12 @@ with 8 CPUs (`srun -c8`), which the CPU reference uses.
 julia --project=test/amdgpu -t 8 test/amdgpu/sinks_gpu.jl [steps]
 ```
 
-`scalars_bcs_gpu.jl` checks two cases against the CPU, 500 steps at 64^3 each, to
+`scalars_bcs_gpu.jl` checks three cases against the CPU, 500 steps at 64^3 each, to
 `1e-10` of each variable's scale, then measures each at `n^3` (default 256): a periodic
 blast with two mass scalars, and the same gas with an inflow held at a constant state
 (`Fixed`), faces held at a state of position and time (`FunctionBC`), outflow and
-reflecting faces, and a user source of one cell (`CellSource`):
+reflecting faces, and a user source of one cell (`CellSource`); and cold gas stirred at
+Mach 1000 with `DualEnergy`:
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/scalars_bcs_gpu.jl [n] [steps]

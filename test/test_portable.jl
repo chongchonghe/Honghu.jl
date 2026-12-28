@@ -33,16 +33,26 @@ _kick_decay(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
 _held_all(x, y, z, t) = (1.0 + 0.1y, 0.1 * (1 + t), 0.0, -0.05z, 1.5 + (0.01 * (1 + t)^2 +
                          0.0025 * z^2) / (2 * (1.0 + 0.1y)), 0.2, 0.8 * (1.0 + 0.1y))
 function _held_blast(; recon=PLM(), source=CellSource(_kick_decay), n=(12, 10, 8),
-                     riemann=HLLC(), all_held=false)
+                     riemann=HLLC(), all_held=false, dual_energy=nothing)
     inflow = Fixed((1.0, 0.5, 0.0, 0.0, 1.5 + 0.125, 0.9, 0.1))
     held = FunctionBC(all_held ? _held_all : _held_y)
     b = all_held ? Boundaries((inflow, held), (held, held), (held, held)) :
         Boundaries((inflow, Outflow()), (held, held), (Reflecting(), Reflecting()))
-    sim = Simulation(; n, nscalars=2, boundaries=b, reconstruction=recon, riemann,
+    sim = Simulation(; n, nscalars=2, boundaries=b, reconstruction=recon, riemann, dual_energy,
                      strang_sources=source)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2
         (rho=1.0 + 0.2y, vx=0.2, p=r2 < 0.04 ? 10.0 : 0.6, X=(r2 < 0.04 ? 1.0 : 0.0, 0.5))
+    end
+    return sim
+end
+
+# Cold gas stirred in a strong oblique field, where the entropy gives the internal energy.
+function _cold_mhd(; kw...)
+    sim = Simulation(; n=(12, 10, 8), boundaries=Boundaries(Periodic()), mhd=true,
+                     dual_energy=DualEnergy(), kw...)
+    set_initial_conditions!(sim) do x, y, z
+        (rho=1.0 + 0.2sinpi(2z), vx=sinpi(2y), vy=0.5sinpi(2x), vz=0.3, p=1e-6, bx=1.0, by=0.5, bz=0.2)
     end
     return sim
 end
@@ -61,6 +71,12 @@ end
         "flattening" => () -> P.sedov_blast(; n=20, flattening=true)[1],
         # the fused sweep flattens the scalar rows as the CPU's pass does
         "scalars flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
+        # cells on both sides of the threshold, and the entropy's row beside the scalars. Its
+        # `^` is POCL's on this backend, whose last bit differs for some 3% of arguments, so
+        # these are compared to 1e-12 (measured 2e-15)
+        "dual energy" => () -> _portable_blast(; dual_energy=DualEnergy(eta=0.1)),
+        "dual energy, held boundaries" => () -> _held_blast(; dual_energy=DualEnergy(eta=0.1)),
+        "dual energy, MHD" => () -> _cold_mhd(),
     ]
     for (name, mk) in makers
         a, b = mk(), mk()
@@ -72,7 +88,7 @@ end
             step!(a, dt)
             step!(b, dt)
         end
-        ok = a.U == b.U
+        ok = startswith(name, "dual energy") ? isapprox(a.U, b.U; rtol=1e-12) : a.U == b.U
         ok || @info "KernelAbstractions and CPUThreads differ" name maximum(abs, a.U .- b.U)
         @test ok
     end
@@ -330,17 +346,22 @@ end
         "every face held" => () -> _held_blast(; all_held=true),
         "held boundaries, 2D" => () -> _held_blast(; n=(12, 10, 1),
                                                source=CellSource((u, x, y, z, t, dt, order) -> u)),
+        "dual energy" => () -> _portable_blast(; dual_energy=DualEnergy(eta=0.1)),
+        "dual energy, held boundaries" => () -> _held_blast(; dual_energy=DualEnergy(eta=0.1)),
+        "dual energy, MHD" => _cold_mhd,
+        "dual energy, Boris" => () -> _cold_mhd(; boris=AdaptiveBoris(2.0)),
     ]
     # The power law's `^` is POCL's on KernelAbstractions' CPU backend, not Julia's: `x^0.5`
     # differs from Julia's in the last bit for about 1.7% of arguments. This setup happens
     # to agree to the bit today, but nothing holds it there, and Heun-Euler's accept test
     # can turn a last-bit difference into another substep sequence. So that case is compared
     # to 1e-8 of each variable's scale (far above round-off, far below the pair's reltol of
-    # 1e-4), and its substep counts are not compared. Every other case is the CPU's to the bit.
+    # 1e-4), and its substep counts are not compared. The entropy of `DualEnergy` holds a `^`
+    # too. Every other case is the CPU's to the bit.
     near(x, y) = all(v -> maximum(abs, view(x, v, :, :, :) .- view(y, v, :, :, :)) <=
                           1e-8 * maximum(abs, view(y, v, :, :, :)), axes(y, 1))
     for (name, mk) in makers, be in backends
-        exact = name != "cooling, power law"
+        exact = name != "cooling, power law" && !startswith(name, "dual energy")
         same(x, y) = exact ? x == y : near(x, y)
         a = mk()
         b = Honghu.on_backend(mk(), be)

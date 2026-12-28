@@ -1,6 +1,6 @@
 #!/usr/bin/env julia
 #
-# Mass scalars, held boundaries and a user source of one cell on an AMD GPU, or on the CPU:
+# Mass scalars, held boundaries, a user source of one cell and the dual energy formalism on an AMD GPU, or on the CPU:
 # whole steps on the device path against `CPUThreads`, then the throughput. Not part of
 # the test suite:
 #
@@ -11,7 +11,7 @@
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #
-# Two cases, each first run NAGREE steps (500 on the GPU, 100 on the CPU) at 64^3 on
+# Three cases, each first run NAGREE steps (500 on the GPU, 100 on the CPU) at 64^3 on
 # `CPUThreads` and on the device, each taking its own time step, and compared variable by
 # variable, the largest difference over the largest `|value|` of that variable; the
 # script exits non-zero past 1e-10. Then each is stepped `steps` times (default 500 on the
@@ -25,6 +25,8 @@
 #     low x face (`Fixed`), a state of position and time on the y faces (`FunctionBC`),
 #     outflow on the high x face, reflecting walls along z, and a `CellSource` that kicks
 #     the gas along -z and decays the first scalar.
+#   - `dual`: cold gas stirred at Mach 1000 in a periodic box (PLM, HLLC, SSP-RK2) with
+#     `DualEnergy`: the entropy row, its refresh and the switch.
 
 include(joinpath(@__DIR__, "common.jl"))
 
@@ -42,11 +44,18 @@ kick_decay(u, x, y, z, t, dt, order) = (u[1], u[2], u[3], u[4] - u[1] * dt,
                                         u[5] - u[4] * dt + u[1] * dt^2 / 2,
                                         u[6] * (order == SourceForward ? 1 - dt : 1 - 2dt), u[7])
 
+stirred(x, y, z) = (rho=1.0, vx=sinpi(2y), vy=sinpi(2z), vz=sinpi(2x), p=6e-7)
+
 # untiled unless `tile` says otherwise: the agreement runs compare the untiled CPU sweep
 function make(case, m; flush_subnormals=true, tile=nothing)
     if case == "scalars"
         sim = Simulation(; n=(m, m, m), nscalars=2, boundaries=Boundaries(Periodic()), tile,
                          flush_subnormals)
+    elseif case == "dual"
+        sim = Simulation(; n=(m, m, m), boundaries=Boundaries(Periodic()), tile, flush_subnormals,
+                         reconstruction=PLM(), dual_energy=DualEnergy())
+        set_initial_conditions!(stirred, sim)
+        return sim
     else
         inflow = Fixed((1.0, 0.5, 0.0, 0.0, 1.5 + 0.125, 0.9, 0.1))
         b = Boundaries((inflow, Outflow()), (FunctionBC(held_y), FunctionBC(held_y)),
@@ -59,10 +68,10 @@ function make(case, m; flush_subnormals=true, tile=nothing)
 end
 
 schemeof(case, sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") *
-                     (case == "scalars" ? " + 2 scalars" : " + 2 scalars, Fixed/FunctionBC/Reflecting, CellSource")
+                     (case == "scalars" ? " + 2 scalars" : case == "dual" ? " + DualEnergy" : " + 2 scalars, Fixed/FunctionBC/Reflecting, CellSource")
 
 agrees = finite = true
-for case in ("scalars", "held")
+for case in ("scalars", "held", "dual")
     # the CPU keeps its subnormals for the comparison, as the device does: flushed to
     # zero (the default) they differ from the device's in momenta of order 1e-160
     mk = () -> make(case, 64; flush_subnormals=false)

@@ -39,6 +39,20 @@ Honghu.default_metrics(::typeof(smooth_advection)) = (;
 )
 
 """
+    default_metrics(cold_compression)
+
+`entropy_error`, the largest relative change of `p / rho^gamma` in any cell, zero in the
+exact solution before the flow lines cross.
+"""
+Honghu.default_metrics(::typeof(cold_compression)) = (;
+    entropy_error = function (sim; mach=1000.0)
+        gam = sim.eos.gamma
+        K = line(sim, :pressure) ./ line(sim, :density) .^ gam
+        maximum(abs, K .* (gam * mach^2) .- 1)
+    end,
+)
+
+"""
     default_metrics(radiation_diffusion)
 
 `l1_Erad` against the analytic Gaussian `sigma² = sigma0² + 2Dt`.

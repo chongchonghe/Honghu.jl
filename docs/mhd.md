@@ -66,7 +66,7 @@ The matter-radiation coupling and the chemistry change the internal energy $e = 
 
 - One EMF scheme: Q26 with LD04; not Quokka's B25b averaging or FS18 and B25a EMFs, and no EMF consistent with HLLD (UCT-HLLD, Mignone & Del Zanna 2021), so rotational discontinuities smear (section 2.3).
 - No first-order flux correction, which Quokka has; its shock flattening is available as `flattening = true` (off by default) and keeps PPM positive where a light, magnetised gas meets a dense one across a cell.
-- No dual energy: the internal energy is $E - \rho u^2/2 - b^2/2$, accurate only to the round-off of $b^2/2$ at low plasma $\beta$ (Quokka evolves it separately as well).
+- Without [`DualEnergy`](hydrodynamics.md#dual-energy), the default, the internal energy is $E - \rho u^2/2 - b^2/2$, which at low plasma $\beta$ holds the truncation error of $b^2/2$. With it, gas at $\beta = 10^{-7}$ keeps its entropy ([test](tests-mhd.md#cold-compression-in-a-strong-field)).
 - Boundaries: periodic and outflow (Quokka's diode condition for outflowing gas, applied whatever the direction of the flow) only.
 - No resistivity, AMR or tiling. The MHD step, the Boris corrections included, runs on a GPU too ([On a GPU](performance.md#on-a-gpu)).
 

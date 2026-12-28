@@ -39,6 +39,8 @@ Each file's header says what it holds and why: `head -n 20 src/*.jl src/riemann/
 
 **The total energy holds the magnetic energy.** With MHD every read of the internal energy subtracts `magnetic_energy(bfield, i, j, k)` and every write adds it back. A new site that writes `eint + ekin` silently deletes the field's energy. Pass the field as the `bfield` keyword; without MHD the helper returns `false`, so hydrodynamic bits are unchanged.
 
+**The last row of `sim.U` may be an entropy.** With `dual_energy` set it follows the mass scalars, and `sim.nscalars` does not count it: loop over the scalars with `nscalars`, over what the sweeps advect with `_nadvected(sim)`, and over every row with `nhydrovars(sim)`. Only `src/dual_energy.jl` reads it. A source changes `E` and leaves the row alone; `refresh_entropy!` resets it before it is advected.
+
 **A momentum source kicks `(rho + rho_A) u`, never `rho u`,** or a stratified atmosphere collapses under the Boris correction (`docs/boris.md` §2). A new kick, a built-in source's included, goes through `_kick_cell!` with `rhoA`. Only the user's `strang_sources` hook is corrected for you (`_boris_source_cell!` in `apply_strang_sources!`). Both keep the ideal bits where `rho_A = 0`.
 
 **Direction permutation.** The transverse directions of a sweep along `D` are `_tdir1(Val(D))` and `_tdir2(Val(D))`, cyclic (1→2,3; 2→3,1; 3→1,2), written as literal methods so that they constant-fold.
