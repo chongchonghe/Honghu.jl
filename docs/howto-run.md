@@ -54,7 +54,7 @@ load_checkpoint!(sim2, "kh/restart.honghu")
 run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1)   # goes on with kh/data_00006.vti
 ```
 
-`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities or the boundary conditions: set those up as in the first run.
+`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, the entropy of `DualEnergy`, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities, the boundary conditions or the threshold of `DualEnergy`: set those up as in the first run.
 
 ### Run a script again
 

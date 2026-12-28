@@ -43,6 +43,22 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
 
 `flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka. It runs on a GPU too (`Honghu.on_backend`), where the Riemann kernel flattens the interface states as it reads them.
 
+### Cold gas in fast motion
+
+Where the kinetic or the magnetic energy is far above the internal energy (a Mach number above about 100, or a plasma $\beta$ below about $10^{-4}$, an estimate from the same ratio of energies), turn on the [dual energy formalism](hydrodynamics.md#dual-energy), for hydrodynamics or MHD:
+
+```julia
+using Honghu
+sim = Simulation(n = (128, 1, 1), boundaries = Boundaries(Periodic()),
+                 reconstruction = PLM(), dual_energy = DualEnergy())
+set_initial_conditions!(sim) do x, y, z
+    (rho = 1.0, vx = sinpi(2x), p = 6e-7)       # Mach 1000
+end
+run!(sim; tmax = 0.1)
+```
+
+It keeps the temperature and gives up exact conservation of energy, so compare `conserved_totals(sim).energy_gas` before and after. If strong shocks into cold gas lose too much, pass a smaller threshold, `DualEnergy(eta = 3e-3)`. At Mach 100 the default still leaves a few cells wrong, and at Mach 30 it changes little ([the range](hydrodynamics.md#dual-energy)); a larger `eta` helps there if the flow has no strong shocks. A `Fixed` or `FunctionBC` state and a `CellSource` are written as without it; a boundary condition of your own may leave the last row of `sim.U`, the entropy, alone, since it is reset where it does not match the energy. `sim.diag.dual_energy_cells` counts the cell updates that used the entropy. A step at $64^3$ costs about 1.6 times as much with hydrodynamics and 1.3 times with MHD on one thread, and more on several (`docs/make_figures.jl dual_energy`).
+
 ### The initial conditions
 
 [`set_initial_conditions!`](reference/simulation.qmd#set_initial_conditions-bang) calls a function of the cell centre that returns the primitive variables as a `NamedTuple`. `rho` and one of `p` or `T` are required; the velocity defaults to zero:

@@ -426,7 +426,7 @@ script that does so leaves one checkpoint: delete those you do not need.
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
-| 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
+| 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, and 1 for MHD plus 2 for a [`DualEnergy`](@ref), whose entropy is the last row of `U` |
 | 24, 24 | the edges of the box, `xlo` and `xhi`, three `Float64` each |
 | 8, ... | turbulence driving (`Int64` flag), and with it the parameters of the pattern (eleven `Float64`), the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
@@ -456,7 +456,8 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
         write(f, Float64(sim.t), Float64(sim.dt), Int64(sim.step))
         write(f, Int64(has_radiation(sim) ? 1 : 0))
         write(f, Int64(size(sim.U, 1)), Int64(size(sim.R, 1)))
-        write(f, Int64(has_mhd(sim) ? 1 : 0))
+        # bit 0: a magnetic field; bit 1: the last row of `U` is the entropy of `DualEnergy`
+        write(f, Int64(has_mhd(sim) + 2 * has_dual_energy(sim)))
         for x in (g.xlo..., g.xhi...)
             write(f, Float64(x))
         end
@@ -657,9 +658,10 @@ end
 
 Restore a simulation from a checkpoint written by [`save_checkpoint`](@ref).
 The grid (its cell counts, ghost widths and, to round-off, the edges of its box),
-floating-point precision, presence of radiation and of a magnetic field, and the number
-of gas and radiation variables (hence of mass scalars) must match those of `sim`, or it
-throws before touching `sim.t`, `sim.dt`, `sim.step` or the state.
+floating-point precision, presence of radiation, of a magnetic field and of a
+[`DualEnergy`](@ref), and the number of gas and radiation variables (hence of mass scalars) must
+match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step` or the
+state. The threshold of the `DualEnergy` is not in the file.
 
 The simulation becomes a new run, with an ID of its own ([`run_id`](@ref)), that descends from
 the one that wrote the file: [`run!`](@ref) goes on after the snapshots of that run up to the
@@ -705,11 +707,15 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         hasrad == has_radiation(sim) ||
             error("checkpoint radiation setting does not match the simulation")
         nu, nr = read(f, Int64), read(f, Int64)
+        flags = read(f, Int64)
+        hasmhd, hasdual = isodd(flags), flags & 2 != 0
+        hasdual == has_dual_energy(sim) ||
+            error(hasdual ? "checkpoint holds the entropy of a DualEnergy, the simulation has none" :
+                  "checkpoint holds no entropy, the simulation has a DualEnergy")
         nu == size(sim.U, 1) ||
             error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
         nr == size(sim.R, 1) ||
             error("checkpoint has $nr radiation variables, the simulation has $(size(sim.R, 1))")
-        hasmhd = read(f, Int64) == 1
         hasmhd == has_mhd(sim) ||
             error(hasmhd ? "checkpoint holds a magnetic field, the simulation has mhd = false" :
                   "checkpoint holds no magnetic field, the simulation has mhd = true")

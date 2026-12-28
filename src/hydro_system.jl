@@ -31,7 +31,7 @@ With MHD, `bfield` is the simulation's [`MagneticField`](@ref): the total energy
 then holds the magnetic energy as well, which a floor keeps, and only the internal
 energy is reset, to a value that [`cons2prim!`](@ref) is guaranteed to read as
 above the floor. Where the magnetic energy is large the internal energy is then
-known only to its round-off, which is what a dual-energy formalism would cure.
+known only to its round-off, which is what [`DualEnergy`](@ref) cures.
 
 Returns the number of cells repaired, which the driver accumulates so that a
 silently unphysical run is visible. Only the hydro repairs are counted: a

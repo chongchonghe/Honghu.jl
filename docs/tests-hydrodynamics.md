@@ -182,7 +182,77 @@ In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% 
 
 The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.22 ms with the field kept, 13.3 ms when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 25.9 ms with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
 
-## 7. What the unit tests check
+## 7. Cold compression
+
+Cold gas that runs into itself at Mach 1000: a test of the [dual energy formalism](hydrodynamics.md#dual-energy), with a reference that is exact at every resolution.
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, HLLC, PPM, SSP-RK2, $\gamma = 5/3$, with and without `DualEnergy` |
+| Domain | $[0, 1]$, 64, 128 and 256 cells |
+| Initial condition | $\rho = 1$, $u = \sin 2\pi x$, $p = 1/(\gamma M^2) = 6\times10^{-7}$ with $M = 1000$ |
+| Boundary conditions | periodic |
+| Evolution | $t = 0$ to 0.1; Courant number 0.3 |
+| Reference | $K = p/\rho^\gamma$ stays at its initial value $K_0$ in every cell |
+| Run | [`cold_compression`](reference/problems.qmd#cold_compression)`(n = 128, dual_energy = DualEnergy())` |
+
+The pressure is too small to act, so each parcel keeps its velocity and moves from $x_0$ to $x_0 + t\sin 2\pi x_0$. The parcels first meet at $t = 1/2\pi = 0.159$, at $x = 0.5$. Until then there is no shock, and the entropy of every parcel, the same at the start, is constant. At $t = 0.1$ the gas at the centre is compressed by $1/(1 - 0.2\pi) = 2.7$. The internal energy is about $10^{-6}$ of the peak kinetic energy, below the truncation error of $E$.
+
+"Quokka's method" is the internal energy advected with the source $-p\,\partial_x u$ and used where $E - \rho u^2/2 \le 10^{-3}E$ in the cell. The step is Quokka's, whose second Runge-Kutta stage starts again from the old state with the mean fluxes and the old pressure; the fluxes are Honghu's, and the internal energy is reconstructed per volume, where Quokka's default is per mass; Quokka's flux correction is left out. The columns give the extremes of $K/K_0$, the cells where it is more than 10% off, the floor repairs and the relative change of the total energy.
+
+| method | $n$ | min $K/K_0$ | max $K/K_0$ | wrong cells | floor repairs | energy change |
+|:---|---:|---:|---:|---:|---:|---:|
+| total energy only | 64 | 0.455 | $1.7\times10^{26}$ | 64 | 960 | $5.5\times10^{-6}$ |
+| total energy only | 128 | 0.0449 | $1.7\times10^{26}$ | 128 | 1926 | $1.2\times10^{-5}$ |
+| total energy only | 256 | 0.00227 | $1.7\times10^{26}$ | 252 | 3894 | $3.8\times10^{-6}$ |
+| Quokka's method | 64 | 0.953 | $2.3\times10^{3}$ | 6 | 0 | $3.9\times10^{-4}$ |
+| Quokka's method | 128 | 0.958 | 603 | 4 | 0 | $-7.8\times10^{-5}$ |
+| Quokka's method | 256 | 0.0621 | 156 | 8 | 0 | $-4.5\times10^{-5}$ |
+| `DualEnergy(eta = 1e-3)` | 64 | 0.955 | $2.1\times10^{3}$ | 4 | 0 | $1.2\times10^{-4}$ |
+| `DualEnergy(eta = 1e-3)` | 128 | 0.987 | 432 | 2 | 0 | $-1.8\times10^{-4}$ |
+| `DualEnergy(eta = 1e-3)` | 256 | 0.394 | 111 | 6 | 0 | $-5.9\times10^{-5}$ |
+| `DualEnergy(eta = 3e-3)` | 64 | 0.966 | $1.6\times10^{3}$ | 2 | 0 | $-3.1\times10^{-4}$ |
+| `DualEnergy(eta = 3e-3)` | 128 | 0.99 | 264 | 2 | 0 | $-2.2\times10^{-4}$ |
+| `DualEnergy(eta = 3e-3)` | 256 | 1 | 1 | 0 | 0 | $-7.3\times10^{-5}$ |
+| `DualEnergy()` | 64 | 1 | 1 | 0 | 0 | $-1.1\times10^{-3}$ |
+| `DualEnergy()` | 128 | 1 | 1 | 0 | 0 | $-2.9\times10^{-4}$ |
+| `DualEnergy()` | 256 | 1 | 1 | 0 | 0 | $-7.3\times10^{-5}$ |
+
+With the total energy alone every cell is wrong at 64 and 128 cells, and 252 of 256 at the finest grid. Quokka's method and small thresholds fail where the velocity is close to zero: there the gas has little energy of its own, and the error that comes through the face from its faster neighbour passes the test as heat. The default threshold leaves no cell wrong at this Mach number, and the largest error of $K$ is round-off.
+
+At lower Mach numbers the default is not enough. The range of $K/K_0$, and in brackets the cells more than 10% wrong:
+
+| Mach | $n$ | total energy only | `DualEnergy()` | `DualEnergy(eta = 0.1)` |
+|---:|---:|---:|---:|---:|
+| 10 | 64 | 0.952 to 1.23 (4) | 0.952 to 1.23 (4) | 0.952 to 1.22 (4) |
+| 10 | 128 | 0.988 to 1.06 (0) | 0.988 to 1.06 (0) | 0.988 to 1.06 (0) |
+| 30 | 64 | 0.57 to 3.11 (38) | 0.57 to 3.10 (18) | 0.718 to 1 (2) |
+| 30 | 128 | 0.892 to 1.59 (20) | 0.892 to 1.59 (20) | 0.892 to 1.43 (6) |
+| 100 | 64 | 0.005 to $10^{24}$ (64) | 0.661 to 17.3 (4) | 1 to 1 (0) |
+| 100 | 128 | $10^{-4}$ to $10^{24}$ (90) | 0.164 to 7.03 (10) | 1 to 1 (0) |
+| 300 | 64 | 0.041 to $10^{25}$ (64) | 1 to 1 (0) | 1 to 1 (0) |
+| 300 | 128 | 0.002 to $10^{25}$ (122) | 1 to 1 (0) | 1 to 1 (0) |
+
+The price shows where there are shocks. The first table has Sod's tube (section 1) and its mirror image in a periodic box of length 2 with 512 cells, at rest and moving at $u_0 = 30$, where the post-shock internal energy is a fraction of a percent of the total; it gives the relative $L_1$ error of the pressure at $t = 0.1$. The second has the Sedov blast of section 4.
+
+| method | $u_0 = 0$ | $u_0 = 30$ |
+|:---|---:|---:|
+| total energy only | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
+| Quokka's method | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
+| `DualEnergy(eta = 3e-3)` | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
+| `DualEnergy()` | $1.6\times10^{-3}$ | $8.2\times10^{-3}$ |
+
+| Sedov blast | energy change, $32^3$ | $64^3$ | $128^3$ | shock front on the x axis, $128^3$ |
+|:---|---:|---:|---:|---:|
+| total energy only | $9\times10^{-13}$ | $-3\times10^{-14}$ | $7\times10^{-11}$ | 0.3532 |
+| `DualEnergy(eta = 1e-3)` | $-7.2\times10^{-5}$ | $-2.3\times10^{-5}$ | not run | not run |
+| `DualEnergy(eta = 3e-3)` | $-1.3\times10^{-3}$ | $-2.0\times10^{-3}$ | $-2.9\times10^{-3}$ | 0.3530 |
+| `DualEnergy(eta = 0.1)` | $-0.38$ | $-0.63$ | not run | not run |
+| `DualEnergy()` | $-1.2\times10^{-2}$ | $-2.3\times10^{-2}$ | $-3.9\times10^{-2}$ | 0.3514 |
+
+The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The changes with the total energy only are the round-off of the sum over the cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.
+
+## 8. What the unit tests check
 
 The unit tests check:
 
@@ -198,7 +268,9 @@ The unit tests check:
 - the stationary variance of the Ornstein-Uhlenbeck process, to 3% over 400 patterns (measured 0.4%);
 - the driving with `remove_mean_flow` conserves momentum to round-off on a periodic box over whole steps with hydrodynamics and MHD, and in a single kick with the adaptive Boris correction (whose advance conserves $(\rho+\rho_A)\mathbf u$, not $\rho\mathbf u$); it changes neither the internal energy nor the magnetic field, and needs no floor repair; without it, the momentum it gives is the `bias` it reports;
 - a run restarted from a checkpoint repeats an uninterrupted one to the bit, the random sequence included, and the $16^3$ box settles within Quokka's 7.5% of the target;
-- on the device path (KernelAbstractions' CPU backend) the driven box agrees with the CPU to round-off after 30 steps and the same patterns.
+- on the device path (KernelAbstractions' CPU backend) the driven box agrees with the CPU to round-off after 30 steps and the same patterns;
+- the cold compression of section 7 with PLM and PPM, HLLC and LLF: with `DualEnergy` $K$ within $10^{-8}$ of $K_0$ in every cell and no floor repair, where the total energy alone needs repairs; mass and momentum to $10^{-13}$ through the shock that follows, along each axis;
+- `DualEnergy(eta = 0)` leaves the bits of runs with MHD, a Boris correction, scalars, gravity, turbulence driving, radiation, chemistry, sinks and a supernova; a gravity kick leaves the entropy alone, a heat source resets it, held boundaries carry it, and a restarted run repeats the bits.
 
 ## References
 

@@ -110,6 +110,7 @@ end
         "kh 2D" => kw -> P.kelvin_helmholtz(; n=40, kw...)[1],
         "sod 1D" => kw -> P.sod_shock_tube(; n=64, kw...)[1],
         "scalars" => kw -> scalar_blast(; kw...),
+        "dual energy" => kw -> scalar_blast(; dual_energy=DualEnergy(eta=0.1), kw...),
         # shock flattening: the coefficients of the whole grid, read by every tile
         "sedov flattened" => kw -> P.sedov_blast(; n=37, flattening=true, kw...)[1],
     ]

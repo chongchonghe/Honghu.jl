@@ -86,3 +86,27 @@ function sedov_blast(; n::Integer=64, energy=1.0, gamma=5 / 3, kwargs...)
     end
     return sim, 0.05
 end
+
+"""
+    cold_compression(; n = 128, mach = 1000, field = 0.0, gamma = 5/3, kwargs...) -> (sim, tmax)
+
+Cold gas that runs into itself: `rho = 1`, `vx = sin(2πx)`, and a uniform pressure that
+makes the peak speed `mach` times the sound speed, in a periodic 1D box. Until the flow
+lines cross at `t = 1/(2π)` there is no shock, so `p / rho^gamma` keeps its initial value in
+every cell, whatever the pressure does: the test of [`DualEnergy`](@ref). At `tmax = 0.1`
+the gas at the centre is compressed 2.7 times.
+
+`field > 0` runs it with MHD in a uniform field of that strength, 45 degrees from the flow
+in the x-y plane.
+"""
+function cold_compression(; n::Integer=128, mach=1000.0, field=0.0, gamma=5 / 3, kwargs...)
+    sim = Simulation(; n=(n, 1, 1), eos=IdealGas(; gamma), boundaries=Boundaries(Periodic()),
+                     mhd=field > 0, kwargs...)
+    p0 = 1 / (gamma * mach^2)
+    b = field / sqrt(2)
+    set_initial_conditions!(sim) do x, y, z
+        gas = (rho=1.0, vx=sinpi(2x), p=p0)
+        field > 0 ? (; gas..., bx=b, by=b) : gas
+    end
+    return sim, 0.1
+end
