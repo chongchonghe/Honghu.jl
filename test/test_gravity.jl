@@ -421,6 +421,13 @@ end
         end
         @test worst < 1e-10                       # 1e-13 at equal cell sizes
     end
+    # far from the source, where L G hardly shows an error: against half the step
+    for (n, dx, tol) in (((256, 2, 2), (1.0, 1.0, 1.0), 1e-12), ((200, 3, 1), (1.0, 1.0, 1.0), 1e-12),
+                         ((24, 24, 24), (1.0, 1.0, 0.01), 1e-9))
+        G = _H._lattice_green(n, dx)
+        far = ntuple(d -> n[d] > 1 ? (n[d]÷2+1:n[d]+1) : (1:1), 3)
+        @test isapprox(G[far...], _H._lattice_green(n, dx; h=0.015)[far...]; rtol=tol)
+    end
     # Watson's integral, and on the square lattice G(1, 1) - G(0, 0) = 1 / pi in units of -L
     @test _H._lattice_green((8, 8, 8), (1.0, 1.0, 1.0))[1] ≈ -0.252731009858663 rtol = 1e-12
     G2 = _H._lattice_green((40, 40, 1), (1.0, 1.0, 1.0))
@@ -452,6 +459,18 @@ end
     _H.poisson_solve!(ob; reltol=1e-12)
     _H.poisson_solve!(fp)
     @test _maxrel(ob.phi, fp.phi) < 3e-5
+end
+
+@testset "FFTPoisson: a copy has plans of its own" begin
+    fp, r, b = _fft_problem((8, 8, 8), (0.1, 0.1, 0.1), (false, false, false))
+    _H.poisson_solve!(fp)
+    phi = copy(fp.phi)
+    c = deepcopy(fp)
+    @test c.work === nothing && fp.work !== nothing && c.phi == phi && c.phi !== fp.phi
+    _H.poisson_solve!(c)
+    @test c.phi == phi && c.work.forward.plan != fp.work.forward.plan
+    p = deepcopy([fp, fp])                       # one object stays one
+    @test p[1] === p[2]
 end
 
 @testset "FFTPoisson: errors, and single precision" begin

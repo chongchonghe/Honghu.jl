@@ -6,6 +6,10 @@
 #   julia --project=. -t auto docs/make_figures.jl stromgren    # only the named ones
 #   julia --project=. -t auto docs/make_figures.jl --outdir=DIR # elsewhere than docs/figures/
 #
+# `gravity_solvers` takes FFTW from the test suite's environment, set up once with
+#
+#   julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+#
 # Every panel compares the code against something independent: an exact Riemann
 # solution, an analytic diffusion solution, a measured convergence slope, or a
 # similarity solution. Takes a couple of minutes, plus a few for the Stromgren spheres.
@@ -1957,9 +1961,15 @@ gwant("warm") && table_gravity_warm_start()
 gwant("reltol") && table_gravity_reltol()
 if gwant("solvers")        # with the transforms of FFTW, from the suite's environment
     push!(LOAD_PATH, joinpath(@__DIR__, "..", "test", "ka"))
-    @eval import FFTW
-    @eval FFTW.set_num_threads(Threads.nthreads())   # its default is one
-    @eval table_gravity_solvers()
+    if Base.find_package("FFTW") === nothing
+        # named alone, this target cannot do its work; among others, it must not stop them
+        msg = "gravity_solvers needs FFTW: set up test/ka once (the command is in this script's header)"
+        "gravity_solvers" in ARGS ? error(msg) : @warn(msg * "; skipped")
+    else
+        @eval import FFTW
+        @eval FFTW.set_num_threads(Threads.nthreads())   # its default is one
+        @eval table_gravity_solvers()
+    end
 end
 # `hydrostatic` makes both, `hydrostatic_<name>` one
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS

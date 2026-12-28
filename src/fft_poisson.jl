@@ -97,6 +97,15 @@ _backend(fp::FFTPoisson) = fp.backend
 poisson_rhs(fp::FFTPoisson) = fp.rhs
 interior_ranges(fp::FFTPoisson) = _interior_box(fp.n, _ghosts(fp.n))
 
+# A copy makes its own plans, by its first solve: `deepcopy` would copy a plan's pointer into
+# the FFT library, which the original's finalizer frees.
+function Base.deepcopy_internal(fp::FFTPoisson, seen::IdDict)
+    haskey(seen, fp) && return seen[fp]::typeof(fp)
+    copied(A) = Base.deepcopy_internal(A, seen)
+    return seen[fp] = FFTPoisson(fp.n, fp.dx, fp.active, fp.mode, copied(fp.phi), copied(fp.rhs),
+                                 copied(fp.rowbuf), fp.backend, nothing)
+end
+
 # The solver where `backend` runs; its plans are made anew there, by the first solve.
 _poisson_to(backend::AbstractBackend, fp::FFTPoisson) =
     FFTPoisson(fp.n, fp.dx, fp.active, fp.mode, to_backend(backend, fp.phi),
@@ -271,7 +280,7 @@ end
 # --- the free-space Green's function of the lattice ----------------------------------
 
 """
-    _lattice_green(n, dx) -> Array{Float64,3}
+    _lattice_green(n, dx; h = 0.03) -> Array{Float64,3}
 
 The free-space Green's function of the (2D+1)-point Laplacian over the active directions,
 `L G = 1` in one cell and 0 elsewhere, at separations of `0:n[d]` cells (one entry along an
@@ -289,9 +298,12 @@ heat kernel, which is a product over the directions,
 
 in the same sense (`V` the cell area), is taken off and its value added. The substitution
 `t = s exp(pi/2 sinh u)`, `s = min(dx)^2`, makes the trapezoidal rule converge
-exponentially: at the step here `L G` is right to about 1e-13.
+exponentially in its step `h`. The error is largest far from the source, where the step in
+`ln t` is long: at `h = 0.03`, relative to `G` at the same separation, it is below 1e-12 for
+cubic cells up to 2048 of them, and 2e-10 for cells 100 times flatter along one direction.
+(`L G`, a second difference, hardly shows it.)
 """
-function _lattice_green(n::NTuple{3,Int}, dx::NTuple{3,Float64})
+function _lattice_green(n::NTuple{3,Int}, dx::NTuple{3,Float64}; h::Float64=0.03)
     active = ntuple(d -> n[d] > 1, 3)
     D = count(active)
     m = ntuple(d -> active[d] ? n[d] : 0, 3)
@@ -301,8 +313,7 @@ function _lattice_green(n::NTuple{3,Int}, dx::NTuple{3,Float64})
     end
     s = minimum(dx[d] for d in 1:3 if active[d])^2
     V = prod(dx[d] for d in 1:3 if active[d])
-    h = 0.06
-    us = -3.7:h:4.3
+    us = -3.7:h:4.6
     t = [s * exp(pi / 2 * sinh(u)) for u in us]
     w = [h * pi / 2 * cosh(u) for u in us] .* t
     K = ntuple(d -> reduce(hcat, [_lattice_heat(m[d], active[d] ? 2q / dx[d]^2 : 0.0) for q in t]), 3)

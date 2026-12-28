@@ -190,6 +190,7 @@ julia --project=. -t 8 test/benchmarks_parallel.jl   # run once per thread count
 The figures and tables of the test-problem pages are made by `docs/make_figures.jl`, which runs only the figures named on its command line and prints the numbers it plots. All of them take about 20 minutes on 18 threads, most of it the Stromgren spheres and the gravitational collapse:
 
 ```bash
+julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'   # once: FFTW, for the comparison of the gravity solvers
 julia --project=. -t auto docs/make_figures.jl                    # all figures
 julia --project=. -t auto docs/make_figures.jl sod radshock mhd   # some of them
 julia --project=. -t auto docs/make_animations.jl kh              # an animation of the front page

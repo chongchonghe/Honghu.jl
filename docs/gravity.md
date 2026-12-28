@@ -49,11 +49,11 @@ On a uniform grid the Fourier modes are the eigenvectors of $L$, so one transfor
 - $\phi = 0$ on the faces: $N_d = 2n_d$, the source continued oddly across the face, and the same division. The ghost cell is then $-\phi_1$, that of $p = 2$, whatever `maxorder` says; with the multigrid's default $p = 3$ the two differ by the truncation error at those faces.
 - Isolated: $N_d = 2n_d$, the source padded with zeros (Hockney & Eastwood 1988), and each mode multiplied by the transform of the Green's function $G$. In 2D and 3D the half of the padded grid that is empty along the last direction is left out of the transforms of the others.
 
-Hockney & Eastwood sample the continuum's $G = -1/(4\pi r)$. Honghu takes the lattice's own, the solution of $LG = 1$ in one cell and 0 elsewhere on an infinite grid, so the FFT's potential satisfies the same difference equations as the multigrid's, up to the wall and in the ghost layer. It is an integral over the lattice's heat kernel, with $I_m$ the modified Bessel function,
+Hockney & Eastwood sample the continuum's $G = -1/(4\pi r)$. Honghu takes the lattice's own, the solution of $LG = 1$ in one cell and 0 elsewhere on an infinite grid, so the FFT's potential satisfies the same difference equations as the multigrid's, up to the wall and in the ghost layer. What is left between the two is the approximation of James's method, whose boundary values come from the continuum's Green's function by truncated expansions and interpolation: about $10^{-5}$ of the potential on a smooth clump at $32^3$, however tight the tolerance. $G$ is an integral over the lattice's heat kernel, with $I_m$ the modified Bessel function,
 
 $$G(\mathbf m) = -\int_0^\infty \prod_d e^{-z_d}I_{m_d}(z_d)\,dt, \qquad z_d = \frac{2t}{\Delta x_d^2},$$
 
-which a trapezoidal rule in a stretched $t$ gives to about $10^{-13}$ (in 2D after subtracting the divergence at large $t$, so that $G \to \ln r/2\pi$; in 1D $G \propto |x|/2$ exactly). It is computed once, at the first solve. [The solvers compared](tests-gravity.md#the-solvers-compared) has the errors with either Green's function.
+which a trapezoidal rule in a stretched $t$ gives to $10^{-12}$ of its value for cubic cells and $2\times10^{-10}$ for cells 100 times flatter along one direction (in 2D after subtracting the divergence at large $t$, so that $G \to \ln r/2\pi$; in 1D $G \propto |x|/2$ exactly). It is computed once, at the first solve. [The solvers compared](tests-gravity.md#the-solvers-compared) has the errors with either Green's function.
 
 `SelfGravity(solver = ...)` chooses:
 

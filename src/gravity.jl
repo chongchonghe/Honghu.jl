@@ -47,9 +47,11 @@ the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
   - `:auto`: the previous potential for as long as it meets the tolerance for the current
     density, and the FFT when it does not.
 
-The FFT solves the multigrid's difference equations, so the three agree to the tolerance;
-the exception is the faces with `phi = 0` of a box periodic along some directions only,
-where it has the ghost cells of `maxorder = 2` whatever `maxorder` says. It needs a
+The FFT solves the multigrid's difference equations, so on a periodic box the three agree
+to the tolerance. With isolated boundaries they differ by what James's method approximates
+in its boundary values as well, about 1e-5 of the potential however tight the tolerance;
+and on the faces with `phi = 0` of a box periodic along some directions only, the FFT has
+the ghost cells of `maxorder = 2` whatever `maxorder` says. It needs a
 package that supplies the transforms: on a GPU the device's own, which is loaded already;
 for a run on the CPU `using FFTW`, and `FFTW.set_num_threads(Threads.nthreads())` before the
 run, since FFTW uses one thread unless told otherwise.
