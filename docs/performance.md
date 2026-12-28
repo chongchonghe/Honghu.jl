@@ -158,17 +158,28 @@ What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` 
 
 A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it).
 
-What self-gravity costs on a device, from `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with `SelfGravity` and again with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a whole loop of `step!`, the device synchronised at its two ends only, and gravity's share is the difference of the two times over the time with gravity. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
+What self-gravity costs on a device, from the throughput runs of `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with each `solver` of `SelfGravity` and with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a loop of `step!`, the device synchronised at its ends only, and what gravity adds is the difference from the run without it, in ns of the device's time per cell and step. The times below come from runs during which no other process used the GPU, checked every 50 steps. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 
-| problem | grid | boundaries | Mzcps, no gravity | Mzcps, gravity | gravity's share of the step | V-cycles per solve |
-|:--|:--|:--|--:|--:|--:|--:|
-| Jeans wave, $k_J/k = 1/2$ | $256^3$ | periodic | 360.8 | 160.1 | 56% | 4.2 |
-| Quokka's spherical collapse | $128^3$ | isolated | 327.9 | 168.9 | 48% | 0.7 |
-| Sedov blast | $256^3$ | isolated | 423.3 | 98.8 | 77% | 8.0 |
+| problem | solver | Mzcps | gravity adds, device ns per cell update | its share of the step | solves per step | V-cycles per solve |
+|:--|:--|--:|--:|--:|--:|--:|
+| Jeans wave, $k_J/k = 1/2$, $256^3$, periodic | none | 359.7 | | | | |
+| | `:multigrid` | 159.6 | 3.46 | 56% | 1 | 4.2 |
+| | `:fft` | 275.1 | 0.86 | 24% | 1 | |
+| | `:auto` | 273.1 | 0.88 | 24% | 1 | |
+| Quokka's spherical collapse, $128^3$, isolated | none | 331.6 | | | | |
+| | `:multigrid` | 169.9 | 2.87 | 49% | 1 | 0.7 |
+| | `:fft` | 157.5 | 3.34 | 53% | 1 | |
+| | `:auto` | 233.5 | 1.27 | 30% | 0.29 | |
+| Sedov blast, $256^3$, isolated | none | 428.1 | | | | |
+| | `:multigrid` | 98.7 | 7.80 | 77% | 1 | 8.0 |
+| | `:fft` | 162.8 | 3.81 | 62% | 1 | |
+| | `:auto` | 163.0 | 3.80 | 62% | 1 | |
 
-Gravity's share follows the V-cycles per solve, which a warm start keeps low where the density changes little in a step: 0.7 in the collapse, 8.0 in the blast, whose shock moves mass across cells every step. Even with less than one V-cycle per solve, the collapse spends 48% of its step on gravity: the right-hand side, the boundary values of James's method and the two kicks are paid every step.
+The multigrid's cost follows its V-cycles per solve, which a warm start keeps low where the density changes little in a step: 0.7 in the collapse, 8.0 in the blast, whose shock moves mass across cells every step. The FFT costs the same whatever the change: a quarter of the multigrid's time on the periodic wave, half on the isolated blast, whose transforms run on a grid padded to twice the size, and more than the multigrid in the collapse, where most warm-started solves need no V-cycle. There `:auto` keeps the potential in 71% of the steps and is the cheapest; in the other two problems the density changes too much in every step, and it is the FFT.
 
-On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2, a Courant number of 0.3), an AMD MI210 runs at 475 million cell updates per second on AthenaK's GPU grid, $512\times256\times256$, against AthenaK's 405 million on an MI250, and its MHD wave (LLFMHD, constrained transport) at 217 million, against AthenaK's 190 million ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states, and flattens them with `flattening = true`, as it reads them (`FaceStates`) instead of a reconstruction pass and a flattening pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does; and the workgroups are boxes along all three directions (`MI250X_WORKGROUPS`, named after the GPU they were first measured on; on the MI210 they make a step of the $256^3$ Sedov blast with PLM 1.33 times faster than KernelAbstractions' own choice, 38.8 ms against 51.6). [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought when it was made, on another GPU, and where the time went.
+The multigrid takes more V-cycles per solve at the default Courant number of 0.9 than at the 0.4 that was the default before: the density changes more in a longer step, and the warm start has more to correct. `test/amdgpu/gravity_gpu.jl --courant` runs both over the same simulated time, 500 steps at 0.9. The blast takes 8.0 V-cycles per solve at 0.9 and 7.7 device ns of gravity per cell update, against 6.5 and 6.5 ns at 0.4; the Jeans wave takes 4.2 and 3.4 ns, against 3.8 and 3.2 ns. Over the same simulated time the whole run spends about half as long on gravity at 0.9, 53% and 48% of the time at 0.4, because it takes 2.25 times fewer steps. The collapse sets its own Courant number, 0.25.
+
+On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2, a Courant number of 0.3), an AMD MI210 runs at 475 million cell updates per second on AthenaK's GPU grid, $512\times256\times256$, against AthenaK's 405 million on an MI250, and its MHD wave (LLFMHD, constrained transport) at 217 million, against AthenaK's 190 million ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states, and flattens them with `flattening = true`, as it reads them (`FaceStates`) instead of a reconstruction pass and a flattening pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does; and the workgroups are boxes along all three directions (`MI250X_WORKGROUPS`, named after the GPU they were first measured on; on the MI210 they make a step of the $256^3$ Sedov blast with PLM 1.33 times faster than KernelAbstractions' own choice, 2.31 device ns per cell update against 3.08). [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought when it was made, on another GPU, and where the time went.
 
 ```julia
 using Honghu, AMDGPU, KernelAbstractions
@@ -226,7 +237,7 @@ This record does not cover:
 - `test/gpu/`, which needs an NVIDIA GPU;
 - `test/benchmarks.jl`, the cost of a step on one thread.
 
-The GPU scripts make 50 comparisons with the CPU, most of them over 500 steps and the sinks and the outflow particles over 100. In 29 the two states are identical to the bit. The others have a multigrid solve, particles, turbulence driving, the entropy of `DualEnergy`, or a cooling law that calls the device's own `log1p` or `^`. They agree to round-off, within a tolerance of $10^{-10}$. The difference is the largest over each variable's scale:
+The GPU scripts make 54 comparisons with the CPU, most of them over 500 steps and the sinks and the outflow particles over 100. In 29 the two states are identical to the bit. The others have a multigrid or an FFT solve, particles, turbulence driving, the entropy of `DualEnergy`, or a cooling law that calls the device's own `log1p` or `^`. They agree to round-off, within a tolerance of $10^{-10}$. The difference is the largest over each variable's scale:
 
 | Script | Comparisons | Identical | Largest difference |
 |:---|---:|---:|---:|
@@ -238,7 +249,7 @@ The GPU scripts make 50 comparisons with the CPU, most of them over 500 steps an
 | `scalars_bcs` | 2 | 2 | 0 |
 | `tabulated_eos` | 4 | 4 | 0 |
 | `cooling` | 4 | 2 | $1.3\times10^{-12}$ |
-| `gravity` | 6 | 3 | $3.0\times10^{-12}$ |
+| `gravity` | 10 | 3 | $3.1\times10^{-12}$ |
 | `particles` | 2 | 0 | $2.4\times10^{-13}$ |
 | `sinks` | 2 | 0 | $5.6\times10^{-12}$ |
 | `sn_gravity` | 1 | 0 | $3.1\times10^{-14}$ |

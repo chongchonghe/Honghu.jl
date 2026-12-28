@@ -1,6 +1,6 @@
 # Self-gravity
 
-The self-gravity module adds the gravity of the gas to the momentum and energy equations: it solves the Poisson equation for the potential on the simulation's grid, by geometric multigrid, with periodic, fixed or isolated boundaries, and kicks the gas by $-\rho\nabla\phi$ for half a step before and after the rest of the step. A uniform external field $\mathbf g_{\rm ext}$, for a stratified atmosphere or a disc seen locally, is kicked in the same places by the same update, alone or added to $-\nabla\phi$. The solve and the kick follow Quokka (Wibking & Krumholz 2022), whose boundary rule, open-boundary solver and kick it transliterates; the placement of the kick differs. The functions and types are documented on the reference page [Self-gravity](reference/gravity.qmd). Its test problems and what the unit tests check are on [Self-gravity test problems](tests-gravity.md).
+The self-gravity module adds the gravity of the gas to the momentum and energy equations: it solves the Poisson equation for the potential on the simulation's grid, by geometric multigrid or by fast Fourier transform, with periodic, fixed or isolated boundaries, and kicks the gas by $-\rho\nabla\phi$ for half a step before and after the rest of the step. A uniform external field $\mathbf g_{\rm ext}$, for a stratified atmosphere or a disc seen locally, is kicked in the same places by the same update, alone or added to $-\nabla\phi$. The solve and the kick follow Quokka (Wibking & Krumholz 2022), whose boundary rule, open-boundary solver and kick it transliterates; the placement of the kick differs. The functions and types are documented on the reference page [Self-gravity](reference/gravity.qmd). Its test problems and what the unit tests check are on [Self-gravity test problems](tests-gravity.md).
 
 ## 1. Governing equations
 
@@ -41,7 +41,29 @@ the outward normal derivative of $\phi_1$ is a surface charge that screens the s
 
 In 2D the boundary values are summed directly from every face charge, without moments or interpolation. In 1D the 3-point Laplacian's discrete Green's function is exactly $|x|/2$ at cell-centre separations, so the boundary values of the isolated discrete solution are two exact sums, and step 4 on $\Omega$ itself is the whole method. The cost in 3D is about $1 + (1 + 32/n)^3$ multigrid solves, 4.4 at $n = 64$.
 
-### 2.4 The kick and the time step
+### 2.4 The FFT solver and the choice of solver
+
+On a uniform grid the Fourier modes are the eigenvectors of $L$, so one transform each way solves $L\phi = f$ to round-off, without iterating. The three kinds of boundary are one convolution on a periodic grid of $N_d$ cells along $d$:
+
+- Periodic: $N_d = n_d$, and each mode is divided by its eigenvalue $-\sum_d 4\Delta x_d^{-2}\sin^2(\pi m_d/N_d)$; the mean, whose eigenvalue is zero, is set to zero.
+- $\phi = 0$ on the faces: $N_d = 2n_d$, the source continued oddly across the face, and the same division. The ghost cell is then $-\phi_1$, that of $p = 2$, whatever `maxorder` says; with the multigrid's default $p = 3$ the two differ by the truncation error at those faces.
+- Isolated: $N_d = 2n_d$, the source padded with zeros (Hockney & Eastwood 1988), and each mode multiplied by the transform of the Green's function $G$. In 2D and 3D the half of the padded grid that is empty along the last direction is left out of the transforms of the others.
+
+Hockney & Eastwood sample the continuum's $G = -1/(4\pi r)$. Honghu takes the lattice's own, the solution of $LG = 1$ in one cell and 0 elsewhere on an infinite grid, so the FFT's potential satisfies the same difference equations as the multigrid's, up to the wall and in the ghost layer. What is left between the two is the approximation of James's method, whose boundary values come from the continuum's Green's function, in 3D by truncated expansions and interpolation: about $10^{-5}$ of the potential of a smooth clump, on 32 or 64 cells a side in 2D and 3D, however tight the tolerance. In 1D there is none. $G$ is an integral over the lattice's heat kernel, with $I_m$ the modified Bessel function,
+
+$$G(\mathbf m) = -\int_0^\infty \prod_d e^{-z_d}I_{m_d}(z_d)\,dt, \qquad z_d = \frac{2t}{\Delta x_d^2},$$
+
+which a trapezoidal rule in a stretched $t$ gives to $10^{-13}$, measured against half the step, for 2048 cubic cells and for 256 cells 100 times flatter along one direction (in 2D after subtracting the divergence at large $t$, so that $G \to \ln r/2\pi$; in 1D $G \propto |x|/2$ exactly). It is computed once, at the first solve. [The solvers compared](tests-gravity.md#the-solvers-compared) has the errors with either Green's function.
+
+`SelfGravity(solver = ...)` chooses:
+
+- `:multigrid`, the default, needs no other package.
+- `:fft` solves by FFT whenever the density has changed. It takes any grid size, where the multigrid needs multiples of 8 for an isolated 3D box and slows down without a factor $2^k$.
+- `:auto` keeps the previous potential for as long as it meets the tolerance for the current density, and solves by FFT when it does not. The previous potential solves $L\phi = f_{\rm old}$, so its residual for the current density is $f - f_{\rm old}$: the test is $4\pi G\max|\rho - \rho_{\rm old}| \le \max(\epsilon_a, \epsilon_r\|f_{\rm old}\|_\infty)$, one reduction and no Laplacian. $\rho_{\rm old}$ is the density of the last solve, not of the last step, so slow changes add up until they pass the tolerance. With `warm_start = false`, which `:auto` resolves to with gravitating particles, no potential is kept and `:auto` is `:fft`.
+
+The transforms come from the package of the arrays, through AbstractFFTs: rocFFT with AMDGPU and cuFFT with CUDA, loaded already in a run on a GPU, and FFTW on the CPU, which the script loads with `using FFTW` and gives its threads with `FFTW.set_num_threads(Threads.nthreads())`. On the three problems measured, on a GPU and on the CPU, `:auto` costs less than the multigrid ([On a GPU](performance.md#on-a-gpu), [The solvers compared](tests-gravity.md#the-solvers-compared)).
+
+### 2.5 The kick and the time step
 
 $\mathbf g = -\nabla\phi + \mathbf g_{\rm ext}$, with $\nabla\phi$ by central differences, and over $\Delta t$ the kick is
 
@@ -62,7 +84,8 @@ Quokka's sequence is the Strang one without its first half-kick and with an extr
 ## 3. Limitations
 
 - On a GPU (`on_backend`, [Performance](performance.md#on-a-gpu)) every part of the solve but the bottom level's is a cell kernel: the levels, the smoother, the restriction and prolongation, the ghost layers, James's moments, node potentials and interpolation, and the kicks; the bottom level is solved on the host, as in [Multigrid](#multigrid). The norms of the stopping test and the mean of a periodic right-hand side are the device's own reductions, which add in an order of their own, so the potential agrees with the CPU's to the solver's tolerance rather than to the bit, and the number of V-cycles may differ (in every run measured it was the same). Gravitating particles run there too, their deposit and kicks as kernels over the particles ([Particles](particles.md#limitations)).
-- Sizes: a grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
+- The FFT solver holds its arrays between solves: at $256^3$ with isolated boundaries about 2.7 GB in double precision, and what the FFT library adds for itself; periodic, 0.3 GB. FFTW's transforms on the CPU agree between thread counts to round-off, not necessarily to the bit. The solver has not been run with CUDA.
+- Sizes: with the multigrid, a grid without a factor $2^k$ in $n$ has a large bottom level and solves slowly; isolated 3D needs every $n$ to be a multiple of 8.
 - Hydrostatic equilibrium is not kept exactly. The kick and the pressure gradient of the Godunov scheme balance only to the truncation error, and the gas at rest develops a spurious flow that converges at second order ([Isothermal atmosphere](tests-gravity.md#isothermal-atmosphere)). With PPM, HLLC and SSP-RK2 together, a stratified atmosphere instead grows a flow of Mach numbers up to 0.03 that does not converge; SSP-RK3 or PLM remove it.
 - The external field is uniform; a field that varies in space or time uses a `strang_sources` hook.
 - No gravitational time-step limit. The Courant condition keeps the step below the free-fall time where the grid resolves the Jeans length ($\Delta t/t_\mathrm{ff} \lesssim 3.3\,C\,\Delta x/\lambda_J$), but a gas whose Jeans length is not resolved, such as a nearly pressureless one, can take a longer step, and such a run passes its own step to `step!`. Particles are in their own guide, [Particles](particles.md).

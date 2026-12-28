@@ -16,6 +16,8 @@
 # is used for the timing table in `benchmarks.jl`, where its warm-up and
 # minimum-over-samples statistics actually matter.
 
+import FFTW                          # the transforms of `FFTPoisson` on the CPU
+
 "Bytes allocated per interior cell by `f()`, after warm-up."
 function bytes_per_cell(f, sim)
     f()                                     # compile and warm up
@@ -478,6 +480,21 @@ end
     @test minimum(@allocated(boundary!()) for _ in 1:3) / n^3 < 8.0
 end
 
+@testset "FFT Poisson solve does not allocate per cell" begin
+    # the plans and the padded arrays are kept from the first solve; FFTW transforms in
+    # them, and the threaded kernels allocate their tasks, per launch
+    for per in ((true, true, true), (true, false, false), (false, false, false))
+        fp = Honghu.FFTPoisson((48, 48, 48), (1 / 48, 1 / 48, 1 / 48); periodic=per)
+        fp.rhs .= [sin(0.3i) * cos(0.2j) + 0.1k for i in 1:50, j in 1:50, k in 1:50]
+        Honghu.poisson_solve!(fp)
+        @test minimum(@allocated(Honghu.poisson_solve!(fp)) for _ in 1:3) / 48^3 < 8.0
+    end
+    # and the comparison of densities by which `:auto` keeps a potential
+    sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, solver=:auto))
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0), sim)
+    @test bytes_per_cell(() -> Honghu.apply_gravity!(sim, 1e-3), sim) < 8.0
+end
+
 @testset "self-gravity: the kick and a step do not allocate per cell" begin
     sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
     set_initial_conditions!((x, y, z) -> (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0), sim)
@@ -504,6 +521,7 @@ end
     end
 end
 
+import FFTW             # the transforms of `SelfGravity(solver = :fft)` on the CPU
 using Random
 
 @testset "sinks: accretion does not allocate, nor the formation scan per cell" begin

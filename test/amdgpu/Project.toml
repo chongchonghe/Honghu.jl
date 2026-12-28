@@ -1,5 +1,6 @@
 [deps]
 AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 Honghu = "dadb9192-06c8-4952-8646-5842d530648b"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 
