@@ -586,9 +586,9 @@ end
     fm = _load_rows(flux, nv, i, j, k)
     u0 = _load_rows(U0, nv, i, j, k)
     u1 = _load_rows(U, nv, i, j, k)
-    d = OW ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
-        map((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
-    _store_rows!(U, map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
+    d = OW ? _map_rows((p, m) -> -(invdx * (p - m)), fp, fm) :
+        _map_rows((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
+    _store_rows!(U, _map_rows((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
     return nothing
 end
 
@@ -665,8 +665,8 @@ end
     e1, e2, e3 = _shift(Val(D))
     fp = _load_rows(flux, nv, i + e1, j + e2, k + e3)
     fm = _load_rows(flux, nv, i, j, k)
-    d = OW ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
-        map((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
+    d = OW ? _map_rows((p, m) -> -(invdx * (p - m)), fp, fm) :
+        _map_rows((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
     _store_rows!(dU, d, i, j, k)
     return nothing
 end

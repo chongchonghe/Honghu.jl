@@ -162,6 +162,13 @@ UserOpacity(; planck, energy=planck, flux=planck,
             dplanck_dT=nothing, denergy_dT=dplanck_dT) =
     UserOpacity(planck, energy, flux, dplanck_dT, denergy_dT)
 
+# The tables of its functions where a kernel reads them (`_map_tables`, `tables.jl`): a
+# callable struct that holds an array gives itself a method, as one in a `FunctionBC` does.
+_map_tables(g, op::UserOpacity) = _map_callables(f -> _map_tables(g, f), op)
+_kernel_form(op::UserOpacity) = _map_callables(_kernel_form, op)
+_map_callables(h, op::UserOpacity) = UserOpacity(h(op.planck), h(op.energy), h(op.flux),
+                                                 h(op.dplanck_dT), h(op.denergy_dT))
+
 @inline planck_opacity(op::UserOpacity, rho, T) = op.planck(rho, T)
 @inline energy_mean_opacity(op::UserOpacity, rho, T) = op.energy(rho, T)
 @inline flux_mean_opacity(op::UserOpacity, rho, T) = op.flux(rho, T)
@@ -232,6 +239,11 @@ end
 
 FrequencyOpacity(f; grey=nothing, dkappa_dT=nothing, dgrey_dT=nothing) =
     FrequencyOpacity(f, grey, dkappa_dT, dgrey_dT)
+
+_map_tables(g, op::FrequencyOpacity) = _map_callables(f -> _map_tables(g, f), op)
+_kernel_form(op::FrequencyOpacity) = _map_callables(_kernel_form, op)
+_map_callables(h, op::FrequencyOpacity) =
+    FrequencyOpacity(h(op.kappa), h(op.grey), h(op.dkappa_dT), h(op.dgrey_dT))
 
 @inline group_opacity(op::FrequencyOpacity, nu, rho, T) = op.kappa(nu, rho, T)
 

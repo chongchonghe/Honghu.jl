@@ -107,6 +107,7 @@ include("opacity.jl")
 include("dust.jl")            # the dust-gas thermal coupling model
 include("rsla.jl")             # the variable reduced speed of light, pointwise
 include("coupling.jl")            # per-cell matter-radiation coupling interface
+include("brent.jl")               # ... the root-finder of the default one, for a kernel
 include("coupling_solvers.jl")    # ... and the two in-tree solvers
 include("coupling_ode.jl")        # ... and the error-controlled reference solve
 include("grid.jl")

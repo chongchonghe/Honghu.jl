@@ -93,3 +93,66 @@ end
 # and the Riemann solvers, whose arguments are non-negative by construction.
 @inline _sqrt(x::Union{Float32,Float64}) = Core.Intrinsics.sqrt_llvm(x)
 @inline _sqrt(x) = sqrt(x)
+
+"""
+    MVec{N,T}()
+
+A vector of `N` entries, uninitialised, that can be assigned: the
+scratch of a solve inside a device kernel, which cannot allocate an `Array`. It is a
+mutable struct that never leaves the kernel, so the compiler keeps it on the stack; for
+that, every function it is passed to must be inlined (`@inline` at the call where the
+function does not say so itself). The CPU's rows of cells use `Vector`s and `Matrix`es
+through the same code (`chem_workspace`).
+"""
+mutable struct MVec{N,T} <: AbstractVector{T}
+    data::NTuple{N,T}
+    MVec{N,T}() where {N,T} = new{N,T}()
+end
+
+"""
+    MMat{N,T}()
+
+The `N x N` matrix that goes with [`MVec`](@ref), column by column in one.
+"""
+struct MMat{N,T,V<:MVec} <: AbstractMatrix{T}
+    v::V
+end
+@inline MMat{N,T}() where {N,T} = (v = MVec{N * N,T}(); MMat{N,T,typeof(v)}(v))
+
+Base.size(::MVec{N}) where {N} = (N,)
+Base.size(::MMat{N}) where {N} = (N, N)
+Base.IndexStyle(::Type{<:MVec}) = IndexLinear()
+
+# The check throws an error that does not hold the vector: one that did would make it
+# escape, and the kernel would allocate it.
+@inline function Base.getindex(v::MVec{N,T}, i::Int) where {N,T}
+    @boundscheck 1 <= i <= N || throw(BoundsError())
+    return GC.@preserve v unsafe_load(Base.unsafe_convert(Ptr{T}, pointer_from_objref(v)), i)
+end
+@inline function Base.setindex!(v::MVec{N,T}, x, i::Int) where {N,T}
+    @boundscheck 1 <= i <= N || throw(BoundsError())
+    GC.@preserve v unsafe_store!(Base.unsafe_convert(Ptr{T}, pointer_from_objref(v)), convert(T, x), i)
+    return v
+end
+@inline function Base.getindex(m::MMat{N}, i::Int, j::Int) where {N}
+    @boundscheck (1 <= i <= N && 1 <= j <= N) || throw(BoundsError())
+    return @inbounds m.v[i+N*(j-1)]
+end
+@inline function Base.setindex!(m::MMat{N}, x, i::Int, j::Int) where {N}
+    @boundscheck (1 <= i <= N && 1 <= j <= N) || throw(BoundsError())
+    @inbounds m.v[i+N*(j-1)] = x
+    return m
+end
+@inline function Base.fill!(v::MVec{N,T}, x) where {N,T}
+    for i in 1:N
+        @inbounds v[i] = x
+    end
+    return v
+end
+@inline Base.fill!(m::MMat, x) = (fill!(m.v, x); m)
+@inline function Base.copyto!(a::MVec{N}, b::MVec{N}) where {N}
+    for i in 1:N
+        @inbounds a[i] = b[i]
+    end
+    return a
+end

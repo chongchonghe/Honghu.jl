@@ -1,4 +1,4 @@
-# The two chemistry integrators, written against `chem_rhs!` and `chem_jacobian!`.
+# The chemistry integrators, written against `chem_rhs!` and `chem_jacobian!`.
 #
 #   `RosenbrockChem`     -- an adaptive stiff integrator from OrdinaryDiffEq, one
 #                           reused integrator per workspace. The default: it takes
@@ -6,9 +6,12 @@
 #   `BackwardEulerChem`  -- one backward-Euler step, Newton on the same right-hand
 #                           side and Jacobian. No adaptivity and no sub-cycling; if
 #                           Newton does not converge it says so. The comparison,
-#                           and the only chemistry path that allocates nothing.
+#                           and the one that allocates nothing on the CPU.
 #
-# Neither restates any physics, so they integrate the same problem and can be
+#   `KernelRosenbrock`   -- the default method again, without the library: what a
+#                           device kernel runs in place of `RosenbrockChem`.
+#
+# None restates any physics, so they integrate the same problem and can be
 # checked against each other. Which of them runs is the user's choice.
 
 # --- the Rosenbrock integrator ------------------------------------------------
@@ -139,16 +142,191 @@ function solve_chemistry!(w::RosenbrockWork{I,P,T}, s::RosenbrockChem, net::Abst
                      successful_retcode(integ.sol.retcode))
 end
 
+# --- the same method in a device kernel ---------------------------------------
+
+"""
+    KernelRosenbrock(reltol, abstol)
+
+The `Rosenbrock23` of [`RosenbrockChem`](@ref) as a loop that allocates nothing: what a
+device ([`on_backend`](@ref)) integrates the chemistry with, because OrdinaryDiffEq's
+integrator is a mutable object on the host that no kernel can hold. The method is the
+library's in every constant: Shampine & Reichelt's (1997, SIAM J. Sci. Comput. 18, 1)
+second-order pair with its third-order error estimate, Hairer's first step, the PI
+controller and its limits, and a fresh Jacobian for each accepted step. It differs in
+round-off, and in the controller's powers, which the library takes from a fast
+approximation; a step can then be a little longer or shorter, so the two agree to the
+solver's tolerance and not to the bit.
+
+`RosenbrockChem` on a device becomes this with the same tolerances. It is not exported:
+on the CPU `RosenbrockChem` is the same method, and takes the library's others too.
+"""
+struct KernelRosenbrock{T<:AbstractFloat} <: AbstractChemSolver
+    reltol::T
+    abstol::T
+end
+
+struct KernelRosenbrockWork{V,M,P}
+    f0::V       # the right-hand side at the start of the step
+    f1::V       # ... at its middle, and then at its end
+    k1::V       # the stages
+    k2::V
+    k3::V
+    ut::V       # the state a stage is evaluated at, then the end of the step
+    atol::V
+    J::M
+    W::M        # I - gamma dt J, then its factors
+    piv::P
+end
+
+function chem_workspace(::KernelRosenbrock, net::AbstractNetwork, ::Type{T}) where {T<:AbstractFloat}
+    n = nunknowns(net)
+    v() = zeros(T, n)
+    return KernelRosenbrockWork(v(), v(), v(), v(), v(), v(), v(), zeros(T, n, n), zeros(T, n, n),
+                                zeros(Int, n))
+end
+
+@inline function _kernel_workspace(::KernelRosenbrock, ::Val{N}, ::Type{T}) where {N,T}
+    return KernelRosenbrockWork(MVec{N,T}(), MVec{N,T}(), MVec{N,T}(), MVec{N,T}(), MVec{N,T}(),
+                                MVec{N,T}(), MVec{N,T}(), MMat{N,T}(), MMat{N,T}(), MVec{N,Int}())
+end
+
+# The solver a device kernel runs for `s`, or `nothing` for one it cannot.
+_kernel_solver(::AbstractChemSolver) = nothing
+_kernel_solver(s::KernelRosenbrock) = s
+_kernel_solver(s::RosenbrockChem) =
+    s.alg isa Rosenbrock23 ? KernelRosenbrock(s.reltol, s.abstol) : nothing
+
+# The most steps, accepted and rejected, one cell may take: the library's cap for a stiff
+# method.
+const _ROS_MAX_STEPS = 100_000
+
+# `sqrt(mean((x_i / (atol_i + reltol s_i))^2))`, the norm every error is measured in, with
+# `x(i)` and `s(i)` given as functions of the row.
+@inline function _ros_norm(x::X, s::S, atol, reltol::T, n) where {X,S,T}
+    r = zero(T)
+    @inbounds for i in 1:n
+        r += (x(i) / (atol[i] + reltol * s(i)))^2
+    end
+    return sqrt(r / n)
+end
+
+# The first step (Hairer, Norsett & Wanner, "Solving ODEs I", II.4), as the library takes
+# it: `f0` holds the right-hand side at `u`, and `ut` and `f1` are scratch.
+@inline function _ros_first_step(w::KernelRosenbrockWork, net, cell, u, reltol::T, n) where {T}
+    small = T(1e-6)
+    size_u = i -> @inbounds(abs(u[i]))
+    d0 = _ros_norm(i -> @inbounds(u[i]), size_u, w.atol, reltol, n)
+    d1 = _ros_norm(i -> @inbounds(w.f0[i]), size_u, w.atol, reltol, n)
+    h0 = (d0 < T(1e-5) || d1 < T(1e-5)) ? small : d0 / d1 / 100
+    same = true
+    @inbounds for i in 1:n
+        w.ut[i] = u[i] + h0 * w.f0[i]
+    end
+    chem_rhs!(w.f1, w.ut, net, cell)
+    @inbounds for i in 1:n
+        same &= w.f1[i] == w.f0[i]
+    end
+    same && return 100h0
+    d2 = _ros_norm(i -> @inbounds(w.f1[i] - w.f0[i]), size_u, w.atol, reltol, n) / h0
+    d = max(d1, d2)
+    h1 = d <= T(1e-15) ? max(small, h0 / 1000) : T(10)^(-(2 + log10(d)) / 2)
+    return min(100h0, h1)
+end
+
+@inline function solve_chemistry!(w::KernelRosenbrockWork, s::KernelRosenbrock, net::AbstractNetwork,
+                                  cell::ChemCell{T}, u::AbstractVector{T}) where {T}
+    n = length(u)
+    tend = cell.dt
+    reltol = T(s.reltol)
+    gam = 1 / (2 + sqrt(T(2)))
+    c32 = 6 + sqrt(T(2))
+    chem_scales!(w.atol, u, net, cell)
+    @inbounds for i in 1:n
+        w.atol[i] *= T(s.abstol)
+    end
+    chem_rhs!(w.f0, u, net, cell)
+    dt = _ros_first_step(w, net, cell, u, reltol, n)
+    t = zero(T)
+    errold = T(1e-4)
+    naccept = 0
+    fresh = true                    # whether `u` has moved since the Jacobian was taken
+    for step in 1:_ROS_MAX_STEPS
+        last = !(dt < tend - t)     # also for a first step that is not a number
+        h = last ? tend - t : dt
+        t + h > t || return ChemStats(step - 1, false)
+        fresh && chem_jacobian!(w.J, u, net, cell)
+        fresh = false
+        @inbounds for j in 1:n
+            for i in 1:n
+                w.W[i, j] = -h * gam * w.J[i, j]
+            end
+            w.W[j, j] += one(T)
+        end
+        err = T(Inf)
+        if _lu_factor!(w.W, w.piv)
+            @inbounds for i in 1:n
+                w.k1[i] = w.f0[i]
+            end
+            _lu_solve!(w.W, w.piv, w.k1)
+            @inbounds for i in 1:n
+                w.ut[i] = u[i] + h / 2 * w.k1[i]
+            end
+            chem_rhs!(w.f1, w.ut, net, cell)
+            @inbounds for i in 1:n
+                w.k2[i] = w.f1[i] - w.k1[i]
+            end
+            _lu_solve!(w.W, w.piv, w.k2)
+            @inbounds for i in 1:n
+                w.k2[i] += w.k1[i]
+                w.ut[i] = u[i] + h * w.k2[i]
+                # the part of the third stage that reads the middle's right-hand side
+                w.k3[i] = -c32 * (w.k2[i] - w.f1[i]) - 2 * (w.k1[i] - w.f0[i])
+            end
+            chem_rhs!(w.f1, w.ut, net, cell)
+            @inbounds for i in 1:n
+                w.k3[i] += w.f1[i]
+            end
+            _lu_solve!(w.W, w.piv, w.k3)
+            err = _ros_norm(i -> @inbounds(h / 6 * (w.k1[i] - 2 * w.k2[i] + w.k3[i])),
+                            i -> @inbounds(max(abs(u[i]), abs(w.ut[i]))), w.atol, reltol, n)
+        end
+        # The controller: the step is divided by `q`, between 1/10 (1/10000 after the first
+        # step) and 5.
+        if err <= 1
+            q11 = err^(T(7) / 20)
+            q = clamp(q11 / errold^(one(T) / 5) / T(0.9), naccept == 0 ? T(1e-4) : T(0.1), T(5))
+            naccept += 1
+            errold = max(err, T(1e-4))
+            t += h
+            @inbounds for i in 1:n
+                u[i] = w.ut[i]
+                w.f0[i] = w.f1[i]
+            end
+            last && return ChemStats(step, true)
+            fresh = true
+            # a step within 20% of the last is not changed
+            dt = one(T) <= q <= T(1.2) ? h : h / q
+        else
+            # rejected, by a factor of 5 where the error is not a number
+            dt = isfinite(err) ? h / min(T(5), err^(T(7) / 20) / T(0.9)) : h / 5
+        end
+    end
+    return ChemStats(_ROS_MAX_STEPS, false)
+end
+
 # --- the backward-Euler integrator --------------------------------------------
 
-struct BackwardEulerWork{T<:AbstractFloat}
-    u0::Vector{T}       # the state at the start of the step
-    f::Vector{T}        # the right-hand side at the current iterate
-    du::Vector{T}       # the right-hand side of the linear system, then the Newton update
-    scale::Vector{T}
-    J::Matrix{T}        # the Jacobian, then the matrix I - dt J
-    ut::Vector{T}       # the trial iterate of the line search
-    ft::Vector{T}       # the right-hand side at the trial iterate
+# The scratch is `Vector`s and a `Matrix` for a row of cells on the CPU, `MVec`s and an
+# `MMat` for one cell of a device kernel.
+struct BackwardEulerWork{V,M,P}
+    u0::V       # the state at the start of the step
+    f::V        # the right-hand side at the current iterate
+    du::V       # the right-hand side of the linear system, then the Newton update
+    scale::V
+    J::M        # the Jacobian, then the matrix I - dt J, then its factors
+    piv::P      # the row swaps of the factorisation
+    ut::V       # the trial iterate of the line search
+    ft::V       # the right-hand side at the trial iterate
 end
 
 """
@@ -199,20 +377,27 @@ end
 BackwardEulerChem(; tol=1e-10, max_iterations=50) =
     BackwardEulerChem(float(tol), Int(max_iterations))
 
+_kernel_solver(s::BackwardEulerChem) = s
+
 function chem_workspace(::BackwardEulerChem, net::AbstractNetwork, ::Type{T}) where {T<:AbstractFloat}
     n = nunknowns(net)
-    return BackwardEulerWork{T}(zeros(T, n), zeros(T, n), zeros(T, n), ones(T, n), zeros(T, n, n),
-                                zeros(T, n), zeros(T, n))
+    v() = zeros(T, n)
+    return BackwardEulerWork(v(), v(), v(), ones(T, n), zeros(T, n, n), zeros(Int, n), v(), v())
 end
 
-# Solve `A x = b` in place, `x` overwriting `b` and `A` destroyed, by Gaussian
-# elimination with partial pivoting. Returns `false` if a pivot is zero or not
-# finite, which is a singular or broken matrix and not a state to carry on from.
-# `lu!` is not used because it allocates its pivot vector, and this path is
-# meant to allocate nothing; `n` is the number of unknowns, a handful, so there is
-# nothing for a blocked factorisation to win.
-function _gauss_solve!(A::Matrix{T}, b::Vector{T}) where {T}
-    n = length(b)
+@inline function _kernel_workspace(::BackwardEulerChem, ::Val{N}, ::Type{T}) where {N,T}
+    return BackwardEulerWork(MVec{N,T}(), MVec{N,T}(), MVec{N,T}(), MVec{N,T}(), MMat{N,T}(),
+                             MVec{N,Int}(), MVec{N,T}(), MVec{N,T}())
+end
+
+# The LU factors of `A` in place, with partial pivoting: the multipliers below the
+# diagonal, and in `piv[k]` the row swapped with row `k`. Returns `false` if a pivot is
+# zero or not finite, which is a singular or broken matrix and not a state to carry on
+# from. `lu!` is not used because it allocates its pivot vector and does not compile in
+# a device kernel; the unknowns are a handful, so there is nothing for a blocked
+# factorisation to win.
+@inline function _lu_factor!(A, piv)
+    n = length(piv)
     @inbounds for k in 1:n
         p = k
         pmax = abs(A[k, k])
@@ -223,36 +408,56 @@ function _gauss_solve!(A::Matrix{T}, b::Vector{T}) where {T}
                 p = i
             end
         end
-        (pmax > zero(T) && isfinite(pmax)) || return false
+        (pmax > 0 && isfinite(pmax)) || return false
+        piv[k] = p
         if p != k
-            for j in k:n
-                A[k, j], A[p, j] = A[p, j], A[k, j]
+            for j in 1:n
+                Akj, Apj = A[k, j], A[p, j]
+                A[k, j] = Apj
+                A[p, j] = Akj
             end
-            b[k], b[p] = b[p], b[k]
         end
-        piv = A[k, k]
+        pivot = A[k, k]
         for i in k+1:n
-            m = A[i, k] / piv
-            m == zero(T) && continue
+            m = A[i, k] / pivot
+            A[i, k] = m
+            iszero(m) && continue
             for j in k+1:n
                 A[i, j] -= m * A[k, j]
             end
-            b[i] -= m * b[k]
         end
-    end
-    @inbounds for i in n:-1:1
-        s = b[i]
-        for j in i+1:n
-            s -= A[i, j] * b[j]
-        end
-        b[i] = s / A[i, i]
     end
     return true
 end
 
+# Solve `A x = b` from the factors of `_lu_factor!`, `x` overwriting `b`.
+@inline function _lu_solve!(A, piv, b)
+    n = length(piv)
+    @inbounds for k in 1:n
+        p = piv[k]
+        if p != k
+            bk, bp = b[k], b[p]
+            b[k] = bp
+            b[p] = bk
+        end
+    end
+    @inbounds for k in 1:n, i in k+1:n
+        m = A[i, k]
+        iszero(m) || (b[i] -= m * b[k])
+    end
+    @inbounds for i in n:-1:1
+        x = b[i]
+        for j in i+1:n
+            x -= A[i, j] * b[j]
+        end
+        b[i] = x / A[i, i]
+    end
+    return nothing
+end
+
 # The largest `|G_i| / scale_i` of `G(u) = u - u0 - dt f(u)`, given `f = f(u)`. NaN-propagating
 # on purpose: `max` returns NaN if either argument is, so a broken iterate is seen as one.
-function _be_residual(u::Vector{T}, u0::Vector{T}, f::Vector{T}, scale::Vector{T}, dt::T) where {T}
+@inline function _be_residual(u, u0, f, scale, dt::T) where {T}
     r = zero(T)
     @inbounds for i in eachindex(u)
         r = max(r, abs(u[i] - u0[i] - dt * f[i]) / scale[i])
@@ -267,8 +472,8 @@ const _BE_MAX_HALVINGS = 20
 # Put the trial `u + lambda du` in `w.ut`, clamped exactly as an iterate is (the energy may go
 # negative in a bad trial and recover; a number density or a photon count may not, because the
 # rates read it), its right-hand side in `w.ft`, and return its scaled residual.
-function _be_trial!(w::BackwardEulerWork{T}, u::Vector{T}, net::AbstractNetwork, cell::ChemCell{T},
-                    lambda::T) where {T}
+@inline function _be_trial!(w::BackwardEulerWork, u, net::AbstractNetwork, cell::ChemCell{T},
+                            lambda::T) where {T}
     ne = ienergy(net)
     @inbounds for i in eachindex(u)
         v = u[i] + lambda * w.du[i]
@@ -278,8 +483,9 @@ function _be_trial!(w::BackwardEulerWork{T}, u::Vector{T}, net::AbstractNetwork,
     return _be_residual(w.ut, w.u0, w.ft, w.scale, cell.dt)
 end
 
-function solve_chemistry!(w::BackwardEulerWork{T}, s::BackwardEulerChem, net::AbstractNetwork,
-                          cell::ChemCell{T}, u::Vector{T}) where {T}
+@inline function solve_chemistry!(w::BackwardEulerWork, s::BackwardEulerChem,
+                                  net::AbstractNetwork, cell::ChemCell{T},
+                                  u::AbstractVector{T}) where {T}
     n = length(u)
     dt = cell.dt
     copyto!(w.u0, u)
@@ -298,7 +504,8 @@ function solve_chemistry!(w::BackwardEulerWork{T}, s::BackwardEulerChem, net::Ab
             w.J[j, j] += one(T)
             w.du[j] = w.u0[j] + dt * w.f[j] - u[j]
         end
-        _gauss_solve!(w.J, w.du) || return ChemStats(iter, false)
+        _lu_factor!(w.J, w.piv) || return ChemStats(iter, false)
+        _lu_solve!(w.J, w.piv, w.du)
         worst = zero(T)
         @inbounds for i in 1:n
             worst = max(worst, abs(w.du[i]) / w.scale[i])
