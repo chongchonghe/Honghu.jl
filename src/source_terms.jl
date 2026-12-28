@@ -516,15 +516,16 @@ end
 
         # The first work estimate uses the old momentum and flux, as the
         # grey driver's does, so a single outer iteration already carries it.
-        work = keep_beta ?
+        # With dust it starts from zero: the opacity that forms the work is the
+        # dust's, at a temperature the first solve finds, and at the gas temperature
+        # it can be wrong by any factor.
+        work = keep_beta && dust isa NoDust ?
                mul(mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z,
                    mul(kap, cdt / (c * c))) : zero(SVec{NG,T})
         # With dust, the kinetic energy of the impulse is paid by the dust, inside the
-        # solve, so it is lagged as the work is. The first estimate is the work of the old
-        # flux as the implicit update damps it, by `1 + tau`: undamped it exceeds the energy
-        # of a thick cell, and the solve then has no root.
-        kinetic = dust isa NoDust ? zero(T) :
-                  c * sumvec(divide(divide(work, mul(rho * cdt, kap) + one(T)), chatv))
+        # solve, so it is lagged as the work is.
+        kinetic = zero(T)
+        Tstart = Tg               # where the dust solve looks for its root
         Eint = Eint0
         Erad = Erad0
         Fx = F0x
@@ -540,7 +541,8 @@ end
                                                                   Erad0, src, work, rho,
                                                                   cv, op, dt, c, chatv,
                                                                   arad, kB, grp, Tfloor,
-                                                                  efloor, dust, kinetic))
+                                                                  efloor, dust, kinetic,
+                                                                  Tstart))
             Eint = res.Egas
             Erad = res.Erad
             citers += res.iterations
@@ -590,7 +592,10 @@ end
             Ekin1 = dot(mom1, mom1) / (2 * rho)
             dkin = _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
             Eint -= dkin - kinetic
-            dust isa NoDust || (kinetic = dkin)
+            if !(dust isa NoDust)
+                kinetic = dkin
+                Tstart = Tnew
+            end
 
             # The convergence test is on the work as the *gas* sees it, so
             # that a per-group `chat` cannot make one group's contribution

@@ -110,6 +110,8 @@ properties, and the step.
     the gas over the step, lagged like `work`; the dust pays it (see
     [`dust_energy_balance`](@ref)). Zero without dust, where the gas absorbs the
     photons itself and the driver takes it from the gas after the solve
+  - `Tstart`    : the dust temperature the search for the root starts from: that of the
+    gas, or of the previous solve in the driver's outer iteration
 
 The *law* is carried, not a frozen pair of numbers, because the coupling is
 solved by Newton's method and the exact Jacobian of an emission term whose
@@ -137,13 +139,16 @@ struct CouplingState{NG,M,T<:AbstractFloat,O<:AbstractOpacity,D<:AbstractDustMod
     Efloor::T
     dust::D
     kinetic::T
+    Tstart::T
 end
 
-# A cell at rest, which takes no kinetic energy from the radiation.
+# A cell at rest, which takes no kinetic energy from the radiation, solved from the gas
+# temperature.
 CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,
                           groups, Tfloor, Efloor, dust) where {NG,M,T,O,D} =
     CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad,
-                              k_B, groups, Tfloor, Efloor, dust, zero(T))
+                              k_B, groups, Tfloor, Efloor, dust, zero(T),
+                              max(Egas / cv, Tfloor))
 
 # Without a dust model, as every caller that predates it constructs the state.
 CouplingState{NG,M,T,O}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,

@@ -88,7 +88,7 @@ $$\Lambda_{gd} = K n^2\sqrt{T}\,(T - T_d).$$
 
 The dust holds no energy, so $T_d$ is set by the balance between $\Lambda_{gd}$ and what the dust radiates net, and the opacity is the dust's (Bate & Keto 2015). The unknown of the scalar equation is then $T_d$: given $T_d$, the group equations give the $E_g$, and energy conservation gives the gas energy, so what is left is the gas equation. Total energy is conserved at every iterate, and no switch between a coupled and a decoupled regime is needed: $K = 0$ is an ordinary case.
 
-The gas exchanges heat with the dust alone, so its internal energy changes by $-\Lambda_{gd}$ and nothing else. The terms of order $v/c$ are the dust's: in its own frame it absorbs $c\rho\kappa\,(E - 2\,\mathbf{v}\cdot\mathbf{F}/c^2)$, where one $\mathbf{v}\cdot\mathbf{F}$ stays with the radiation and the other becomes the kinetic energy of the gas, so the balance that sets $T_d$ holds both. Charged to the gas, they would cool it without limit where collisions are weak and the radiation force is strong.
+The gas exchanges heat with the dust alone, so its internal energy changes by $-\Lambda_{gd}$ and nothing else. The terms of order $v/c$ are the dust's: in its own frame it absorbs $c\rho\kappa\,(E - 2\,\mathbf{v}\cdot\mathbf{F}/c^2)$, where one $\mathbf{v}\cdot\mathbf{F}$ stays with the radiation and the other becomes the kinetic energy of the gas, so the balance that sets $T_d$ holds both. Charged to the gas, they would cool it without limit where collisions are weak and the radiation force is strong. They depend on the opacity at $T_d$, so the outer iteration first solves without them, and then forms them at the $T_d$ it found and solves again from there.
 
 ## 5. The reduced speed of light
 

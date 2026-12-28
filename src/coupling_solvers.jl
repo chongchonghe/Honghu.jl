@@ -390,16 +390,21 @@ function solve_coupling(m::BracketedCoupling,
 
     H = (Td, s) -> first(dust_energy_balance(s, Td))
 
-    # From the old gas temperature, as Quokka starts its dust-temperature solve.
-    # Where the dust balance has several roots this selects the one connected to
-    # dust as warm as the gas; storing `T_d` between steps would do better.
-    lo, hi, nbracket, found = _energy_bracket(H, s, gas_temperature_of(s, s.Egas), s.Tfloor)
+    # From the old gas temperature (`Tstart`), as Quokka starts its dust-temperature
+    # solve. Where the dust balance has several roots this selects the one connected to
+    # dust as warm as the gas; storing `T_d` between steps would do better. Within a
+    # step the later solves start from the `T_d` of the one before: they differ from it
+    # by the terms of order v/c alone, which were formed with the opacity at that `T_d`
+    # and may leave no root on the way from the gas temperature.
+    lo, hi, nbracket, found = _energy_bracket(H, s, s.Tstart, s.Tfloor)
     if !found
         # The old state. `kinetic` is taken off after the floors, never through them, where
-        # a large one would empty the radiation: the caller adds it back to `Egas`.
+        # a large one would empty the radiation: the caller adds it back to `Egas`. The
+        # dust is in equilibrium with the radiation, not with the gas, whose temperature
+        # would give the flux update an emission the radiation never had.
         Egas, Erad = apply_energy_floors(s, s.Egas, s.Erad + s.src)
-        return CouplingResult{NG,T}(Egas - s.kinetic, Erad, nbracket, false,
-                                    gas_temperature_of(s, s.Egas))
+        Td = max(sqrt(sqrt(max(sumvec(Erad), zero(T)) / s.a_rad)), s.Tfloor)
+        return CouplingResult{NG,T}(Egas - s.kinetic, Erad, nbracket, false, Td)
     end
 
     # The root-finder stops on bracket width in `T_d`. Open with a relative width
