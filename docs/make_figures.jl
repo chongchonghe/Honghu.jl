@@ -1160,14 +1160,14 @@ function table_gravity_warm_start(nsteps=40)
                 t += @elapsed Honghu.update_potential!(s)
                 cyc += s.diag.gravity_cycles - c0
             end
-            (cyc / nsteps, 1e3 * t / nsteps)
+            (cyc / nsteps, 1e9 * t / nsteps / 64^3)
         end
     end
     G = (2 * 2pi * sqrt(3))^2 / (4pi)
     for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, cfl=0.4, gravity=SelfGravity(; G, warm_start=w, solver=:multigrid)))),
                       ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w, solver=:multigrid)))))
         (wc, wt), (cc, ct) = measure(mk)
-        @printf("  %-26s warm %.1f cycles %.1f ms, cold %.1f cycles %.1f ms per solve (%d threads)\n",
+        @printf("  %-26s warm %.1f cycles %.0f ns, cold %.1f cycles %.0f ns per cell and solve (%d threads)\n",
                 lbl, wc, wt, cc, ct, Threads.nthreads())
     end
 end
@@ -1238,7 +1238,7 @@ function table_gravity_solvers(nsteps=20)
         end
         println("    ", n, ": ", @sprintf("%.1e", maximum(abs, ob.phi .- fp.phi) / maximum(abs, fp.phi)))
     end
-    println("  gravity per step, 64^3, $(Threads.nthreads()) threads")
+    println("  wall ns per cell update, 64^3, $(Threads.nthreads()) threads")
     grav(G, s) = s === nothing ? nothing : SelfGravity(; G, solver=s)
     for (lbl, mk) in (("Jeans wave, periodic", s -> P.jeans_wave(n=(64, 64, 64), kJ_over_k=0.5, amplitude=1e-2, gravity=grav(3pi / 4, s))[1]),
                       ("spherical collapse, isolated", s -> P.spherical_collapse(n=64, gravity=grav(1.0, s))[1]),
@@ -1250,9 +1250,9 @@ function table_gravity_solvers(nsteps=20)
             dt = @elapsed for _ in 1:nsteps
                 step!(sim)
             end
-            (1e3dt / nsteps, (sim.diag.gravity_solves - solves) / nsteps)
+            (1e9dt / nsteps / 64^3, (sim.diag.gravity_solves - solves) / nsteps)
         end
-        @printf("    %-29s step without %.1f ms; multigrid %.1f, FFT %.1f, auto %.1f ms more (auto: %.2f solves per step)\n",
+        @printf("    %-29s step without gravity %.0f; multigrid adds %.0f, FFT %.0f, auto %.0f (auto: %.2f solves per step)\n",
                 lbl, t[1][1], (t[q][1] - t[1][1] for q in 2:4)..., t[4][2])
     end
 end

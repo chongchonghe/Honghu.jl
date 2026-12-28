@@ -109,10 +109,10 @@ if COURANT
                 steps = dev.step - n0
                 push!(total, seconds)
                 solver === nothing ||
-                    @printf("%s %d^3, cfl %.1f: %d steps to t = %.4e, %.2f V-cycles per solve, gravity %.1f ms per step, %.1f s in all\n",
+                    @printf("%s %d^3, cfl %.1f: %d steps to t = %.4e, %.2f V-cycles per solve, gravity %.2f ns per cell update, %.1f s in all\n",
                             name, n, cfl, steps, dev.t,
                             (dev.diag.gravity_cycles - c0) / (dev.diag.gravity_solves - s0),
-                            1e3 * (total[2] - total[1]) / steps, total[2] - total[1])
+                            1e9 * (total[2] - total[1]) / steps / n^3, total[2] - total[1])
                 dev = nothing
                 GC.gc()
             end
@@ -194,12 +194,12 @@ for (name, mk, n) in cases
     push!(summary, @sprintf("| %s | %d^3 | none | %.1f | | | | |", name, n, n^3 / t0 / 1e6))
     for solver in (:multigrid, :fft, :auto)
         t1, sps, cps = gravity_throughput(name, mk, n, solver)
-        push!(summary, @sprintf("| %s | %d^3 | %s | %.1f | %.1f | %.0f%% | %.2f | %s |", name, n, solver,
-                                n^3 / t1 / 1e6, 1e3 * (t1 - t0), 100 * (1 - t0 / t1), sps,
+        push!(summary, @sprintf("| %s | %d^3 | %s | %.1f | %.2f | %.0f%% | %.2f | %s |", name, n, solver,
+                                n^3 / t1 / 1e6, 1e9 * (t1 - t0) / n^3, 100 * (1 - t0 / t1), sps,
                                 cps === nothing ? "" : @sprintf("%.1f", cps)))
     end
 end
-println("\n| problem | grid | solver | Mzcps | gravity, ms per step | its share of the step | solves per step | V-cycles per solve |")
+println("\n| problem | grid | solver | Mzcps | gravity, ns per cell update | its share of the step | solves per step | V-cycles per solve |")
 println("|:--|:--|:--|--:|--:|--:|--:|--:|")
 foreach(println, summary)
 

@@ -192,12 +192,12 @@ The sphere stays: at $64^3$ the central density has fallen by 3.4% and the radiu
 
 ## 6. Cost of a solve
 
-The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix):
+The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix), in ns of wall time per cell and solve:
 
-| | warm: V-cycles | ms per solve | cold: V-cycles | ms per solve |
+| | warm: V-cycles | ns per cell | cold: V-cycles | ns per cell |
 |:---|---:|---:|---:|---:|
-| Jeans wave, periodic, Courant number 0.4 | 4.4 | 16.6 | 6.0 | 30.0 |
-| spherical collapse, isolated | 0.2 | 12.0 | 15.0 | 99.3 |
+| Jeans wave, periodic, Courant number 0.4 | 4.4 | 63 | 6.0 | 114 |
+| spherical collapse, isolated | 0.2 | 46 | 15.0 | 379 |
 
 At the default Courant number, 0.9, the Jeans wave's warm solves take 4.9 cycles. A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
 
@@ -234,15 +234,15 @@ What is left between James's method and the FFT, both converged, is the approxim
 |---:|---:|---:|---:|---:|---:|
 | $1.2\times10^{-13}$ | $1.2\times10^{-5}$ | $7.3\times10^{-6}$ | $7.1\times10^{-6}$ | $6.3\times10^{-6}$ | $4.8\times10^{-6}$ |
 
-What gravity adds to a step, over 20 steps at $64^3$ on 8 threads (AMD EPYC 7413), FFTW on 8 threads too:
+What gravity adds to a step, over 20 steps at $64^3$ on 8 threads (AMD EPYC 7413), FFTW on 8 threads too, in ns of wall time per cell update:
 
 | | step without gravity | multigrid | FFT | auto | solves per step, auto |
 |:---|---:|---:|---:|---:|---:|
-| Jeans wave, periodic | 22.4 ms | 19.7 ms | 4.2 ms | 4.4 ms | 1 |
-| spherical collapse, isolated | 27.5 ms | 9.4 ms | 5.8 ms | -1.5 ms | 0.05 |
-| Sedov blast, isolated | 17.7 ms | 70.3 ms | 11.9 ms | 11.7 ms | 1 |
+| Jeans wave, periodic | 85 | 75 | 16 | 17 | 1 |
+| spherical collapse, isolated | 105 | 36 | 22 | -6 | 0.05 |
+| Sedov blast, isolated | 68 | 268 | 45 | 45 | 1 |
 
-Each time is one difference of two timings, so it can be off by a millisecond or two, and a cost near zero can come out negative. `:auto` is the cheapest on each to that accuracy: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes these tables, and prints the error of the lattice's Green's function against half the integration step, at most $7\times10^{-14}$ on six grids up to 2048 cells long and 100 times flatter along one direction.
+What gravity adds is one difference of two timings, so it can be off by 4 to 8 ns, and a cost near zero can come out negative. `:auto` is the cheapest on each to that accuracy: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes these tables, and prints the error of the lattice's Green's function against half the integration step, at most $7\times10^{-14}$ on six grids up to 2048 cells long and 100 times flatter along one direction.
 
 ## 8. What the unit tests check
 
