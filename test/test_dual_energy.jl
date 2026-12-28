@@ -71,6 +71,31 @@ end
     end
 end
 
+@testset "cold vortices in a strong field, two dimensions" begin
+    # Mach 250, but a tenth of the Alfven speed, in a field of 1 out of the plane and loops
+    # of 0.3 in it (beta 2e-7), in each plane: the switch and the entropy's flux along every
+    # pair of directions. No shock forms by t = 0.1, so the entropy stays uniform.
+    for (a, b, c) in ((1, 2, 3), (2, 3, 1), (3, 1, 2)), dual in (nothing, DualEnergy())
+        sim = Simulation(; n=ntuple(d -> d == c ? 1 : 32, 3), boundaries=Boundaries(Periodic()),
+                         mhd=true, dual_energy=dual)
+        at(d, s) = ntuple(q -> q == d ? s : 0.0, 3)
+        potential(x...) = at(c, 0.3 * (cospi(4x[a]) / 4pi + cospi(2x[b]) / 2pi))
+        set_initial_conditions!(sim; vector_potential=potential) do x...
+            v = at(a, -0.1sinpi(2x[b])) .+ at(b, 0.1sinpi(2x[a]))
+            f = at(c, 1.0)
+            (rho=1.0, vx=v[1], vy=v[2], vz=v[3], p=1e-7, bx=f[1], by=f[2], bz=f[3])
+        end
+        run!(sim; tmax=0.1, verbose=false)
+        if dual === nothing
+            @test nrepaired(sim) > 0
+            @test _entropy_error(sim, 1e-7) > 1
+        else
+            @test nrepaired(sim) == 0
+            @test _entropy_error(sim, 1e-7) < 2e-8      # round-off; measured 1.6e-9
+        end
+    end
+end
+
 @testset "directions, mass and momentum" begin
     # The same flow along each axis, and mass and momentum exact on a periodic box, through
     # a Mach 1000 shock. PLM: a stage of PPM can leave a negative density behind a shock at

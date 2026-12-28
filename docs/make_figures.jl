@@ -1727,23 +1727,29 @@ end
 
 # --- Dual energy: the entropy method beside the total energy alone and Quokka's method ---
 #
-# Quokka's method (`AddInternalEnergyPdV` and `SyncDualEnergy` of its `hydro_system.hpp`,
-# commit a6c2f0f): the internal energy `e` is advected as a scalar with the source
-# `-p div u` on the face velocities of the Riemann solver, and a cell takes it where
-# `E - E_kin <= 1e-3 E` of its own. Here, in 1D, `e` is the mass scalar of the simulation,
-# and the face velocity is the mass flux over the upwind density.
+# Quokka's method, as its commit a6c2f0f runs it with RK2 (`QuokkaSimulation.hpp`, and
+# `AddInternalEnergyPdV` and `SyncDualEnergy` of `hydro_system.hpp`): the internal energy `e`
+# is advected as a scalar with the source `-p div u`, and after each stage a cell takes it
+# where `E - E_kin <= 1e-3 E` of its own. The second stage starts again from the old state,
+# with the mean of the two stages' fluxes and face velocities and the old pressure. Here, in
+# 1D, `e` is the mass scalar of the simulation, reconstructed per volume (Quokka's default is
+# per mass), and the face velocity is the mass flux over the upwind density.
 function quokka_dual_energy_step!(sim, dt; eta=1e-3)
-    H, U, hw, g = Honghu, sim.U, sim.hw, sim.grid
-    copyto!(hw.U0, U)
-    iq, ir = H.scalar_index(1), g.lo[1]:g.hi[1]
-    for (a, b, c) in H.tableau(sim.integrator)
-        H.hydro_rhs!(hw.dU, U, sim)
-        u(f) = (F = hw.flux[1, f, 1, 1]; F / (F > 0 ? hw.qL : hw.qR)[1, f, 1, 1])
-        for i in ir
-            hw.dU[iq, i, 1, 1] -= hw.prim[5, i, 1, 1] * (u(i + 1) - u(i)) / g.dx[1]
+    U, hw, g = sim.U, sim.hw, sim.grid
+    iq, ir = Honghu.scalar_index(1), g.lo[1]:g.hi[1]
+    U0, p0 = copy(U), zeros(size(U, 2))
+    rhs, vel = zero(hw.dU), zeros(g.hi[1] + 1)
+    for stage in 1:2
+        Honghu.hydro_rhs!(hw.dU, U, sim)
+        stage == 1 && (p0 .= hw.prim[5, :, 1, 1])
+        rhs .+= (hw.dU .- rhs) ./ stage                 # the mean over the stages so far
+        for f in g.lo[1]:g.hi[1]+1
+            F = hw.flux[1, f, 1, 1]
+            vel[f] += (F / (F > 0 ? hw.qL : hw.qR)[1, f, 1, 1] - vel[f]) / stage
         end
-        H.combine!(U, a, hw.U0, b, U, c * dt, hw.dU, g, size(U, 1))
         for i in ir
+            U[:, i, 1, 1] .= U0[:, i, 1, 1] .+ dt .* rhs[:, i, 1, 1]
+            U[iq, i, 1, 1] -= dt * p0[i] * (vel[i+1] - vel[i]) / g.dx[1]
             kin = sum(abs2, U[2:4, i, 1, 1]) / (2U[1, i, 1, 1])
             e = U[5, i, 1, 1] - kin
             e > eta * U[5, i, 1, 1] ? (U[iq, i, 1, 1] = e) : (U[5, i, 1, 1] = kin + U[iq, i, 1, 1])
@@ -1807,13 +1813,19 @@ function table_dual_energy()
     println("  Sedov blast, t = 0.05")
     for (name, kw) in (("total energy only", (;)), ("DualEnergy(eta = 1e-3)", (; dual_energy=DualEnergy(eta=1e-3))),
                        ("DualEnergy(eta = 3e-3)", (; dual_energy=DualEnergy(eta=3e-3))),
-                       ("DualEnergy()", (; dual_energy=DualEnergy()))), n in (32, 64, 96)
+                       ("DualEnergy()", (; dual_energy=DualEnergy()))),
+        n in (name == "DualEnergy(eta = 1e-3)" ? (32, 64) : (32, 64, 128))      # 128 is slow
         sim, tmax = P.sedov_blast(; n, kw...)
         e0 = conserved_totals(sim).energy_gas
         run!(sim; tmax, verbose=false)
-        @printf("  %-24s n = %d: dE/E %.1e, shock radius error %.1e, floors %d\n", name, n,
-                conserved_totals(sim).energy_gas / e0 - 1,
-                default_metrics(P.sedov_blast).radius_error(sim), nrepaired(sim))
+        # the front: where the density falls halfway from its peak to the 1 ahead, between two
+        # cells (the metric of `sedov_blast` moves by whole cells)
+        x, rho = coordinates(sim.grid, 1), primitives(sim)[1, :, n÷2+1, n÷2+1]
+        half = (1 + maximum(rho)) / 2
+        i = findlast(>(half), rho)
+        front = x[i] + (rho[i] - half) / (rho[i] - rho[i+1]) * (x[i+1] - x[i])
+        @printf("  %-24s n = %d: dE/E %.1e, front at x = %.5f, floors %d\n", name, n,
+                conserved_totals(sim).energy_gas / e0 - 1, front, nrepaired(sim))
     end
 end
 

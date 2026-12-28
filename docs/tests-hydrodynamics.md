@@ -198,27 +198,27 @@ Cold gas that runs into itself at Mach 1000: a test of the [dual energy formalis
 
 The pressure is too small to act, so each parcel keeps its velocity and moves from $x_0$ to $x_0 + t\sin 2\pi x_0$. The parcels first meet at $t = 1/2\pi = 0.159$, at $x = 0.5$. Until then there is no shock, and the entropy of every parcel, the same at the start, is constant. At $t = 0.1$ the gas at the centre is compressed by $1/(1 - 0.2\pi) = 2.7$. The internal energy is about $10^{-6}$ of the peak kinetic energy, below the truncation error of $E$.
 
-"Quokka's method" is the internal energy advected with the source $-p\,\partial_x u$ and used where $E - \rho u^2/2 \le 10^{-3}E$ in the cell, on Honghu's fluxes. The columns give the extremes of $K/K_0$, the cells where it is more than 10% off, the floor repairs and the relative change of the total energy.
+"Quokka's method" is the internal energy advected with the source $-p\,\partial_x u$ and used where $E - \rho u^2/2 \le 10^{-3}E$ in the cell. The step is Quokka's, whose second Runge-Kutta stage starts again from the old state with the mean fluxes and the old pressure; the fluxes are Honghu's, and the internal energy is reconstructed per volume, where Quokka's default is per mass. The columns give the extremes of $K/K_0$, the cells where it is more than 10% off, the floor repairs and the relative change of the total energy.
 
 | method | $n$ | min $K/K_0$ | max $K/K_0$ | wrong cells | floor repairs | energy change |
 |:---|---:|---:|---:|---:|---:|---:|
 | total energy only | 64 | 0.455 | $1.7\times10^{26}$ | 64 | 960 | $5.5\times10^{-6}$ |
 | total energy only | 128 | 0.0449 | $1.7\times10^{26}$ | 128 | 1926 | $1.2\times10^{-5}$ |
 | total energy only | 256 | 0.00227 | $1.7\times10^{26}$ | 252 | 3894 | $3.8\times10^{-6}$ |
-| Quokka's method | 64 | 0.931 | 2.3e+03 | 6 | 0 | $4.5\times10^{-4}$ |
-| Quokka's method | 128 | 0.19 | 603 | 6 | 0 | $-7.8\times10^{-5}$ |
-| Quokka's method | 256 | 0.0569 | 156 | 10 | 0 | $-4.5\times10^{-5}$ |
-| `DualEnergy(eta = 1e-3)` | 64 | 0.955 | 2.09e+03 | 4 | 0 | $1.2\times10^{-4}$ |
+| Quokka's method | 64 | 0.953 | $2.3\times10^{3}$ | 6 | 0 | $3.9\times10^{-4}$ |
+| Quokka's method | 128 | 0.958 | 603 | 4 | 0 | $-7.8\times10^{-5}$ |
+| Quokka's method | 256 | 0.0621 | 156 | 8 | 0 | $-4.5\times10^{-5}$ |
+| `DualEnergy(eta = 1e-3)` | 64 | 0.955 | $2.1\times10^{3}$ | 4 | 0 | $1.2\times10^{-4}$ |
 | `DualEnergy(eta = 1e-3)` | 128 | 0.987 | 432 | 2 | 0 | $-1.8\times10^{-4}$ |
 | `DualEnergy(eta = 1e-3)` | 256 | 0.394 | 111 | 6 | 0 | $-5.9\times10^{-5}$ |
-| `DualEnergy(eta = 3e-3)` | 64 | 0.966 | 1.62e+03 | 2 | 0 | $-3.1\times10^{-4}$ |
+| `DualEnergy(eta = 3e-3)` | 64 | 0.966 | $1.6\times10^{3}$ | 2 | 0 | $-3.1\times10^{-4}$ |
 | `DualEnergy(eta = 3e-3)` | 128 | 0.99 | 264 | 2 | 0 | $-2.2\times10^{-4}$ |
 | `DualEnergy(eta = 3e-3)` | 256 | 1 | 1 | 0 | 0 | $-7.3\times10^{-5}$ |
 | `DualEnergy()` | 64 | 1 | 1 | 0 | 0 | $-1.1\times10^{-3}$ |
 | `DualEnergy()` | 128 | 1 | 1 | 0 | 0 | $-2.9\times10^{-4}$ |
 | `DualEnergy()` | 256 | 1 | 1 | 0 | 0 | $-7.3\times10^{-5}$ |
 
-Every cell of the run with the total energy alone is wrong. Quokka's method and small thresholds fail where the velocity is close to zero: there the gas has little energy of its own, and the error that comes through the face from its faster neighbour passes the test as heat. The default threshold leaves no cell wrong, and the largest error of $K$ is round-off.
+With the total energy alone every cell is wrong at 64 and 128 cells, and 252 of 256 at the finest grid. Quokka's method and small thresholds fail where the velocity is close to zero: there the gas has little energy of its own, and the error that comes through the face from its faster neighbour passes the test as heat. The default threshold leaves no cell wrong, and the largest error of $K$ is round-off.
 
 The price shows where there are shocks. The first table has Sod's tube (section 1) and its mirror image in a periodic box of length 2 with 512 cells, at rest and moving at $u_0 = 30$, where the post-shock internal energy is a fraction of a percent of the total; it gives the relative $L_1$ error of the pressure at $t = 0.1$. The second has the Sedov blast of section 4.
 
@@ -229,14 +229,14 @@ The price shows where there are shocks. The first table has Sod's tube (section 
 | `DualEnergy(eta = 3e-3)` | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
 | `DualEnergy()` | $1.6\times10^{-3}$ | $8.2\times10^{-3}$ |
 
-| Sedov blast | energy change, $32^3$ | $64^3$ | $96^3$ | error of the shock radius, $96^3$ |
+| Sedov blast | energy change, $32^3$ | $64^3$ | $128^3$ | shock front on the x axis, $128^3$ |
 |:---|---:|---:|---:|---:|
-| total energy only | $9\times10^{-13}$ | $-3\times10^{-14}$ | $-1\times10^{-13}$ | $4.2\times10^{-3}$ |
-| `DualEnergy(eta = 1e-3)` | $-7.2\times10^{-5}$ | $-2.3\times10^{-5}$ | $3.9\times10^{-5}$ | $4.2\times10^{-3}$ |
-| `DualEnergy(eta = 3e-3)` | $-1.3\times10^{-3}$ | $-2.0\times10^{-3}$ | $-2.5\times10^{-3}$ | $4.2\times10^{-3}$ |
-| `DualEnergy()` | $-1.2\times10^{-2}$ | $-2.3\times10^{-2}$ | $-3.2\times10^{-2}$ | $4.2\times10^{-3}$ |
+| total energy only | $9\times10^{-13}$ | $-3\times10^{-14}$ | $7\times10^{-11}$ | 0.3532 |
+| `DualEnergy(eta = 1e-3)` | $-7.2\times10^{-5}$ | $-2.3\times10^{-5}$ | not run | not run |
+| `DualEnergy(eta = 3e-3)` | $-1.3\times10^{-3}$ | $-2.0\times10^{-3}$ | $-2.9\times10^{-3}$ | 0.3530 |
+| `DualEnergy()` | $-1.2\times10^{-2}$ | $-2.3\times10^{-2}$ | $-3.9\times10^{-2}$ | 0.3514 |
 
-The energy lost by the blast grows with the resolution, about as its logarithm: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so it does not show at this resolution.
+The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.
 
 ## 8. What the unit tests check
 

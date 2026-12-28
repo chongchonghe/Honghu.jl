@@ -658,9 +658,10 @@ end
 
 Restore a simulation from a checkpoint written by [`save_checkpoint`](@ref).
 The grid (its cell counts, ghost widths and, to round-off, the edges of its box),
-floating-point precision, presence of radiation and of a magnetic field, and the number
-of gas and radiation variables (hence of mass scalars) must match those of `sim`, or it
-throws before touching `sim.t`, `sim.dt`, `sim.step` or the state.
+floating-point precision, presence of radiation, of a magnetic field and of a
+[`DualEnergy`](@ref), and the number of gas and radiation variables (hence of mass scalars) must
+match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step` or the
+state. The threshold of the `DualEnergy` is not in the file.
 
 The simulation becomes a new run, with an ID of its own ([`run_id`](@ref)), that descends from
 the one that wrote the file: [`run!`](@ref) goes on after the snapshots of that run up to the

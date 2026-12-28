@@ -57,7 +57,7 @@ end
 run!(sim; tmax = 0.1)
 ```
 
-It keeps the temperature and gives up exact conservation of energy, so compare `conserved_totals(sim).energy_gas` before and after. If strong shocks into cold gas lose too much, pass a smaller threshold, `DualEnergy(eta = 3e-3)`. Behind very strong shocks use PLM, or a smaller `cfl` with PPM. A `Fixed` or `FunctionBC` state and a `CellSource` are written as without it; a boundary condition of your own must fill the last row of the state too (any value: it is replaced where it does not match the energy). `sim.diag.dual_energy_cells` counts the cell updates that used the entropy. A step costs about 30% more on one thread and up to 50% on eight.
+It keeps the temperature and gives up exact conservation of energy, so compare `conserved_totals(sim).energy_gas` before and after. If strong shocks into cold gas lose too much, pass a smaller threshold, `DualEnergy(eta = 3e-3)`. Behind very strong shocks use PLM, or a smaller `cfl` with PPM. A `Fixed` or `FunctionBC` state and a `CellSource` are written as without it; a boundary condition of your own may leave the last row of `sim.U`, the entropy, alone, since it is reset where it does not match the energy. `sim.diag.dual_energy_cells` counts the cell updates that used the entropy. A step costs about 30% more on one thread and up to 50% on eight.
 
 ### The initial conditions
 

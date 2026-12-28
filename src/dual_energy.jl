@@ -17,8 +17,9 @@
 # over the cell and its face neighbours, and `S` is then reset from it, so that shocks
 # heat the entropy; from `S` elsewhere, and `E` is then rewritten. The neighbours are
 # Enzo's (Bryan et al. 1995, Comput. Phys. Commun. 89, 149; Bryan et al. 2014, ApJS 211,
-# 19, eq. 45): the error a cell receives through a face scales with the energy of the cell
-# across it, so a test of the cell's own energy lets that error in as heat ahead of a shock.
+# 19, sec. 4.1.1, eq. 45 of arXiv:1307.2265): the error a cell receives through a face
+# scales with the energy of the cell across it, so a test of the cell's own energy lets that
+# error in as heat ahead of a shock.
 #
 # Everything that reads the state still reads `E`: only this file reads `S`. A source,
 # a floor or a boundary changes `E` and not `S`, and `refresh_entropy!` follows it before
@@ -45,6 +46,11 @@ updates that took the entropy.
 
 Mass, momentum and magnetic flux are conserved as before. `eta = 0` takes the entropy only
 where the internal energy is not positive.
+
+A cell that takes the entropy does not see sources that change its internal energy by
+less than eight units of round-off of its total energy in a step. That is negligible in
+`Float64`, but 1e-6 of the total energy in `Float32`: use `Float64` for slow cooling or
+heating of cold gas.
 """
 struct DualEnergy{T<:AbstractFloat}
     eta::T
