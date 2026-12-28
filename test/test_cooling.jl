@@ -228,6 +228,10 @@ end
         @test_throws ArgumentError G.parse_args(["--metallicity", "0.5"])
         @test_throws ArgumentError G.parse_args(["--zmet"])
         @test_throws ArgumentError make("a.txt")
+        # the source is not overwritten by its own table
+        before = read(src)
+        @test_throws ArgumentError make("cloudy.h5")
+        @test read(src) == before
         @test_throws ArgumentError make("a.h5"; zmet=-1.0)
         # a file on disk that is not Grackle's is refused, not resampled
         write(joinpath(dir, G.SHIELDED[1]), "a broken download")

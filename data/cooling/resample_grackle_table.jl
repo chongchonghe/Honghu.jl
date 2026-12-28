@@ -303,6 +303,8 @@ function make_table(output; grackle_file=nothing, shield::Bool=false, zmet=1.0,
         return mktempdir(d -> make_table(output; shield, zmet, include_pe, n_rho, n_eint, dir=d))
     end
     src = grackle_file === nothing ? download_grackle(dir; shield) : grackle_file
+    ispath(output) && samefile(src, output) &&
+        throw(ArgumentError("the output $output is the Grackle file itself, which it would overwrite"))
     r = resample(read_cloudy(src); n_rho, n_eint, zmet, include_pe)
     write_table(output, r; attributes=["cloudy_H_mass_fraction" => X_H,
                                        "include_pe" => Int32(include_pe),
