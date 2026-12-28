@@ -106,6 +106,10 @@ properties, and the step.
   - `dust`      : the [`AbstractDustModel`](@ref). With [`NoDust`](@ref), the
     default when it is omitted, the radiation couples to the gas; with
     [`BateKetoDust`](@ref) it couples to the dust, and `opacity` is the dust's
+  - `kinetic`   : with a dust model, the kinetic energy the radiation's impulse gives
+    the gas over the step, lagged like `work`; the dust pays it (see
+    [`dust_energy_balance`](@ref)). Zero without dust, where the gas absorbs the
+    photons itself and the driver takes it from the gas after the solve
 
 The *law* is carried, not a frozen pair of numbers, because the coupling is
 solved by Newton's method and the exact Jacobian of an emission term whose
@@ -132,7 +136,14 @@ struct CouplingState{NG,M,T<:AbstractFloat,O<:AbstractOpacity,D<:AbstractDustMod
     Tfloor::T
     Efloor::T
     dust::D
+    kinetic::T
 end
+
+# A cell at rest, which takes no kinetic energy from the radiation.
+CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,
+                          groups, Tfloor, Efloor, dust) where {NG,M,T,O,D} =
+    CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad,
+                              k_B, groups, Tfloor, Efloor, dust, zero(T))
 
 # Without a dust model, as every caller that predates it constructs the state.
 CouplingState{NG,M,T,O}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,
@@ -459,14 +470,21 @@ Given `Td`, everything else is closed form:
     `Td`: `E_g = (rad0_g + dt chat_g emission_g(Td)) / (1 + dt chat_g
     absorption_g(Td))`, which is `_eliminate_groups` unchanged.
  2. The gas energy follows from energy conservation, [`energy_balance`](@ref)
-    `= 0` solved for `E_gas`: the dust holds no energy, so whatever the
-    radiation gained over the step the gas lost. `T = E_gas / cv`.
+    `= 0` solved for `E_gas`, less the kinetic energy `W_k` (`state.kinetic`) that
+    the radiation's impulse gives the gas: the dust holds no energy, so whatever
+    the radiation and the motion gained over the step the gas lost. `T = E_gas / cv`.
  3. What is left is the gas equation,
 
-        H = (gas0 - E_gas) - dt K sqrt(T) (T - Td) ,
+        H = (E_gas^0 - E_gas) - dt K sqrt(T) (T - Td) ,
 
-    the energy the radiation took from the dust minus the energy the dust took
-    from the gas by collisions. It is zero exactly where the dust is in balance.
+    the energy the dust gave to the radiation and the motion minus the energy it
+    took from the gas by collisions. It is zero exactly where the dust is in balance.
+
+The gas's internal energy therefore changes by collisions alone. Both `v . F` terms,
+the work `W_g` in the group energies and `W_k`, are the dust's: together they are the
+Doppler shift between the radiation energy of the lab frame and what the dust absorbs
+in its own, `c rho kappa (E - 2 v . F / c^2)`, and it is the dust that absorbs. Charged
+to the gas they cool it without limit where collisions are weak.
 
 Steps 1 and 2 hold for every trial `Td`, so the total energy is conserved to
 round-off at every iterate, not only at the root. `H` is written with the sign
@@ -481,11 +499,10 @@ its final bracket instead.
 @inline function dust_energy_balance(s::CouplingState{NG,M,T,O,D}, Td) where {NG,M,T,O,D<:BateKetoDust}
     emis, absorp = coupling_coefficients(s, Td)
     Erad = first(_eliminate_groups(s, emis, absorp))
-    Egas = -energy_balance(s, zero(T), Erad)
-    gas0 = s.Egas - dot(gas_scale(s), s.work)
+    Egas = -energy_balance(s, zero(T), Erad) - s.kinetic
     Tgas = gas_temperature_of(s, Egas)
     K = dust_gas_coefficient(s.dust, s.rho)
-    return ((gas0 - Egas) - s.dt * K * sqrt(Tgas) * (Tgas - Td), Egas, Erad)
+    return ((s.Egas - Egas) - s.dt * K * sqrt(Tgas) * (Tgas - Td), Egas, Erad)
 end
 
 """

@@ -519,6 +519,10 @@ end
         work = keep_beta ?
                mul(mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z,
                    mul(kap, cdt / (c * c))) : zero(SVec{NG,T})
+        # With dust, the kinetic energy of the impulse is paid by the dust, inside the
+        # solve, so it is lagged as the work is. To leading order in v/c the two are the
+        # same energy, seen from the gas, so the first estimate is the work's.
+        kinetic = dust isa NoDust ? zero(T) : c * sumvec(divide(work, chatv))
         Eint = Eint0
         Erad = Erad0
         Fx = F0x
@@ -534,7 +538,7 @@ end
                                                                   Erad0, src, work, rho,
                                                                   cv, op, dt, c, chatv,
                                                                   arad, kB, grp, Tfloor,
-                                                                  efloor, dust))
+                                                                  efloor, dust, kinetic))
             Eint = res.Egas
             Erad = res.Erad
             citers += res.iterations
@@ -578,9 +582,13 @@ end
 
             # The work done by the radiation force went into the internal
             # energy above; move it to the kinetic energy instead (E_B's, as
-            # in the grey driver).
+            # in the grey driver). With dust the solve has already paid the lagged
+            # value, and only what it missed is left, which goes to zero as the outer
+            # iteration converges and keeps the total energy exact.
             Ekin1 = dot(mom1, mom1) / (2 * rho)
-            Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
+            dkin = _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
+            Eint -= dkin - kinetic
+            dust isa NoDust || (kinetic = dkin)
 
             # The convergence test is on the work as the *gas* sees it, so
             # that a per-group `chat` cannot make one group's contribution

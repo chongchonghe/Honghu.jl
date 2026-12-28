@@ -218,6 +218,7 @@ The unit tests check:
 - the Mach 3 radiative shock to a relative $L_1$ error in $T_\mathrm{rad}$ below $0.3\%$ (measured $0.19\%$) at 256 cells against the semi-analytic solution, with the Zel'dovich spike above $4.15$ (measured $4.21$, exact $4.26$) and zero positivity floor repairs.
 - multigroup consistency: at $N_g = 1$ the multigroup source step matches the grey $2\times2$ driver to round-off across $\kappa \in [0, 10^9]$, an optically thick multigroup cell relaxes onto $a_rT^4f_g(T)$ in every group, and at intermediate optical depths the two single-step coupling solvers converge toward the error-controlled ODE reference at second order in $\Delta t$.
 - the dust problem, grey and with four groups, against [`rad_dust_reference`](reference/problems.qmd#rad_dust_reference) over its whole history to a relative error below $10^{-3}$, with no failed solve. The error is the first-order error of the step, which halves with $\Delta t$, and the bound is a margin of about five over it (the measured values are in `test/test_dust.jl`).
+- dust in a moving gas under a radiation force: without collisions the gas is accelerated and keeps its temperature to $10^{-8}$, and with strong collisions the answer converges to the dust-free one at first order in $\Delta t$.
 
 ## References
 

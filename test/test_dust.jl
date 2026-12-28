@@ -112,6 +112,40 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         @test minimum(@allocated(run(s)) for _ in 1:3) == 0
     end
 
+    @testset "the dust pays the work of the radiation force" begin
+        # Moving gas in a beam along its motion, uniform and periodic, so that only the
+        # coupling acts. The dust absorbs the photons, so both `v . F` terms, the work in
+        # the group energies and the kinetic energy of the gas, are the dust's.
+        function beam(; coefficient=nothing, groups=Honghu.GREY, dt=6.25e-4, n=5, kw...)
+            dust = coefficient === nothing ? Honghu.NoDust() : BateKetoDust(; coefficient)
+            rad = RadiationPhysics(; c=20.0, chat=5.0, a_rad=1.0, groups, dust,
+                                   opacity=PowerLawOpacity(kappa0=30.0, n=-0.5), kw...)
+            sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                             boundaries=Boundaries(Periodic()))
+            set_initial_conditions!((x, y, z) -> (rho=0.16, vx=2.0, p=0.064, Erad=1.7, Fx=17.0),
+                                    sim)
+            foreach(_ -> step!(sim, dt), 1:n)
+            return sim
+        end
+        temp(sim) = gas_temperature(sim)[1]
+        for groups in (Honghu.GREY, RadiationGroups(0.1, 20.0, 4))
+            # Without collisions the gas is accelerated and exchanges no heat, so its
+            # temperature is exact. The outer iteration lags the work to 1e-8 of itself:
+            # measured 1.6e-9 with 20 iterations. Charged to the gas, the two terms took
+            # its temperature from 0.4 to 0.23.
+            sim = beam(; coefficient=0.0, groups, max_outer_iterations=20)
+            @test first(field(sim, :vx))[1] > 2.04
+            @test temp(sim) ≈ 0.4 rtol = 1e-8
+            @test sim.diag.newton_failures == 0
+            # Locked to the gas, the dust gives the dust-free answer. The two differ in
+            # when the kinetic energy leaves the gas within a step, a first-order
+            # difference: measured 9.3e-3 at this step and 6.5e-4 at a sixteenth of it.
+            gap(r) = abs(temp(beam(; coefficient=1e10, groups, dt=6.25e-4 / r, n=5r)) -
+                         temp(beam(; groups, dt=6.25e-4 / r, n=5r)))
+            @test gap(16) < gap(1) / 12
+        end
+    end
+
     @testset "RadDust against the error-controlled solve" begin
         # Quokka's RadDust (grey) and RadDustMG (four groups), with B = a T^4;
         # the reference integrates the model's own ODE. Compared over the whole

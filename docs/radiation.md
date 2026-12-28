@@ -88,6 +88,8 @@ $$\Lambda_{gd} = K n^2\sqrt{T}\,(T - T_d).$$
 
 The dust holds no energy, so $T_d$ is set by the balance between $\Lambda_{gd}$ and what the dust radiates net, and the opacity is the dust's (Bate & Keto 2015). The unknown of the scalar equation is then $T_d$: given $T_d$, the group equations give the $E_g$, and energy conservation gives the gas energy, so what is left is the gas equation. Total energy is conserved at every iterate, and no switch between a coupled and a decoupled regime is needed: $K = 0$ is an ordinary case.
 
+The gas exchanges heat with the dust alone, so its internal energy changes by $-\Lambda_{gd}$ and nothing else. The terms of order $v/c$ are the dust's: in its own frame it absorbs $c\rho\kappa\,(E - 2\,\mathbf{v}\cdot\mathbf{F}/c^2)$, where one $\mathbf{v}\cdot\mathbf{F}$ stays with the radiation and the other becomes the kinetic energy of the gas, so the balance that sets $T_d$ holds both. Charged to the gas, they would cool it without limit where collisions are weak and the radiation force is strong.
+
 ## 5. The reduced speed of light
 
 Let $\phi = \hat c/c$. In the equations of section 1, $\phi$ multiplies the time derivative of the radiation: $\partial_t E$ replaces $\phi\,\partial_t E$ at the true speed of light. The steady states are therefore unchanged, but every transport time scale is longer by $1/\phi$: a free-streaming front moves at $\hat c$, and diffusion is slower by $\phi$. In exchange, the radiation time step is longer by $1/\phi$.
