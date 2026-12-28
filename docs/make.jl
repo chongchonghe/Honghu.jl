@@ -48,7 +48,7 @@ const PAGES = [
                      "networks/"]),
     "cooling" => ("Radiative cooling", ["cooling.jl", "cooling_solvers.jl", "cooling_step.jl", "tables.jl"]),
     "output" => ("Output, plotting and comparison",
-                 ["output.jl", "plotting.jl", "metrics.jl", "compare.jl"]),
+                 ["output.jl", "quokka_io.jl", "plotting.jl", "metrics.jl", "compare.jl"]),
     "problems" => ("Test problems", ["problems/"]),
     "utilities" => ("Utilities and constants", ["staticvec.jl", "constants.jl"]),
 ]

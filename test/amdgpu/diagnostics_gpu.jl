@@ -15,7 +15,8 @@
 #   - every `field`, `primitives` and `conserved_totals`, over the scale of each;
 #   - the files of `write_vtk`, `write_line`, `write_particles` and `save_checkpoint`, byte
 #     for byte;
-#   - the state after `set_initial_conditions!` and `load_checkpoint!` on the device;
+#   - the state after `set_initial_conditions!`, `load_checkpoint!` and `load_quokka!` on the
+#     device;
 #   - the files of `run!` with `outdir`;
 #   - the measures of the built-in problems that read the state themselves.
 # The cases are a gas with a table (`TabulatedEOS`), an MHD box with everything a file can
@@ -126,6 +127,37 @@ function sets(name, mk, init)
                              same && same1 && same2, max(w, w1, w2), TOL)
 end
 
+# A Quokka plotfile, loaded on the device and on the host, with a density floor that some of its
+# cells are below, so that the floors on the device show too.
+function quokka()
+    s = read_quokka(joinpath(@__DIR__, "..", "data", "quokka", "mini", "plt0000002"))
+    rho = sum(extrema(s.U[1, :, :, :])) / 2
+    mk() = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars, eos=IdealGas(gamma=s.gamma),
+                      floors=Floors(; rho),
+                      boundaries=Boundaries(Periodic()), flush_subnormals=false)
+    a, dev = load_quokka!(mk(), s), load_quokka!(Honghu.on_backend(mk(), DEVICE), s)
+    w, same = state_diff(host_sim(dev), a)
+    dev.t == a.t == s.t && dev.step == a.step == s.step && nrepaired(dev) == nrepaired(a) > 0 || (w = Inf)
+    foreach(_ -> (step!(a); step!(dev)), 1:3)
+    w1, same1 = state_diff(host_sim(dev), a)
+    # the entropy of `DualEnergy`, for gas whose energy is nearly all kinetic
+    s.U[2, :, :, :] .= 1e7 .* s.U[1, :, :, :]
+    s.U[3:4, :, :, :] .= 0
+    s.U[5, :, :, :] .= s.U[1, :, :, :] .* 5e13 .+ s.eint
+    cold() = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars, dual_energy=DualEnergy(),
+                        eos=IdealGas(gamma=s.gamma),
+                        boundaries=Boundaries(Periodic()), flush_subnormals=false)
+    ca, cdev = load_quokka!(cold(), s), load_quokka!(Honghu.on_backend(cold(), DEVICE), s)
+    w2, same2 = state_diff(host_sim(cdev), ca)
+    # `TOL` of an energy that is nearly all kinetic is far above the internal energy, so the total
+    # energy must be equal: the host computes it, no cell is at a floor, and the device has a copy.
+    box = Honghu.interior_box(ca.grid)
+    exact = any(>(0), ca.hw.dual.K) && Array(cdev.U)[5, box...] == ca.U[5, box...]
+    w, same = exact ? max(w, w2) : Inf, same && same2
+    @printf("load_quokka! %.2e, after 3 more steps %.2e\n", w, w1)
+    return record_agreement!(TEST, "8x4x4", "load_quokka!", 3, same && same1, max(w, w1), TOL)
+end
+
 # `run!` writes the same number of snapshots, and the last holds the device's own state.
 function run_output()
     ok = mktempdir() do dir
@@ -213,6 +245,7 @@ sphere() = P.bonnor_ebert(; n=16, gravity=SelfGravity(G=1.0, reltol=1e-12, absto
 agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
               reads("16^3 everything", everything),
               sets("16^3 everything", everything, init_all),
+              quokka(),
               run_output(),
               measures(),
               single_cell_steps("hydro, heated"; strang_sources=heat),
