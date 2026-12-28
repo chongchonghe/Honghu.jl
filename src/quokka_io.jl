@@ -140,36 +140,58 @@ function _quokka_gamma(dir, meta)
     return gamma
 end
 
+# The parts of an inputs file: a quoted string, a comment, a continued line, the end of a line,
+# a sign, a word.
+const _INPUTS_TOKEN = r"\"[^\"\n]*\"|#[^\n]*|\\\r?\n|\n|[=\[\],]|[^\s=\[\],\"\\#]+"
+# The comments that AMReX takes for a condition.
+const _INPUTS_CONDITION = r"^#\s*((el)?if\s+\(?\s*AMREX_SPACEDIM|ifn?def\s+\w+\s*$|else\s*$|endif\s*$)"
+
 # The parameters of a Quokka inputs file by their full names, as AMReX's ParmParse takes them:
-# tokens, so that several `name = a b c` or `name = [a, b, c]` may share a line and one may go
-# over several; a TOML `[table]` before the names in it; and the last of several values. What
-# it does not follow, it names in a warning: a file included, an `#if` and its branches,
-# `ParmParse.unset`, and a bracketed line that is no table.
+# `name = a b c` or `name = [a, b, c]`, several on a line or one over several lines, a TOML
+# `[table]` before the names in it, and the last of several values. What it does not follow, it
+# names in a warning: a file included, an `#if` and its branches, `ParmParse.unset`, and a
+# bracketed line that is no table.
 function _inputs_table(path::String)
     table, prefix, name, skipped = Dict{String,Vector{String}}(), "", "", String[]
-    depth = 0                   # of the brackets of a value
-    directive = r"^\s*#\s*((el)?if\s+\(?\s*AMREX_SPACEDIM|ifn?def\s+\w+\s*$|else\s*$|endif\s*$)"
-    for line in eachline(path)
-        occursin(directive, line) && (push!(skipped, strip(line)); continue)
-        s = strip(first(split(line, '#')))
-        if depth <= 0 && startswith(s, '[')
-            t = match(r"^\[\s*([A-Za-z_\"][\w.\"-]*)\s*\]$", s)
-            t === nothing ? push!(skipped, s) : (prefix = replace(t[1], '"' => "") * ".")
-            continue
-        end
-        tokens = [String(m.match) for m in eachmatch(r"\"[^\"]*\"|[=\[\]]|[^\s\[\]=,\"\\]+", s)]
-        for (q, token) in enumerate(tokens)
-            if token in ("=", "[", "]")
-                depth += (token == "[") - (token == "]")
-            elseif get(tokens, q + 1, "") == "="
-                depth = 0
-                name = prefix * strip(token, '"')
-                table[name] = String[]
-                token in ("FILE", "ParmParse.unset") && push!(skipped, s)
-            elseif !isempty(name)
-                push!(table[name], strip(token, '"'))
+    tokens = String[m.match for m in eachmatch(_INPUTS_TOKEN, read(path, String))]
+    newline, depth, last = true, 0, ""      # at the start of a line; brackets open; the token before
+    q = 1
+    while q <= length(tokens)
+        token = tokens[q]
+        if token == "\n"
+            newline = true
+        elseif token[1] == '#'
+            newline && occursin(_INPUTS_CONDITION, token) && push!(skipped, token)
+        elseif token[1] == '\\'
+            # the line goes on
+        elseif token == "[" && newline && depth == 0 && last != "="      # a table, not a value
+            line = String[]
+            while q < length(tokens) && tokens[q+1] != "\n"
+                q += 1
+                tokens[q][1] == '#' || push!(line, tokens[q])
             end
+            if length(line) == 2 && line[2] == "]" && line[1] != "]"
+                prefix = strip(line[1], '"') * "."
+            else
+                push!(skipped, "[" * join(line, " "))
+            end
+            name, last = "", "]"
+        else
+            newline = false
+            if token == "[" || token == "]"
+                depth = max(0, depth + (token == "[" ? 1 : -1))
+            elseif token != "=" && token != ","
+                if q < length(tokens) && tokens[q+1] == "="
+                    name, depth = prefix * strip(token, '"'), 0
+                    table[name] = String[]
+                    token in ("FILE", "ParmParse.unset") && push!(skipped, "$token = $(get(tokens, q + 2, ""))")
+                elseif !isempty(name)
+                    push!(table[name], strip(token, '"'))
+                end
+            end
+            last = token
         end
+        q += 1
     end
     isempty(skipped) || @warn "$path has lines that are not followed, so check the box and " *
                               "hydro.use_dual_energy: $(join(skipped, "; "))"
@@ -268,11 +290,12 @@ const _READ_BATCH = 256
 # `ceint`, unless `nothing`, into `e`. Each thread takes a run of boxes and has a handle of its
 # own on every file of them. This thread opens them all: on one of Setonix's file systems an
 # `open` in several threads, even one after the other, stalls for 5 s, where the reads do not.
-function _read_boxes!(U, e, v, rlo, rhi, comps::Vector{Int}, ceint::Union{Nothing,Int})
+function _read_boxes!(U, e, v, rlo, rhi, comps::Vector{Int}, ceint::Union{Nothing,Int},
+                      batch_size::Int=_READ_BATCH)
     met = [b for b in eachindex(v.boxes) if all(max.(v.boxes[b][1], rlo) .<= min.(v.boxes[b][2], rhi))]
     sort!(met; by=b -> v.fabs[b])
-    for first in 1:_READ_BATCH:length(met)
-        batch = met[first:min(first + _READ_BATCH - 1, length(met))]
+    for first in 1:batch_size:length(met)
+        batch = met[first:min(first + batch_size - 1, length(met))]
         nt = min(Threads.nthreads(), length(batch))
         runs = [batch[1+(c-1)*length(batch)÷nt:c*length(batch)÷nt] for c in 1:nt]
         handles = [Dict{String,IOStream}() for _ in runs]
@@ -535,6 +558,9 @@ load_quokka!(sim::Simulation{T}, path::AbstractString; kwargs...) where {T} =
     load_quokka!(sim, read_quokka(path; T, kwargs...))
 
 function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
+    # The pattern number of a driver that has begun would be that of another time.
+    sim.turbulence === nothing || sim.turbulence.step < 0 || throw(ArgumentError(
+        "the turbulence driving of the simulation has already begun: load into a new Simulation"))
     g = sim.grid
     g.n == s.n || throw(ArgumentError("the snapshot has $(s.n) cells, the simulation $(g.n)"))
     _same_box(g, s.xlo, s.xhi) || throw(ArgumentError(
@@ -543,7 +569,6 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
         "the snapshot has $(s.nscalars) scalars, the simulation $(sim.nscalars)"))
     has_radiation(sim) && throw(ArgumentError("a Quokka snapshot holds no radiation, the simulation has it"))
     has_mhd(sim) && throw(ArgumentError("a Quokka snapshot holds no magnetic field, the simulation has mhd = true"))
-    _check_undriven(sim.turbulence)
     _check_gamma(sim, s.gamma)
     U = _host_array(sim.U)
     _set_interior!(U, g, s.U)
@@ -558,11 +583,6 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
     enforce_state!(sim)
     return sim
 end
-
-# The pattern number of a driver that has begun would be that of another time.
-_check_undriven(driver) =
-    driver === nothing || driver.step < 0 || throw(ArgumentError(
-        "the turbulence driving of the simulation has already begun: load into a new Simulation"))
 
 # The energy is Quokka's, so another gamma makes another pressure of it. To Float32's round-off.
 _check_gamma(sim, gamma) =

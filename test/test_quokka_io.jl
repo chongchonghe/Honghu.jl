@@ -71,6 +71,14 @@ read_at(dir; T=Float64, corner=nothing, box_size=nothing, xlo=nothing, xhi=nothi
         @test every(I -> w.eint[I] == at(5, I), CartesianIndices(n))
     end
 
+    # more boxes than are read at once
+    v, whole = Honghu._vismf_header(dir), read_at(dir; xlo=0, xhi=1, inputs=nothing)
+    for batch in (1, 3)
+        U, e = fill(NaN, 5, 3, 4, 6), fill(NaN, 1, 3, 4, 6)
+        Honghu._read_boxes!(U, e, v, (0, 0, 0), (2, 3, 5), [0, 1, 2, 3, 4], 5, batch)
+        @test U == whole.U && every(q -> e[q] == whole.eint[q], 1:72)
+    end
+
     # the forms a cuboid comes in, on 16 x 8 x 24 cells of 0.1 from 0: the first cell, and the counts
     N, dx = (16, 8, 24), (0.1, 0.1, 0.1)
     region(corner, center, box_size) = Honghu._quokka_region(N, (0.0, 0.0, 0.0), dx, corner, center, box_size)
@@ -140,13 +148,15 @@ end
     # several definitions may share a line
     @test every(off, ("$key = 0  # off", "[hydro]\nuse_dual_energy = 0", "$key = 1\n$key = 0", "$key = false",
                     "$key = 0.0", "$key = 2", "amr.v = 0 $key = 0",
-                      "amr.derived_vars = []\n[hydro]\nuse_dual_energy = 0"))
+                      "amr.derived_vars = []\n[hydro]\nuse_dual_energy = 0",
+                      "problem.labels = [\"run #1\"]\n[hydro] # a table\nuse_dual_energy = 0"))
     @test every(!off, ("", "$key = 0\n$key = 1", "[other]\n$key = 0", "$key = true", "$key = 1 amr.v = 0",
                      "[hydro]\n[zoom-region]\nuse_dual_energy = 0", "# $key = 0"))
     box(text) = Honghu._inputs_geometry(table(text), file)
     want = ((0.0, 0.0, -1.0), (2.0, 1.0, 1.0))
     @test box("geometry.prob_lo = 0 0 -1\ngeometry.prob_hi = 2. 1. 1.") == want
     @test box("[geometry]\nprob_lo = [\n  0, 0,\n  -1]\nprob_hi = [2, 1, 1]\n[other]\nprob_hi = [3, 3, 3]") == want
+    @test box("geometry.prob_lo = \\\n[0, 0, -1]\ngeometry.prob_hi = # upper corner\n[2, 1, 1]") == want
     @test_throws "no geometry.prob_lo: pass xlo" box("amr.v = 0")
     @test_throws "2*1 1 1 is not three numbers: pass xlo" box("geometry.prob_lo = 0 0 0\ngeometry.prob_hi = 2*1 1 1")
     for text in ("FILE = other.toml", "#if (AMREX_SPACEDIM == 3)", "#ifdef AMREX_USE_GPU", "#endif", "[a b]")
@@ -176,8 +186,6 @@ end
     @test run_id(a) != old && isempty(a.run.history) && a.run.written == 0
     @test every(I -> iszero(K(a, I)), cells)       # the total energy can tell the internal one: it counts
     @test_logs (:warn, r"gamma = 1.4, the simulation 1.6") load_quokka!(make(gamma=1.6), s)
-    @test_throws "already begun" Honghu._check_undriven((; step=0))
-    @test Honghu._check_undriven((; step=-1)) && Honghu._check_undriven(nothing)
     # the forms that take a path and the keywords of `read_quokka`
     @test same(load_quokka!(make(), QCHK; inputs=QINPUTS))
     for other in (make(n=(4, 4, 4)), make(xhi=(2.0, 1.0, 1.0)), make(nscalars=0))
