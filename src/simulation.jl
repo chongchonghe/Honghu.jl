@@ -1694,7 +1694,7 @@ end
 """
     on_backend(sim, backend) -> Simulation
 
-A copy of `sim` whose hydrodynamic state and scratch live where `backend` runs:
+A copy of `sim` whose state and scratch live where `backend` runs:
 `on_backend(sim, KABackend(ROCBackend()))` puts them on an AMD GPU as
 `ROCArray`s (with `using AMDGPU, KernelAbstractions`), and
 `on_backend(sim, CPUThreads())` brings them back to host `Array`s, to index the
@@ -1719,44 +1719,27 @@ The output ([`run!`](@ref) with `outdir`, [`write_vtk`](@ref), [`save_checkpoint
 ([`field`](@ref), [`primitives`](@ref), [`conserved_totals`](@ref), ...) take a simulation
 on a device as they take one on the host: they copy what they need, and return host arrays.
 
-A step on the device runs every pass of the hydrodynamic step as a cell kernel
-through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
-conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count, the time step and the cooling's work counts; with
-self-gravity the host also reads whether the density changed (once per kick) and the
-residual norm after every V-cycle, and solves the multigrid's bottom level itself,
-its right-hand side copied over and the answer back. Without cooling or self-gravity
-the state is that of a CPU run with `flush_subnormals = false` to the bit. With
-cooling the device's `log1p` and `^` are its own and differ from Julia's in the last
-bit: [`ExactCooling`](@ref) turns that into round-off, while
-[`HeunEulerCooling`](@ref) can take another substep sequence, a difference of its
-own error tolerance. It covers the
-hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
-`Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
-boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
-with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces,
-the EMFs, the induction update and `divergence_b` included), self-gravity (the
-multigrid solver, James's method for isolated boundaries and the kicks, its norms
-and mean the device's own reductions, so that the potential agrees with the CPU's
-to the solver's tolerance rather than to the bit) and a uniform `external_gravity`,
-gravitating particles (`Gravitating`: their vectors move to the device, and the
-drift, kicks, boundaries, time step and cloud-in-cell deposit run there, the deposit
-by atomic adds, so to round-off rather than to the bit; the copy's particles are its
-own, not `sim`'s) and sinks (`Sink`: accretion as kernels over the cells of each
-sink's zone, the requests of overlapping zones added atomically and the sums over a
-zone the device's reductions, so to round-off rather than to the bit, and the
-formation scan as a cell kernel), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with
-the state, with radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table
-of a [`ResampledCooling`](@ref) moved with the state), and with any of the Boris
-corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step,
-the two-inertia solvers and the step's bound), and with supernova feedback
-([`MassiveStar`](@ref): a kernel gathers each exploding star's block of cells, the
-host computes the deposit from it, and a kernel over the touched cells applies it, so
-the deposit is the CPU's to the bit), and refuses a simulation with anything else:
-radiation, chemistry, a reconstruction
-without a cell kernel, a user source given as a function of the simulation, a
-boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
-a `FunctionBC` whose function a kernel cannot take ([`FunctionBC`](@ref) says which can).
+A step on the device runs every pass as a kernel through [`launch!`](@ref) and
+[`launch_reduce`](@ref), and copies to the host only what the step decides on (the time
+step, the counts of [`Diagnostics`](@ref), a residual norm). Every module runs there: the
+hydrodynamics, ideal MHD and its Boris corrections, M1 radiation (grey or multigroup, with
+dust), photochemistry, radiative cooling, self-gravity and an external field, turbulence
+driving, gravitating particles, sinks and supernova feedback. A table (of a
+[`TabulatedEOS`](@ref), a [`ResampledCooling`](@ref), an opacity or a boundary) moves with
+the state.
+
+The kernels are the CPU's. A hydrodynamic or MHD state is that of a CPU run with
+`flush_subnormals = false` to the bit. It agrees to round-off where the device's own `exp`,
+`log` or `^`, reductions or atomic adds enter (cooling, radiation, particles, sinks), and to
+the solver's tolerance where round-off decides when an iteration stops or how long a
+substep is (self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)).
+
+What a kernel cannot run is refused, by name: a user source given as a function of the
+simulation (pass a [`CellSource`](@ref)), a boundary condition of the user's own without a
+kernel, a function that is not `isbits` ([`FunctionBC`](@ref) says which are),
+[`AdaptiveCoupling`](@ref) and the other coupling options that call a library's solver, and
+[`OrdinaryDiffEqChem`](@ref).
+
 On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
@@ -1877,10 +1860,9 @@ _coupling_detail(c::QuokkaCoupling) = " with $(nameof(typeof(c.linsolve)))"
 _coupling_detail(::AbstractCoupling) = ""
 
 function _check_chemistry_device(no, ch::Photochemistry)
-    _kernel_solver(ch.solver) === nothing &&
-        no("the chemistry solver $(nameof(typeof(ch.solver)))$(_solver_detail(ch.solver)), which runs " *
-           "on the CPU only; a device takes RosenbrockChem with its default algorithm, " *
-           "Rosenbrock23, or BackwardEulerChem")
+    _runs_on_device(ch.solver) ||
+        no("the chemistry solver $(nameof(typeof(ch.solver))), which runs on the CPU only; a device " *
+           "takes RosenbrockChem, the default, or BackwardEulerChem")
     isbits(ch.network) ||
         no("the network $(nameof(typeof(ch.network))), which is not isbits: a device kernel cannot take it")
     isbits(ch.emission) ||
@@ -1888,9 +1870,6 @@ function _check_chemistry_device(no, ch::Photochemistry)
            "cannot take")
     return nothing
 end
-_solver_detail(s::RosenbrockChem) = " with $(nameof(typeof(s.alg)))"
-_solver_detail(::AbstractChemSolver) = ""
-
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
          outdir = nothing, basename = "data", output_precision = eltype(sim),

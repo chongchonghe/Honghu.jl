@@ -139,6 +139,10 @@ function state_diff(host, cpu)
             same &= host.B[d] == cpu.B[d]
         end
     end
+    if Honghu.has_radiation(cpu)
+        w = max(w, maximum(reldiff(view(host.R, v, :, :, :), view(cpu.R, v, :, :, :)) for v in axes(cpu.R, 1)))
+        same &= host.R == cpu.R
+    end
     return w, same
 end
 
@@ -209,7 +213,8 @@ end
 # Whether the state (and with MHD the field) is finite, reduced where it lives: no copy to
 # the host.
 finite_state(dev) = isfinite(dev.t) && all(isfinite, dev.U) &&
-                    (!Honghu.has_mhd(dev) || all(d -> all(isfinite, dev.B[d]), 1:3))
+                    (!Honghu.has_mhd(dev) || all(d -> all(isfinite, dev.B[d]), 1:3)) &&
+                    (!Honghu.has_radiation(dev) || all(isfinite, dev.R))
 
 # `mk()` builds the simulation (with BUILD_KW); it is moved to the GPU, or stays on the
 # CPU, stepped twice to warm up and then `nsteps` times, timed. Returns whether the state

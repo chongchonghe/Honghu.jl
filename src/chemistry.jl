@@ -60,9 +60,10 @@ included), the internal energy density, and per band the photon number density d
 by `phi = chat / c` and the factor by which the band's flux has been attenuated.
 [`nunknowns`](@ref), [`ienergy`](@ref), [`iband`](@ref) and [`iflux`](@ref) give the layout.
 
-The integrators in `chemistry_solvers.jl` are [`RosenbrockChem`](@ref) and
-[`BackwardEulerChem`](@ref); both read the right-hand side and the Jacobian from
-the network and nothing else, so they integrate the same problem.
+The integrators in `chemistry_solvers.jl` are [`RosenbrockChem`](@ref),
+[`BackwardEulerChem`](@ref) and [`OrdinaryDiffEqChem`](@ref); they read the right-hand side
+and the Jacobian from the network and nothing else, so they integrate the same problem. To
+run in a device kernel a network is `isbits` and its functions allocate nothing.
 """
 abstract type AbstractNetwork end
 
@@ -472,9 +473,10 @@ Supertype for chemistry integrators. A subtype implements
     solve_chemistry!(work, solver, net, cell, u) -> ChemStats
 
 so that a new integrator is a new subtype and two methods, not an edit to the
-grid driver. Two are provided: [`RosenbrockChem`](@ref), an adaptive stiff
-integrator from OrdinaryDiffEq and the default, and [`BackwardEulerChem`](@ref),
-one backward-Euler step with a Newton iteration, which is the comparison.
+grid driver. Three are provided: [`RosenbrockChem`](@ref), an adaptive stiff
+integrator and the default; [`BackwardEulerChem`](@ref), one backward-Euler step with a
+Newton iteration; and [`OrdinaryDiffEqChem`](@ref), the integrators of OrdinaryDiffEq, on
+the CPU only, for comparison.
 """
 abstract type AbstractChemSolver end
 

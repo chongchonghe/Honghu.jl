@@ -156,6 +156,24 @@ without cooling (it prints the cooling's share of a step), and `cooling_step!` a
 julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
 ```
 
+`radiation_gpu.jl` runs a hot sphere full of radiation in a moving gas: eight agreement
+cases (grey and multigroup, both coupling solvers a device takes, dust, the limiters of the
+reduced speed of light, MHD with a Boris correction, 8 groups) over 100 steps, each of
+several radiation substeps, then the throughput at `n^3` with one group and with four:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/radiation_gpu.jl [n] [steps]
+```
+
+`photochemistry_gpu.jl` runs the built-in HII regions (Iliev Tests 2 and 5, the D-type
+front) at 16^3 with each chemistry solver a device takes, then the throughput of the D-type
+front at `n^3` with each. `RosenbrockChem` is held to its own tolerance, 1e-2, because
+round-off steers its step sizes; the script's header has the numbers:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/photochemistry_gpu.jl [n] [steps]
+```
+
 `sinks_gpu.jl` runs sinks in a self-gravitating collapse: Quokka's spherical collapse at
 32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
 clumps just below the Jeans density, so that nearly all the sinks form in the first few
