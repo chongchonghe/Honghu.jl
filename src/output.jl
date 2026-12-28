@@ -25,10 +25,10 @@ sum is the group, and the array is the plain slice it always was.
 function _rad_group_sum(sim::Simulation{T}, comps::UnitRange{Int}) where {T}
     g = sim.grid
     ir, jr, kr = g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]
-    out = sim.R[comps, ir, jr, kr]
+    out = _host_array(sim.R[comps, ir, jr, kr])
     for gr in 2:ngroups(sim.radiation)
         b = gbase(gr)
-        out .+= @view sim.R[(b+first(comps)):(b+last(comps)), ir, jr, kr]
+        out .+= _host_array(sim.R[(b+first(comps)):(b+last(comps)), ir, jr, kr])
     end
     return out
 end
@@ -70,8 +70,8 @@ function output_fields(sim::Simulation{T}) where {T}
         if ng > 1
             for gr in 1:ng
                 b = gbase(gr)
-                push!(fields, ("radiation_energy_$gr", 1, sim.R[(b+IERAD):(b+IERAD), ir, jr, kr]))
-                push!(fields, ("radiation_flux_$gr", 3, sim.R[(b+IFRX):(b+IFRZ), ir, jr, kr]))
+                push!(fields, ("radiation_energy_$gr", 1, _host_array(sim.R[(b+IERAD):(b+IERAD), ir, jr, kr])))
+                push!(fields, ("radiation_flux_$gr", 3, _host_array(sim.R[(b+IFRX):(b+IFRZ), ir, jr, kr])))
             end
         end
         push!(fields, ("radiation_temperature", 1, reshape(radiation_temperature(sim), 1, g.n...)))
@@ -448,7 +448,7 @@ function save_checkpoint(sim::Simulation, path::AbstractString)
         _write_turbulence(f, sim.turbulence)
         write(f, _host_array(sim.U))
         has_dual_energy(sim) && write(f, _host_array(sim.hw.dual.K))
-        has_radiation(sim) && write(f, sim.R)
+        has_radiation(sim) && write(f, _host_array(sim.R))
         if has_mhd(sim)
             for d in 1:3
                 write(f, _host_array(sim.B.b[d]))
@@ -763,7 +763,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         seek(f, start)
         _read_array!(f, sim.U)
         hasdual && _read_array!(f, sim.hw.dual.K)
-        hasrad && read!(f, sim.R)
+        hasrad && _read_array!(f, sim.R)
         if hasmhd
             for d in 1:3
                 _read_array!(f, sim.B.b[d])

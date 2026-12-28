@@ -72,6 +72,9 @@ struct QuokkaCoupling{T<:AbstractFloat,L<:AbstractJacobianSolve} <: AbstractCoup
     linsolve::L
 end
 
+# `DenseSolve` allocates its matrix.
+_runs_on_device(m::QuokkaCoupling) = m.linsolve isa ArrowheadSolve
+
 QuokkaCoupling(; tolerance=1e-9, max_iterations::Integer=100,
                linsolve::AbstractJacobianSolve=ArrowheadSolve()) =
     QuokkaCoupling(float(tolerance), Int(max_iterations), linsolve)
@@ -269,7 +272,10 @@ The solve is two separate statements, and this is the whole of it:
     7.7 evaluations of the equation on average and 12 at worst, with no
     failures. The package's other methods plug
     in unchanged -- `ModAB()` is close behind, `Bisection()` is the reference,
-    slow and impossible to get wrong on a valid bracket. Before 1.12.8 its
+    slow and impossible to get wrong on a valid bracket. A device
+    ([`on_backend`](@ref)) runs `Brent()` only: the library's `solve` does not
+    compile in a kernel, so its steps are written out in `brent.jl`, for the CPU
+    too, the same to the bit. Before 1.12.8 its
     `Brent` had neither property and took 20.1 evaluations on average and 70 at
     worst, and an in-tree copy of the method, `ZBrent`, stood in for it.
 
@@ -328,6 +334,9 @@ end
 BracketedCoupling(; tolerance=1e-9, max_iterations::Integer=100, root_finder=Brent()) =
     BracketedCoupling(float(tolerance), Int(max_iterations), root_finder)
 
+# The other methods go through the library's `solve` (`_bracketed_root`).
+_runs_on_device(m::BracketedCoupling) = m.root_finder isa Brent
+
 function solve_coupling(m::BracketedCoupling, s::CouplingState{NG,M,T,O,NoDust}) where {NG,M,T,O}
     Etot = abs(s.Egas + dot(gas_scale(s), s.Erad + s.src))
     atol = m.tolerance * Etot
@@ -344,9 +353,8 @@ function solve_coupling(m::BracketedCoupling, s::CouplingState{NG,M,T,O,NoDust})
     end
 
     # The algorithm.
-    sol = solve(IntervalNonlinearProblem{false}(G, (lo, hi), s), m.root_finder;
-                abstol=atol, maxiters=m.max_iterations)
-    Egas = sol.u
+    Egas, left, right = _bracketed_root(G, lo, hi, s, m.root_finder; abstol=atol,
+                                        maxiters=m.max_iterations)
     Erad, dErad = group_energies(s, Egas)
     residual = energy_balance(s, Egas, Erad)
     nsolve = 1
@@ -354,9 +362,8 @@ function solve_coupling(m::BracketedCoupling, s::CouplingState{NG,M,T,O,NoDust})
     # The library stopped on bracket width in `E_gas`; the promise is on `G`.
     if abs(residual) > atol
         dG = max(abs(one(T) + dot(gas_scale(s), dErad)), one(T))
-        sol = solve(IntervalNonlinearProblem{false}(G, (sol.left, sol.right), s),
-                    m.root_finder; abstol=atol / dG, maxiters=m.max_iterations)
-        Egas = sol.u
+        Egas, _, _ = _bracketed_root(G, left, right, s, m.root_finder; abstol=atol / dG,
+                                     maxiters=m.max_iterations)
         Erad = group_energy_values(s, Egas)
         residual = energy_balance(s, Egas, Erad)
         nsolve = 2
@@ -395,22 +402,21 @@ function solve_coupling(m::BracketedCoupling,
     # The root-finder stops on bracket width in `T_d`. Open with a relative width
     # in temperature, then test what the promise is about: the gas energy -- and,
     # by conservation, the radiation energy -- across the final bracket.
-    sol = solve(IntervalNonlinearProblem{false}(H, (lo, hi), s), m.root_finder;
-                abstol=m.tolerance * hi / 2, maxiters=m.max_iterations)
-    width = _dust_state_width(s, sol.left, sol.right)
+    Td, left, right = _bracketed_root(H, lo, hi, s, m.root_finder; abstol=m.tolerance * hi / 2,
+                                      maxiters=m.max_iterations)
+    width = _dust_state_width(s, left, right)
     nsolve = 1
     # Convert by the slope across the current bracket, with a factor 4 margin:
     # a factor 2 because the methods stop on the *half*-width, and another for
     # the slope changing across a wide first bracket.
     while width > atol && nsolve < 4
-        slope = width / max(sol.right - sol.left, eps(sol.u))
-        sol = solve(IntervalNonlinearProblem{false}(H, (sol.left, sol.right), s),
-                    m.root_finder; abstol=atol / (4 * slope), maxiters=m.max_iterations)
-        width = _dust_state_width(s, sol.left, sol.right)
+        slope = width / max(right - left, eps(Td))
+        Td, left, right = _bracketed_root(H, left, right, s, m.root_finder;
+                                          abstol=atol / (4 * slope), maxiters=m.max_iterations)
+        width = _dust_state_width(s, left, right)
         nsolve += 1
     end
 
-    Td = sol.u
     _, Egas, Erad = dust_energy_balance(s, Td)
     Egas, Erad = apply_energy_floors(s, Egas, Erad)
     # `iterations`: the march, plus per solve one for the call and two for the

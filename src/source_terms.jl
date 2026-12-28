@@ -74,7 +74,8 @@ Base.:+(a::SourceStats, b::SourceStats) = SourceStats(a.cells + b.cells,
 
 """
     radiation_source_step!(U, R, eos, phys, grid, dt, source, t, floors;
-                           update_momentum = true, bfield = nothing, rhoA = nothing)
+                           update_momentum = true, bfield = nothing, rhoA = nothing,
+                           backend = CPUThreads())
 
 Apply the implicit matter-radiation coupling to the conserved gas state `U` and
 radiation state `R` over a time `dt`, in every interior cell.
@@ -110,228 +111,234 @@ function radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                                 g::CartesianGrid{T}, dt::T, source::S, t::T,
                                 floors::Floors{T};
                                 update_momentum::Bool=true,
-                                bfield=nothing, rhoA=nothing) where {M,T,A<:AbstractArray{T,4},S,O,C,SC,L}
+                                bfield=nothing, rhoA=nothing,
+                                backend::AbstractBackend=CPUThreads()) where {M,T,A<:AbstractArray{T,4},S,O,C,SC,L}
+    return _source_stats(backend, g, _grey_source_cell!, U, R, chatarr, eos, phys, g, dt, source,
+                         t, floors, Val(update_momentum), bfield, rhoA)
+end
+
+# What a coupling kernel reports of its cell, packed in one `UInt32` as the cooling's is
+# (`_cool_pack`): the iterations in the low 24 bits and the solves that did not converge,
+# one per outer iteration, in the high 8, each held at its maximum rather than wrapped.
+@inline _source_pack(iters::Int, fails::Int) =
+    UInt32(min(iters, 0xffffff)) | (UInt32(min(fails, 0xff)) << 24)
+@inline _source_unpack(x::UInt32) = (Int(x & 0xffffff), Int(x & 0xffffff), Int(x >> 24))
+@inline _source_reduce(a, b) = (a[1] + b[1], max(a[2], b[2]), a[3] + b[3])
+
+# Launch a coupling kernel over the interior and add up what its cells report.
+function _source_stats(backend::AbstractBackend, g::CartesianGrid, f::F, args::Vararg{Any,N}) where {F,N}
+    nit, worst, nfail = launch_mapreduce(_source_unpack, _source_reduce, (0, 0, 0), UInt32,
+                                         backend, interior_box(g), f, args...)
+    return SourceStats(prod(g.n), nit, worst, nfail)
+end
+
+# One cell of the grey coupling.
+@inline function _grey_source_cell!(i, j, k, U, R, chatarr, eos, phys::RadiationPhysics{1,M,T},
+                                    g, dt, source::S, t, floors, ::Val{UM}, bfield,
+                                    rhoA) where {M,T,S,UM}
     c = phys.c
     arad = phys.a_rad
     op = phys.opacity
     cl = phys.closure
     tol = phys.tolerance
     maxit = phys.max_iterations
-    keep_beta = phys.beta_order >= 1 && update_momentum
+    keep_beta = phys.beta_order >= 1 && UM
     maxouter = keep_beta ? phys.max_outer_iterations : 1
     lag_tol = T(1e-13)
     big = T(1e100)
+    fails = 0
 
-    ir = g.lo[1]:g.hi[1]
-    nfail = Threads.Atomic{Int}(0)
-    nit = Threads.Atomic{Int}(0)
-    maxn = Threads.Atomic{Int}(0)
-    ncell = 0
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        mom0 = SVec(U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k])
+        Ekin0 = dot(mom0, mom0) / (2 * rho)
+        Emag = magnetic_energy(bfield, i, j, k)
+        Eint0 = U[IEGAS, i, j, k] - Ekin0 - Emag
+        Erad0 = R[IERAD, i, j, k]
+        Frad0 = SVec(R[IFRX, i, j, k], R[IFRY, i, j, k], R[IFRZ, i, j, k])
+        # The share of an impulse that the physical momentum keeps: exactly 1
+        # without inertia.
+        rA = _extra_inertia(rhoA, i, j, k, T)
+        share = rho / (rho + rA)
 
-    threaded_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]) do j, k
-        local fails = 0
-        local iters = 0
-        local worst = 0
-        @inbounds for i in ir
-            rho = U[IRHO, i, j, k]
-            mom0 = SVec(U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k])
-            Ekin0 = dot(mom0, mom0) / (2 * rho)
-            Emag = magnetic_energy(bfield, i, j, k)
-            Eint0 = U[IEGAS, i, j, k] - Ekin0 - Emag
-            Erad0 = R[IERAD, i, j, k]
-            Frad0 = SVec(R[IFRX, i, j, k], R[IFRY, i, j, k], R[IFRZ, i, j, k])
-            # The share of an impulse that the physical momentum keeps: exactly 1
-            # without inertia.
-            rA = _extra_inertia(rhoA, i, j, k, T)
-            share = rho / (rho + rA)
+        # The reduced speed of light is a per-cell quantity under a `chat`
+        # limiter; the matter source terms are never scaled by it, which is
+        # what `cscale` puts back on the gas side of every exchange.
+        chat = chatarr[1, i, j, k]
+        cscale = c / chat
 
-            # The reduced speed of light is a per-cell quantity under a `chat`
-            # limiter; the matter source terms are never scaled by it, which is
-            # what `cscale` puts back on the gas side of every exchange.
-            chat = chatarr[1, i, j, k]
-            cscale = c / chat
+        # external radiation source, converted to an energy density added
+        # over this step (with the reduced-speed-of-light rescaling)
+        Src = zero(T)
+        if S !== Nothing
+            x, y, z = cellcenter(g, i, j, k)
+            Src = T(source(x, y, z, t)) * dt / cscale
+        end
 
-            # external radiation source, converted to an energy density added
-            # over this step (with the reduced-speed-of-light rescaling)
-            Src = zero(T)
-            if S !== Nothing
-                x, y, z = cellcenter(g, i, j, k)
-                Src = T(source(x, y, z, t)) * dt / cscale
-            end
+        # scale for the relative convergence test
+        Eref = Eint0 + cscale * (Erad0 + Src)
 
-            # scale for the relative convergence test
-            Eref = Eint0 + cscale * (Erad0 + Src)
+        work = zero(T)
+        Eint = Eint0
+        Erad = Erad0
+        Frad = Frad0
+        mom1 = mom0
+        dmom = zero(SVec{3,T})    # minus the impulse on the gas
+        citers = 0                # Newton iterations spent on *this* cell
 
-            work = zero(T)
+        for outer in 1:maxouter
             Eint = Eint0
             Erad = Erad0
-            Frad = Frad0
-            mom1 = mom0
-            dmom = zero(SVec{3,T})    # minus the impulse on the gas
-            citers = 0                # Newton iterations spent on *this* cell
+            Rex = zero(T)
+            Tg = temperature(eos, rho, Eint)
+            kP = planck_opacity(op, rho, Tg)
+            kE = energy_mean_opacity(op, rho, Tg)
+            kF = flux_mean_opacity(op, rho, Tg)
+            B = arad * Tg^4
+            converged = false
+            n = 0
 
-            for outer in 1:maxouter
-                Eint = Eint0
-                Erad = Erad0
-                Rex = zero(T)
+            # --- Newton-Raphson on (Eint, Rex) ---------------------------
+            while n < maxit
                 Tg = temperature(eos, rho, Eint)
+                B = arad * Tg^4                       # == 4piB/c
                 kP = planck_opacity(op, rho, Tg)
                 kE = energy_mean_opacity(op, rho, Tg)
-                kF = flux_mean_opacity(op, rho, Tg)
-                B = arad * Tg^4
-                converged = false
-                n = 0
+                kPE = kE > 0 ? kP / kE : one(T)
+                tau = dt * rho * kP * chat            # optical depth over chat*dt
 
-                # --- Newton-Raphson on (Eint, Rex) ---------------------------
-                while n < maxit
-                    Tg = temperature(eos, rho, Eint)
-                    B = arad * Tg^4                       # == 4piB/c
-                    kP = planck_opacity(op, rho, Tg)
-                    kE = energy_mean_opacity(op, rho, Tg)
-                    kPE = kE > 0 ? kP / kE : one(T)
-                    tau = dt * rho * kP * chat            # optical depth over chat*dt
-
-                    if n == 0
-                        kF = flux_mean_opacity(op, rho, Tg)
-                        if keep_beta && outer == 1
-                            work = dot(mom0, Frad0) * (2 * kE - kF) * chat / (c * c) * dt
-                        end
-                        Rex = (B - Erad0 / kPE) * tau + work
-                        Erad = Erad0
-                    elseif tau > 0
-                        Erad = kPE * (B - (Rex - work) / tau)
+                if n == 0
+                    kF = flux_mean_opacity(op, rho, Tg)
+                    if keep_beta && outer == 1
+                        work = dot(mom0, Frad0) * (2 * kE - kF) * chat / (c * c) * dt
                     end
-
-                    F_G = Eint - Eint0 + cscale * Rex
-                    F_D = Erad - Erad0 - (Rex + Src)
-                    F_Dabs = abs(F_D)
-                    # Optically thin limit: the coupling term cannot balance the
-                    # residual no matter how many iterations we take, so accept
-                    # the transport-only radiation update.
-                    if tau * max(B, Eref) < tol * Eref
-                        Erad = Erad0 + Src
-                        F_D = zero(T)
-                        F_Dabs = zero(T)
-                    end
-                    if abs(F_G) < tol * Eref && cscale * F_Dabs < tol * Eref
-                        converged = true
-                        break
-                    end
-
-                    cv = heat_capacity(eos, rho, Tg)
-                    dEg_dT = kPE * 4 * arad * Tg^3
-                    # Jacobian of (F_G, F_D) w.r.t. (Eint, Rex). kappa_P/kappa_E
-                    # is held fixed, which changes only the convergence rate.
-                    J00 = one(T)
-                    J01 = cscale
-                    J10 = dEg_dT / cv
-                    J11 = tau > 0 ? (-kPE / tau - one(T)) : -big
-                    det = J00 * J11 - J01 * J10
-                    y0 = -F_G
-                    y1 = -F_D
-                    dEint = (J11 * y0 - J01 * y1) / det
-                    dRex = (J00 * y1 - J10 * y0) / det
-
-                    # Guard against a Newton step that overshoots past the
-                    # radiation temperature; snap to radiative equilibrium
-                    # instead, which is the answer the iteration is heading for.
-                    Trad = sqrt(sqrt(max(Erad, zero(T)) / arad))
-                    if dEint / cv > max(Tg, Trad)
-                        Eint = eint_from_temperature(eos, rho, Trad)
-                    else
-                        Eint += dEint
-                        Rex += dRex
-                    end
-                    n += 1
-                end
-                citers += n + 1
-                converged || (fails += 1)
-
-                # keep the opacities and emission consistent with the solution
-                Tg = temperature(eos, rho, Eint)
-                B = arad * Tg^4
-                kP = planck_opacity(op, rho, Tg)
-                kE = energy_mean_opacity(op, rho, Tg)
-                kF = flux_mean_opacity(op, rho, Tg)
-
-                # --- flux, momentum ------------------------------------------
-                Fcoeff = chat * rho * kF * dt
-                if keep_beta
-                    # O(v/c) terms: thermal emission dragged along by the gas,
-                    # plus the radiation pressure acting on the moving matter.
-                    # Written out component by component on purpose: a closure
-                    # here (an `ntuple do` block) would capture the loop
-                    # variables and force Julia to box them, which turns every
-                    # Newton iteration into a heap allocation.
-                    ce = c * Erad
-                    tedd = eddington_tensor(cl, Frad0[1] / ce, Frad0[2] / ce, Frad0[3] / ce)
-                    pl = kP * B
-                    kF == kE || (pl += (kF - kE) * Erad)
-                    pl *= chat * dt
-                    pk = chat * dt * kF * Erad
-                    m1, m2, m3 = mom0[1], mom0[2], mom0[3]
-                    v1 = pl * m1 + pk * (m1 * tedd[1, 1] + m2 * tedd[1, 2] + m3 * tedd[1, 3])
-                    v2 = pl * m2 + pk * (m1 * tedd[2, 1] + m2 * tedd[2, 2] + m3 * tedd[2, 3])
-                    v3 = pl * m3 + pk * (m1 * tedd[3, 1] + m2 * tedd[3, 2] + m3 * tedd[3, 3])
-                    Frad = (Frad0 + SVec(v1, v2, v3)) / (1 + Fcoeff)
-                else
-                    Frad = Frad0 / (1 + Fcoeff)
+                    Rex = (B - Erad0 / kPE) * tau + work
+                    Erad = Erad0
+                elseif tau > 0
+                    Erad = kPE * (B - (Rex - work) / tau)
                 end
 
-                # The impulse -Delta F/(c chat) goes to (rho + rho_A) u.
-                if update_momentum
-                    dmom = (Frad - Frad0) / (c * chat)
-                    mom1 = mom0 - dmom * share
-                else
-                    mom1 = mom0
+                F_G = Eint - Eint0 + cscale * Rex
+                F_D = Erad - Erad0 - (Rex + Src)
+                F_Dabs = abs(F_D)
+                # Optically thin limit: the coupling term cannot balance the
+                # residual no matter how many iterations we take, so accept
+                # the transport-only radiation update.
+                if tau * max(B, Eref) < tol * Eref
+                    Erad = Erad0 + Src
+                    F_D = zero(T)
+                    F_Dabs = zero(T)
                 end
-
-                keep_beta || break
-
-                # The work done by the radiation force went into the internal
-                # energy above; move it to the kinetic energy instead (E_B's, with
-                # a Boris correction).
-                Ekin1 = dot(mom1, mom1) / (2 * rho)
-                Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
-
-                work_prev = work
-                work = dot(mom1, Frad) * chat / (c * c) * (2 * kE - kF) * dt
-                dwork = abs(work - work_prev)
-                if work == 0 || cscale * dwork < lag_tol * Eref ||
-                   dwork <= T(1e-8) * abs(work)
+                if abs(F_G) < tol * Eref && cscale * F_Dabs < tol * Eref
+                    converged = true
                     break
                 end
+
+                cv = heat_capacity(eos, rho, Tg)
+                dEg_dT = kPE * 4 * arad * Tg^3
+                # Jacobian of (F_G, F_D) w.r.t. (Eint, Rex). kappa_P/kappa_E
+                # is held fixed, which changes only the convergence rate.
+                J00 = one(T)
+                J01 = cscale
+                J10 = dEg_dT / cv
+                J11 = tau > 0 ? (-kPE / tau - one(T)) : -big
+                det = J00 * J11 - J01 * J10
+                y0 = -F_G
+                y1 = -F_D
+                dEint = (J11 * y0 - J01 * y1) / det
+                dRex = (J00 * y1 - J10 * y0) / det
+
+                # Guard against a Newton step that overshoots past the
+                # radiation temperature; snap to radiative equilibrium
+                # instead, which is the answer the iteration is heading for.
+                Trad = sqrt(sqrt(max(Erad, zero(T)) / arad))
+                if dEint / cv > max(Tg, Trad)
+                    Eint = eint_from_temperature(eos, rho, Trad)
+                else
+                    Eint += dEint
+                    Rex += dRex
+                end
+                n += 1
+            end
+            citers += n + 1
+            converged || (fails += 1)
+
+            # keep the opacities and emission consistent with the solution
+            Tg = temperature(eos, rho, Eint)
+            B = arad * Tg^4
+            kP = planck_opacity(op, rho, Tg)
+            kE = energy_mean_opacity(op, rho, Tg)
+            kF = flux_mean_opacity(op, rho, Tg)
+
+            # --- flux, momentum ------------------------------------------
+            Fcoeff = chat * rho * kF * dt
+            if keep_beta
+                # O(v/c) terms: thermal emission dragged along by the gas,
+                # plus the radiation pressure acting on the moving matter.
+                # Written out component by component on purpose: a closure
+                # here (an `ntuple do` block) would capture the loop
+                # variables and force Julia to box them, which turns every
+                # Newton iteration into a heap allocation.
+                ce = c * Erad
+                tedd = eddington_tensor(cl, Frad0[1] / ce, Frad0[2] / ce, Frad0[3] / ce)
+                pl = kP * B
+                kF == kE || (pl += (kF - kE) * Erad)
+                pl *= chat * dt
+                pk = chat * dt * kF * Erad
+                m1, m2, m3 = mom0[1], mom0[2], mom0[3]
+                v1 = pl * m1 + pk * (m1 * tedd[1, 1] + m2 * tedd[1, 2] + m3 * tedd[1, 3])
+                v2 = pl * m2 + pk * (m1 * tedd[2, 1] + m2 * tedd[2, 2] + m3 * tedd[2, 3])
+                v3 = pl * m3 + pk * (m1 * tedd[3, 1] + m2 * tedd[3, 2] + m3 * tedd[3, 3])
+                Frad = (Frad0 + SVec(v1, v2, v3)) / (1 + Fcoeff)
+            else
+                Frad = Frad0 / (1 + Fcoeff)
             end
 
-            # Counted per cell, not per outer iteration, so that the reported
-            # mean can never exceed the reported worst case.
-            iters += citers
-            worst = max(worst, citers)
-
-            # --- store, enforcing floors while conserving total energy --------
-            if Erad < floors.erad
-                Eint -= (floors.erad - Erad) * cscale
-                Erad = floors.erad
+            # The impulse -Delta F/(c chat) goes to (rho + rho_A) u.
+            if UM
+                dmom = (Frad - Frad0) / (c * chat)
+                mom1 = mom0 - dmom * share
+            else
+                mom1 = mom0
             end
-            emin = internal_energy(eos, rho, floors.pressure)
-            Eint < emin && (Eint = emin)
 
-            U[IMX, i, j, k] = mom1[1]
-            U[IMY, i, j, k] = mom1[2]
-            U[IMZ, i, j, k] = mom1[3]
-            U[IEGAS, i, j, k] = Eint + dot(mom1, mom1) / (2 * rho) + Emag
-            R[IERAD, i, j, k] = Erad
-            R[IFRX, i, j, k] = Frad[1]
-            R[IFRY, i, j, k] = Frad[2]
-            R[IFRZ, i, j, k] = Frad[3]
+            keep_beta || break
+
+            # The work done by the radiation force went into the internal
+            # energy above; move it to the kinetic energy instead (E_B's, with
+            # a Boris correction).
+            Ekin1 = dot(mom1, mom1) / (2 * rho)
+            Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
+
+            work_prev = work
+            work = dot(mom1, Frad) * chat / (c * c) * (2 * kE - kF) * dt
+            dwork = abs(work - work_prev)
+            if work == 0 || cscale * dwork < lag_tol * Eref ||
+               dwork <= T(1e-8) * abs(work)
+                break
+            end
         end
-        Threads.atomic_add!(nit, iters)
-        fails > 0 && Threads.atomic_add!(nfail, fails)
-        Threads.atomic_max!(maxn, worst)
-    end
 
-    ncell = prod(g.n)
-    return SourceStats(ncell, nit[], maxn[], nfail[])
+        # --- store, enforcing floors while conserving total energy --------
+        if Erad < floors.erad
+            Eint -= (floors.erad - Erad) * cscale
+            Erad = floors.erad
+        end
+        emin = internal_energy(eos, rho, floors.pressure)
+        Eint < emin && (Eint = emin)
+
+        U[IMX, i, j, k] = mom1[1]
+        U[IMY, i, j, k] = mom1[2]
+        U[IMZ, i, j, k] = mom1[3]
+        U[IEGAS, i, j, k] = Eint + dot(mom1, mom1) / (2 * rho) + Emag
+        R[IERAD, i, j, k] = Erad
+        R[IFRX, i, j, k] = Frad[1]
+        R[IFRY, i, j, k] = Frad[2]
+        R[IFRZ, i, j, k] = Frad[3]
+    end
+    # Counted per cell, not per outer iteration, so that the reported
+    # mean can never exceed the reported worst case.
+    return _source_pack(citers, fails)
 end
 
 # --- multigroup ---------------------------------------------------------------
@@ -408,7 +415,8 @@ end
 
 """
     multigroup_source_step!(U, R, eos, phys, grid, dt, source, t, floors;
-                            update_momentum = true, bfield = nothing, rhoA = nothing)
+                            update_momentum = true, bfield = nothing, rhoA = nothing,
+                            backend = CPUThreads())
 
 The multigroup matter-radiation coupling: what [`radiation_source_step!`](@ref)
 dispatches to when `phys` has more than one frequency group. Same arguments,
@@ -431,7 +439,16 @@ function multigroup_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                                  g::CartesianGrid{T}, dt::T, source::S, t::T,
                                  floors::Floors{T};
                                  update_momentum::Bool=true,
-                                 bfield=nothing, rhoA=nothing) where {NG,M,T,A<:AbstractArray{T,4},S}
+                                 bfield=nothing, rhoA=nothing,
+                                 backend::AbstractBackend=CPUThreads()) where {NG,M,T,A<:AbstractArray{T,4},S}
+    return _source_stats(backend, g, _multigroup_source_cell!, U, R, chatarr, eos, phys, g, dt,
+                         source, t, floors, Val(update_momentum), bfield, rhoA)
+end
+
+# One cell of the multigroup coupling.
+@inline function _multigroup_source_cell!(i, j, k, U, R, chatarr, eos,
+                                          phys::RadiationPhysics{NG,M,T}, g, dt, source::S, t,
+                                          floors, ::Val{UM}, bfield, rhoA) where {NG,M,T,S,UM}
     c = phys.c
     arad = phys.a_rad
     kB = phys.k_B
@@ -440,182 +457,166 @@ function multigroup_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
     grp = phys.groups
     method = phys.coupling
     dust = phys.dust
-    keep_beta = phys.beta_order >= 1 && update_momentum
+    keep_beta = phys.beta_order >= 1 && UM
     maxouter = keep_beta ? phys.max_outer_iterations : 1
     lag_tol = T(1e-13)
     # The floor bounds the total, not each bin, so it is shared out over the
     # groups exactly as `enforce_rad_floors!` shares it.
     efloor = floors.erad / NG
+    fails = 0
 
-    ir = g.lo[1]:g.hi[1]
-    nfail = Threads.Atomic{Int}(0)
-    nit = Threads.Atomic{Int}(0)
-    maxn = Threads.Atomic{Int}(0)
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        mom0 = SVec(U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k])
+        Ekin0 = dot(mom0, mom0) / (2 * rho)
+        Emag = magnetic_energy(bfield, i, j, k)
+        Eint0 = U[IEGAS, i, j, k] - Ekin0 - Emag
+        Erad0 = _group_component(R, i, j, k, Val(NG), Val(IERAD))
+        F0x = _group_component(R, i, j, k, Val(NG), Val(IFRX))
+        F0y = _group_component(R, i, j, k, Val(NG), Val(IFRY))
+        F0z = _group_component(R, i, j, k, Val(NG), Val(IFRZ))
+        # the Boris inertia, as in the grey driver: `share` is exactly 1 without it
+        rA = _extra_inertia(rhoA, i, j, k, T)
+        share = rho / (rho + rA)
 
-    threaded_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]) do j, k
-        local fails = 0
-        local iters = 0
-        local worst = 0
-        @inbounds for i in ir
-            rho = U[IRHO, i, j, k]
-            mom0 = SVec(U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k])
-            Ekin0 = dot(mom0, mom0) / (2 * rho)
-            Emag = magnetic_energy(bfield, i, j, k)
-            Eint0 = U[IEGAS, i, j, k] - Ekin0 - Emag
-            Erad0 = _group_component(R, i, j, k, Val(NG), Val(IERAD))
-            F0x = _group_component(R, i, j, k, Val(NG), Val(IFRX))
-            F0y = _group_component(R, i, j, k, Val(NG), Val(IFRY))
-            F0z = _group_component(R, i, j, k, Val(NG), Val(IFRZ))
-            # the Boris inertia, as in the grey driver: `share` is exactly 1 without it
-            rA = _extra_inertia(rhoA, i, j, k, T)
-            share = rho / (rho + rA)
+        # The reduced speed of light is per cell *and* per group under a
+        # `chat` limiter: the groups form independent hyperbolic subsystems,
+        # so each carries its own optical depth and its own bound. The
+        # matter side is never scaled, so wherever a per-group radiation
+        # quantity lands on the gas it is divided by that group's own
+        # `chat/c` -- `c * divide(x, chatv)` below, the vector form of the
+        # scalar `cscale` this loop used to hoist.
+        chatv = _group_chat(chatarr, i, j, k, Val(NG))
+        cdt = chatv * dt
 
-            # The reduced speed of light is per cell *and* per group under a
-            # `chat` limiter: the groups form independent hyperbolic subsystems,
-            # so each carries its own optical depth and its own bound. The
-            # matter side is never scaled, so wherever a per-group radiation
-            # quantity lands on the gas it is divided by that group's own
-            # `chat/c` -- `c * divide(x, chatv)` below, the vector form of the
-            # scalar `cscale` this loop used to hoist.
-            chatv = _group_chat(chatarr, i, j, k, Val(NG))
-            cdt = chatv * dt
+        # The heat capacity is frozen at the old temperature for the whole
+        # solve, as in Quokka; that sets how fast the iteration converges,
+        # not what it converges to. The *opacity* is not: the law itself
+        # goes on the `CouplingState` and every solver re-evaluates it at
+        # the temperature it is currently at, which is what Quokka's
+        # `ComputeModelDependentKappaEAndKappaP` does inside its Newton loop
+        # and what makes an exact Jacobian possible at all.
+        Tfloor = temperature(eos, rho, internal_energy(eos, rho, floors.pressure))
+        Tg = max(temperature(eos, rho, Eint0), Tfloor)
+        cv = heat_capacity(eos, rho, Tg)
+        kap = group_opacities(op, grp, rho, Tg)
 
-            # The heat capacity is frozen at the old temperature for the whole
-            # solve, as in Quokka; that sets how fast the iteration converges,
-            # not what it converges to. The *opacity* is not: the law itself
-            # goes on the `CouplingState` and every solver re-evaluates it at
-            # the temperature it is currently at, which is what Quokka's
-            # `ComputeModelDependentKappaEAndKappaP` does inside its Newton loop
-            # and what makes an exact Jacobian possible at all.
-            Tfloor = temperature(eos, rho, internal_energy(eos, rho, floors.pressure))
-            Tg = max(temperature(eos, rho, Eint0), Tfloor)
-            cv = heat_capacity(eos, rho, Tg)
-            kap = group_opacities(op, grp, rho, Tg)
+        # external radiation source, converted to an energy density added
+        # over this step (with the reduced-speed-of-light rescaling)
+        src = zero(SVec{NG,T})
+        if S !== Nothing
+            x, y, z = cellcenter(g, i, j, k)
+            stot = T(source(x, y, z, t)) / c
+            src = stot * mul(planck_fractions(grp, Tg, kB), cdt)
+        end
 
-            # external radiation source, converted to an energy density added
-            # over this step (with the reduced-speed-of-light rescaling)
-            src = zero(SVec{NG,T})
-            if S !== Nothing
-                x, y, z = cellcenter(g, i, j, k)
-                stot = T(source(x, y, z, t)) / c
-                src = stot * mul(planck_fractions(grp, Tg, kB), cdt)
+        # scale for the lagged-work convergence test: the total energy of
+        # the cell measured on the gas side, group by group.
+        Eref = Eint0 + c * sumvec(divide(Erad0 + src, chatv))
+
+        # The first work estimate uses the old momentum and flux, as the
+        # grey driver's does, so a single outer iteration already carries it.
+        work = keep_beta ?
+               mul(mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z,
+                   mul(kap, cdt / (c * c))) : zero(SVec{NG,T})
+        Eint = Eint0
+        Erad = Erad0
+        Fx = F0x
+        Fy = F0y
+        Fz = F0z
+        mom1 = mom0
+        dmom = zero(SVec{3,T})    # minus the impulse on the gas
+        citers = 0                # coupling iterations spent on *this* cell
+
+        for _ in 1:maxouter
+            res = solve_coupling(method,
+                                 CouplingState{NG,M,T,typeof(op),typeof(dust)}(Eint0,
+                                                                  Erad0, src, work, rho,
+                                                                  cv, op, dt, c, chatv,
+                                                                  arad, kB, grp, Tfloor,
+                                                                  efloor, dust))
+            Eint = res.Egas
+            Erad = res.Erad
+            citers += res.iterations
+            res.converged || (fails += 1)
+
+            # keep the opacities and the emission consistent with the
+            # solution, at the temperature of whatever the radiation couples
+            # to: the gas, or with a dust model the dust
+            Tnew = max(temperature(eos, rho, Eint), Tfloor)
+            Tnew = dust isa NoDust ? Tnew : res.Tdust
+            kapF = group_opacities(op, grp, rho, Tnew)
+
+            # --- flux, momentum ------------------------------------------
+            denom = mul(rho * cdt, kapF) + one(T)
+            if keep_beta
+                B = (arad * Tnew^4) * planck_fractions(grp, Tnew, kB)
+                vx, vy, vz = _beta_force(cl, Erad, F0x, F0y, F0z, kapF, B,
+                                         mom0[1], mom0[2], mom0[3], c, cdt)
+                Fx = divide(F0x + vx, denom)
+                Fy = divide(F0y + vy, denom)
+                Fz = divide(F0z + vz, denom)
+            else
+                Fx = divide(F0x, denom)
+                Fy = divide(F0y, denom)
+                Fz = divide(F0z, denom)
             end
 
-            # scale for the lagged-work convergence test: the total energy of
-            # the cell measured on the gas side, group by group.
-            Eref = Eint0 + c * sumvec(divide(Erad0 + src, chatv))
-
-            # The first work estimate uses the old momentum and flux, as the
-            # grey driver's does, so a single outer iteration already carries it.
-            work = keep_beta ?
-                   mul(mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z,
-                       mul(kap, cdt / (c * c))) : zero(SVec{NG,T})
-            Eint = Eint0
-            Erad = Erad0
-            Fx = F0x
-            Fy = F0y
-            Fz = F0z
-            mom1 = mom0
-            dmom = zero(SVec{3,T})    # minus the impulse on the gas
-            citers = 0                # coupling iterations spent on *this* cell
-
-            for _ in 1:maxouter
-                res = solve_coupling(method,
-                                     CouplingState{NG,M,T,typeof(op),typeof(dust)}(Eint0,
-                                                                      Erad0, src, work, rho,
-                                                                      cv, op, dt, c, chatv,
-                                                                      arad, kB, grp, Tfloor,
-                                                                      efloor, dust))
-                Eint = res.Egas
-                Erad = res.Erad
-                citers += res.iterations
-                res.converged || (fails += 1)
-
-                # keep the opacities and the emission consistent with the
-                # solution, at the temperature of whatever the radiation couples
-                # to: the gas, or with a dust model the dust
-                Tnew = max(temperature(eos, rho, Eint), Tfloor)
-                Tnew = dust isa NoDust ? Tnew : res.Tdust
-                kapF = group_opacities(op, grp, rho, Tnew)
-
-                # --- flux, momentum ------------------------------------------
-                denom = mul(rho * cdt, kapF) + one(T)
-                if keep_beta
-                    B = (arad * Tnew^4) * planck_fractions(grp, Tnew, kB)
-                    vx, vy, vz = _beta_force(cl, Erad, F0x, F0y, F0z, kapF, B,
-                                             mom0[1], mom0[2], mom0[3], c, cdt)
-                    Fx = divide(F0x + vx, denom)
-                    Fy = divide(F0y + vy, denom)
-                    Fz = divide(F0z + vz, denom)
-                else
-                    Fx = divide(F0x, denom)
-                    Fy = divide(F0y, denom)
-                    Fz = divide(F0z, denom)
-                end
-
-                # the gas feels the sum of the per-group flux changes, each
-                # converted back at its own group's reduced speed; with a Boris
-                # correction the impulse goes to (rho + rho_A) u
-                if update_momentum
-                    dmom = SVec(sumvec(divide(Fx - F0x, chatv)),
-                                sumvec(divide(Fy - F0y, chatv)),
-                                sumvec(divide(Fz - F0z, chatv))) / c
-                    mom1 = mom0 - dmom * share
-                else
-                    mom1 = mom0
-                end
-
-                keep_beta || break
-
-                # The work done by the radiation force went into the internal
-                # energy above; move it to the kinetic energy instead (E_B's, as
-                # in the grey driver).
-                Ekin1 = dot(mom1, mom1) / (2 * rho)
-                Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
-
-                # The convergence test is on the work as the *gas* sees it, so
-                # that a per-group `chat` cannot make one group's contribution
-                # look larger or smaller than the energy it actually moves.
-                gwork_prev = c * sumvec(divide(work, chatv))
-                work = mul(mom1[1] * Fx + mom1[2] * Fy + mom1[3] * Fz,
-                            mul(kapF, cdt / (c * c)))
-                gwork = c * sumvec(divide(work, chatv))
-                dwork = abs(gwork - gwork_prev)
-                if gwork == 0 || dwork < lag_tol * Eref ||
-                   dwork <= T(1e-8) * abs(gwork)
-                    break
-                end
+            # the gas feels the sum of the per-group flux changes, each
+            # converted back at its own group's reduced speed; with a Boris
+            # correction the impulse goes to (rho + rho_A) u
+            if UM
+                dmom = SVec(sumvec(divide(Fx - F0x, chatv)),
+                            sumvec(divide(Fy - F0y, chatv)),
+                            sumvec(divide(Fz - F0z, chatv))) / c
+                mom1 = mom0 - dmom * share
+            else
+                mom1 = mom0
             end
 
-            # Counted per cell, not per outer iteration, so that the reported
-            # mean can never exceed the reported worst case.
-            iters += citers
-            worst = max(worst, citers)
+            keep_beta || break
 
-            # --- store --------------------------------------------------------
-            # `solve_coupling` left the pair admissible, but the kinetic-energy
-            # bookkeeping above runs after it, so the gas floor is re-checked.
-            emin = internal_energy(eos, rho, floors.pressure)
-            Eint < emin && (Eint = emin)
+            # The work done by the radiation force went into the internal
+            # energy above; move it to the kinetic energy instead (E_B's, as
+            # in the grey driver).
+            Ekin1 = dot(mom1, mom1) / (2 * rho)
+            Eint -= _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
 
-            U[IMX, i, j, k] = mom1[1]
-            U[IMY, i, j, k] = mom1[2]
-            U[IMZ, i, j, k] = mom1[3]
-            U[IEGAS, i, j, k] = Eint + dot(mom1, mom1) / (2 * rho) + Emag
-            for gr in 1:NG
-                b = gbase(gr)
-                R[b+IERAD, i, j, k] = Erad[gr]
-                R[b+IFRX, i, j, k] = Fx[gr]
-                R[b+IFRY, i, j, k] = Fy[gr]
-                R[b+IFRZ, i, j, k] = Fz[gr]
+            # The convergence test is on the work as the *gas* sees it, so
+            # that a per-group `chat` cannot make one group's contribution
+            # look larger or smaller than the energy it actually moves.
+            gwork_prev = c * sumvec(divide(work, chatv))
+            work = mul(mom1[1] * Fx + mom1[2] * Fy + mom1[3] * Fz,
+                        mul(kapF, cdt / (c * c)))
+            gwork = c * sumvec(divide(work, chatv))
+            dwork = abs(gwork - gwork_prev)
+            if gwork == 0 || dwork < lag_tol * Eref ||
+               dwork <= T(1e-8) * abs(gwork)
+                break
             end
         end
-        Threads.atomic_add!(nit, iters)
-        fails > 0 && Threads.atomic_add!(nfail, fails)
-        Threads.atomic_max!(maxn, worst)
-    end
 
-    return SourceStats(prod(g.n), nit[], maxn[], nfail[])
+        # --- store --------------------------------------------------------
+        # `solve_coupling` left the pair admissible, but the kinetic-energy
+        # bookkeeping above runs after it, so the gas floor is re-checked.
+        emin = internal_energy(eos, rho, floors.pressure)
+        Eint < emin && (Eint = emin)
+
+        U[IMX, i, j, k] = mom1[1]
+        U[IMY, i, j, k] = mom1[2]
+        U[IMZ, i, j, k] = mom1[3]
+        U[IEGAS, i, j, k] = Eint + dot(mom1, mom1) / (2 * rho) + Emag
+        for gr in 1:NG
+            b = gbase(gr)
+            R[b+IERAD, i, j, k] = Erad[gr]
+            R[b+IFRX, i, j, k] = Fx[gr]
+            R[b+IFRY, i, j, k] = Fy[gr]
+            R[b+IFRZ, i, j, k] = Fz[gr]
+        end
+    end
+    # Counted per cell, not per outer iteration, so that the reported
+    # mean can never exceed the reported worst case.
+    return _source_pack(citers, fails)
 end
 
 # `RadiationPhysics{1,…,NoDust}` is the more specific method above, so a grey run
@@ -625,6 +626,7 @@ radiation_source_step!(U::A, R::A, chatarr::A, eos::AbstractEOS,
                        phys::RadiationPhysics{NG,M,T},
                        g::CartesianGrid{T}, dt::T, source::S, t::T, floors::Floors{T};
                        update_momentum::Bool=true,
-                       bfield=nothing, rhoA=nothing) where {NG,M,T,A<:AbstractArray{T,4},S} =
+                       bfield=nothing, rhoA=nothing,
+                       backend::AbstractBackend=CPUThreads()) where {NG,M,T,A<:AbstractArray{T,4},S} =
     multigroup_source_step!(U, R, chatarr, eos, phys, g, dt, source, t, floors;
-                            update_momentum, bfield, rhoA)
+                            update_momentum, bfield, rhoA, backend)

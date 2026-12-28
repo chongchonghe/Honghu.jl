@@ -399,8 +399,8 @@ end
 @inline function _div_along(::Val{true}, d, f, e, invdx, nv, i, j, k)
     fp = _load_rows(f, nv, i + e[1], j + e[2], k + e[3])
     fm = _load_rows(f, nv, i, j, k)
-    return d === nothing ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
-           map((x, p, m) -> x - invdx * (p - m), d, fp, fm)
+    return d === nothing ? _map_rows((p, m) -> -(invdx * (p - m)), fp, fm) :
+           _map_rows((x, p, m) -> x - invdx * (p - m), d, fp, fm)
 end
 
 @inline _stage_store!(dU, d, ::Nothing, nv, i, j, k, rhoA=nothing) = _store_rows!(dU, d, i, j, k)
@@ -414,7 +414,7 @@ end
     a, U0, b, U, c = update
     u0 = _load_rows(U0, nv, i, j, k)
     u1 = _load_rows(U, nv, i, j, k)
-    return map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d)
+    return _map_rows((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d)
 end
 
 # The stage with a Boris correction, from the divergence `d` of every direction: the
