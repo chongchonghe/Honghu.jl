@@ -36,6 +36,8 @@ Fields:
   - `t`, `dt`, `step` : Quokka's time, last time step (0 from a plotfile, which
     does not store it) and step number
   - `nscalars` : the number of passive scalars, Quokka's `scalar_0`, `scalar_1`, ...
+  - `gamma` : the adiabatic index of the Quokka run, or `nothing` if its `metadata.yaml`
+    does not say
   - `kind` : `:checkpoint` or `:plotfile`; `path` : the directory read
 """
 struct QuokkaSnapshot{T}
@@ -52,6 +54,7 @@ struct QuokkaSnapshot{T}
     dt::Float64
     step::Int
     nscalars::Int
+    gamma::Union{Nothing,Float64}
     kind::Symbol
     path::String
 end
@@ -59,7 +62,8 @@ end
 function Base.show(io::IO, s::QuokkaSnapshot)
     print(io, "QuokkaSnapshot(", s.kind, " ", basename(rstrip(s.path, '/')), ", cells ",
           join(s.cell_lo, ":"), " + ", join(s.n, "×"), " of ", join(s.domain_n, "×"),
-          ", t = ", s.t, ", step ", s.step, ", ", s.nscalars, " scalars)")
+          ", t = ", s.t, ", step ", s.step, ", ", s.nscalars, " scalars",
+          s.gamma === nothing ? "" : ", gamma = $(s.gamma)", ")")
 end
 
 # --- the headers --------------------------------------------------------------
@@ -84,18 +88,18 @@ function _quokka_header(dir)
         step = parse(Int, split(lines[3])[1])
         dt = _floats(lines[4])[1]
         t = _floats(lines[5])[1]
-        return (; kind=:checkpoint, names=nothing, prob_lo=nothing, prob_hi=nothing,
+        return (; kind=:checkpoint, names=String[], prob_lo=nothing, prob_hi=nothing,
                 t, dt, step, finest)
     elseif startswith(lines[1], "HyperCLaw")
         ncomp = parse(Int, strip(lines[2]))
-        names = strip.(lines[3:2+ncomp])
+        names = String[strip(l) for l in lines[3:2+ncomp]]
         i = 3 + ncomp
         dim = parse(Int, strip(lines[i]))
         dim == 3 || throw(ArgumentError("$dir is a $(dim)D plotfile; only 3D is read"))
         t = parse(Float64, strip(lines[i+1]))
         finest = parse(Int, strip(lines[i+2]))
-        prob_lo = Tuple(_floats(lines[i+3]))
-        prob_hi = Tuple(_floats(lines[i+4]))
+        prob_lo = NTuple{3,Float64}(_floats(lines[i+3]))
+        prob_hi = NTuple{3,Float64}(_floats(lines[i+4]))
         # then the refinement ratios (an empty line with one level), the domain
         # boxes, and the steps of each level
         step = parse(Int, split(lines[i+7])[1])
@@ -122,24 +126,44 @@ function _vismf_header(dir)
     return (; ncomp, boxes, fabs)
 end
 
+# What Quokka writes beside the data on the run's physics, as text; empty if there is none.
+_quokka_metadata(dir) = (f = joinpath(dir, "metadata.yaml"); isfile(f) ? read(f, String) : "")
+
+# The adiabatic index there. An isothermal run is refused: Quokka does not evolve its energies.
+function _quokka_gamma(dir, meta)
+    m = match(r"^\s+gamma:\s*(\S+)"m, meta)
+    gamma = m === nothing ? nothing : tryparse(Float64, m[1])
+    gamma == 1 && throw(ArgumentError(
+        "$dir is of an isothermal run (gamma = 1), whose energies Quokka does not evolve: it is not read"))
+    return gamma
+end
+
 # The parameters of a Quokka inputs file by their full names, as AMReX's ParmParse takes them:
-# `name = a b c` or `name = [a, b, c]`, a TOML `[table]` before the names in it, and the last
-# of several values. What it does not follow, it names in a warning: a file included, an
-# `#if` and its branches, `ParmParse.unset`, and a bracketed line that is no table.
-function _inputs_table(path)
-    table, prefix, skipped = Dict{String,Vector{String}}(), "", String[]
+# tokens, so that several `name = a b c` or `name = [a, b, c]` may share a line and one may go
+# over several; a TOML `[table]` before the names in it; and the last of several values. What
+# it does not follow, it names in a warning: a file included, an `#if` and its branches,
+# `ParmParse.unset`, and a bracketed line that is no table.
+function _inputs_table(path::String)
+    table, prefix, name, skipped = Dict{String,Vector{String}}(), "", "", String[]
+    directive = r"^\s*#\s*((el)?if\s+\(?\s*AMREX_SPACEDIM|ifn?def\s+\w+\s*$|else\s*$|endif\s*$)"
     for line in eachline(path)
+        occursin(directive, line) && (push!(skipped, strip(line)); continue)
         s = strip(first(split(line, '#')))
-        if occursin(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b", line)
-            push!(skipped, strip(line))
-        elseif startswith(s, '[')
+        if startswith(s, '[') && (isempty(name) || !isempty(table[name]))     # not a value
             t = match(r"^\[\s*([A-Za-z_\"][\w.\"-]*)\s*\]$", s)
             t === nothing ? push!(skipped, s) : (prefix = replace(t[1], '"' => "") * ".")
-        else
-            m = match(r"^([\w.\"-]+)\s*=\s*(.*)$", s)
-            m === nothing && continue
-            m[1] in ("FILE", "ParmParse.unset") && push!(skipped, s)
-            table[prefix*replace(m[1], '"' => "")] = split(replace(m[2], r"[\[\],\"]" => " "))
+            continue
+        end
+        tokens = [String(m.match) for m in eachmatch(r"\"[^\"]*\"|=|[^\s\[\]=,\"\\]+", s)]
+        for (q, token) in enumerate(tokens)
+            token == "=" && continue
+            if get(tokens, q + 1, "") == "="
+                name = prefix * strip(token, '"')
+                table[name] = String[]
+                token in ("FILE", "ParmParse.unset") && push!(skipped, s)
+            elseif !isempty(name)
+                push!(table[name], strip(token, '"'))
+            end
         end
     end
     isempty(skipped) || @warn "$path has lines that are not followed, so check the box and " *
@@ -147,12 +171,13 @@ function _inputs_table(path)
     return table
 end
 
-function _inputs_geometry(table, path)
+function _inputs_geometry(table::Dict{String,Vector{String}}, path::String)
     lo, hi = map(("geometry.prob_lo", "geometry.prob_hi")) do key
         haskey(table, key) || error("$path has no $key: pass xlo and xhi")
-        v = Tuple(parse.(Float64, table[key]))
-        length(v) == 3 || error("$path: $key does not have three values")
-        v
+        v = tryparse.(Float64, table[key])
+        length(v) == 3 && all(!isnothing, v) ||
+            error("$path: $key = $(join(table[key], " ")) is not three numbers: pass xlo and xhi")
+        (v[1], v[2], v[3])
     end
     return lo, hi
 end
@@ -167,44 +192,48 @@ end
 
 # --- the cuboid ---------------------------------------------------------------
 
-_three(v::Number) = (v, v, v)
-function _three(v::Union{AbstractVector,Tuple})
+# Three numbers from one, a vector or a tuple. Of any type: the arguments of `read_quokka` come in
+# many, and compiling the reader for each would take longer than reading.
+function _three(@nospecialize(v))
+    v isa Number && return Any[v, v, v]
     length(v) == 3 || throw(ArgumentError("expected three values, got $(length(v))"))
-    return Tuple(v)
+    return Any[v[1], v[2], v[3]]
 end
+_triple(::Type{S}, v::Vector{Any}) where {S} = (S(v[1])::S, S(v[2])::S, S(v[3])::S)
 
-# :index or :coordinate, by type: integers are cell indices, floats coordinates.
-function _spec_kind(v, name)
-    all(x -> x isa Integer, v) && return :index
-    all(x -> x isa AbstractFloat, v) && return :coordinate
+# Three values of an argument, and whether they are cells or coordinates, by type: integers are
+# cell indices, floats coordinates.
+function _spec(@nospecialize(v), name)
+    x = _three(v)
+    all(a -> a isa Integer, x) && return true, _triple(Float64, x)
+    all(a -> a isa AbstractFloat, x) && return false, _triple(Float64, x)
     throw(ArgumentError("$name = $v mixes integers (cell indices) and floats " *
                         "(coordinates); give all three the same way"))
 end
 
 # The cuboid as its first cell (from 1) and cell counts, in a domain of `N` cells
 # from `xlo` with spacing `dx`.
-function _quokka_region(N, xlo, dx; corner, center, box_size)
+function _quokka_region(N::NTuple{3,Int}, xlo::NTuple{3,Float64}, dx::NTuple{3,Float64},
+                        @nospecialize(corner), @nospecialize(center), @nospecialize(box_size))
     corner !== nothing && center !== nothing &&
         throw(ArgumentError("give corner or center, not both"))
     center !== nothing && box_size === nothing &&
         throw(ArgumentError("center needs a box_size"))
-    n = nothing
+    n = N
     if box_size !== nothing
-        b = _three(box_size)
-        n = _spec_kind(b, "box_size") === :index ? Int.(b) : round.(Int, b ./ dx)
+        cells, b = _spec(box_size, "box_size")
+        n = round.(Int, cells ? b : b ./ dx)
         all(>=(1), n) || throw(ArgumentError("box_size = $box_size is less than one cell"))
     end
-    lo = if corner !== nothing
-        c = _three(corner)
-        _spec_kind(c, "corner") === :index ? Int.(c) : round.(Int, (c .- xlo) ./ dx) .+ 1
+    lo = (1, 1, 1)
+    if corner !== nothing
+        cells, c = _spec(corner, "corner")
+        lo = cells ? round.(Int, c) : round.(Int, (c .- xlo) ./ dx) .+ 1
     elseif center !== nothing
-        c = _three(center)
-        _spec_kind(c, "center") === :index ? Int.(c) .- n .÷ 2 :
-            round.(Int, (c .- xlo) ./ dx .- n ./ 2) .+ 1
-    else
-        (1, 1, 1)
+        cells, c = _spec(center, "center")
+        lo = cells ? round.(Int, c) .- n .÷ 2 : round.(Int, (c .- xlo) ./ dx .- n ./ 2) .+ 1
     end
-    n === nothing && (n = N .- lo .+ 1)
+    box_size === nothing && (n = N .- lo .+ 1)
     for d in 1:3
         (1 <= lo[d] <= N[d] && lo[d] + n[d] - 1 <= N[d]) || throw(ArgumentError(
             "the cuboid of cells $(lo) + $(n) leaves the domain of $(N) cells along " *
@@ -227,31 +256,61 @@ function _fab_header(io)
     return nbytes, order[1] == 1 && nbytes > 1, lo, hi
 end
 
-# Copy the part of one FAB inside the cuboid `[rlo, rhi]` (0-based, inclusive) into
-# `U`, component `comps[r]` of the file into row `r`.
-function _read_fab!(U::Array{T,4}, file, offset, vlo, vhi, rlo, rhi, comps) where {T}
-    ilo = max.(vlo, rlo)
-    ihi = min.(vhi, rhi)
-    any(ilo .> ihi) && return nothing
-    open(file, "r") do io
-        seek(io, offset)
-        nbytes, bigend, flo, fhi = _fab_header(io)
-        start = position(io)
-        F = nbytes == 8 ? Float64 : nbytes == 4 ? Float32 :
-            error("$file: values of $nbytes bytes")
-        fn = fhi .- flo .+ 1
-        plane = fn[1] * fn[2]
-        nk = ihi[3] - ilo[3] + 1
-        buf = Array{F,3}(undef, fn[1], fn[2], nk)
-        for (r, c) in enumerate(comps)
-            seek(io, start + (c * plane * fn[3] + (ilo[3] - flo[3]) * plane) * nbytes)
-            read!(io, buf)
-            swap = bigend == (ENDIAN_BOM == 0x04030201)
-            for kk in 1:nk, j in ilo[2]:ihi[2], i in ilo[1]:ihi[1]
-                v = buf[i-flo[1]+1, j-flo[2]+1, kk]
-                swap && (v = bswap(v))
-                U[r, i-rlo[1]+1, j-rlo[2]+1, ilo[3]-rlo[3]+kk] = T(v)
-            end
+# Read the cuboid `[rlo, rhi]` (0-based, inclusive): component `comps[r]` into row `r` of `U`, and
+# `ceint`, unless `nothing`, into `e`. Each thread takes a run of boxes and has a handle of its
+# own on every file of them, opened here and not in the threads: on one of Setonix's file systems
+# threads that open one file at the same time stall for 5 s, where the reads themselves do not.
+function _read_boxes!(U, e, v, rlo, rhi, comps::Vector{Int}, ceint::Union{Nothing,Int})
+    met = [b for b in eachindex(v.boxes) if all(max.(v.boxes[b][1], rlo) .<= min.(v.boxes[b][2], rhi))]
+    sort!(met; by=b -> v.fabs[b])
+    nt = min(Threads.nthreads(), length(met))
+    runs = [met[1+(c-1)*length(met)÷nt:c*length(met)÷nt] for c in 1:nt]
+    handles = [Dict{String,IOStream}() for _ in runs]
+    try
+        for (run, files) in zip(runs, handles), b in run
+            get!(() -> open(v.fabs[b][1]), files, v.fabs[b][1])
+        end
+        Threads.@threads for c in eachindex(runs)
+            _read_run!(U, e, runs[c], handles[c], v.fabs, v.boxes, rlo, rhi, comps, ceint)
+        end
+    finally
+        foreach(files -> foreach(close, values(files)), handles)
+    end
+    return nothing
+end
+
+function _read_run!(U, e, run, files, fabs, boxes, rlo, rhi, comps, ceint)
+    for b in run
+        file, offset = fabs[b]
+        _read_fab!(U, files[file], file, offset, boxes[b], rlo, rhi, comps)
+        ceint === nothing || _read_fab!(e, files[file], file, offset, boxes[b], rlo, rhi, [ceint])
+    end
+    return nothing
+end
+
+# The part of one FAB, at `offset` of `io`, inside the cuboid.
+function _read_fab!(U::Array{T,4}, io, file, offset, box, rlo, rhi, comps) where {T}
+    ilo, ihi = max.(box[1], rlo), min.(box[2], rhi)
+    seek(io, offset)
+    nbytes, bigend, flo, fhi = _fab_header(io)
+    nbytes in (4, 8) || error("$file: values of $nbytes bytes")
+    _read_values!(U, io, nbytes == 8 ? Float64 : Float32, bigend == (ENDIAN_BOM == 0x04030201),
+                  position(io), flo, fhi, ilo, ihi, rlo, comps)
+    return nothing
+end
+
+function _read_values!(U::Array{T,4}, io, ::Type{F}, swap, start, flo, fhi, ilo, ihi, rlo, comps) where {T,F}
+    fn = fhi .- flo .+ 1
+    plane = fn[1] * fn[2]
+    nk = ihi[3] - ilo[3] + 1
+    buf = Array{F,3}(undef, fn[1], fn[2], nk)
+    for (r, c) in enumerate(comps)
+        seek(io, start + (c * plane * fn[3] + (ilo[3] - flo[3]) * plane) * sizeof(F))
+        read!(io, buf)
+        for kk in 1:nk, j in ilo[2]:ihi[2], i in ilo[1]:ihi[1]
+            x = buf[i-flo[1]+1, j-flo[2]+1, kk]
+            swap && (x = bswap(x))
+            U[r, i-rlo[1]+1, j-rlo[2]+1, ilo[3]-rlo[3]+kk] = T(x)
         end
     end
     return nothing
@@ -260,13 +319,13 @@ end
 # The file's component (0-based) behind each row of Honghu's state, the number
 # of scalars, and the component of the internal energy or `nothing`. A variable that would be lost or mistaken for another is an error, or, where the
 # file cannot tell, a warning.
-function _quokka_components(h, ncomp, dir, nscalars)
-    if h.kind === :checkpoint
+function _quokka_components(kind::Symbol, names::Vector{String}, ncomp::Int, dir::String,
+                            @nospecialize(nscalars))
+    if kind === :checkpoint
         isfile(joinpath(dir, "Level_0", "Face_x_H")) && throw(ArgumentError(
             "$dir holds a face-centred magnetic field, which is not read"))
         # Quokka writes the radiation constants for a run with radiation only
-        meta = joinpath(dir, "metadata.yaml")
-        isfile(meta) && occursin(r"^\s+a_rad:"m, read(meta, String)) && throw(ArgumentError(
+        occursin(r"^\s+a_rad:"m, _quokka_metadata(dir)) && throw(ArgumentError(
             "$dir holds radiation, which is not read"))
         # density, three momenta, total energy, the auxiliary internal energy, scalars
         extra = ncomp - 6
@@ -281,7 +340,6 @@ function _quokka_components(h, ncomp, dir, nscalars)
             "checkpoint with other variables is not read"))
         return [0:4; 6:5+ns], ns, 5
     end
-    names = h.names
     # Quokka's own names (`defineComponentNames`; without the group in files of before October
     # 2023), in full: a derived field may be a `radial_velocity`
     bad = filter(contains(r"^(radEnergy|dustDensity|dustNumberDensity|[xyz]-(RadFlux|DustMomentum|BField))(-Group\d+)?$"), names)
@@ -301,7 +359,7 @@ function _quokka_components(h, ncomp, dir, nscalars)
     e === nothing && @warn "$dir has no internal energy (gasInternalEnergy): it is taken as the " *
                            "total less the kinetic energy, so the temperature can be wrong in " *
                            "cold, fast-moving gas. A checkpoint of the run has it."
-    return indexin(want, names) .- 1, ns, e === nothing ? nothing : e - 1
+    return Int[findfirst(==(w), names) - 1 for w in want], ns, e === nothing ? nothing : e - 1
 end
 
 """
@@ -323,7 +381,7 @@ different things:
   - **floats are coordinates** in the units of the Quokka run (cgs for most
     astrophysical runs, so `pc = Honghu.CGS.parsec` converts), absolute rather
     than from the domain's corner: `corner = [0.0, 0.0, -100pc]`. A size is
-    rounded to whole cells, at least one, and so is the same number of cells wherever
+    rounded to whole cells, and refused if that is none, and so is the same number of cells wherever
     the cuboid is; its corner then goes to the nearest cell face. An edge can
     therefore be up to a cell from the one asked for. The snapshot's `xlo` and
     `xhi` give the cuboid read.
@@ -368,24 +426,32 @@ What is not read:
     down onto level 0, so level 0 is the whole state at its resolution;
   - particles, with a warning.
 
-Radiation, dust and magnetic fields are refused. A checkpoint does not name its
+Radiation, dust, magnetic fields and isothermal runs (gamma = 1, whose energies Quokka does
+not evolve) are refused. A checkpoint does not name its
 components; it is read as Quokka's hydro layout, density, three momenta, total
 and internal energy, then scalars. Four or more variables after the first six may
 also be dust, so `nscalars`, their number, is then required.
 """
-function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_size=nothing,
-                     xlo=nothing, xhi=nothing, inputs=nothing, nscalars=nothing,
-                     internal_energy::Union{Nothing,Bool}=nothing, T::Type{<:AbstractFloat}=Float64)
-    dir = String(path)
+read_quokka(path::AbstractString; corner=nothing, center=nothing, box_size=nothing,
+            xlo=nothing, xhi=nothing, inputs=nothing, nscalars=nothing,
+            internal_energy::Union{Nothing,Bool}=nothing, T::Type{<:AbstractFloat}=Float64) =
+    _read_quokka(T, String(path), corner, center, box_size, xlo, xhi,
+                 inputs, nscalars, internal_energy)
+
+@noinline function _read_quokka(::Type{T}, dir::String, @nospecialize(corner), @nospecialize(center),
+                               @nospecialize(box_size), @nospecialize(xlo), @nospecialize(xhi),
+                               @nospecialize(inputs), @nospecialize(nscalars),
+                               @nospecialize(internal_energy)) where {T}
     h = _quokka_header(dir)
     v = _vismf_header(dir)
     h.finest > 0 && @warn "$dir has $(h.finest + 1) levels; reading level 0 only"
     parts = filter(p -> endswith(p, "_particles") && isdir(joinpath(dir, p)), readdir(dir))
     isempty(parts) || @warn "$dir holds particles ($(join(parts, ", "))), which are not read"
-    comps, ns, cfile = _quokka_components(h, v.ncomp, dir, nscalars)
+    comps, ns, cfile = _quokka_components(h.kind, h.names, v.ncomp, dir, nscalars)
+    gamma = _quokka_gamma(dir, _quokka_metadata(dir))
     internal_energy === true && cfile === nothing &&
         throw(ArgumentError("$dir has no internal energy (gasInternalEnergy)"))
-    table = inputs === nothing ? Dict{String,Vector{String}}() : _inputs_table(inputs)
+    table = inputs === nothing ? Dict{String,Vector{String}}() : _inputs_table(String(inputs)::String)
     unmatched = cfile !== nothing && internal_energy === nothing && _inputs_no_dual_energy(table)
     ceint = unmatched || internal_energy === false ? nothing : cfile
     if unmatched
@@ -401,11 +467,11 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
 
     if xlo !== nothing || xhi !== nothing
         (xlo === nothing || xhi === nothing) && throw(ArgumentError("give both xlo and xhi"))
-        plo, phi = Float64.(_three(xlo)), Float64.(_three(xhi))
+        plo, phi = _triple(Float64, _three(xlo)), _triple(Float64, _three(xhi))
     elseif h.prob_lo !== nothing
         plo, phi = h.prob_lo, h.prob_hi
     elseif inputs !== nothing
-        plo, phi = _inputs_geometry(table, inputs)
+        plo, phi = _inputs_geometry(table, String(inputs)::String)
     else
         throw(ArgumentError("$dir is a checkpoint, which holds no geometry: pass xlo and " *
                             "xhi (Quokka's geometry.prob_lo and prob_hi) or inputs = " *
@@ -413,23 +479,19 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     end
     all(phi .> plo) || throw(ArgumentError("need xhi > xlo, got $plo and $phi"))
     dx = (phi .- plo) ./ N
-    lo, n = _quokka_region(N, plo, dx; corner, center, box_size)
+    lo, n = _quokka_region(N, plo, dx, corner, center, box_size)
 
     U = Array{T,4}(undef, NHYDRO + ns, n...)
     e = Array{T,4}(undef, 1, (ceint === nothing ? (0, 0, 0) : n)...)
     rlo = dlo .+ lo .- 1
     rhi = rlo .+ n .- 1
-    Threads.@threads :dynamic for b in eachindex(v.boxes)
-        _read_fab!(U, v.fabs[b][1], v.fabs[b][2], v.boxes[b][1], v.boxes[b][2], rlo, rhi, comps)
-        ceint === nothing ||
-            _read_fab!(e, v.fabs[b][1], v.fabs[b][2], v.boxes[b][1], v.boxes[b][2], rlo, rhi, [ceint])
-    end
+    _read_boxes!(U, e, v, rlo, rhi, comps, ceint)
     eint = ceint === nothing ? nothing : reshape(e, n)
 
     # the domain's own faces where the cuboid reaches them, so the whole box keeps its extent to the bit
     rxlo = ifelse.(lo .== 1, plo, plo .+ (lo .- 1) .* dx)
     rxhi = ifelse.(lo .+ n .- 1 .== N, phi, plo .+ (lo .+ n .- 1) .* dx)
-    return QuokkaSnapshot{T}(U, eint, n, rxlo, rxhi, lo, N, plo, phi, h.t, h.dt, h.step, ns, h.kind, dir)
+    return QuokkaSnapshot{T}(U, eint, n, rxlo, rxhi, lo, N, plo, phi, h.t, h.dt, h.step, ns, gamma, h.kind, dir)
 end
 
 """
@@ -443,7 +505,7 @@ continues the Quokka run in Honghu. Build `sim` with the snapshot's grid and sca
 `Simulation(n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars, ...)`, and
 the physics of the Quokka run; `sim` may be on a GPU. Its particles are left as they
 are. Turbulence driving starts a random sequence of its own, and a simulation whose
-driving has already begun is refused.
+driving has already begun is refused. A `gamma` other than Quokka's gives a warning.
 
 With a [`DualEnergy`](@ref), which a run of cold, fast-moving gas should have, the entropy is
 set from Quokka's internal energy, by Quokka's own rule (`SyncDualEnergy`): where the
@@ -472,6 +534,7 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
     # The pattern number of the driver would be that of another time.
     sim.turbulence === nothing || sim.turbulence.step < 0 || throw(ArgumentError(
         "the turbulence driving of the simulation has already begun: load into a new Simulation"))
+    _check_gamma(sim, s.gamma)
     U = _host_array(sim.U)
     _set_interior!(U, g, s.U)
     U === sim.U || copyto!(sim.U, U)
@@ -485,6 +548,11 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
     enforce_state!(sim)
     return sim
 end
+
+# The energy is Quokka's, so another gamma makes another pressure of it. To Float32's round-off.
+_check_gamma(sim, gamma) =
+    gamma === nothing || isapprox(adiabatic_index(sim.eos), gamma; rtol=1e-6) ||
+    @warn "the Quokka run has gamma = $gamma, the simulation $(adiabatic_index(sim.eos)): the pressure differs"
 
 _set_interior!(U, g::CartesianGrid, src) =
     (U[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .= src; U)
@@ -508,7 +576,8 @@ using Honghu
 pc = Honghu.CGS.parsec
 file, s = quokka_to_checkpoint("run1/chk0766219", "restart"; inputs = "TallBoxSf.in",
                                center = [500pc, 500pc, 0.0], box_size = 64)
-sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars)  # and the run's physics
+sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars,
+                 eos = IdealGas(gamma = s.gamma))  # and the run's other physics
 load_checkpoint!(sim, file)
 ```
 
@@ -527,7 +596,10 @@ quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost::Integer=
                      T::Type{<:AbstractFloat}=Float64, kwargs...) =
     quokka_to_checkpoint(read_quokka(path; T, kwargs...), out; nghost)
 
-function quokka_to_checkpoint(s::QuokkaSnapshot{T}, out::AbstractString; nghost::Integer=3) where {T}
+quokka_to_checkpoint(s::QuokkaSnapshot, out::AbstractString; nghost::Integer=3) =
+    _write_quokka(s, String(out), Int(nghost))
+
+function _write_quokka(s::QuokkaSnapshot{T}, out::String, nghost::Int) where {T}
     g = CartesianGrid(; n=s.n, xlo=s.xlo, xhi=s.xhi, nghost, T)
     U = _set_interior!(allocate(g, size(s.U, 1)), g, s.U)
     # any valid state will do: the simulation fills the ghost cells from its boundary conditions
@@ -539,7 +611,20 @@ function quokka_to_checkpoint(s::QuokkaSnapshot{T}, out::AbstractString; nghost:
         write(f, U)
         write(f, Int64(0))      # no particle sets
         s.eint === nothing || write(f, s.eint)
-        _write_runs(f, [now]; note=_CONVERTED * (s.eint === nothing ? "" : _WITH_EINT))
+        _write_runs(f, [now]; note=_CONVERTED * (s.eint === nothing ? "" : _WITH_EINT) *
+                                  (s.gamma === nothing ? "" : "gamma $(s.gamma)\n"))
     end
     return fn, s
+end
+
+# Compiled with the package, for the first read to take the time of a read.
+for T in (Float64, Float32)
+    precompile(_read_quokka, (Type{T}, String, Vararg{Any,8}))
+    precompile(_write_quokka, (QuokkaSnapshot{T}, String, Int))
+    # the body of the threaded loop, which the call above does not show the compiler
+    I3 = NTuple{3,Int}
+    for C in (Int, Nothing)
+        precompile(_read_run!, (Array{T,4}, Array{T,4}, Vector{Int}, Dict{String,IOStream},
+                                Vector{Tuple{String,Int}}, Vector{Tuple{I3,I3}}, I3, I3, Vector{Int}, C))
+    end
 end

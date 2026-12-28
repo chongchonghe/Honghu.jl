@@ -438,7 +438,7 @@ script that does so leaves one checkpoint: delete those you do not need.
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
 | ... | only from [`quokka_to_checkpoint`](@ref): Quokka's internal energy density in the interior cells |
-| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref), and then `internal energy` if the entry above is there |
+| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref), `internal energy` if the entry above is there, and `gamma` with Quokka's |
 | 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
 function save_checkpoint(sim::Simulation, path::AbstractString)
@@ -770,6 +770,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
             end
         end
         _read_particles!(f, sim, counts)
+        m = converted ? match(r"^gamma (\S+)$"m, note) : nothing
+        m === nothing || _check_gamma(sim, parse(Float64, m[1]))
         converted && has_dual_energy(sim) &&
             set_entropy!(sim, startswith(note, _CONVERTED * _WITH_EINT) ? read!(f, Array{T,3}(undef, g.n)) : nothing)
         set_turbulence!()
