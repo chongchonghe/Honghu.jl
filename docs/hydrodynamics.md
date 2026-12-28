@@ -49,7 +49,7 @@ The stages are strong-stability-preserving Runge-Kutta updates in the Shu-Osher 
 
 $$U^{(k)} = a_k U^n + b_k U^{(k-1)} + c_k\,\Delta t\,L(U^{(k-1)}),$$
 
-with forward Euler (first order), SSPRK2 (Heun's method, second order, the default) or SSPRK3 (Shu & Osher 1988, third order). SSPRK2 is the default, as in Quokka, because the operator splitting with radiation and sources limits the order of the whole step. The time step is
+with forward Euler (first order), SSPRK2 (Heun's method, second order, the default) or SSPRK3 (Shu & Osher 1988, third order). SSPRK2 is the default, as in Quokka, because the operator splitting with radiation and sources limits the order of the whole step. No stage copies the state: $U^n$ stays in its array while the stages before the last are written to a spare one, and the last reads both and writes $U^{n+1}$ over $U^n$. The time step is
 
 $$\Delta t = C \Big/ \max_\mathrm{cells} \sum_d \frac{|v_d| + c_s}{\Delta x_d},$$
 

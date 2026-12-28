@@ -369,9 +369,17 @@ What was kept:
   memory already, times an edge value reconstructed in the update kernel.
 - **The choice in the update kernel,** with the neighbours' energies of the start of the stage.
   With those of its end the choice needs a second pass over the grid.
-- **Stages that alternate between two arrays.** The step used to copy the state (2.2 ms of 84)
+- **Stages that alternate between two arrays** (`advance_hydro!`). This one speeds up every
+  hydrodynamic and MHD run, with `DualEnergy` or without. The step used to copy the state (2.2 ms of 84)
   and refresh a snapshot of the entropy in every cell of every stage (1.6 ms a stage). Now a
   stage reads one array and writes the other, and the refresh visits the ghost cells only,
   but in the first stage.
+
+Without `DualEnergy` the last change took 3.7 ms off a hydrodynamic step of 74 ms and 7 ms off
+an MHD step of 157. The copy, 2.2 ms in hydrodynamics, is only a part of that. The rest was
+not traced: writing to another array than the one read may be cheaper, and short runs scatter
+(over 500 steps MHD gained 2%, 217.4 against the 212.4 of docs/performance.md, measured
+earlier). MHD still copies its field to `B0` at the start of a step; whether the same trick
+works there was not tried.
 
 The powers of the density cost little: the step is bound by memory traffic.

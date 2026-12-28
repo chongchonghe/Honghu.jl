@@ -345,7 +345,7 @@ mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},C<:Union{No
     const qR::A
     const flux::A
     const dU::A
-    const U0::A
+    const U0::A                                  # the stages before the last (`advance_hydro!`)
     const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
     const chi::C                                 # shock flattening: the coefficient of each cell
@@ -1260,6 +1260,14 @@ end
 One explicit SSP-RK step of the Euler equations. With a Boris correction it uses the
 inertia in `sim.mw.rhoA`, which [`step!`](@ref) sets at the start of the step
 ([`Honghu.boris_inertia!`](@ref)).
+
+No stage copies the gas state. Every stage needs the state of the start of the step, so that
+one stays in `sim.U`, and the stages before the last are written to the spare array
+`sim.hw.U0`. The last stage reads both and writes `sim.U`. The arithmetic is that of a step
+that saves a copy of `sim.U` first and then overwrites it, without the pass over two arrays,
+which a GPU, bound by memory traffic, pays for. Until the last stage `sim.U` is therefore the
+old state, and after it the ghost cells of `sim.U` are those of the start of the step (with
+MHD they are filled again). The magnetic field is still copied, to `sim.mw.B0`.
 """
 function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     g = sim.grid
@@ -1269,10 +1277,7 @@ function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
             _copyto!(hw.backend, sim.mw.B0[d], sim.B.b[d])
         end
     end
-    # The stage `U = a U0 + b U + c dt dU` is formed in the last sweep. The state of the start of
-    # the step stays in `sim.U` and the stages go to `hw.U0`, until the last one, which reads
-    # both and returns to `sim.U`: no stage copies a state. The ghost cells of `sim.U` are then
-    # those of the start of the step.
+    # The stage `target = a U0 + b U + c dt dU` is formed in the last sweep; `U0` is `sim.U`.
     stages = tableau(sim.integrator)
     U = sim.U
     for (s, (a, b, c)) in enumerate(stages)
