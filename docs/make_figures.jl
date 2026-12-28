@@ -1787,6 +1787,26 @@ function table_dual_energy()
         @printf("  %-28s %4d %10.3g %10.3g %6d %7d %10.1e\n", name, n, extrema(k)...,
                 count(x -> abs(x - 1) > 0.1, k), nrepaired(sim), conserved_totals(sim).energy_gas / e0 - 1)
     end
+    println("  cold compression at lower Mach numbers: K/K0, cells off by more than 10%")
+    for mach in (10, 30, 100, 300), n in (64, 128),
+        (name, d) in (("total energy only", nothing), ("DualEnergy()", DualEnergy()),
+                      ("DualEnergy(eta = 0.1)", DualEnergy(eta=0.1)))
+        sim, tmax = P.cold_compression(; n, mach=float(mach), dual_energy=d)
+        run!(sim; tmax, verbose=false)
+        k = K(sim, 0.6 / mach^2)
+        @printf("  Mach %3d n = %3d %-22s %10.3g %10.3g %4d floors %d\n", mach, n, name,
+                extrema(k)..., count(x -> abs(x - 1) > 0.1, k), nrepaired(sim))
+    end
+    println("  cost of a step at 64^3, $(Threads.nthreads()) threads")
+    for (name, kw) in (("PPM HLLC", (;)), ("MHD, PPM HLLD", (; mhd=true)))
+        t = map((nothing, DualEnergy())) do dual_energy
+            sim = Simulation(; n=(64, 64, 64), boundaries=Boundaries(Periodic()), dual_energy, kw...)
+            set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.5sinpi(2y), vy=0.5sinpi(2z), p=1e-3), sim)
+            foreach(_ -> step!(sim), 1:3)
+            minimum(@elapsed(step!(sim)) for _ in 1:20)
+        end
+        @printf("  %-14s %.4f s, with DualEnergy() %.4f s (%+.0f%%)\n", name, t..., 100 * (t[2] / t[1] - 1))
+    end
     println("  Sod's tube and its mirror image in a periodic box moving at u0, t = 0.1, 512 cells: L1(p)")
     for (name, kw, quokka) in schemes, u0 in (0.0, 30.0)
         sim = Simulation(; n=(512, 1, 1), xhi=(2.0, 1.0, 1.0), eos=IdealGas(gamma=1.4),
@@ -1813,8 +1833,9 @@ function table_dual_energy()
     println("  Sedov blast, t = 0.05")
     for (name, kw) in (("total energy only", (;)), ("DualEnergy(eta = 1e-3)", (; dual_energy=DualEnergy(eta=1e-3))),
                        ("DualEnergy(eta = 3e-3)", (; dual_energy=DualEnergy(eta=3e-3))),
-                       ("DualEnergy()", (; dual_energy=DualEnergy()))),
-        n in (name == "DualEnergy(eta = 1e-3)" ? (32, 64) : (32, 64, 128))      # 128 is slow
+                       ("DualEnergy()", (; dual_energy=DualEnergy())),
+                       ("DualEnergy(eta = 0.1)", (; dual_energy=DualEnergy(eta=0.1)))),
+        n in (name in ("DualEnergy(eta = 1e-3)", "DualEnergy(eta = 0.1)") ? (32, 64) : (32, 64, 128))      # 128 is slow
         sim, tmax = P.sedov_blast(; n, kw...)
         e0 = conserved_totals(sim).energy_gas
         run!(sim; tmax, verbose=false)

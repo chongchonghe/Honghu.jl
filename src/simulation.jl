@@ -1279,8 +1279,8 @@ function _sync_stage!(sim::Simulation)
     g, hw = sim.grid, sim.hw
     has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend=hw.backend)
     _fill_gas_ghosts!(sim, sim.U, sim.t)
-    sim.diag.dual_energy_cells += sync_dual_energy!(sim.U, hw.dU, sim.eos, sim.dual_energy, g,
-                                                    sim.B, hw.backend)
+    sim.diag.dual_energy_cells += sync_dual_energy!(sim.U, hw.U0, hw.dU, sim.eos,
+                                                    sim.dual_energy, g, sim.B, hw.backend)
     return nothing
 end
 

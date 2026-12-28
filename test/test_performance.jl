@@ -126,7 +126,7 @@ end
         g, be, dual = s.grid, s.hw.backend, s.dual_energy
         box = Honghu.interior_box(g)
         @test bytes_per_cell(() -> Honghu.refresh_entropy!(s.U, s.eos, dual, box, s.B, be), s) < LIMIT
-        @test bytes_per_cell(() -> Honghu.sync_dual_energy!(s.U, s.hw.dU, s.eos, dual, g, s.B, be), s) < LIMIT
+        @test bytes_per_cell(() -> Honghu.sync_dual_energy!(s.U, s.hw.U0, s.hw.dU, s.eos, dual, g, s.B, be), s) < LIMIT
     end
 end
 

@@ -40,7 +40,8 @@ reset from it.
 
 The price is exact conservation of energy: the rewritten cells gain or lose the truncation
 error they would have held as heat, and a shock in gas that stays below the threshold does
-not heat it. A larger `eta` keeps more of the error out and loses more of both. The change
+not heat it. A larger `eta` keeps more of the error out and loses more of both: the
+default is right from about Mach 300 up, and leaves some cells wrong at Mach 30 to 100. The change
 is visible in [`conserved_totals`](@ref), and `sim.diag.dual_energy_cells` counts the cell
 updates that took the entropy.
 
@@ -85,6 +86,10 @@ end
                                         gm1::T, tol::T) where {T}
     @inbounds begin
         rho, E, S = U[IRHO, i, j, k], U[IEGAS, i, j, k], U[is, i, j, k]
+        if !(rho > 0)                           # for the floors, which reset `E` and count it
+            U[is, i, j, k] = zero(T)
+            return nothing
+        end
         eint = E - _bulk_energy(U, bfield, rho, i, j, k)
         w = rho^gm1
         # false for a NaN of a ghost cell never filled, too
@@ -101,23 +106,26 @@ end
 end
 
 """
-    sync_dual_energy!(U, scratch, eos, dual, grid, bfield, backend) -> Int
+    sync_dual_energy!(U, U0, scratch, eos, dual, grid, bfield, backend) -> Int
 
 Choose the internal energy of every interior cell after a Runge-Kutta stage
 ([`DualEnergy`](@ref)), and return how many took it from the entropy. The ghost cells of
-`U` must be current. `scratch` is an array of the size of `U`, overwritten: the maxima are taken over the whole grid before any energy is rewritten, so
-that the answer does not depend on the order of the cells.
+`U` must be current. `U0` is the state at the start of the step: where a stage took more
+entropy out of a cell than it held, as it can beside a shock, the cell gets its entropy per
+unit mass of `U0` back. `scratch` is an array of the size of `U`, overwritten: the maxima are
+taken over the whole grid before any energy is rewritten, so that the answer does not depend
+on the order of the cells.
 """
-function sync_dual_energy!(U::AbstractArray{T,4}, scratch::AbstractArray{T,4}, eos::AbstractEOS,
-                           dual::DualEnergy, g::CartesianGrid{T}, bfield,
-                           backend::AbstractBackend) where {T}
+function sync_dual_energy!(U::AbstractArray{T,4}, U0::AbstractArray{T,4},
+                           scratch::AbstractArray{T,4}, eos::AbstractEOS, dual::DualEnergy,
+                           g::CartesianGrid{T}, bfield, backend::AbstractBackend) where {T}
     box = interior_box(g)
     # one number per cell, contiguous in the scratch: as a row of a state array it would
     # cost the memory bandwidth of all the rows, twice
     nx, ny, nz = g.dims
     scale = reshape(scratch, nx, ny, nz * size(scratch, 1))
     launch!(backend, box, _energy_scale_cell!, scale, U, g.active)
-    return launch_reduce(+, 0, backend, box, _sync_dual_energy_cell!, U, scale, eos, bfield,
+    return launch_reduce(+, 0, backend, box, _sync_dual_energy_cell!, U, U0, scale, eos, bfield,
                          size(U, 1), T(adiabatic_index(eos)) - 1, T(dual.eta))
 end
 
@@ -133,7 +141,7 @@ end
 end
 
 # A cell without a usable density, energy or entropy is left to the floors, which count it.
-@inline function _sync_dual_energy_cell!(i, j, k, U::AbstractArray{T,4}, scale, eos, bfield,
+@inline function _sync_dual_energy_cell!(i, j, k, U::AbstractArray{T,4}, U0, scale, eos, bfield,
                                          is::Int, gm1::T, eta::T) where {T}
     @inbounds begin
         rho, E, S = U[IRHO, i, j, k], U[IEGAS, i, j, k], U[is, i, j, k]
@@ -144,7 +152,11 @@ end
             U[is, i, j, k] = pressure(eos, rho, eint) / rho^gm1
             return 0
         end
-        S > 0 || return 0
+        if !(S > 0)
+            S = rho * (U0[is, i, j, k] / U0[IRHO, i, j, k])
+            S > 0 || return 0
+            U[is, i, j, k] = S
+        end
         U[IEGAS, i, j, k] = bulk + internal_energy(eos, rho, S * rho^gm1)
     end
     return 1

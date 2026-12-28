@@ -218,7 +218,20 @@ The pressure is too small to act, so each parcel keeps its velocity and moves fr
 | `DualEnergy()` | 128 | 1 | 1 | 0 | 0 | $-2.9\times10^{-4}$ |
 | `DualEnergy()` | 256 | 1 | 1 | 0 | 0 | $-7.3\times10^{-5}$ |
 
-With the total energy alone every cell is wrong at 64 and 128 cells, and 252 of 256 at the finest grid. Quokka's method and small thresholds fail where the velocity is close to zero: there the gas has little energy of its own, and the error that comes through the face from its faster neighbour passes the test as heat. The default threshold leaves no cell wrong, and the largest error of $K$ is round-off.
+With the total energy alone every cell is wrong at 64 and 128 cells, and 252 of 256 at the finest grid. Quokka's method and small thresholds fail where the velocity is close to zero: there the gas has little energy of its own, and the error that comes through the face from its faster neighbour passes the test as heat. The default threshold leaves no cell wrong at this Mach number, and the largest error of $K$ is round-off.
+
+At lower Mach numbers the default is not enough. The range of $K/K_0$, and in brackets the cells more than 10% wrong:
+
+| Mach | $n$ | total energy only | `DualEnergy()` | `DualEnergy(eta = 0.1)` |
+|---:|---:|---:|---:|---:|
+| 10 | 64 | 0.952 to 1.23 (4) | 0.952 to 1.23 (4) | 0.952 to 1.22 (4) |
+| 10 | 128 | 0.988 to 1.06 (0) | 0.988 to 1.06 (0) | 0.988 to 1.06 (0) |
+| 30 | 64 | 0.57 to 3.11 (38) | 0.57 to 3.10 (18) | 0.718 to 1 (2) |
+| 30 | 128 | 0.892 to 1.59 (20) | 0.892 to 1.59 (20) | 0.892 to 1.43 (6) |
+| 100 | 64 | 0.005 to $10^{24}$ (64) | 0.661 to 17.3 (4) | 1 to 1 (0) |
+| 100 | 128 | $10^{-4}$ to $10^{24}$ (90) | 0.164 to 7.03 (10) | 1 to 1 (0) |
+| 300 | 64 | 0.041 to $10^{25}$ (64) | 1 to 1 (0) | 1 to 1 (0) |
+| 300 | 128 | 0.002 to $10^{25}$ (122) | 1 to 1 (0) | 1 to 1 (0) |
 
 The price shows where there are shocks. The first table has Sod's tube (section 1) and its mirror image in a periodic box of length 2 with 512 cells, at rest and moving at $u_0 = 30$, where the post-shock internal energy is a fraction of a percent of the total; it gives the relative $L_1$ error of the pressure at $t = 0.1$. The second has the Sedov blast of section 4.
 
@@ -234,6 +247,7 @@ The price shows where there are shocks. The first table has Sod's tube (section 
 | total energy only | $9\times10^{-13}$ | $-3\times10^{-14}$ | $7\times10^{-11}$ | 0.3532 |
 | `DualEnergy(eta = 1e-3)` | $-7.2\times10^{-5}$ | $-2.3\times10^{-5}$ | not run | not run |
 | `DualEnergy(eta = 3e-3)` | $-1.3\times10^{-3}$ | $-2.0\times10^{-3}$ | $-2.9\times10^{-3}$ | 0.3530 |
+| `DualEnergy(eta = 0.1)` | $-0.38$ | $-0.63$ | not run | not run |
 | `DualEnergy()` | $-1.2\times10^{-2}$ | $-2.3\times10^{-2}$ | $-3.9\times10^{-2}$ | 0.3514 |
 
 The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The changes with the total energy only are the round-off of the sum over the cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.

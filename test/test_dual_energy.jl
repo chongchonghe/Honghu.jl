@@ -46,6 +46,7 @@ end
         @test nrepaired(on) == 0
         @test on.diag.dual_energy_cells > 0
         @test _entropy_error(on, 0.6e-6) < 1e-8
+        # (measured 2e-10)
         # the price: the energy moves by the truncation error, at most 1% here (measured
         # 0.2% at n = 64 with PLM and HLLC)
         @test abs(_energy(on) / e0 - 1) < 0.01
@@ -66,8 +67,8 @@ end
         on, _ = _P.cold_compression(; n=64, field=3.0, dual_energy=DualEnergy(), kw...)
         run!(on; tmax, verbose=false)
         @test nrepaired(on) == 0
-        # round-off of an energy 1e7 times the internal one, per step
-        @test _entropy_error(on, 0.6e-6) < 1e-6
+        # round-off of an energy 1e7 times the internal one, per step; measured 1.6e-9
+        @test _entropy_error(on, 0.6e-6) < 2e-8
     end
 end
 
@@ -96,10 +97,32 @@ end
     end
 end
 
+@testset "the entropy stays positive beside shocks" begin
+    # Stirred gas at Mach 1000: after its shocks form at t = 0.16 a stage can take more
+    # entropy out of a cell than it holds. Without the entropy of the step's start to fall
+    # back on, the floors repaired 4278 cells here.
+    sim = Simulation(; n=(32, 32, 32), boundaries=Boundaries(Periodic()), reconstruction=PLM(),
+                     dual_energy=DualEnergy())
+    set_initial_conditions!((x, y, z) -> (rho=1.0, vx=sinpi(2y), vy=sinpi(2z), vz=sinpi(2x), p=6e-7), sim)
+    run!(sim; tmax=0.23, verbose=false)
+    @test nrepaired(sim) == 0
+    @test all(>(0), view(sim.U, 6, Honghu.interior_box(sim.grid)...))
+end
+
+@testset "a negative density is floored and counted" begin
+    # as without the formalism, when a user leaves one between two steps
+    for dual in (nothing, DualEnergy())
+        sim = Simulation(; n=(16, 1, 1), boundaries=Boundaries(Periodic()), dual_energy=dual)
+        set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0), sim)
+        sim.U[1, sim.grid.lo[1]+4, 1, 1] = -1.0
+        Honghu.advance_hydro!(sim, 1e-6)
+        @test sim.diag.floors_hydro > 0
+    end
+end
+
 @testset "directions, mass and momentum" begin
     # The same flow along each axis, and mass and momentum exact on a periodic box, through
-    # a Mach 1000 shock. PLM: a stage of PPM can leave a negative density behind a shock at
-    # more than 0.3 of a Courant number along one direction, with the formalism or without.
+    # a Mach 1000 shock
     ref = nothing
     for d in 1:3
         n = ntuple(a -> a == d ? 32 : a == mod1(d + 1, 3) ? 4 : 1, 3)
@@ -118,6 +141,7 @@ end
         @test t1.momentum[d] ≈ t0.momentum[d] rtol = 1e-13
         q = primitives(sim)
         prof = [q[r, (a == d ? i : 1 for a in 1:3)...] for r in (1, 1 + d, 5), i in 1:32]
+        # the same operations in another order at most (measured 0)
         ref === nothing ? (ref = prof) : @test prof ≈ ref rtol = 1e-11
     end
 end
@@ -139,6 +163,7 @@ end
     run!(s; tmax=tm, verbose=false)
     @test nrepaired(s) == 0
     @test -0.03 < _energy(s) / e0 - 1 <= 1e-12       # measured -1.2%
+    # the metric moves by whole cells: 0.036, as without the formalism, and more than 0.05 a cell away
     @test abs(Honghu.default_metrics(_P.sedov_blast).radius_error(s)) < 0.05
 end
 
@@ -182,7 +207,8 @@ end
 end
 
 @testset "sources reach the entropy" begin
-    # a kick leaves the internal energy, and so the entropy, alone; heat resets it
+    # a kick leaves the internal energy, and so the entropy, alone; heat resets it. Round-off
+    # of an energy 3e5 times the internal one: measured at most 7e-11
     mk(; kw...) = begin
         s = Simulation(; n=(16, 4, 1), boundaries=Boundaries(Periodic()), dual_energy=DualEnergy(), kw...)
         set_initial_conditions!((x, y, z) -> (rho=1.0, vx=1.0, p=1e-6), s)
@@ -210,7 +236,7 @@ end
 end
 
 @testset "held boundaries carry the entropy" begin
-    # cold gas streaming through held faces, given without the entropy's row
+    # cold gas streaming through held faces, given without the entropy's row; measured 1e-11
     in_ = (1.0, 1.0, 0.0, 0.0, 0.5 + 1.5e-6)
     for bc in (Fixed(in_), FunctionBC((x, y, z, t) -> in_))
         s = Simulation(; n=(32, 1, 1), boundaries=Boundaries((bc, Outflow()), (Periodic(), Periodic()),
