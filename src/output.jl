@@ -426,10 +426,10 @@ script that does so leaves one checkpoint: delete those you do not need.
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
-| 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, and 1 for MHD plus 2 for a [`DualEnergy`](@ref), whose entropy is the last row of `U` |
+| 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, and 1 for MHD plus 2 for a [`DualEnergy`](@ref) |
 | 24, 24 | the edges of the box, `xlo` and `xhi`, three `Float64` each |
 | 8, ... | turbulence driving (`Int64` flag), and with it the parameters of the pattern (eleven `Float64`), the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
-| ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
+| ... | `U`, then the entropy `p / rho^gamma` with a `DualEnergy`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
 | ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left |
@@ -456,13 +456,14 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
         write(f, Float64(sim.t), Float64(sim.dt), Int64(sim.step))
         write(f, Int64(has_radiation(sim) ? 1 : 0))
         write(f, Int64(size(sim.U, 1)), Int64(size(sim.R, 1)))
-        # bit 0: a magnetic field; bit 1: the last row of `U` is the entropy of `DualEnergy`
+        # bit 0: a magnetic field; bit 1: the entropy of `DualEnergy`
         write(f, Int64(has_mhd(sim) + 2 * has_dual_energy(sim)))
         for x in (g.xlo..., g.xhi...)
             write(f, Float64(x))
         end
         _write_turbulence(f, sim.turbulence)
         write(f, _host_array(sim.U))
+        has_dual_energy(sim) && write(f, _host_array(sim.hw.dual.K))
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
             for d in 1:3
@@ -727,11 +728,12 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         set_turbulence! = _read_turbulence(f, sim)
         # The particle header follows the grid data: check it before reading anything.
         start = position(f)
-        skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
+        skip(f, sizeof(sim.U) + (hasdual ? sizeof(sim.hw.dual.K) : 0) + (hasrad ? sizeof(sim.R) : 0) +
                 (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
         counts = _read_particle_header(f, sim)
         seek(f, start)
         _read_array!(f, sim.U)
+        hasdual && _read_array!(f, sim.hw.dual.K)
         hasrad && read!(f, sim.R)
         if hasmhd
             for d in 1:3

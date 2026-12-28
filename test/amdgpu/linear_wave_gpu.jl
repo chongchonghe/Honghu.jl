@@ -16,13 +16,14 @@
 # `CPUThreads` and as many on the device, and the states are compared (the script exits
 # non-zero if they differ by more than `TOL`, 1e-12, of each variable's scale; with
 # `--mhd` the face-centred field too, and the same check is made with PPM and HLLD, and
-# on a blast with outflow boundaries). Then each grid (by default 128^3, AthenaK's CPU
-# block, and on the GPU also 512 x 256 x 256, AthenaK's GPU mesh, run here as one block)
-# is stepped `steps` times (default 500 on the GPU, 100 on the CPU) after two warm-up
+# on a blast with outflow boundaries); the wave is also compared with `DualEnergy`. Then
+# each grid (by default 128^3, AthenaK's CPU block, and on the GPU also 512 x 256 x 256,
+# AthenaK's GPU mesh, run here as one block) is stepped `steps` times (default 500 on the GPU, 100 on the CPU) after two warm-up
 # steps, and the throughput printed in million cell updates per second (Mzcps), each step
 # a full SSP-RK2 step with its time step. The state must then still be finite (the field
 # too, with `--mhd`), or the script exits non-zero: the long run checks that nothing
-# breaks over many steps.
+# breaks over many steps. The last grid runs again with `DualEnergy`, which is to stay above
+# the speed AthenaK reports without one, 405 Mzcps and 190 with MHD (docs/performance.md).
 
 include(joinpath(@__DIR__, "common.jl"))
 
@@ -55,6 +56,8 @@ end
 
 # --- agreement ---------------------------------------------------------------
 agrees = agreement(TEST, "64x32x32", SCHEME, () -> wave(64, 32, 32); tol=TOL)
+agrees &= agreement(TEST, "64x32x32 DualEnergy", SCHEME * " DualEnergy",
+                    () -> wave(64, 32, 32; dual_energy=DualEnergy()); tol=TOL)
 if MHD
     agrees &= agreement(TEST, "64x32x32 PPM HLLD", "PPM HLLD SSPRK2",
                         () -> wave(64, 32, 32; reconstruction=PPM(), riemann=HLLD()); tol=TOL)
@@ -67,5 +70,9 @@ finite = true
 for (nx, ny, nz) in grids
     global finite &= throughput(TEST, "$(nx)x$(ny)x$(nz)", SCHEME,
                                 () -> wave(nx, ny, nz; BUILD_KW...), nsteps)
+end
+let (nx, ny, nz) = last(grids)
+    global finite &= throughput(TEST, "$(nx)x$(ny)x$(nz)", SCHEME * " DualEnergy",
+                                () -> wave(nx, ny, nz; dual_energy=DualEnergy(), BUILD_KW...), nsteps)
 end
 finish(agrees, finite, nsteps)

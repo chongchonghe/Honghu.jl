@@ -345,3 +345,33 @@ What was measured and not kept:
   with PPM's ghosts). The cells whose `chi` the sweeps read are 258^3 for hydrodynamics. The
   difference is 5% of 3.15 ms per stage, under 0.5% of a step, and MHD reads more rows into
   the ghosts. Not tried.
+
+## Dual energy, and stages without a copy
+
+The goal was a step with `DualEnergy` that beats AthenaK's reported speed without one, on
+AthenaK's linear wave (512x256x256, PLM, LLF or LLFMHD, SSP-RK2): 405 Mzcps for
+hydrodynamics and 190 for MHD. One MI210 (ROCm 10.2, Julia 1.13.5), `MI250X_WORKGROUPS`,
+each case in a process of its own (several in one process compete for memory and read low);
+the best of three runs of 30 steps, but for the last row.
+
+| version | hydro, off | hydro, `DualEnergy` | MHD, off | MHD, `DualEnergy` |
+|:---|---:|---:|---:|---:|
+| the entropy as a sixth row of the state, chosen in passes of its own | 450.8 | 232.6 | 214.1 | 101.8 |
+| the entropy in an array of its own, chosen in the update kernel | 450.8 | 397.5 | 214.1 | 197.5 |
+| ... and no stage copies a state or the entropy | 474.1 | 424.2 | 224.6 | 205.4 |
+| the same over 500 steps (`linear_wave_gpu.jl`) | 477.4 | 414.6 | 216.8 | 199.4 |
+
+What was kept:
+
+- **The entropy outside the state.** One passive scalar alone takes hydrodynamics from 451 to
+  335 Mzcps: a sixth row is read and written by every pass over the state, its primitives,
+  its two edges and its flux. The entropy needs none of that. Its flux is the mass flux, in
+  memory already, times an edge value reconstructed in the update kernel.
+- **The choice in the update kernel,** with the neighbours' energies of the start of the stage.
+  With those of its end the choice needs a second pass over the grid.
+- **Stages that alternate between two arrays.** The step used to copy the state (2.2 ms of 84)
+  and refresh a snapshot of the entropy in every cell of every stage (1.6 ms a stage). Now a
+  stage reads one array and writes the other, and the refresh visits the ghost cells only,
+  but in the first stage.
+
+The powers of the density cost little: the step is bound by memory traffic.

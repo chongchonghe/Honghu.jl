@@ -588,9 +588,13 @@ end
     u1 = _load_rows(U, nv, i, j, k)
     d = OW ? map((p, m) -> -(invdx * (p - m)), fp, fm) :
         map((du, p, m) -> du - invdx * (p - m), _load_rows(dU, nv, i, j, k), fp, fm)
-    _store_rows!(U, map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
+    _store_rows!(_stage_target(update), map((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
     return nothing
 end
+
+# Where a stage `U = a U0 + b U + c d` goes: into `U`, or into the sixth entry of the update.
+@inline _stage_target(update::NTuple{5,Any}) = update[4]
+@inline _stage_target(update::NTuple{6,Any}) = update[6]
 
 # The MHD sweep passes the Boris inertia as well: `nothing` without a correction, and an
 # array of no use until the stage update.
@@ -617,6 +621,7 @@ end
                                    update::Tuple, rhoA::AbstractArray) where {D,OW}
     e = _shift(Val(D))
     a, U0, b, U, c = update
+    V = _stage_target(update)
     @inbounds begin
         rA = rhoA[1, i, j, k]
         r0, r1 = U0[IRHO, i, j, k], U[IRHO, i, j, k]
@@ -635,7 +640,7 @@ end
             c * _stage_divergence(Val(OW), dU, flux, IEGAS, i, j, k, e, invdx)
         # the mass scalars, rows the conversion does not touch
         for n in (IEGAS + 1):_count(nvar)
-            U[n, i, j, k] = a * U0[n, i, j, k] + b * U[n, i, j, k] +
+            V[n, i, j, k] = a * U0[n, i, j, k] + b * U[n, i, j, k] +
                             c * _stage_divergence(Val(OW), dU, flux, n, i, j, k, e, invdx)
         end
         # back to the physical state with the new density. With rho_A > 0 the momentum is
@@ -644,11 +649,11 @@ end
         # are kept. The energy is safe: rho_A u^2/2 <= (u/c_B0)^2 B^2/2.
         m = rho + rA
         u, v, w = mx / m, my / m, mz / m
-        U[IRHO, i, j, k] = rho
-        U[IMX, i, j, k] = ifelse(rA > 0, rho * u, mx)
-        U[IMY, i, j, k] = ifelse(rA > 0, rho * v, my)
-        U[IMZ, i, j, k] = ifelse(rA > 0, rho * w, mz)
-        U[IEGAS, i, j, k] = E - rA * (u * u + v * v + w * w) / 2
+        V[IRHO, i, j, k] = rho
+        V[IMX, i, j, k] = ifelse(rA > 0, rho * u, mx)
+        V[IMY, i, j, k] = ifelse(rA > 0, rho * v, my)
+        V[IMZ, i, j, k] = ifelse(rA > 0, rho * w, mz)
+        V[IEGAS, i, j, k] = E - rA * (u * u + v * v + w * w) / 2
     end
     return nothing
 end

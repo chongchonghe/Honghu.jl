@@ -21,13 +21,13 @@ _energy(sim) = conserved_totals(sim).energy_gas
     @test_throws ArgumentError Simulation(n=(8, 1, 1), hydro=false, radiation=rad, dual_energy=DualEnergy())
     sim = Simulation(n=(8, 1, 1), nscalars=2, dual_energy=DualEnergy())
     set_initial_conditions!((x, y, z) -> (rho=2.0, p=3.0, X=(0.25, 0.75)), sim)
-    @test sim.nscalars == 2 && Honghu.nhydrovars(sim) == Honghu.NHYDRO + 3
+    @test sim.nscalars == 2 && Honghu.nhydrovars(sim) == Honghu.NHYDRO + 2
     # what a user reads has the user's rows
     @test size(primitives(sim), 1) == Honghu.NHYDRO + 2
     @test length(conserved_totals(sim).scalars) == 2
     step!(sim)
     i = sim.grid.lo[1]
-    @test sim.U[end, i, 1, 1] ≈ 3 / 2^(2 / 3) rtol = 1e-14
+    @test sim.hw.dual.K[1, i, 1, 1] ≈ 3 / 2^(5 / 3) rtol = 1e-14
     @test Simulation(n=(8, 1, 1), T=Float32, dual_energy=DualEnergy()).dual_energy isa DualEnergy{Float32}
 end
 
@@ -106,7 +106,7 @@ end
     set_initial_conditions!((x, y, z) -> (rho=1.0, vx=sinpi(2y), vy=sinpi(2z), vz=sinpi(2x), p=6e-7), sim)
     run!(sim; tmax=0.23, verbose=false)
     @test nrepaired(sim) == 0
-    @test all(>(0), view(sim.U, 6, Honghu.interior_box(sim.grid)...))
+    @test all(>(0), view(sim.hw.dual.K, 1, Honghu.interior_box(sim.grid)...))
 end
 
 @testset "a negative density is floored and counted" begin
@@ -250,7 +250,7 @@ end
 
 @testset "checkpoint" begin
     for field in (0.0, 3.0)
-        mk() = _P.cold_compression(; n=32, field, nscalars=0, dual_energy=DualEnergy())[1]
+        mk() = _P.cold_compression(; n=32, field, dual_energy=DualEnergy())[1]
         a = mk()
         foreach(_ -> step!(a), 1:5)
         file = joinpath(mktempdir(), "dual.honghu")
@@ -258,9 +258,9 @@ end
         b = mk()
         load_checkpoint!(b, file)
         foreach(_ -> (step!(a); step!(b)), 1:5)
-        @test a.U == b.U
-        # a run with one scalar has as many rows: only the flag tells the entropy from it
-        plain = _P.cold_compression(; n=32, field, nscalars=1)[1]
+        @test a.U == b.U && a.hw.dual.K == b.hw.dual.K
+        # the state has the same rows without the entropy: the flag tells the two files apart
+        plain = _P.cold_compression(; n=32, field)[1]
         @test size(plain.U) == size(a.U)
         @test_throws "holds the entropy" load_checkpoint!(plain, file)
         save_checkpoint(plain, file)

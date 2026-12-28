@@ -69,7 +69,7 @@ throughput at `n^3` (default 256).
 `linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
 (PLM with the van Leer limiter, LLF, SSP-RK2), the GPU rows of the AthenaK table in
 `docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and, on the GPU,
-512x256x256.
+512x256x256. Both the comparison and the last grid run again with `DualEnergy`.
 With `--mhd` it runs the MHD wave (LLFMHD, constrained transport), and checks the
 face-centred field against the CPU's as well, on two more cases: PPM with HLLD, and a
 blast with outflow boundaries, whose ghost faces are integrated outward:

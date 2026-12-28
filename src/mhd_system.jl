@@ -239,7 +239,7 @@ end
 
 # The sweep along `D`: the Riemann problems on the interior faces along `D` and
 # `G` rows of ghost faces across it, and the flux divergence over the interior.
-function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update) where {D}
+function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update, ent=nothing) where {D}
     g = sim.grid
     T = eltype(g)
     hw, mw = sim.hw, sim.mw
@@ -261,9 +261,10 @@ function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update) where {D}
     _mhd_fluxes!(_sweep_backend(be, Val(D)), faces, hw.flux, qL, qR, bL, bR, sim, Val(D))
     # The passive scalars in a kernel of their own: an inner loop over them would
     # keep LLVM from vectorising the Riemann solver's loop over the row.
-    _nadvected(sim) > 0 &&
+    sim.nscalars > 0 &&
         launch!(be, faces, _scalar_flux_cell!, hw.flux, qL, qR, hw.prim, Val(D),
-                _nadvected(sim))
+                sim.nscalars)
+    _entropy_sweep!(be, interior_box(g), hw.flux, ent, Val(D), one(T) / g.dx[D], ow)
     launch!(be, interior_box(g), _divergence_cell!, dU, hw.flux, Val(D), one(T) / g.dx[D], Val(nvar),
             ow, update, mw.rhoA)
     return nothing
@@ -277,13 +278,19 @@ end
 function _fused_mhd_rhs!(dU, sim, fluxes::NTuple{3,Any}, update)
     g, hw = sim.grid, sim.hw
     T = eltype(g)
-    g.active[1] && _fused_mhd_fluxes!(fluxes[1], sim, Val(1))
-    g.active[2] && _fused_mhd_fluxes!(fluxes[2], sim, Val(2))
-    g.active[3] && _fused_mhd_fluxes!(fluxes[3], sim, Val(3))
+    _fused_mhd_fluxes!(fluxes, sim)
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
     launch!(hw.backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
             Val(nhydrovars(sim)), update, sim.mw.rhoA)
+    return nothing
+end
+
+function _fused_mhd_fluxes!(fluxes::NTuple{3,Any}, sim)
+    g = sim.grid
+    g.active[1] && _fused_mhd_fluxes!(fluxes[1], sim, Val(1))
+    g.active[2] && _fused_mhd_fluxes!(fluxes[2], sim, Val(2))
+    g.active[3] && _fused_mhd_fluxes!(fluxes[3], sim, Val(3))
     return nothing
 end
 
@@ -310,12 +317,11 @@ function _mhd_ranges(sim, ::Val{D}) where {D}
 end
 
 # Whether the MHD right-hand side takes the device form, `_fused_mhd_rhs!`: with the
-# sweeps fused and no mass scalars (the entropy of `DualEnergy` is carried as one), for two
-# reasons: `_fused_mhd_fluxes!` computes no
+# sweeps fused and no mass scalars, for two reasons: `_fused_mhd_fluxes!` computes no
 # scalar fluxes (so even ideal MHD cannot fuse with scalars), and the Boris form of its
-# stage (`_stage_store!` with `rhoA`) does not carry the scalar rows. Lift the guard only
+# stage (`_stage_state` with `rhoA`) does not carry the scalar rows. Lift the guard only
 # when both carry them.
-_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && _nadvected(sim) == 0
+_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0
 
 # The Riemann solves of the sweep along `D` on `faces`, into `flux` and the face arrays
 # `fspd[D]` and `ustar[D]` of the workspace.
