@@ -100,11 +100,14 @@ end
     for d in (1.0f-24, 1.0f-26), recon in (PLM(VanLeer()), PLM(), PPM())
         cgs, sim = _carried_entropy(d, 1.0f6, recon)
         ref, _ = _carried_entropy(1.0f0, 1.0f0, recon)
-        @test cgs !== ref && nrepaired(sim) == 0
+        @test nrepaired(sim) == 0
         @test sim.diag.dual_energy_cells == 20 * 2 * 32     # every cell, every stage
         # the entropy starts from the pressure in `E`, known to the round-off of `E`, 6e-8 of an
         # energy 3000 times the internal one: measured 3e-4
         @test cgs ≈ ref rtol = 5e-3
+        # and it has moved with the gas, by 0.06 of the box: a sine that had stayed is 0.13 off
+        x = coordinates(sim.grid, 1)
+        @test vec(cgs) ≈ [1e-4 * (1 + 0.5sinpi(2 * (xi - 0.06))) for xi in x] rtol = 0.01      # measured 2e-3
     end
 end
 
