@@ -21,7 +21,7 @@ Claude Code loads a nested `CLAUDE.md` or a rule file when you open a file it co
 
 ## Choosing a method
 
-[Quokka](https://github.com/quokka-astro/quokka) is a baseline, not the target. Its source is at `$QUOKKA_PATH`: read it to learn how it does something and to compare results. Whether a design would port to Quokka never decides a choice. [pyro2](https://github.com/python-hydro/pyro2) is the code whose style of short kernels, built-in problems and one-call runs Honghu follows.
+[Quokka](https://github.com/quokka-astro/quokka) is a baseline, not the target. Its source is at `$QUOKKA_PATH`: read it to learn how it does something and to compare results. Whether a design would port to Quokka never decides a choice.
 
 Other codes whose source is on this machine:
 
