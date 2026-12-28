@@ -6,6 +6,10 @@
 #   julia --project=. -t auto docs/make_figures.jl stromgren    # only the named ones
 #   julia --project=. -t auto docs/make_figures.jl --outdir=DIR # elsewhere than docs/figures/
 #
+# `gravity_solvers` takes FFTW from the test suite's environment, set up once with
+#
+#   julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
+#
 # Every panel compares the code against something independent: an exact Riemann
 # solution, an analytic diffusion solution, a measured convergence slope, or a
 # similarity solution. Takes a couple of minutes, plus a few for the Stromgren spheres.
@@ -1148,15 +1152,100 @@ function table_gravity_warm_start(nsteps=40)
                 t += @elapsed Honghu.update_potential!(s)
                 cyc += s.diag.gravity_cycles - c0
             end
-            (cyc / nsteps, 1e3 * t / nsteps)
+            (cyc / nsteps, 1e9 * t / nsteps / 64^3)
         end
     end
     G = (2 * 2pi * sqrt(3))^2 / (4pi)
     for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, cfl=0.4, gravity=SelfGravity(; G, warm_start=w)))),
                       ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w)))))
         (wc, wt), (cc, ct) = measure(mk)
-        @printf("  %-26s warm %.1f cycles %.1f ms, cold %.1f cycles %.1f ms per solve (%d threads)\n",
+        @printf("  %-26s warm %.1f cycles %.0f ns, cold %.1f cycles %.0f ns per cell and solve (%d threads)\n",
                 lbl, wc, wt, cc, ct, Threads.nthreads())
+    end
+end
+
+# The solvers of `SelfGravity(solver = ...)` against each other. The isolated uniform sphere:
+# the errors of James's method, of the FFT with the lattice's Green's function (Honghu's)
+# and of the FFT with the continuum's at cell separations (Hockney & Eastwood 1988, the
+# cell average at zero), and what each leaves of L phi = f. Then what gravity adds to a step
+# of the three problems of `test/amdgpu/gravity_gpu.jl`, here on the CPU at 64^3.
+function table_gravity_solvers(nsteps=20)
+    R = 0.3
+    function frac(x, y, z, h; ns=16)
+        r = sqrt((x - 0.5)^2 + (y - 0.5)^2 + (z - 0.5)^2)
+        r < R - 0.87h && return 1.0
+        r > R + 0.87h && return 0.0
+        pts = [((a - 0.5) / ns - 0.5) * h - 0.5 for a in 1:ns]
+        return count(p -> (x + p[1])^2 + (y + p[2])^2 + (z + p[3])^2 < R^2, Iterators.product(pts, pts, pts)) / ns^3
+    end
+    # -1/(4 pi r) at the separations of the lattice's table, for a source of one cell
+    continuum(n, h) = [(r = h * sqrt(i^2 + j^2 + k^2); -h^3 / (4pi) * (r == 0 ? 2.3800774 / h : 1 / r))
+                       for i in 0:n, j in 0:n, k in 0:n]
+    println("  isolated uniform sphere: L1 errors of phi and |g|, max |L phi - f|")
+    for n in (32, 64, 128)
+        h = 1 / n
+        f = zeros(n, n, n)
+        Threads.@threads for k in 1:n
+            for j in 1:n, i in 1:n
+                f[i, j, k] = frac((i - 0.5)h, (j - 0.5)h, (k - 0.5)h, h)
+            end
+        end
+        for (lbl, mk) in (("James, multigrid", () -> Honghu.OpenBoundaryPoisson((n, n, n), (h, h, h))),
+                          ("FFT, lattice", () -> Honghu.FFTPoisson((n, n, n), (h, h, h); periodic=(false, false, false))),
+                          ("FFT, continuum", () -> begin
+                              fp = Honghu.FFTPoisson((n, n, n), (h, h, h); periodic=(false, false, false))
+                              fp.work = Honghu._fft_work(fp, continuum(n, h))
+                              fp
+                          end))
+            s = mk()
+            r = Honghu.interior_ranges(s)
+            Honghu.poisson_rhs(s)[r...] .= f
+            Honghu.poisson_solve!(s; reltol=1e-5)
+            ep, eg = _gravity_errors(s, (n, n, n), (h, h, h),
+                                     (i, j, k) -> h * sqrt((i - 0.5 - n / 2)^2 + (j - 0.5 - n / 2)^2 + (k - 0.5 - n / 2)^2),
+                                     r -> r < R ? r^2 / 6 - R^2 / 2 : -R^3 / (3r), r -> r < R ? r / 3 : R^3 / (3r^2))
+            res = maximum(I -> abs(Honghu._laplacian(s.phi, Tuple(I)..., (n^2.0, n^2.0, n^2.0), Val((true, true, true))) -
+                                   f[(Tuple(I) .- 1)...]), CartesianIndices(r))
+            @printf("    %3d^3 %-17s phi %.3e  g %.3e  residual %.1e\n", n, lbl, ep, eg, res)
+        end
+    end
+    println("  the lattice's Green's function: largest relative error, against half the step")
+    for (n, dx) in (((256, 2, 2), (1.0, 1.0, 1.0)), ((2048, 2, 2), (1.0, 1.0, 1.0)), ((256, 256, 1), (1.0, 1.0, 1.0)),
+                    ((256, 2, 2), (1.0, 1.0, 0.01)), ((64, 64, 64), (1.0, 1.0, 0.01)), ((256, 256, 1), (1.0, 0.01, 1.0)))
+        G, ref = Honghu._lattice_green(n, dx), Honghu._lattice_green(n, dx; h=0.0075)
+        # relative to the largest near the source in 2D, where G ~ ln r passes through zero
+        scale = n[3] == 1 ? max.(abs.(ref), abs(ref[1])) : abs.(ref)
+        println("    ", n, " cells of ", dx, ": ", @sprintf("%.1e", maximum(abs.(G .- ref) ./ scale)))
+    end
+    println("  James's method against the FFT, a smooth clump, reltol 1e-12: largest difference over the largest phi")
+    for n in ((64, 1, 1), (32, 32, 1), (64, 64, 1), (16, 16, 16), (32, 32, 32), (64, 64, 64))
+        dx = ntuple(d -> n[d] > 1 ? 1 / n[d] : 1.0, 3)
+        ob = Honghu.OpenBoundaryPoisson(n, dx)
+        fp = Honghu.FFTPoisson(n, dx; periodic=(false, false, false))
+        r = Honghu.interior_ranges(fp)
+        x(d, i) = n[d] > 1 ? (i - 0.5) * dx[d] - (0.42, 0.5, 0.55)[d] : 0.0
+        for s in (ob, fp)
+            Honghu.poisson_rhs(s)[r...] .= [exp(-(x(1, i)^2 + x(2, j)^2 + x(3, k)^2) / 0.1^2) for i in 1:n[1], j in 1:n[2], k in 1:n[3]]
+            Honghu.poisson_solve!(s; reltol=1e-12)
+        end
+        println("    ", n, ": ", @sprintf("%.1e", maximum(abs, ob.phi .- fp.phi) / maximum(abs, fp.phi)))
+    end
+    println("  wall ns per cell update, 64^3, $(Threads.nthreads()) threads")
+    grav(G, s) = s === nothing ? nothing : SelfGravity(; G, solver=s)
+    for (lbl, mk) in (("Jeans wave, periodic", s -> P.jeans_wave(n=(64, 64, 64), kJ_over_k=0.5, amplitude=1e-2, gravity=grav(3pi / 4, s))[1]),
+                      ("spherical collapse, isolated", s -> P.spherical_collapse(n=64, gravity=grav(1.0, s))[1]),
+                      ("Sedov blast, isolated", s -> P.sedov_blast(n=64, reconstruction=PLM(), gravity=grav(1.0, s))[1]))
+        t = map((nothing, :multigrid, :fft, :auto)) do s
+            sim = mk(s)
+            step!(sim); step!(sim)
+            solves = sim.diag.gravity_solves
+            dt = @elapsed for _ in 1:nsteps
+                step!(sim)
+            end
+            (1e9dt / nsteps / 64^3, (sim.diag.gravity_solves - solves) / nsteps)
+        end
+        @printf("    %-29s step without gravity %.0f; multigrid adds %.0f, FFT %.0f, auto %.0f (auto: %.2f solves per step)\n",
+                lbl, t[1][1], (t[q][1] - t[1][1] for q in 2:4)..., t[4][2])
     end
 end
 
@@ -1884,13 +1973,25 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
 end
 (want("boris") || "boris_sources" in ARGS) && table_boris_sources()
 (want("boris") || "boris_radiation" in ARGS) && table_boris_radiation()
-# `gravity` makes all three, the warm-start and the reltol tables, `gravity_<name>` one of them
+# `gravity` makes all three, the warm-start, the reltol and the solvers tables, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
 gwant("reltol") && table_gravity_reltol()
+if gwant("solvers")        # with the transforms of FFTW, from the suite's environment
+    push!(LOAD_PATH, joinpath(@__DIR__, "..", "test", "ka"))
+    if Base.find_package("FFTW") === nothing
+        # named alone, this target cannot do its work; among others, it must not stop them
+        msg = "gravity_solvers needs FFTW: set up test/ka once (the command is in this script's header)"
+        "gravity_solvers" in ARGS ? error(msg) : @warn(msg * "; skipped")
+    else
+        @eval import FFTW
+        @eval FFTW.set_num_threads(Threads.nthreads())   # its default is one
+        @eval table_gravity_solvers()
+    end
+end
 # `hydrostatic` makes both, `hydrostatic_<name>` one
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
 hwant("atmosphere") && figure_hydrostatic_atmosphere()

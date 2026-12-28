@@ -61,18 +61,25 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 # `plotcompare` only acquire methods once the user has loaded Plots, so a run on
 # a compute node never pays for the ~100-package plotting stack. Likewise HDF5:
 # `read_table` reads Quokka's HDF5 tables only once the user has loaded it, so the
-# HDF5 library is never loaded by a run that reads the CSV tables.
+# HDF5 library is never loaded by a run that reads the CSV tables. AbstractFFTs is the
+# interface to the transforms of `SelfGravity(solver = :fft)`: FFTW, AMDGPU and CUDA each
+# load it, so a run on a GPU has it already, one on the CPU gets it with `using FFTW`, and
+# the default solver, multigrid, needs none of them.
 [weakdeps]
+AbstractFFTs = "621f4979-c628-5d54-868e-fcf4e3e8185c"
 HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
 
 [extensions]
+HonghuAbstractFFTsExt = "AbstractFFTs"
 HonghuHDF5Ext = "HDF5"
 HonghuKernelAbstractionsExt = "KernelAbstractions"
 HonghuPlotsExt = "Plots"
 
 [compat]
+# 1 has `plan_rfft` and `plan_brfft` over a tuple of directions, all the extension uses.
+AbstractFFTs = "1"
 # The quality checks of `test/test_quality.jl`, test-only.
 Aqua = "0.8"
 # The timing table of `test/benchmarks.jl`, test-only.
@@ -91,7 +98,8 @@ Dates = "1"
 ExplicitImports = "1.15"
 # 0.17 has `attrs` returning a dictionary of the attributes, which the extension reads.
 HDF5 = "0.17"
-# The test oracle of the Poisson solvers (`test/test_gravity.jl`) and nothing else.
+# The test oracle of the multigrid, and the transforms of the FFT solver in the suite
+# (`test/test_gravity.jl`); a user who wants them on the CPU loads FFTW.
 FFTW = "1"
 # 0.9 and 0.10 both have the `@kernel`, `@index(Global, NTuple)` and `synchronize`
 # the extension (`KABackend`, the device path of the hydro sweep) uses.

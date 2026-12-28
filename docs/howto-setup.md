@@ -267,7 +267,7 @@ julia --project=. -t 8 examples/boris_paper.jl --outdir=DIR [section ...]
 
 ### Self-gravity
 
-`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. In 3D an isolated potential needs every `n` to be a multiple of 8. A cold sphere collapsing in an isolated box:
+`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. In 3D an isolated potential needs every `n` to be a multiple of 8 with the default solver. A cold sphere collapsing in an isolated box:
 
 ```julia
 using Honghu
@@ -281,6 +281,17 @@ phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
 ```
 
 The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
+
+The default solver is multigrid. A solver by fast Fourier transform is faster where the density changes much in a step, and slower where it hardly changes (times in [Performance](performance.md#on-a-gpu)); `solver = :auto` uses it, and skips the solve while the previous potential still meets the tolerance (`solver = :fft` never skips). On a GPU the device's package has the transforms already. On the CPU it needs FFTW, which you add to your environment and load; FFTW uses one thread unless told otherwise.
+
+```julia
+using Honghu, FFTW
+FFTW.set_num_threads(Threads.nthreads())
+sim = Simulation(n = 32, gravity = SelfGravity(G = 1.0, solver = :auto),
+                 boundaries = Boundaries(Periodic()))
+```
+
+[The FFT solver and the choice of solver](gravity.md#the-fft-solver-and-the-choice-of-solver) says what differs.
 
 ### A uniform gravitational field
 
@@ -447,7 +458,32 @@ maximum(gas_temperature(sim))                            # K
 
 `Cooling(law; solver, temperature_floor, heating_rate)` sets the floor, which must be positive (2.7 K by default), and a uniform extra heating per H nucleus in erg s$^{-1}$, such as photoelectric heating for a table without it. The solver is [`ExactCooling`](reference/cooling.qmd#ExactCooling) for a table and [`HeunEulerCooling`](reference/cooling.qmd#HeunEulerCooling), Quokka's adaptive integrator, for any other law; `solver = HeunEulerCooling()` reproduces Quokka's runs with the table. The cooling does not shorten the step; `sim.diag` counts the solver's work and the cells where it failed ([`Diagnostics`](reference/simulation.qmd#Diagnostics)).
 
-[`PowerLawCooling`](reference/cooling.qmd#PowerLawCooling) is an analytic law, and a law of your own is a type with two methods ([Radiative cooling](cooling.md#a-cooling-law-of-your-own)). Another of Quokka's resampled tables (`extern/cooling/*_resampled*.h5`) is read as it is, after `using HDF5`: `read_cooling_table(path)`, with `group` for a group other than `tab1`.
+[`PowerLawCooling`](reference/cooling.qmd#PowerLawCooling) is an analytic law, and a law of your own is a type with two methods ([Radiative cooling](cooling.md#a-cooling-law-of-your-own)). Another of Quokka's resampled tables (`extern/cooling/*_resampled*.h5`) is read as it is, after `using HDF5`: `read_cooling_table(path)`, with `group` for a group other than `tab1`. For another metallicity, [make a table](#make-a-cooling-table).
+
+### Make a cooling table
+
+The table that comes with Honghu is for gas of Solar metallicity, without self-shielding and with photoelectric heating. `data/cooling/resample_grackle_table.jl` makes one for other gas: it downloads Grackle's Cloudy data (5 MB) and resamples them ([Radiative cooling](cooling.md#the-cooling-laws)). It needs HDF5, which is not a dependency of Honghu; add it once to your default environment:
+
+```bash
+julia -e 'using Pkg; Pkg.add("HDF5")'
+```
+
+A table of self-shielded gas at half the Solar metallicity, without photoelectric heating, from the root of the repository:
+
+```bash
+julia --project=. data/cooling/resample_grackle_table.jl --shield --zmet 0.5 --exclude_pe --output my_table.h5
+```
+
+| Option                | Meaning                                                                              | Default                       |
+|:----------------------|:-------------------------------------------------------------------------------------|:------------------------------|
+| `--shield`            | Grackle's table with self-shielding of the ultraviolet background                    | off                           |
+| `--zmet Z`            | metallicity in Solar units                                                           | 1                             |
+| `--exclude_pe`        | leave out the photoelectric heating by dust                                          | off                           |
+| `--output FILE`       | the table to write, `.h5` or `.csv`                                                  | `resampled_cooling_tables.h5` |
+| `--n_rho`, `--n_eint` | numbers of densities and of specific energies                                        | 30, 200                       |
+| `--local`             | keep the downloaded file in the current directory, and use it if it is already there | off                           |
+
+The options are those of Quokka's script, and a file name without an option is a Cloudy table of your own to resample. Where the machine that runs has no network, make the table on one that does. `read_cooling_table("my_table.h5")` reads the result after `using HDF5`; a table written as `.csv` needs no HDF5 to read. Use the same table in the `ResampledCooling` and in the `TabulatedEOS`. With `--exclude_pe` you can set the photoelectric heating yourself, with the `heating_rate` of `Cooling`.
 
 ## Drive turbulence
 

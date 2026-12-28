@@ -4,6 +4,7 @@ paths:
   - "src/tables.jl"
   - "src/eos.jl"
   - "src/problems/cooling.jl"
+  - "data/cooling/**"
   - "test/test_cooling.jl"
   - "docs/cooling.md"
   - "docs/tests-cooling.md"
@@ -19,5 +20,6 @@ paths:
 - **The floor goes through `sim.eos`** (`eint_from_temperature`), not the table, so cooling runs with `IdealGas` too. It must be positive: both solvers stop the energy at it where the gas would cool to zero in a finite time.
 - **The fast-log coordinate is the table's grid,** not a Quokka quirk to remove: the data were sampled at its nodes. `TabulatedEOS` inverts `T(e)` exactly in it (no bisection); `read_cooling_table` checks that `T` increases with `e` at every density node, which the inverse needs.
 - **The pressure stays gamma-law;** only the temperature is the table's. `has_constant_heat_capacity(eos) == false` makes `Simulation` refuse radiation, since the coupling solvers take one `c_v` per cell.
+- **`data/cooling/resample_grackle_table.jl` keeps the constants and formulas of Quokka's `grackle_tables.py`,** not `Honghu.CGS`, so that it makes the tables Quokka ships. The suite runs it on a made-up Cloudy table, without the network; after a change to it, make the four tables of Quokka's `resample_grackle_cooling_tables.sh` and compare them with `extern/cooling/`.
 - **A table goes to a device inside the struct that reads it,** never as the `FastLogTable`: the struct defines `_map_tables` and, for a host-only field, `_kernel_form` (`tables.jl`, "tables on a device"). `_device_ready` refuses a struct whose kernel form is not isbits.
 - **Refused:** no gas, a precision other than `Float64`, chemistry (its network carries its own heating and cooling, as Quokka refuses resampled cooling with photochemistry). A device runs it: `cooling_step!` launches `_cool_cell!` on `sim.hw.backend`, and `on_backend` moves the table (`_tables_to`).

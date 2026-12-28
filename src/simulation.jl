@@ -42,7 +42,7 @@ them with [`reset_diagnostics!`](@ref).
 | `cool_max` | the most cooling work in any one cell |
 | `cool_failures` | cells whose cooling integration did not reach the end of its step |
 | `gravity_solves` | Poisson solves for the gravitational potential ([`SelfGravity`](@ref)) |
-| `gravity_cycles` | multigrid V-cycles summed over those solves |
+| `gravity_cycles` | multigrid V-cycles summed over those solves (none with the FFT solver) |
 | `particles_lost` | particles removed at an [`Outflow`](@ref) boundary |
 | `particle_mass_lost` | their mass |
 | `particle_momentum_lost` | their momentum, three components |
@@ -901,7 +901,8 @@ function Base.show(io::IO, sim::Simulation{T}) where {T}
         println(io, "  chemistry      : ", nameof(typeof(sim.chemistry.network)), ", ",
                 nameof(typeof(sim.chemistry.solver)))
     sim.gw === nothing ||
-        println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries")
+        println(io, "  gravity        : G = ", sim.gw.params.G, ", ", sim.gw.kind, " boundaries, solver :",
+                sim.gw.params.solver)
     sim.external_gravity === nothing ||
         println(io, "  external field : g = ", sim.external_gravity)
     for ps in values(sim.particles)
@@ -1797,7 +1798,8 @@ The kernels are the CPU's. A hydrodynamic or MHD state is that of a CPU run with
 `flush_subnormals = false` to the bit. It agrees to round-off where the device's own `exp`,
 `log` or `^`, reductions or atomic adds enter (`DualEnergy`, cooling, radiation, particles,
 sinks), and to the solver's tolerance where round-off decides when an iteration stops or how long a
-substep is (self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)).
+substep is (self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)). The FFT solver of
+self-gravity takes the device's own transforms.
 
 What a kernel cannot run is refused, by name: a user source given as a function of the
 simulation (pass a [`CellSource`](@ref)), a boundary condition of the user's own without a

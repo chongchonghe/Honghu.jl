@@ -18,7 +18,7 @@ asymptotic-preserving IMEX PD-ARS scheme. Radiation subcycles inside each hydro
 step at the reduced speed of light.
 
 Self-gravity is solved by geometric multigrid, with isolated boundaries by
-James's method, and kicks the gas for half a step either side of the advance.
+James's method, or by FFT, and kicks the gas for half a step either side of the advance.
 Gravitating particles are deposited onto the grid and interpolated back by
 cloud-in-cell weights, and move by kick-drift-kick. A chemical network generated
 by JAFF evolves the species and the ionizing photons in every cell, and the gas
@@ -52,11 +52,12 @@ module Honghu
 
 using Printf: @printf, @sprintf
 using Dates: Dates   # timestamps only (`compare.jl`, run IDs); a stdlib, not a package
-# Two names, not the package: `DenseSolve` factorises the coupling's Newton
-# matrix with them (see `newton.jl`). Imported selectively because LinearAlgebra
+# Three names, not the package: `DenseSolve` factorises the coupling's Newton
+# matrix with the first two (see `newton.jl`). Imported selectively because LinearAlgebra
 # exports `dot` and `norm`, which `staticvec.jl` defines for `SVec` as its own --
 # a blanket `using` would make those definitions an error.
-using LinearAlgebra: lu!, ldiv!
+# `mul!` applies the plans of `FFTPoisson` to arrays made before them.
+using LinearAlgebra: lu!, ldiv!, mul!
 
 # Nine names, not the package, and for the same reason: OrdinaryDiffEq exports
 # `step!`, which this package also exports, so a blanket `using` would leave that
@@ -115,6 +116,7 @@ include("grid.jl")
 include("launch.jl")
 include("poisson.jl")           # cell-centred multigrid for the Poisson equation; no physics
 include("openbc.jl")            # ... and isolated boundaries for it, by James's method
+include("fft_poisson.jl")       # ... and a direct solver by FFT, for every kind of boundary
 include("variables.jl")
 include("boundary.jl")
 include("magnetic_field.jl")       # the face-centred field of MHD, and its magnetic energy
