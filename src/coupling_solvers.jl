@@ -400,8 +400,9 @@ function solve_coupling(m::BracketedCoupling,
     if !found
         # The old state. `kinetic` is taken off after the floors, never through them, where
         # a large one would empty the radiation: the caller adds it back to `Egas`. The
-        # dust is in equilibrium with the radiation, not with the gas, whose temperature
-        # would give the flux update an emission the radiation never had.
+        # dust temperature only feeds the flux update here: that of the radiation keeps
+        # the emission in it within what the radiation holds, which the gas temperature,
+        # right for strong collisions, does not.
         Egas, Erad = apply_energy_floors(s, s.Egas, s.Erad + s.src)
         Td = max(sqrt(sqrt(max(sumvec(Erad), zero(T)) / s.a_rad)), s.Tfloor)
         return CouplingResult{NG,T}(Egas - s.kinetic, Erad, nbracket, false, Td)

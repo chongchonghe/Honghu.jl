@@ -458,6 +458,9 @@ end
     method = phys.coupling
     dust = phys.dust
     keep_beta = phys.beta_order >= 1 && UM
+    # With dust the first pass only finds the dust temperature, without the terms of
+    # order v/c, so it comes on top of `max_outer_iterations`.
+    first_pass = keep_beta && !(dust isa NoDust) ? 0 : 1
     maxouter = keep_beta ? phys.max_outer_iterations : 1
     lag_tol = T(1e-13)
     # The floor bounds the total, not each bin, so it is shared out over the
@@ -535,7 +538,7 @@ end
         dmom = zero(SVec{3,T})    # minus the impulse on the gas
         citers = 0                # coupling iterations spent on *this* cell
 
-        for _ in 1:maxouter
+        for outer in first_pass:maxouter
             res = solve_coupling(method,
                                  CouplingState{NG,M,T,typeof(op),typeof(dust)}(Eint0,
                                                                   Erad0, src, work, rho,
@@ -605,8 +608,12 @@ end
                         mul(kapF, cdt / (c * c)))
             gwork = c * sumvec(divide(work, chatv))
             dwork = abs(gwork - gwork_prev)
-            if gwork == 0 || dwork < lag_tol * Eref ||
-               dwork <= T(1e-8) * abs(gwork)
+            # The first pass with dust has paid none of the terms, so it is the answer
+            # only when there are none, however small they are beside `Eref`.
+            if outer == 0
+                gwork == 0 && dkin == 0 && break
+            elseif gwork == 0 || dwork < lag_tol * Eref ||
+                   dwork <= T(1e-8) * abs(gwork)
                 break
             end
         end

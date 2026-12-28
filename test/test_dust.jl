@@ -149,13 +149,15 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         # The terms of order v/c formed with the opacity at the gas temperature left the
         # solve without a root in a third of such cells, and could blow the cell up.
         nfail, worst_heat, worst_total = 0, 0.0, 0.0
-        for Tg in (0.01, 1.0, 100.0), n in (2.0, 0.0, -0.5), kappa0 in (1e-3, 1.0, 1e3), v in (1.0, -30.0)
-            rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
+        for (groups, chat) in ((Honghu.GREY, 1e3), (RadiationGroups(0.1, 20.0, 4), 100.0)),
+            Tg in (0.01, 1.0, 100.0), n in (2.0, 0.0, -0.5), kappa0 in (1e-3, 1.0, 1e5), v in (1.0, -30.0)
+
+            rad = RadiationPhysics(; c=1e3, chat, a_rad=1.0, groups, dust=BateKetoDust(coefficient=0.0),
                                    opacity=PowerLawOpacity(; kappa0, n))
             sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
                              boundaries=Boundaries(Periodic()))
             set_initial_conditions!((x, y, z) -> (rho=1.0, vx=v, p=Tg, Erad=1.0, Fx=500.0), sim)
-            total() = (t = conserved_totals(sim); t.energy_gas + t.energy_rad)
+            total() = (t = conserved_totals(sim); t.energy_gas + 1e3 / chat * t.energy_rad)
             E0 = total()
             step!(sim, 1e-3)
             nfail += sim.diag.newton_failures
@@ -163,17 +165,29 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
             worst_total = max(worst_total, abs(total() / E0 - 1))
         end
         @test nfail == 0
-        # What the last of the five outer iterations leaves, measured 9.4e-7 of the heat of
-        # the coldest gas, and what the combination of the IMEX stages drops, 2.0e-8.
+        # What the last of the five outer iterations leaves, measured 1.9e-6 of the heat of
+        # the coldest gas, and what the combination of the IMEX stages drops, 3.0e-7 (the
+        # same without dust).
         @test worst_heat < 1e-5
-        @test worst_total < 1e-7
+        @test worst_total < 1e-6
+        # The dust pays however little it is: at a work below the round-off of the
+        # radiation energy the outer iteration must not stop before the terms are in the
+        # solve, which would charge the gas 2.3e-5 of its heat. Measured 3.7e-8.
+        rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
+                               opacity=ConstantOpacity(1e-6))
+        sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                         boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1.0, vx=1e-3, p=1e-9, Erad=1.0, Fx=500.0), sim)
+        step!(sim, 7e-5)
+        @test temp(sim) ≈ 1e-9 rtol = 1e-6
         # A solve without a root keeps the old state: the radiation is not spent on the
-        # kinetic energy, which the driver settles.
+        # kinetic energy, which the driver settles, and gives the dust its temperature.
         s0 = dust_cell()
         s = typeof(s0)(ntuple(i -> getfield(s0, i), 16)..., 1e3, s0.Tstart)
         r = solve_coupling(BracketedCoupling(), s)
         @test !r.converged
         @test r.Erad == s.Erad && r.Egas == s.Egas - s.kinetic
+        @test r.Tdust ≈ (sum(s.Erad) / s.a_rad)^(1 / 4)
     end
 
     @testset "RadDust against the error-controlled solve" begin
