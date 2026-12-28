@@ -498,8 +498,9 @@ end
     # tight on the multigrid's side, so that the difference is the solvers' and not the
     # tolerance's; isolated, it is James's truncation
     function run_with(solver, bc, reltol)
-        sim = Simulation(; n=(16, 16, 16), boundaries=bc,
-                         gravity=SelfGravity(; G=2.0, solver, reltol, abstol=0.0, maxorder=2))
+        gravity = solver === nothing ? nothing :
+                  SelfGravity(; G=2.0, solver, reltol, abstol=0.0, maxorder=2)
+        sim = Simulation(; n=(16, 16, 16), boundaries=bc, gravity)
         set_initial_conditions!(sim) do x, y, z
             (rho=1.2 + 0.3sin(7x + 3y^2 + 5z) + 0.2cos(11x * y), vx=0.1, p=1.0)
         end
@@ -516,11 +517,15 @@ end
         @test fft.diag.gravity_solves == mg.diag.gravity_solves == 6
         @test fft.diag.gravity_cycles == 0
         # no density stays within 1e-12, so :auto is :fft; at 0.03 it keeps a potential
-        # over some steps, and the run changes by less than that
+        # over some steps, and the velocities change by less than that part of what gravity
+        # gave them (measured 0.006; no gravity at all would be 1)
         @test run_with(:auto, bc, 1e-12).U == fft.U
         loose = run_with(:auto, bc, 0.03)
         @test 1 < loose.diag.gravity_solves < 6
-        @test loose.U != fft.U && isapprox(loose.U, fft.U; rtol=0.03)
+        @test loose.U != fft.U
+        none = run_with(nothing, bc, 1e-12)
+        distance(a, b) = sqrt(sum(sum(abs2, field(a, q)[1] .- field(b, q)[1]) for q in (:vx, :vy, :vz)))
+        @test distance(loose, fft) < 0.03 * distance(fft, none)
     end
 end
 

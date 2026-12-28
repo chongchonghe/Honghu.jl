@@ -47,11 +47,17 @@
 # time step, its two gravity half-kicks and the solve of the closing one. The script ends
 # with a table of the two rates, gravity's share of the step and the V-cycles per solve.
 # The state must then still be finite.
+#
+# With `--courant` the script does something else, and checks nothing: what the default
+# multigrid adds to the Jeans wave and the blast at a Courant number of 0.9, over `steps`
+# steps, and at 0.4, over the same simulated time.
 
 include(joinpath(@__DIR__, "common.jl"))
 import FFTW                                    # the transforms of the CPU's side
 
-nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_steps()
+const COURANT = "--courant" in ARGS_POS
+args = filter(!=("--courant"), ARGS_POS)
+nsteps = length(args) >= 1 ? parse(Int, args[1]) : throughput_steps()
 const TOL = 1e-10
 P = Honghu.Problems
 tight = SelfGravity(G=1.0, reltol=1e-10, abstol=0.0)
@@ -74,6 +80,47 @@ end
 external(n; kw...) = P.sedov_blast(; n, reconstruction=PLM(), external_gravity=(0.0, 0.0, -1.0), kw...)[1]
 
 schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
+
+self_gravity(G, solver) = solver === nothing ? nothing : SelfGravity(; G, solver)
+jeans(n, s; kw...) = P.jeans_wave(; n=(n, n, n), kJ_over_k=0.5, amplitude=1e-2,
+                                  gravity=self_gravity(3pi / 4, s), kw...)[1]
+sedov(n, s; kw...) = P.sedov_blast(; n, reconstruction=PLM(), BUILD_KW...,
+                                   gravity=self_gravity(1.0, s), kw...)[1]
+
+# --- the Courant number -------------------------------------------------------
+if COURANT
+    n = throughput_grid(gpu=256, cpu=64)
+    for (name, mk) in (("jeans", jeans), ("sedov", sedov))
+        tend = 0.0
+        for cfl in (0.9, 0.4)
+            total = Float64[]
+            for solver in (nothing, :multigrid)
+                dev = device_sim(() -> mk(n, solver; cfl))
+                step!(dev)
+                step!(dev)
+                synchronize()
+                s0, c0, n0 = dev.diag.gravity_solves, dev.diag.gravity_cycles, dev.step
+                seconds = @elapsed begin
+                    while cfl == 0.9 ? dev.step - n0 < nsteps : dev.t < tend
+                        step!(dev)
+                    end
+                    synchronize()
+                end
+                cfl == 0.9 && (tend = dev.t)
+                steps = dev.step - n0
+                push!(total, seconds)
+                solver === nothing ||
+                    @printf("%s %d^3, cfl %.1f: %d steps to t = %.4e, %.2f V-cycles per solve, gravity %.1f ms per step, %.1f s in all\n",
+                            name, n, cfl, steps, dev.t,
+                            (dev.diag.gravity_cycles - c0) / (dev.diag.gravity_solves - s0),
+                            1e3 * (total[2] - total[1]) / steps, total[2] - total[1])
+                dev = nothing
+                GC.gc()
+            end
+        end
+    end
+    exit()
+end
 
 ok = true
 # --- agreement ---------------------------------------------------------------
@@ -138,15 +185,10 @@ function gravity_throughput(name, mk, n, solver)
     return t / nsteps, solves / nsteps, cps
 end
 
-self_gravity(G, solver) = solver === nothing ? nothing : SelfGravity(; G, solver)
-cases = (("jeans", (n, s) -> P.jeans_wave(; n=(n, n, n), kJ_over_k=0.5, amplitude=1e-2,
-                                          gravity=self_gravity(3pi / 4, s))[1],
-          throughput_grid(gpu=256, cpu=64)),
+cases = (("jeans", jeans, throughput_grid(gpu=256, cpu=64)),
          ("collapse", (n, s) -> P.spherical_collapse(; n, gravity=self_gravity(1.0, s))[1],
           throughput_grid(gpu=128, cpu=64)),
-         ("sedov", (n, s) -> P.sedov_blast(; n, reconstruction=PLM(), BUILD_KW...,
-                                           gravity=self_gravity(1.0, s))[1],
-          throughput_grid(gpu=256, cpu=64)))
+         ("sedov", sedov, throughput_grid(gpu=256, cpu=64)))
 summary = []
 for (name, mk, n) in cases
     t0, _, _ = gravity_throughput(name, mk, n, nothing)

@@ -282,7 +282,7 @@ phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
 
 The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
 
-The default solver is multigrid. A solver by fast Fourier transform is faster on most problems, on a GPU above all; `solver = :auto` uses it, and skips the solve while the previous potential still meets the tolerance (`solver = :fft` never skips). On a GPU the device's package has the transforms already. On the CPU it needs FFTW, which you add to your environment and load; FFTW uses one thread unless told otherwise.
+The default solver is multigrid. A solver by fast Fourier transform is faster where the density changes much in a step, and slower where it hardly changes (times in [Performance](performance.md#on-a-gpu)); `solver = :auto` uses it, and skips the solve while the previous potential still meets the tolerance (`solver = :fft` never skips). On a GPU the device's package has the transforms already. On the CPU it needs FFTW, which you add to your environment and load; FFTW uses one thread unless told otherwise.
 
 ```julia
 using Honghu, FFTW
