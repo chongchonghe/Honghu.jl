@@ -25,6 +25,7 @@ What a change is expected to include:
 - **A test that would fail without it.** For physics, prefer invariants that must hold exactly (conservation on periodic boundaries, direction isotropy, positivity without floor repairs) over thresholds tuned to the current scheme. The section "Testing changes" in `CLAUDE.md` describes the patterns the suite uses.
 - **No allocation in hot loops.** `test/test_performance.jl` checks that every hot kernel allocates almost nothing per cell. Extend it if you add a kernel.
 - **Kernels that run on any device.** A kernel goes through `launch!`, `test/test_portable.jl` checks it against the threaded CPU (`==`, or a stated `rtol` with its reason), `test/test_parallel.jl` checks that results are bit-identical across thread counts, and nothing in `src/` or `ext/` depends on a GPU vendor's package.
+- **Its performance, on the CPU and on a GPU.** A non-trivial change to the core solver or to a physics module reports the time of a step on both: `main` against the branch, and a new option off and on. The runs compared use the same machine, grid and thread count, and the final code. An agreement check on a GPU does not replace it. The numbers go in the status comment.
 - **A docstring for every exported name**, saying what it is for. Cross-references are written as ``[`name`](@ref)``, and the documentation build fails if `name` has no docstring.
 - **Its documentation.** A change to physics or a numerical method updates `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` together. A number or a figure in the docs is made by its `docs/make_figures.jl` target, which is run again when the change reaches it.
 - **A release note.** A change to results, defaults or the interface has an entry in `next-release.md`, with how to get the old behaviour back.
@@ -69,7 +70,7 @@ The files a change touches set how much process it gets. A pull request takes th
 |:---|:---|:---|:---|
 | **Low** | the wording of docs, notes, comments and docstrings | none: CI | none |
 | **Medium** | scripts, examples, tests, plotting and output, dependencies, CI workflows, the rules for agents, a number or a formula in the docs, and anything no other row names | `/code-review medium` | the scripts it changes; the `docs/make_figures.jl` targets that make a number it changes |
-| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm; the last round is the closing review | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; `test/benchmarks.jl` on a step's code path, on `main` and on the branch with the same machine and thread count, a slowdown beyond noise explained |
+| **High** | physics, numerics, a kernel or any other behaviour of `src/` or `ext/` besides plotting and output; a default or the interface; a test's tolerance; the checkpoint format | `/code-review high`, or `xhigh` for a new algorithm; the last round is the closing review | the `docs/make_figures.jl` targets it reaches; `test/ci-gpu.sh` for device code; for a non-trivial change to the core solver or a physics module, its performance on the CPU (`test/benchmarks.jl` where it covers the change) and on a GPU, a slowdown beyond noise explained |
 
 A pull request of the Low tier opens ready, with no status comment. A new method, default or interface is settled with the maintainer, in an issue or a short draft, before the code is written.
 
@@ -86,6 +87,7 @@ A pull request of the Medium or High tier has **one** status comment, which ever
 
 **Review:** the level, the round and the commit of each round; one line per real finding and its fix, and per dismissed finding and the reason
 **Checks by hand:** each with its commit and result; what the tier asks for and was **not** run
+**Performance:** the time of a step on the CPU and on a GPU, `main` against the branch, with the machine, grid, thread count and commit; leave the line out if the change needs none
 **Not verified:** claims that nothing checked, or "none"
 **For the maintainer:** open decisions, findings left open and failures the change did not cause, each with a link, or "none"
 ```
