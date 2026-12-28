@@ -44,6 +44,9 @@ end
     # the same cuboid in coordinates, a quarter cell off, rounds to the same faces
     @test read_quokka(plt; corner=collect(s.xlo .+ dx ./ 4),
                       box_size=collect(s.xhi .- s.xlo .- dx ./ 4)).U == s.U
+    # a size in coordinates is the same number of cells wherever the cuboid is
+    @test all(read_quokka(plt; corner=(f, 0.0, 0.0), box_size=6.4dx[1]).n == (6, 6, 6) for f in (0:0.1:1) .* dx[1])
+    @test all(read_quokka(plt; center=((8 + f) * dx[1], 4dx[2], 8dx[3]), box_size=6.4dx[1]).n == (6, 6, 6) for f in 0:0.1:1)
     # center, in cells (odd and even sizes) and in coordinates
     @test read_quokka(plt; center=[8, 4, 12], box_size=[7, 5, 13]).cell_lo == (5, 2, 6)
     @test read_quokka(plt; center=[8, 4, 12], box_size=4).cell_lo == (6, 2, 10)

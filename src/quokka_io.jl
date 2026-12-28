@@ -287,9 +287,11 @@ different things:
     Honghu's `i + 1`. `box_size = 64` is 64 cells a side.
   - **floats are coordinates** in the units of the Quokka run (cgs for most
     astrophysical runs, so `pc = Honghu.CGS.parsec` converts), absolute rather
-    than from the domain's corner: `corner = [0.0, 0.0, -100pc]`. They are rounded to the nearest
-    cell face, so the cuboid read can differ from the one asked for by half a
-    cell on each side; the snapshot's `xlo` and `xhi` give the one read.
+    than from the domain's corner: `corner = [0.0, 0.0, -100pc]`. A size is
+    rounded to whole cells, at least one, and so is the same number of cells wherever
+    the cuboid is; its corner then goes to the nearest cell face. An edge can
+    therefore be up to a cell from the one asked for. The snapshot's `xlo` and
+    `xhi` give the cuboid read.
 
 `corner` defaults to the domain's lowest cell and `box_size` to the rest of the
 domain. `center` needs a `box_size`; the cuboid is centred on it, an even number
