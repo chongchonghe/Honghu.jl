@@ -219,7 +219,19 @@ run_task() {
     [[ $task == bounds ]] && depot="$base/depot-$2-bounds" && suiteflags=("${BOUNDS_FLAGS[@]}")
     ensure_channel "$v"
     depotlock="$depot.lock"
-    if ((fresh)); then lock_depot; rm -rf "$depot"; unlock_depot; fi
+    # Every run holds its depot in shared mode to its end, so that --fresh-depot never
+    # empties one that another checkout is using. (`<>`: on NFS a shared lock needs a file
+    # open for reading, an exclusive one a file open for writing.)
+    if command -v flock >/dev/null; then
+        exec 6<>"$depot.use.lock"
+        if ((fresh)); then
+            flock -n 6 || { echo "--fresh-depot: another run is using $depot; try again when it has ended" >&2; exit 1; }
+            rm -rf "$depot"
+        fi
+        flock -s 6
+    elif ((fresh)); then
+        rm -rf "$depot"
+    fi
     mkdir -p "$depot"
     # Pkg's garbage collection would remove what only the copy of another checkout uses
     export JULIA_PKG_GC_AUTO=false

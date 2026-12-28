@@ -110,10 +110,17 @@ juliaup status | awk -v c="$version" 'NR > 2 && ($1 == "*" ? $2 : $1) == (c "") 
 commit=$(git -C "$root" rev-parse HEAD)
 [[ -z $(git -C "$root" status --porcelain) ]] || commit+=" with uncommitted changes"
 
+# Every run holds the depot in shared mode to its end, so that --fresh-depot never empties
+# one that another checkout is using, as in test/ci.sh.
+exec 6<>"$depot.use.lock"
+if ((fresh)); then
+    flock -n 6 || { echo "--fresh-depot: another run is using $depot; try again when it has ended" >&2; exit 1; }
+    rm -rf "$depot"
+fi
+flock -s 6
 # One install into the depot at a time: the checkouts share it.
 exec 8>"$depot.lock"
 flock -n 8 || { echo "waiting for another run to install into this depot (lock: $depot.lock)"; flock 8; }
-((fresh)) && rm -rf "$depot"
 rm -rf "$work"
 mkdir -p "$work" "$depot"
 (cd "$root" && git ls-files -z --cached --others --exclude-standard |
