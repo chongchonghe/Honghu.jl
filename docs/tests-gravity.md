@@ -55,10 +55,10 @@ with $k_J^2 = 4\pi G\rho_0/c_s^2$. The initial pressure $p = \rho^\gamma/\gamma$
 
 | relative error of the amplitude at the end | 1D, 32 | 1D, 128 | 2D, $64^2$ |
 |:---|---:|---:|---:|
-| $k_J/k = 1/2$, half a period | $5.1\times10^{-5}$ | $7.3\times10^{-6}$ | $3.4\times10^{-5}$ |
+| $k_J/k = 1/2$, half a period | $5.0\times10^{-5}$ | $7.9\times10^{-6}$ | $3.4\times10^{-5}$ |
 | $k_J/k = 2$, $\gamma t = 2$ | $4.6\times10^{-3}$ | $3.0\times10^{-4}$ | $1.5\times10^{-3}$ |
 
-The growing wave converges at second order; the oscillating one is within $5.1\times10^{-5}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
+The growing wave converges at second order; the oscillating one is within $5.0\times10^{-5}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
 
 ## 3. Spherical collapse
 

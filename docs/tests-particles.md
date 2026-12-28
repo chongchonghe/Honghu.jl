@@ -14,7 +14,7 @@ The force between two particles against Newton's, and two equal masses on a circ
 | Domain | $[-1, 1]^3$ or $[-1, 1]^2$, $32^3$ or $32^2$ cells |
 | Initial condition | force: a unit mass and a massless particle, $d$ apart along an axis or a face diagonal; binary: two unit masses at $x = \pm d/2$, $d$ = 4, 8 or 16 cells, moving along $\pm y$ at the circular speed $v$, the pair centred on a cell corner so that both sit on cell faces |
 | Boundary conditions | isolated potential; outflow for the particles |
-| Evolution | force: one Poisson solve, `reltol = 1e-10`; binary: 10 orbits, particle Courant number $C_p = 0.5$ (25 to 100 steps per orbit), Poisson solve started from zero (the default with particles), `reltol = 1e-5` |
+| Evolution | force: one Poisson solve, `reltol = 1e-10`; binary: 10 orbits, particle Courant number $C_p = 0.5$ (25 to 100 steps per orbit), an FFT solve every step (the default with particles) |
 | Reference | $Gm/d^2$; in 3D the period $2\pi\sqrt{d^3/2Gm}$; in 2D (two lines of mass $m/L_z$ per length) $v^2 = Gm/L_z$ and the period $\pi d/v$; energy $\sum\tfrac12 mv^2 - Gm^2/r$ (3D) or $\sum\tfrac12 mv^2 + 2G(m/L_z)m\ln r$ (2D) and angular momentum constant |
 | Run | [`binary_orbit`](reference/problems.qmd#binary_orbit)`(n = 32, dims = 3, separation = 8, orbits = 10)`; `separation` is in cells, and the default is one orbit |
 
@@ -29,14 +29,14 @@ In the Kepler orbit, each particle moves on a circle of radius $d/2$ about the c
 
 | binary, 10 orbits | separation | steps per orbit | phase per orbit | max $\lvert\Delta E/E\rvert$ | max $\lvert\Delta L/L\rvert$ | max $\lvert\Delta r/r\rvert$ |
 |:---|---:|---:|---:|---:|---:|---:|
-| 3D | 4 | 25 | $+2.37\times10^{-2}$ | $1.54\times10^{-2}$ | $7.30\times10^{-3}$ | $3.26\times10^{-2}$ |
-| | 8 | 50 | $+1.01\times10^{-2}$ | $1.48\times10^{-3}$ | $7.17\times10^{-4}$ | $6.31\times10^{-3}$ |
-| | 16 | 101 | $+9.6\times10^{-4}$ | $8.43\times10^{-4}$ | $4.21\times10^{-4}$ | $1.81\times10^{-3}$ |
-| 2D | 4 | 25 | $-9.8\times10^{-4}$ | $3.73\times10^{-3}$ | $3.38\times10^{-3}$ | $1.55\times10^{-2}$ |
-| | 8 | 50 | $-3.7\times10^{-4}$ | $3.51\times10^{-3}$ | $6.87\times10^{-4}$ | $5.27\times10^{-3}$ |
-| | 16 | 100 | $-1.8\times10^{-4}$ | $4.95\times10^{-4}$ | $2.47\times10^{-4}$ | $1.19\times10^{-3}$ |
+| 3D | 4 | 25 | $+2.36\times10^{-2}$ | $1.55\times10^{-2}$ | $7.34\times10^{-3}$ | $3.31\times10^{-2}$ |
+| | 8 | 50 | $+1.05\times10^{-2}$ | $1.45\times10^{-3}$ | $6.86\times10^{-4}$ | $6.57\times10^{-3}$ |
+| | 16 | 101 | $+1.83\times10^{-3}$ | $9.61\times10^{-4}$ | $4.79\times10^{-4}$ | $2.30\times10^{-3}$ |
+| 2D | 4 | 25 | $-9.7\times10^{-4}$ | $3.73\times10^{-3}$ | $3.38\times10^{-3}$ | $1.55\times10^{-2}$ |
+| | 8 | 50 | $-3.8\times10^{-4}$ | $3.45\times10^{-3}$ | $6.80\times10^{-4}$ | $5.28\times10^{-3}$ |
+| | 16 | 100 | $-2.9\times10^{-4}$ | $4.70\times10^{-4}$ | $2.34\times10^{-4}$ | $1.30\times10^{-3}$ |
 
-The mesh force approaches Newton's as $(\Delta x/d)^2$ beyond about 4 cells, too strong along an axis and too weak along a diagonal; below 4 cells CIC softens it. The scheme is CIC with the 7-point Laplacian and central differences, and at a given separation in cells the error does not depend on the box size. It sets the 3D orbit: a force 2.7% too strong at 8 cells makes the binary run 1% ahead per orbit. Energy, angular momentum and separation do not drift secularly with the cold start, and their oscillation falls with resolution. In 2D the logarithmic potential is less sensitive to the force's anisotropy and the phase error is a few $10^{-4}$. The tests run both binaries at 8 cells, the 3D one for one orbit and the 2D one for two, with bounds at about twice the measured values, which a warm start exceeds.
+The mesh force approaches Newton's as $(\Delta x/d)^2$ beyond about 4 cells, too strong along an axis and too weak along a diagonal; below 4 cells CIC softens it. The scheme is CIC with the 7-point Laplacian and central differences, and at a given separation in cells the error does not depend on the box size. It sets the 3D orbit: a force 2.7% too strong at 8 cells makes the binary run 1% ahead per orbit. Energy, angular momentum and separation do not drift secularly, and their oscillation falls with resolution. In 2D the logarithmic potential is less sensitive to the force's anisotropy and the phase error is a few $10^{-4}$. The tests run both binaries at 8 cells, the 3D one for one orbit and the 2D one for two, with bounds at about twice the measured values, which a warm-started multigrid exceeds.
 
 ## 2. Oscillation through a uniform body
 
