@@ -358,8 +358,8 @@ The [cold compression](tests-hydrodynamics.md#cold-compression) with MHD: gas at
 |:---|:---|---:|---:|---:|
 | total energy only | no Boris | $10^{-9}$ to 1260 | 1984 | $5.5\times10^{-5}$ |
 | total energy only | adaptive Boris correction | 757 to 3320 | 732 | $7.2\times10^{-3}$ |
-| `DualEnergy()` | no Boris | $1 \pm 10^{-9}$ | 0 | $-3.4\times10^{-5}$ |
-| `DualEnergy()` | adaptive Boris correction | $1 \pm 1.2\times10^{-9}$ | 0 | $6.9\times10^{-3}$ |
+| `DualEnergy()` | no Boris | $1 \pm 1.3\times10^{-9}$ | 0 | $-3.4\times10^{-5}$ |
+| `DualEnergy()` | adaptive Boris correction | $1 \pm 6.2\times10^{-10}$ | 0 | $6.9\times10^{-3}$ |
 
 The energy change with the Boris correction is the correction's own, which does not conserve the physical energy ([Boris correction](boris.md)).
 

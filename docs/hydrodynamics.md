@@ -49,7 +49,7 @@ The stages are strong-stability-preserving Runge-Kutta updates in the Shu-Osher 
 
 $$U^{(k)} = a_k U^n + b_k U^{(k-1)} + c_k\,\Delta t\,L(U^{(k-1)}),$$
 
-with forward Euler (first order), SSPRK2 (Heun's method, second order, the default) or SSPRK3 (Shu & Osher 1988, third order). SSPRK2 is the default, as in Quokka, because the operator splitting with radiation and sources limits the order of the whole step. The time step is
+with forward Euler (first order), SSPRK2 (Heun's method, second order, the default) or SSPRK3 (Shu & Osher 1988, third order). SSPRK2 is the default, as in Quokka, because the operator splitting with radiation and sources limits the order of the whole step. No stage copies the state: $U^n$ stays in its array while the stages before the last are written to a spare one, and the last reads both and writes $U^{n+1}$ over $U^n$. The time step is
 
 $$\Delta t = C \Big/ \max_\mathrm{cells} \sum_d \frac{|v_d| + c_s}{\Delta x_d},$$
 
@@ -81,9 +81,9 @@ In cold gas in fast bulk motion, or in a strong field, the internal energy $E - 
 
 $$S = \frac{P}{\rho^{\gamma - 1}}, \qquad \frac{\partial S}{\partial t} + \nabla\cdot(S\mathbf v) = 0 \quad\text{away from shocks.}$$
 
-Its flux is the mass flux times the upwind $S/\rho$, as for a passive scalar, so gas of one entropy keeps it to round-off. After every Runge-Kutta stage each cell takes its internal energy $e$ from one of the two:
+Its flux is the mass flux times the upwind $K = S/\rho = P/\rho^{\gamma}$, reconstructed as the gas is (without shock flattening), so gas of one entropy keeps it to round-off. In every Runge-Kutta stage each cell takes its internal energy $e$ from one of the two:
 
-- from $E$, if $e_E = E - \rho v^2/2 - b^2/2 > \eta\,\max E$, the maximum over the cell and its face neighbours; $S$ is then reset from $e_E$, so that shocks heat the entropy;
+- from $E$, if $e_E = E - \rho v^2/2 - b^2/2 > \eta\,\max E$, the maximum over the cell and its face neighbours at the start of the stage, whose fluxes the stage took; $S$ is then reset from $e_E$, so that shocks heat the entropy;
 - from $S$ otherwise, and $E$ is rewritten as $S\rho^{\gamma-1}/(\gamma-1) + \rho v^2/2 + b^2/2$.
 
 A source, a floor or a boundary changes $E$ alone. Before $S$ is advected again it is reset from $E$ in every cell where the two internal energies differ by more than the round-off of $E$.
@@ -92,12 +92,12 @@ Two choices differ from Quokka's method, which advects $e$ with the source $-P\,
 
 What it costs:
 
-- Energy is not conserved exactly: a rewritten cell drops the error it would have held as heat, and with it the first of the heating at a strong shock that runs into cold gas. A [Sedov blast](tests-hydrodynamics.md#cold-compression) loses 1.2% of its energy at $32^3$, 2.3% at $64^3$ and 3.9% at $128^3$: the loss grows with the resolution, because every shell the shock crosses takes a part of what is left, so refine the grid with a smaller $\eta$ if the energy matters. With $\eta = 3\times10^{-3}$ it is 0.29% at $128^3$. Mass, momentum and magnetic flux are conserved as before.
+- Energy is not conserved exactly: a rewritten cell drops the error it would have held as heat, and with it the first of the heating at a strong shock that runs into cold gas. A [Sedov blast](tests-hydrodynamics.md#cold-compression) loses 1.1% of its energy at $32^3$, 2.0% at $64^3$ and 3.5% at $128^3$: the loss grows with the resolution, because every shell the shock crosses takes a part of what is left, so refine the grid with a smaller $\eta$ if the energy matters. With $\eta = 3\times10^{-3}$ it is 0.13% at $128^3$. Mass, momentum and magnetic flux are conserved as before.
 - Heat that stays below $\eta$ of the total energy is dropped: that of a weak shock in gas in fast bulk motion and, with MHD at a plasma $\beta$ below about $2\eta/3 = 0.007$ ($\gamma = 5/3$), that of reconnection and any other numerical dissipation of the field.
 - Sources that change the internal energy by less than the round-off of $E$ (eight units of it) in a step are dropped too. At Mach $M$ that is about $10^{-15}M^2$ of the internal energy in double precision, or 0.1% at Mach $10^6$, and $5\times10^{-7}M^2$ in single, or 1% at Mach 130: slow cooling or heating of cold gas needs double precision.
 - $E$ is still what the state holds, so an internal energy below the round-off of $E$, a Mach number above about $10^7$ in double precision and $10^3$ in single, is out of reach.
 
-$\eta = 0.01$ covers part of the range. In the same test at Mach 300 and above every cell is right; at Mach 100 4 to 10 cells are more than 10% wrong, by up to a factor of 17, where the total energy alone gets most cells wrong and needs floors; at Mach 30 and below it changes little ([table](tests-hydrodynamics.md#cold-compression)). There the error that a slow cell receives from its neighbours is above 1% of their energy. $\eta = 0.1$ removes it at Mach 100, but takes 38% of the energy of a $32^3$ Sedov blast and 63% at $64^3$, so it suits flows without strong shocks only.
+$\eta = 0.01$ covers part of the range. In the same test at Mach 300 and above every cell is right; at Mach 100 4 to 10 cells are more than 10% wrong, by up to a factor of 17, where the total energy alone gets most cells wrong and needs floors; at Mach 30 and below it changes little ([table](tests-hydrodynamics.md#cold-compression)). There the error that a slow cell receives from its neighbours is above 1% of their energy. $\eta = 0.1$ removes it at Mach 100, but takes 70% of the energy of a $32^3$ Sedov blast and 91% at $64^3$, so it suits flows without strong shocks only.
 
 A Runge-Kutta stage can take more entropy out of a cell beside a shock than it holds. The cell then gets the entropy per unit mass it had at the start of the step. A negative density is not repaired here: the floors do that, and count it.
 

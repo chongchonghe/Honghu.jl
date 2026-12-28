@@ -339,26 +339,28 @@ after [`on_backend`](@ref). `C` and `CD` are the types of the shock-flattening
 coefficients `chi` and `chid`: `Nothing` without flattening, arrays on the same device as `A` with it.
 """
 mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},C<:Union{Nothing,AbstractArray{T,3}},
-                              CD<:Union{Nothing,AbstractArray{T,4}}}
+                              CD<:Union{Nothing,AbstractArray{T,4}},DW<:Union{Nothing,DualWorkspace}}
     const prim::A
     const qL::A
     const qR::A
     const flux::A
     const dU::A
-    const U0::A
+    const U0::A                                  # the stages before the last (`advance_hydro!`)
     const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
     const chi::C                                 # shock flattening: the coefficient of each cell
     const chid::CD                               # ... and along each direction
+    const dual::DW                               # the entropy of a `DualEnergy`
 end
 
 function HydroWorkspace(g::CartesianGrid{T}, nvar::Integer=NHYDRO;
                         tile::Union{Nothing,NTuple{3,Int}}=nothing,
-                        backend::AbstractBackend=CPUThreads(), flattening::Bool=false) where {T}
+                        backend::AbstractBackend=CPUThreads(), flattening::Bool=false,
+                        dual::Union{Nothing,DualWorkspace}=nothing) where {T}
     HydroWorkspace(allocate(g, nvar), allocate(g, nvar), allocate(g, nvar),
                    allocate(g, nvar), allocate(g, nvar), allocate(g, nvar),
                    tile === nothing ? nothing : HydroTiles(g, nvar, tile), backend,
-                   flattening ? ones(T, g.dims...) : nothing, flattening ? ones(T, 3, g.dims...) : nothing)
+                   flattening ? ones(T, g.dims...) : nothing, flattening ? ones(T, 3, g.dims...) : nothing, dual)
 end
 
 # Whether this workspace's sweeps run tiled with `reconstruction`.
@@ -482,8 +484,8 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `dual_energy = nothing` : a [`DualEnergy`](@ref) to evolve a modified entropy beside
     the total energy, and take the internal energy from it where the total energy cannot
     give it: cold gas in highly supersonic motion or a strong field. Needs
-    `hydro = true`, and works with everything else. The entropy is one more row of
-    `sim.U`, the last; boundary states and `CellSource`s are written without it.
+    `hydro = true`, and works with everything else. The rows of `sim.U`, boundary states
+    and `CellSource`s are as without it.
   - `reconstruct_eint = false` : with `mhd = true`, reconstruct the specific internal
     energy instead of the pressure and take the face pressure from it, as Quokka does
     by default. It damps a grid-scale checkerboard at a strong unresolved contact that
@@ -698,11 +700,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
              mhd ? mhd_riemann_ghosts(reconstruction) + 1 : 0,
              !flattening ? 0 : mhd ? mhd_riemann_ghosts(reconstruction) + 3 : 4)
     grid = CartesianGrid(; n, xlo, xhi, nghost=ng, T)
-    # the user's sources and boundary states have the rows the user knows of; the entropy of
-    # the dual energy formalism is one more, the last
-    strang_sources isa CellSource && _check_cell_source(strang_sources, NHYDRO + nscalars, T)
-    nvar = NHYDRO + nscalars + (dual_energy !== nothing)
-    dual_energy === nothing || (boundaries = _with_entropy_row(boundaries))
+    nvar = NHYDRO + nscalars
+    strang_sources isa CellSource && _check_cell_source(strang_sources, nvar, T)
     U = allocate(grid, nvar)
     nrad = radiation === nothing ? 0 : nradvars(radiation)
     Rarr = radiation === nothing ? Array{T,4}(undef, 0, 0, 0, 0) : allocate(grid, nrad)
@@ -745,7 +744,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                turbulence === nothing ? nothing : TurbulenceDriver(turbulence, grid), chemistry,
                dual_energy === nothing ? nothing : DualEnergy{T}(dual_energy.eta), fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, RunRecord(), zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening,
+                              dual=dual_energy === nothing ? nothing : DualWorkspace(grid, boundaries, nstages(integrator))), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, RunRecord(), zero(T), zero(T), 0)
 end
 
 # A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
@@ -861,16 +861,10 @@ type): `sim.B` is then a [`MagneticField`](@ref), and `nothing` otherwise.
     nhydrovars(sim) -> Int
 
 Length of the gas state vector, `NHYDRO + sim.nscalars`: the five hydro
-variables followed by one conserved density `rho * X_s` per mass scalar, and one more
-with a [`DualEnergy`](@ref), the modified entropy, last. It is the first dimension of
-`sim.U` and of the hydro scratch arrays.
+variables followed by one conserved density `rho * X_s` per mass scalar. It is
+the first dimension of `sim.U` and of the hydro scratch arrays.
 """
-@inline nhydrovars(sim::Simulation) = NHYDRO + _nadvected(sim)
-
-# The rows the sweeps advect with the mass flux: the mass scalars, and the entropy of the
-# dual energy formalism after them. `sim.nscalars` counts the user's scalars alone: the
-# scalar floors, the renormalisation and the output take that.
-@inline _nadvected(sim::Simulation) = sim.nscalars + has_dual_energy(sim)
+@inline nhydrovars(sim::Simulation) = NHYDRO + sim.nscalars
 
 "Whether the simulation runs the dual energy formalism (`dual_energy` set)."
 @inline has_dual_energy(sim::Simulation) = sim.dual_energy !== nothing
@@ -1100,17 +1094,18 @@ function _fill_gas_ghosts!(sim::Simulation, U, t)
     return U
 end
 
+# `ent` is what the entropy of a `DualEnergy` needs of each sweep (`_entropy_sweep!`).
 function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
-                       update=nothing) where {D}
+                       update=nothing, ent=nothing) where {D}
     if has_mhd(sim)
-        overwrite ? _mhd_sweep!(dU, sim, Val(D), Val(true), update) :
-        _mhd_sweep!(dU, sim, Val(D), Val(false), update)
+        overwrite ? _mhd_sweep!(dU, sim, Val(D), Val(true), update, ent) :
+        _mhd_sweep!(dU, sim, Val(D), Val(false), update, ent)
         return nothing
     end
     hw = sim.hw
     hydro_sweep!(dU, hw.prim, (hw.qL, hw.qR, hw.flux), sim.reconstruction, sim.eos,
-                 sim.riemann, Val(D), sim.grid, nhydrovars(sim), _nadvected(sim), overwrite,
-                 update, hw.backend, hw.tiling, hw.chi)
+                 sim.riemann, Val(D), sim.grid, nhydrovars(sim), sim.nscalars, overwrite,
+                 update, hw.backend, hw.tiling, hw.chi, ent)
     return nothing
 end
 
@@ -1118,12 +1113,8 @@ end
 # whether it runs the device form of the sweeps, `_fused_hydro_rhs!`: off the CPU, for
 # the hydrodynamics whose sweep has cell kernels throughout (the MHD sweep has a
 # device form of its own, `_mhd_sweep!`).
-# With the dual energy formalism the entropy is refreshed between the floors and the
-# conversion, so those stay apart.
-_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) &&
-                                 has_tiled_method(sim.reconstruction) && !has_dual_energy(sim)
-_fuses_rhs(sim::Simulation) = _fuses_faces(sim.hw.backend) &&
-                              has_tiled_method(sim.reconstruction) && !has_mhd(sim)
+_fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) && has_tiled_method(sim.reconstruction)
+_fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
 
 """
     hydro_rhs!(dU, U, sim; update = nothing)
@@ -1133,36 +1124,43 @@ convert to primitives (applying floors), then accumulate `-div F` from a
 directional sweep per active dimension.
 
 With `update = (a, U0, b, c)` it takes the Runge-Kutta stage as well,
-`U = a U0 + b U + c dU` over the interior, in the last sweep (see
-[`flux_divergence!`](@ref)), and leaves `dU` incomplete: what `combine!` would
+`target = a U0 + b U + c dU` over the interior, in the last sweep (see
+[`flux_divergence!`](@ref); `target` is `U` unless given), and leaves `dU` incomplete: what `combine!` would
 then do, without the pass over four whole arrays.
 
 With MHD the stage also fills the ghost faces of `sim.B`, takes the EMFs after the
 sweeps, and, with `update`, the same stage of the field from `sim.mw.B0`
-([`constrained_transport!`](@ref)).
+([`constrained_transport!`](@ref)). With a [`DualEnergy`](@ref) it takes the stage of the
+entropy, for which `stage` is the number of the stage in the step and `last_stage` whether it
+is the last.
 """
 function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulation{T};
-                    update=nothing) where {T}
+                    update=nothing, target=U, stage::Int=1, last_stage::Bool=false) where {T}
     g = sim.grid
     backend = sim.hw.backend
+    dw = sim.hw.dual
+    S = dw === nothing ? nothing : _entropy_source(dw, stage)          # the entropy, before and
+    S1 = dw === nothing ? nothing : _entropy_target(dw, stage, last_stage)     # after the stage
     has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend)    # first: U's ghosts read them
     _fill_gas_ghosts!(sim, U, sim.t)
+    dw === nothing || fill_ghosts!(S, dw.boundaries, g; momentum_blocks=0, backend)
     if _fuses_floors(sim)
         # a device: the three passes in one (`_floor_cons2prim!`)
-        nh, ns = _floor_cons2prim!(sim.hw.prim, U, sim.eos, g, sim.floors, sim.B, backend,
-                                   sim.nscalars, sim.chemistry !== nothing)
+        nh, ns = dw === nothing ?
+                 _floor_cons2prim!(sim.hw.prim, U, sim.eos, g, sim.floors, sim.B, backend,
+                                   sim.nscalars, sim.chemistry !== nothing) :
+                 _floor_cons2prim_entropy!(S, sim.hw.prim, U, sim.eos, g, sim.floors, sim.B, backend,
+                                           sim.nscalars, sim.chemistry !== nothing, stage == 1)
         sim.diag.floors_hydro += nh
         sim.diag.floors_scalar += ns
     else
-        sim.diag.floors_hydro += enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars;
-                                                 bfield=sim.B, backend)
+        nh = enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars; bfield=sim.B, backend)
+        sim.diag.floors_hydro += nh
         sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing;
                                                          backend)
-        # the floors and the ghost fills changed `E` alone
-        has_dual_energy(sim) &&
-            refresh_entropy!(U, sim.eos, sim.dual_energy,
-                             (1:g.dims[1], 1:g.dims[2], 1:g.dims[3]), sim.B, backend)
-        cons2prim!(sim.hw.prim, U, sim.eos, g, _nadvected(sim); bfield=sim.B, backend)
+        cons2prim!(sim.hw.prim, U, sim.eos, g, sim.nscalars; bfield=sim.B, backend)
+        dw === nothing ||
+            refresh_entropy!(S, sim.hw.prim, U, sim.eos, g, (stage == 1) | (nh > 0), backend)
     end
     has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g; backend)
     sim.hw.chi === nothing ||
@@ -1173,25 +1171,45 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     # saves zeroing it first. Only the interior of `dU` is written or read.
     dfirst = findfirst(g.active)
     dlast = findlast(g.active)
-    upd = update === nothing ? nothing : (update[1], update[2], update[3], U, update[4])
+    upd = update === nothing ? nothing : (update[1], update[2], update[3], U, update[4], target)
+    ent = dw === nothing || update === nothing ? nothing :
+          (dw.rhoK, S, dw.K, sim.hw.prim, update[2], _entropy_recon(sim.reconstruction),
+           (update[1], update[3], update[4]))
     if dfirst === nothing                                 # a single cell: no sweep at all
         fill!(dU, zero(T))                                # no ghosts: the arrays are the cell
-        upd === nothing || (U .= upd[1] .* upd[2] .+ upd[3] .* U .+ upd[5] .* dU)
+        ent === nothing || launch!(backend, interior_box(g), _entropy_stage_cell!, ent[1:5]..., update[1],
+                                   update[3], zero(T), Val(true))
+        upd === nothing || (target .= upd[1] .* upd[2] .+ upd[3] .* U .+ upd[5] .* dU)
+    end
+    fused = dfirst !== nothing && (_fuses_rhs(sim) || has_mhd(sim) && _fuses_mhd_rhs(sim))
+    if fused && dw !== nothing && upd !== nothing
+        # a device: every direction's fluxes, the field's stage, whose energy the choice needs,
+        # then one update of the gas and the entropy
+        fluxes = (sim.hw.flux, sim.hw.qL, sim.hw.qR)
+        _fused_fluxes!(fluxes, sim)
+        has_mhd(sim) && constrained_transport!(sim, update)
+        sim.diag.dual_energy_cells +=
+            _launch_dual_update!(backend, g, fluxes, ntuple(d -> one(T) / g.dx[d], Val(3)),
+                                 Val(nhydrovars(sim)), upd, has_mhd(sim) ? sim.mw.rhoA : nothing, S1, S, dw.K,
+                                 sim.reconstruction, sim.eos, sim.dual_energy, sim.B)
+        return dU
     end
     if dfirst !== nothing && _fuses_rhs(sim)
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
         hw = sim.hw
         _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
-                          sim.riemann, g, nhydrovars(sim), _nadvected(sim), upd, hw.backend, hw.chi)
+                          sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend, hw.chi)
     elseif dfirst !== nothing && has_mhd(sim) && _fuses_mhd_rhs(sim)
         # ... and with MHD: the face arrays of every direction too, then one update
         _fused_mhd_rhs!(dU, sim, (sim.hw.flux, sim.hw.qL, sim.hw.qR), upd)
     else
-        g.active[1] && _hydro_sweep!(dU, sim, Val(1), dfirst == 1, dlast == 1 ? upd : nothing)
-        g.active[2] && _hydro_sweep!(dU, sim, Val(2), dfirst == 2, dlast == 2 ? upd : nothing)
-        g.active[3] && _hydro_sweep!(dU, sim, Val(3), dfirst == 3, dlast == 3 ? upd : nothing)
+        g.active[1] && _hydro_sweep!(dU, sim, Val(1), dfirst == 1, dlast == 1 ? upd : nothing, ent)
+        g.active[2] && _hydro_sweep!(dU, sim, Val(2), dfirst == 2, dlast == 2 ? upd : nothing, ent)
+        g.active[3] && _hydro_sweep!(dU, sim, Val(3), dfirst == 3, dlast == 3 ? upd : nothing, ent)
     end
     has_mhd(sim) && constrained_transport!(sim, update)
+    ent === nothing || (sim.diag.dual_energy_cells +=
+        choose_energy!(S1, S, dw, target, sim.eos, sim.dual_energy, g, sim.B, backend))
     return dU
 end
 
@@ -1242,46 +1260,42 @@ end
 One explicit SSP-RK step of the Euler equations. With a Boris correction it uses the
 inertia in `sim.mw.rhoA`, which [`step!`](@ref) sets at the start of the step
 ([`Honghu.boris_inertia!`](@ref)).
+
+No stage copies the gas state. Every stage needs the state of the start of the step, so that
+one stays in `sim.U`, and the stages before the last are written to the spare array
+`sim.hw.U0`. The last stage reads both and writes `sim.U`. The arithmetic is that of a step
+that saves a copy of `sim.U` first and then overwrites it, without the pass over two arrays,
+which a GPU, bound by memory traffic, pays for. Until the last stage `sim.U` is therefore the
+old state, and after it the ghost cells of `sim.U` are those of the start of the step (with
+MHD they are filled again). The magnetic field is still copied, to `sim.mw.B0`.
 """
 function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
     g = sim.grid
     hw = sim.hw
-    # what changed the energy since the last advance (sources, radiation, chemistry, sinks,
-    # supernovae, the user) left the entropy behind; before `U0` is taken from it
-    has_dual_energy(sim) && refresh_entropy!(sim.U, sim.eos, sim.dual_energy, interior_box(g),
-                                             sim.B, hw.backend)
-    _copyto!(hw.backend, hw.U0, sim.U)
     if has_mhd(sim)
         for d in 1:3
             _copyto!(hw.backend, sim.mw.B0[d], sim.B.b[d])
         end
     end
-    for (a, b, c) in tableau(sim.integrator)
-        # the stage `U = a U0 + b U + c dt dU` is formed in the last sweep
-        hydro_rhs!(hw.dU, sim.U, sim; update=(T(a), hw.U0, T(b), T(c) * dt))
-        has_dual_energy(sim) && _sync_stage!(sim)
+    # The stage `target = a U0 + b U + c dt dU` is formed in the last sweep; `U0` is `sim.U`.
+    stages = tableau(sim.integrator)
+    U = sim.U
+    for (s, (a, b, c)) in enumerate(stages)
+        last_stage = s == length(stages)
+        target = last_stage ? sim.U : hw.U0
+        hydro_rhs!(hw.dU, U, sim; update=(T(a), sim.U, T(b), T(c) * dt), target, stage=s, last_stage)
+        U = target
     end
+    has_dual_energy(sim) && length(stages) == 1 && _copyto!(hw.backend, hw.dual.K, hw.dual.K1)
     # The ghosts of the new field and of the new gas state together: the magnetic
     # energy of a ghost cell comes from its faces, so ghost cells left from the last
     # stage beside new ghost faces would read as unphysical to enforce_state!, which
     # sweeps the ghosts too, and be counted as repairs.
-    # With the dual energy formalism, too: the ghosts beside the last stage's rewritten
-    # energies would hold the ones it replaced.
-    has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend=hw.backend)
-    (has_mhd(sim) || has_dual_energy(sim)) && _fill_gas_ghosts!(sim, sim.U, sim.t)
+    if has_mhd(sim)
+        fill_ghosts!(sim.B, sim.boundaries, g; backend=hw.backend)
+        _fill_gas_ghosts!(sim, sim.U, sim.t)
+    end
     return sim
-end
-
-# The dual energy choice after a stage. The neighbours' energies are read across the
-# boundaries, so the ghosts are filled first, the field's before the gas's
-# (`_fill_gas_ghosts!`). `dU` is free between two right-hand sides.
-function _sync_stage!(sim::Simulation)
-    g, hw = sim.grid, sim.hw
-    has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend=hw.backend)
-    _fill_gas_ghosts!(sim, sim.U, sim.t)
-    sim.diag.dual_energy_cells += sync_dual_energy!(sim.U, hw.U0, hw.dU, sim.eos,
-                                                    sim.dual_energy, g, sim.B, hw.backend)
-    return nothing
 end
 
 # The extra inertia the radiation's impulse on the gas respects: the frozen `rho_A` of the
@@ -1803,7 +1817,8 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     mv(A) = to_backend(backend, A)
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
-                         hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid))
+                         hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid),
+                         _dual_to(backend, hw.dual))
     return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       _tables_to(backend, sim.boundaries), sim.radiation_boundaries, sim.source, sim.strang_sources,
@@ -2111,7 +2126,7 @@ every ten steps and one that was not could quietly disagree.
 function primitives(sim::Simulation{T}) where {T}
     g = sim.grid
     cons2prim!(sim.hw.prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B, backend=sim.hw.backend)
-    _host_array(sim.hw.prim[1:(NHYDRO + sim.nscalars), g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
+    _host_array(sim.hw.prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
 end
 
 """

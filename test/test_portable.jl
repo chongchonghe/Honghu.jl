@@ -71,9 +71,9 @@ end
         "flattening" => () -> P.sedov_blast(; n=20, flattening=true)[1],
         # the fused sweep flattens the scalar rows as the CPU's pass does
         "scalars flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
-        # cells on both sides of the threshold, and the entropy's row beside the scalars. Its
-        # `^` is POCL's on this backend, whose last bit differs for some 3% of arguments, so
-        # these are compared to 1e-12 (measured 2e-15)
+        # cells on both sides of the threshold, with the scalars. The entropy's `exp` and `log`
+        # are POCL's on this backend, whose last bits differ for some 7% of arguments, by
+        # up to 1.1e-15, so these are compared to 1e-12 (measured 3e-17: few cells take `E` from it)
         "dual energy" => () -> _portable_blast(; dual_energy=DualEnergy(eta=0.1)),
         "dual energy, held boundaries" => () -> _held_blast(; dual_energy=DualEnergy(eta=0.1)),
         "dual energy, MHD" => () -> _cold_mhd(),
@@ -350,14 +350,18 @@ end
         "dual energy, held boundaries" => () -> _held_blast(; dual_energy=DualEnergy(eta=0.1)),
         "dual energy, MHD" => _cold_mhd,
         "dual energy, Boris" => () -> _cold_mhd(; boris=AdaptiveBoris(2.0)),
+        # one and three stages take their own way through the arrays of a step
+        "dual energy, SSPRK3" => () -> _portable_blast(; dual_energy=DualEnergy(eta=0.1), integrator=SSPRK3()),
+        "dual energy, MHD, SSPRK3" => () -> _cold_mhd(; integrator=SSPRK3()),
+        "dual energy, MHD, ForwardEuler" => () -> _cold_mhd(; integrator=ForwardEuler(), cfl=0.1),
     ]
     # The power law's `^` is POCL's on KernelAbstractions' CPU backend, not Julia's: `x^0.5`
     # differs from Julia's in the last bit for about 1.7% of arguments. This setup happens
     # to agree to the bit today, but nothing holds it there, and Heun-Euler's accept test
     # can turn a last-bit difference into another substep sequence. So that case is compared
     # to 1e-8 of each variable's scale (far above round-off, far below the pair's reltol of
-    # 1e-4), and its substep counts are not compared. The entropy of `DualEnergy` holds a `^`
-    # too. Every other case is the CPU's to the bit.
+    # 1e-4), and its substep counts are not compared. The entropy of `DualEnergy` holds an `exp`
+    # of a `log` too. Every other case is the CPU's to the bit.
     near(x, y) = all(v -> maximum(abs, view(x, v, :, :, :) .- view(y, v, :, :, :)) <=
                           1e-8 * maximum(abs, view(y, v, :, :, :)), axes(y, 1))
     for (name, mk) in makers, be in backends

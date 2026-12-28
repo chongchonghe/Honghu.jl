@@ -21,13 +21,13 @@ _energy(sim) = conserved_totals(sim).energy_gas
     @test_throws ArgumentError Simulation(n=(8, 1, 1), hydro=false, radiation=rad, dual_energy=DualEnergy())
     sim = Simulation(n=(8, 1, 1), nscalars=2, dual_energy=DualEnergy())
     set_initial_conditions!((x, y, z) -> (rho=2.0, p=3.0, X=(0.25, 0.75)), sim)
-    @test sim.nscalars == 2 && Honghu.nhydrovars(sim) == Honghu.NHYDRO + 3
+    @test sim.nscalars == 2 && Honghu.nhydrovars(sim) == Honghu.NHYDRO + 2
     # what a user reads has the user's rows
     @test size(primitives(sim), 1) == Honghu.NHYDRO + 2
     @test length(conserved_totals(sim).scalars) == 2
     step!(sim)
     i = sim.grid.lo[1]
-    @test sim.U[end, i, 1, 1] ≈ 3 / 2^(2 / 3) rtol = 1e-14
+    @test sim.hw.dual.K[1, i, 1, 1] ≈ 3 / 2^(5 / 3) rtol = 1e-14
     @test Simulation(n=(8, 1, 1), T=Float32, dual_energy=DualEnergy()).dual_energy isa DualEnergy{Float32}
 end
 
@@ -55,6 +55,60 @@ end
     sim, tmax = _P.cold_compression(; n=64, dual_energy=DualEnergy())
     run!(sim; tmax, verbose=false)
     @test Honghu.default_metrics(_P.cold_compression).entropy_error(sim) < 1e-8
+end
+
+@testset "the entropy is advected with the gas, whatever the stages" begin
+    # A sine of entropy carried once around the box at Mach 1000 and more, where the entropy
+    # gives every cell its pressure. A stage that read the entropy of another stage would
+    # carry it at the wrong speed, or not at all.
+    for (integrator, cfl) in ((SSPRK2(), 0.3), (SSPRK3(), 0.3), (ForwardEuler(), 0.02)), mhd in (false, true)
+        sim = Simulation(; n=(64, 1, 1), boundaries=Boundaries(Periodic()), reconstruction=PLM(), integrator,
+                         cfl, mhd, dual_energy=DualEnergy())
+        ic(x, y, z) = (rho=1.0, vx=1.0, p=4e-7 * (1 + 0.5sinpi(2x)))
+        set_initial_conditions!(ic, sim)
+        p0 = primitives(sim)[5, :, 1, 1]
+        run!(sim; tmax=1.0, verbose=false)
+        @test nrepaired(sim) == 0
+        # the truncation error of PLM at 64 cells: measured 0.0035
+        @test Honghu.relative_l1(primitives(sim)[5, :, 1, 1], p0) < 0.01
+        # The entropy stored is that of the new state, not of the step before: a stale one
+        # would be reset from `E`, which costs it digits and shows nowhere else. `E` holds the
+        # pressure to 1e-9 here; a step moves it by 1e-3.
+        q = primitives(sim)
+        K = view(sim.hw.dual.K, 1, Honghu.interior_box(sim.grid)...)
+        @test K ≈ q[5, :, :, :] ./ q[1, :, :, :] .^ sim.eos.gamma rtol = 1e-7
+    end
+end
+
+# The entropy `K` of a sine of pressure carried at Mach 77 and more in Float32, in units of the
+# density `d` and the speed `v`, and the simulation.
+function _carried_entropy(d::Float32, v::Float32, reconstruction)
+    sim = Simulation(; n=(32, 1, 1), T=Float32, eos=IdealGas(gamma=5.0f0 / 3, cv=1.0f0),
+                     boundaries=Boundaries(Periodic()), reconstruction, riemann=LLF(),
+                     floors=Floors(rho=1.0f-6 * d, pressure=1.0f-12 * d * v * v), dual_energy=DualEnergy())
+    set_initial_conditions!((x, y, z) -> (rho=d, vx=v, p=1.0f-4 * d * v * v * (1 + 0.5f0 * sinpi(2x))), sim)
+    for _ in 1:20
+        step!(sim, 0.003f0 / v)
+    end
+    return Float64.(sim.hw.dual.K[1, Honghu.interior_box(sim.grid)...]) .* Float64(d)^(2 / 3) ./ Float64(v)^2, sim
+end
+
+@testset "single precision at interstellar densities" begin
+    # In CGS units rho^gamma, the square of a momentum and that of a difference of the entropy
+    # are all outside the range of Float32 here. The same run with density and speed 1, where
+    # nothing is, is the reference.
+    for d in (1.0f-24, 1.0f-26), recon in (PLM(VanLeer()), PLM(), PPM())
+        cgs, sim = _carried_entropy(d, 1.0f6, recon)
+        ref, _ = _carried_entropy(1.0f0, 1.0f0, recon)
+        @test nrepaired(sim) == 0
+        @test sim.diag.dual_energy_cells == 20 * 2 * 32     # every cell, every stage
+        # the entropy starts from the pressure in `E`, known to the round-off of `E`, 6e-8 of an
+        # energy 3000 times the internal one: measured 3e-4
+        @test cgs ≈ ref rtol = 5e-3
+        # and it has moved with the gas, by 0.06 of the box: a sine that had stayed is 0.13 off
+        x = coordinates(sim.grid, 1)
+        @test vec(cgs) ≈ [1e-4 * (1 + 0.5sinpi(2 * (xi - 0.06))) for xi in x] rtol = 0.01      # measured 2e-3
+    end
 end
 
 @testset "cold compression in a strong field" begin
@@ -106,7 +160,7 @@ end
     set_initial_conditions!((x, y, z) -> (rho=1.0, vx=sinpi(2y), vy=sinpi(2z), vz=sinpi(2x), p=6e-7), sim)
     run!(sim; tmax=0.23, verbose=false)
     @test nrepaired(sim) == 0
-    @test all(>(0), view(sim.U, 6, Honghu.interior_box(sim.grid)...))
+    @test all(>(0), view(sim.hw.dual.K, 1, Honghu.interior_box(sim.grid)...))
 end
 
 @testset "a negative density is floored and counted" begin
@@ -250,7 +304,7 @@ end
 
 @testset "checkpoint" begin
     for field in (0.0, 3.0)
-        mk() = _P.cold_compression(; n=32, field, nscalars=0, dual_energy=DualEnergy())[1]
+        mk() = _P.cold_compression(; n=32, field, dual_energy=DualEnergy())[1]
         a = mk()
         foreach(_ -> step!(a), 1:5)
         file = joinpath(mktempdir(), "dual.honghu")
@@ -258,9 +312,9 @@ end
         b = mk()
         load_checkpoint!(b, file)
         foreach(_ -> (step!(a); step!(b)), 1:5)
-        @test a.U == b.U
-        # a run with one scalar has as many rows: only the flag tells the entropy from it
-        plain = _P.cold_compression(; n=32, field, nscalars=1)[1]
+        @test a.U == b.U && a.hw.dual.K == b.hw.dual.K
+        # the state has the same rows without the entropy: the flag tells the two files apart
+        plain = _P.cold_compression(; n=32, field)[1]
         @test size(plain.U) == size(a.U)
         @test_throws "holds the entropy" load_checkpoint!(plain, file)
         save_checkpoint(plain, file)

@@ -202,17 +202,17 @@ The pressure is too small to act, so each parcel keeps its velocity and moves fr
 
 | method | $n$ | min $K/K_0$ | max $K/K_0$ | wrong cells | floor repairs | energy change |
 |:---|---:|---:|---:|---:|---:|---:|
-| total energy only | 64 | 0.455 | $1.7\times10^{26}$ | 64 | 960 | $5.5\times10^{-6}$ |
-| total energy only | 128 | 0.0449 | $1.7\times10^{26}$ | 128 | 1926 | $1.2\times10^{-5}$ |
-| total energy only | 256 | 0.00227 | $1.7\times10^{26}$ | 252 | 3894 | $3.8\times10^{-6}$ |
+| total energy only | 64 | 0.455 | $1.7\times10^{26}$ | 64 | 886 | $5.5\times10^{-6}$ |
+| total energy only | 128 | 0.0449 | $1.7\times10^{26}$ | 128 | 1778 | $1.2\times10^{-5}$ |
+| total energy only | 256 | 0.00227 | $1.7\times10^{26}$ | 252 | 3604 | $3.8\times10^{-6}$ |
 | Quokka's method | 64 | 0.953 | $2.3\times10^{3}$ | 6 | 0 | $3.9\times10^{-4}$ |
 | Quokka's method | 128 | 0.958 | 603 | 4 | 0 | $-7.8\times10^{-5}$ |
 | Quokka's method | 256 | 0.0621 | 156 | 8 | 0 | $-4.5\times10^{-5}$ |
-| `DualEnergy(eta = 1e-3)` | 64 | 0.955 | $2.1\times10^{3}$ | 4 | 0 | $1.2\times10^{-4}$ |
-| `DualEnergy(eta = 1e-3)` | 128 | 0.987 | 432 | 2 | 0 | $-1.8\times10^{-4}$ |
+| `DualEnergy(eta = 1e-3)` | 64 | 1 | $2.1\times10^{3}$ | 4 | 0 | $1.2\times10^{-4}$ |
+| `DualEnergy(eta = 1e-3)` | 128 | 1 | 432 | 2 | 0 | $-1.8\times10^{-4}$ |
 | `DualEnergy(eta = 1e-3)` | 256 | 0.394 | 111 | 6 | 0 | $-5.9\times10^{-5}$ |
-| `DualEnergy(eta = 3e-3)` | 64 | 0.966 | $1.6\times10^{3}$ | 2 | 0 | $-3.1\times10^{-4}$ |
-| `DualEnergy(eta = 3e-3)` | 128 | 0.99 | 264 | 2 | 0 | $-2.2\times10^{-4}$ |
+| `DualEnergy(eta = 3e-3)` | 64 | 1 | $1.6\times10^{3}$ | 2 | 0 | $-3.1\times10^{-4}$ |
+| `DualEnergy(eta = 3e-3)` | 128 | 1 | 303 | 2 | 0 | $-2.1\times10^{-4}$ |
 | `DualEnergy(eta = 3e-3)` | 256 | 1 | 1 | 0 | 0 | $-7.3\times10^{-5}$ |
 | `DualEnergy()` | 64 | 1 | 1 | 0 | 0 | $-1.1\times10^{-3}$ |
 | `DualEnergy()` | 128 | 1 | 1 | 0 | 0 | $-2.9\times10^{-4}$ |
@@ -224,10 +224,10 @@ At lower Mach numbers the default is not enough. The range of $K/K_0$, and in br
 
 | Mach | $n$ | total energy only | `DualEnergy()` | `DualEnergy(eta = 0.1)` |
 |---:|---:|---:|---:|---:|
-| 10 | 64 | 0.952 to 1.23 (4) | 0.952 to 1.23 (4) | 0.952 to 1.22 (4) |
+| 10 | 64 | 0.952 to 1.23 (4) | 0.952 to 1.23 (4) | 0.952 to 1.23 (4) |
 | 10 | 128 | 0.988 to 1.06 (0) | 0.988 to 1.06 (0) | 0.988 to 1.06 (0) |
-| 30 | 64 | 0.57 to 3.11 (38) | 0.57 to 3.10 (18) | 0.718 to 1 (2) |
-| 30 | 128 | 0.892 to 1.59 (20) | 0.892 to 1.59 (20) | 0.892 to 1.43 (6) |
+| 30 | 64 | 0.57 to 3.11 (38) | 0.57 to 3.10 (18) | 0.765 to 1 (2) |
+| 30 | 128 | 0.892 to 1.59 (20) | 0.892 to 1.59 (20) | 0.892 to 1.44 (6) |
 | 100 | 64 | 0.005 to $10^{24}$ (64) | 0.661 to 17.3 (4) | 1 to 1 (0) |
 | 100 | 128 | $10^{-4}$ to $10^{24}$ (90) | 0.164 to 7.03 (10) | 1 to 1 (0) |
 | 300 | 64 | 0.041 to $10^{25}$ (64) | 1 to 1 (0) | 1 to 1 (0) |
@@ -239,16 +239,16 @@ The price shows where there are shocks. The first table has Sod's tube (section 
 |:---|---:|---:|
 | total energy only | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
 | Quokka's method | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
-| `DualEnergy(eta = 3e-3)` | $1.6\times10^{-3}$ | $6.8\times10^{-3}$ |
-| `DualEnergy()` | $1.6\times10^{-3}$ | $8.2\times10^{-3}$ |
+| `DualEnergy(eta = 3e-3)` | $1.6\times10^{-3}$ | $7.2\times10^{-3}$ |
+| `DualEnergy()` | $1.6\times10^{-3}$ | $8.5\times10^{-3}$ |
 
 | Sedov blast | energy change, $32^3$ | $64^3$ | $128^3$ | shock front on the x axis, $128^3$ |
 |:---|---:|---:|---:|---:|
 | total energy only | $9\times10^{-13}$ | $-3\times10^{-14}$ | $7\times10^{-11}$ | 0.3532 |
-| `DualEnergy(eta = 1e-3)` | $-7.2\times10^{-5}$ | $-2.3\times10^{-5}$ | not run | not run |
-| `DualEnergy(eta = 3e-3)` | $-1.3\times10^{-3}$ | $-2.0\times10^{-3}$ | $-2.9\times10^{-3}$ | 0.3530 |
-| `DualEnergy(eta = 0.1)` | $-0.38$ | $-0.63$ | not run | not run |
-| `DualEnergy()` | $-1.2\times10^{-2}$ | $-2.3\times10^{-2}$ | $-3.9\times10^{-2}$ | 0.3514 |
+| `DualEnergy(eta = 1e-3)` | $4.9\times10^{-5}$ | $2.9\times10^{-4}$ | not run | not run |
+| `DualEnergy(eta = 3e-3)` | $-7.9\times10^{-4}$ | $-1.0\times10^{-3}$ | $-1.3\times10^{-3}$ | 0.3531 |
+| `DualEnergy(eta = 0.1)` | $-0.70$ | $-0.91$ | not run | not run |
+| `DualEnergy()` | $-1.1\times10^{-2}$ | $-2.0\times10^{-2}$ | $-3.5\times10^{-2}$ | 0.3515 |
 
 The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The changes with the total energy only are the round-off of the sum over the cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.
 
