@@ -224,9 +224,10 @@ end
         base = read(joinpath(PSCALAR, "inputs.toml"), String)
         inputs = joinpath(dir, "inputs.toml")
         off(text) = (write(inputs, text); inputs)
-        warned = (:warn, r"use_dual_energy = 0")
+        warned = (:warn, r"switches hydro.use_dual_energy off")
         for text in ("hydro.use_dual_energy = 0  # off", "[hydro]\nuse_dual_energy = 0",
-                     "hydro.use_dual_energy = 1\nhydro.use_dual_energy = 0")
+                     "hydro.use_dual_energy = 1\nhydro.use_dual_energy = 0",
+                     "hydro.use_dual_energy = false", "hydro.use_dual_energy = 0.0", "hydro.use_dual_energy = 2")
             x = @test_logs warned read_quokka(chk; inputs=off(base * "\n" * text * "\n"))
             @test x.eint === nothing && x.U == c.U
         end
@@ -235,11 +236,14 @@ end
         @test x.eint === nothing && x.xlo == c.xlo
         @test read_quokka(plt; inputs, internal_energy=true).eint == c.eint
         # as in Quokka the last value counts, and another table's name is another name
-        for text in ("hydro.use_dual_energy = 0\nhydro.use_dual_energy = 1", "[other]\nhydro.use_dual_energy = 0")
+        for text in ("hydro.use_dual_energy = 0\nhydro.use_dual_energy = 1", "[other]\nhydro.use_dual_energy = 0",
+                     "hydro.use_dual_energy = true", "[hydro]\n[zoom-region]\nuse_dual_energy = 0")
             @test (@test_logs read_quokka(plt; inputs=off(text))).eint == c.eint
         end
         @test (@test_logs read_quokka(plt; internal_energy=false)).eint === nothing
-        @test_logs (:warn, r"includes other.toml, which is not read") read_quokka(plt; inputs=off("FILE = other.toml"))
+        for text in ("FILE = other.toml", "#if (AMREX_SPACEDIM == 3)", "#endif", "[a b]")
+            @test_logs (:warn, r"lines that are not followed") read_quokka(plt; inputs=off(text))
+        end
         # the geometry may be in a table too
         write(inputs, "[geometry]\nprob_lo = [0, 0, 0]\nprob_hi = [2, 1, 1]\n")
         @test read_quokka(chk; inputs).xhi == (2.0, 1.0, 1.0)

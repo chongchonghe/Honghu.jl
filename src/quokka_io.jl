@@ -124,21 +124,26 @@ end
 
 # The parameters of a Quokka inputs file by their full names, as AMReX's ParmParse takes them:
 # `name = a b c` or `name = [a, b, c]`, a TOML `[table]` before the names in it, and the last
-# of several values. A file it includes is not followed.
+# of several values. What it does not follow, it names in a warning: a file included, an
+# `#if` and its branches, `ParmParse.unset`, and a bracketed line that is no table.
 function _inputs_table(path)
-    table, prefix = Dict{String,Vector{String}}(), ""
+    table, prefix, skipped = Dict{String,Vector{String}}(), "", String[]
     for line in eachline(path)
         s = strip(first(split(line, '#')))
-        t = match(r"^\[\s*([A-Za-z_][\w.]*)\s*\]$", s)
-        if t !== nothing
-            prefix = t[1] * "."
-            continue
+        if occursin(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b", line)
+            push!(skipped, strip(line))
+        elseif startswith(s, '[')
+            t = match(r"^\[\s*([A-Za-z_\"][\w.\"-]*)\s*\]$", s)
+            t === nothing ? push!(skipped, s) : (prefix = replace(t[1], '"' => "") * ".")
+        else
+            m = match(r"^([\w.\"-]+)\s*=\s*(.*)$", s)
+            m === nothing && continue
+            m[1] in ("FILE", "ParmParse.unset") && push!(skipped, s)
+            table[prefix*replace(m[1], '"' => "")] = split(replace(m[2], r"[\[\],\"]" => " "))
         end
-        m = match(r"^([\w.]+)\s*=\s*(.*)$", s)
-        m === nothing && continue
-        m[1] == "FILE" && @warn "$path includes $(m[2]), which is not read"
-        table[prefix*m[1]] = split(replace(m[2], r"[\[\],\"]" => " "))
     end
+    isempty(skipped) || @warn "$path has lines that are not followed, so check the box and " *
+                              "hydro.use_dual_energy: $(join(skipped, "; "))"
     return table
 end
 
@@ -154,7 +159,11 @@ end
 
 # Whether the inputs switch Quokka's dual energy off (on by default). The internal energy in the
 # output of such a run was never matched to the total energy, and lacks the heat of shocks.
-_inputs_no_dual_energy(table) = get(table, "hydro.use_dual_energy", ["1"]) == ["0"]
+# Quokka takes 1 as on, and ParmParse reads `true` as 1.
+function _inputs_no_dual_energy(table)
+    v = lowercase(join(get(table, "hydro.use_dual_energy", ["1"]), " "))
+    return !(v in ("true", "t") || tryparse(Float64, v) == 1)
+end
 
 # --- the cuboid ---------------------------------------------------------------
 
@@ -380,7 +389,7 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     unmatched = cfile !== nothing && internal_energy === nothing && _inputs_no_dual_energy(table)
     ceint = unmatched || internal_energy === false ? nothing : cfile
     if unmatched
-        @warn "$inputs has hydro.use_dual_energy = 0: the internal energy in $dir lacks the heat of " *
+        @warn "$inputs switches hydro.use_dual_energy off: the internal energy in $dir lacks the heat of " *
               "shocks and is not used, so the temperature can be wrong in cold, fast-moving gas"
     end
 
