@@ -157,6 +157,13 @@ end
     @test box("geometry.prob_lo = 0 0 -1\ngeometry.prob_hi = 2. 1. 1.") == want
     @test box("[geometry]\nprob_lo = [\n  0, 0,\n  -1]\nprob_hi = [2, 1, 1]\n[other]\nprob_hi = [3, 3, 3]") == want
     @test box("geometry.prob_lo = \\\n[0, 0, -1]\ngeometry.prob_hi = # upper corner\n[2, 1, 1]") == want
+    # another table's names are its own, whatever its name looks like
+    known = "[geometry]\nprob_lo = [0, 0, -1]\nprob_hi = [2, 1, 1]\n"
+    @test box(known * "[zoom.\"a b\"]\nprob_lo = [5, 5, 5]") == want
+    @test (@test_logs (:warn, r"not followed") box(known * "[a b]\nprob_lo = [5, 5, 5]")) == want
+    # a comment in Latin-1
+    write(file, "$key = 1  # ", 0xe9, " on by default\n")
+    @test !Honghu._inputs_no_dual_energy(Honghu._inputs_table(file))
     @test_throws "no geometry.prob_lo: pass xlo" box("amr.v = 0")
     @test_throws "2*1 1 1 is not three numbers: pass xlo" box("geometry.prob_lo = 0 0 0\ngeometry.prob_hi = 2*1 1 1")
     for text in ("FILE = other.toml", "#if (AMREX_SPACEDIM == 3)", "#ifdef AMREX_USE_GPU", "#endif", "[a b]")

@@ -140,9 +140,9 @@ function _quokka_gamma(dir, meta)
     return gamma
 end
 
-# The parts of an inputs file: a quoted string, a comment, a continued line, the end of a line,
-# a sign, a word.
-const _INPUTS_TOKEN = r"\"[^\"\n]*\"|#[^\n]*|\\\r?\n|\n|[=\[\],]|[^\s=\[\],\"\\#]+"
+# The parts of an inputs file: a comment, a continued line, the end of a line, a sign, a word,
+# which may have quoted parts.
+const _INPUTS_TOKEN = r"#[^\n]*|\\\r?\n|\n|[=\[\],]|(?:\"[^\"\n]*\"|[^\s=\[\],\"\\#])+"
 # The comments that AMReX takes for a condition.
 const _INPUTS_CONDITION = r"^#\s*((el)?if\s+\(?\s*AMREX_SPACEDIM|ifn?def\s+\w+\s*$|else\s*$|endif\s*$)"
 
@@ -153,7 +153,9 @@ const _INPUTS_CONDITION = r"^#\s*((el)?if\s+\(?\s*AMREX_SPACEDIM|ifn?def\s+\w+\s
 # bracketed line that is no table.
 function _inputs_table(path::String)
     table, prefix, name, skipped = Dict{String,Vector{String}}(), "", "", String[]
-    tokens = String[m.match for m in eachmatch(_INPUTS_TOKEN, read(path, String))]
+    # a regex stops at a byte that is not UTF-8, as in an old comment
+    text = replace(read(path, String), !isvalid => '?')
+    tokens = String[m.match for m in eachmatch(_INPUTS_TOKEN, text)]
     newline, depth, last = true, 0, ""      # at the start of a line; brackets open; the token before
     q = 1
     while q <= length(tokens)
@@ -171,8 +173,9 @@ function _inputs_table(path::String)
                 tokens[q][1] == '#' || push!(line, tokens[q])
             end
             if length(line) == 2 && line[2] == "]" && line[1] != "]"
-                prefix = strip(line[1], '"') * "."
+                prefix = replace(line[1], '"' => "") * "."
             else
+                prefix = "[?]."         # the names below are not those of the table before
                 push!(skipped, "[" * join(line, " "))
             end
             name, last = "", "]"
@@ -182,11 +185,11 @@ function _inputs_table(path::String)
                 depth = max(0, depth + (token == "[" ? 1 : -1))
             elseif token != "=" && token != ","
                 if q < length(tokens) && tokens[q+1] == "="
-                    name, depth = prefix * strip(token, '"'), 0
+                    name, depth = prefix * replace(token, '"' => ""), 0
                     table[name] = String[]
                     token in ("FILE", "ParmParse.unset") && push!(skipped, "$token = $(get(tokens, q + 2, ""))")
                 elseif !isempty(name)
-                    push!(table[name], strip(token, '"'))
+                    push!(table[name], replace(token, '"' => ""))
                 end
             end
             last = token
