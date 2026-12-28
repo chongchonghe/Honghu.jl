@@ -26,7 +26,8 @@ Fields:
   - `U` : the conserved state of the interior cells, `(NHYDRO + nscalars, nx, ny, nz)`:
     density, momentum, total energy, then the conserved scalar densities `rho X_s`
   - `eint` : Quokka's internal energy density, `(nx, ny, nz)`, for the entropy of a
-    [`DualEnergy`](@ref); `nothing` from a plotfile without `gasInternalEnergy`
+    [`DualEnergy`](@ref); `nothing` from a plotfile without `gasInternalEnergy`, and
+    with `inputs` that switch Quokka's dual energy off
   - `n`, `xlo`, `xhi` : the cuboid's cell counts and physical extent, the
     `n`, `xlo` and `xhi` of the `Simulation` to load it into
   - `cell_lo` : the cuboid's first cell in the Quokka domain, counted from 1
@@ -136,6 +137,11 @@ function _inputs_geometry(path)
     (lo === nothing || hi === nothing) && error("$path has no geometry.prob_lo and geometry.prob_hi")
     return lo, hi
 end
+
+# Whether the inputs file switches Quokka's dual energy off (on by default). The internal energy
+# in the output of such a run was never matched to the total energy, and lacks the heat of shocks.
+_inputs_no_dual_energy(path) =
+    any(l -> occursin(r"^\s*hydro\.use_dual_energy\s*=\s*0\s*(#.*)?$", l), eachline(path))
 
 # --- the cuboid ---------------------------------------------------------------
 
@@ -271,7 +277,7 @@ function _quokka_components(h, ncomp, dir, nscalars)
     isempty(left) || @warn "$dir has fields that are not read: $(join(left, ", "))"
     e = findfirst(==("gasInternalEnergy"), names)
     e === nothing && @warn "$dir has no internal energy (gasInternalEnergy): it is taken as the " *
-                           "total less the kinetic energy, so the temperature will be wrong in " *
+                           "total less the kinetic energy, so the temperature can be wrong in " *
                            "cold, fast-moving gas. A checkpoint of the run has it."
     return indexin(want, names) .- 1, ns, e === nothing ? nothing : e - 1
 end
@@ -322,8 +328,13 @@ Quokka's dual-energy scheme evolves the internal energy, Honghu's
 [`DualEnergy`](@ref) an entropy. The snapshot keeps the internal energy, and loading
 it into a simulation with `DualEnergy` computes the entropy from it. A checkpoint
 always holds it. A plotfile may not (`gasInternalEnergy`): the total less the kinetic
-energy then stands in, with a warning, since that difference is wrong in cold,
-fast-moving gas.
+energy then stands in, with a warning. That difference carries the round-off of the
+total energy, a relative error of about `1e-16 M^2` at Mach `M` in a file in double
+precision and `1e-7 M^2` in single.
+
+A run with `hydro.use_dual_energy = 0` never matches its internal energy to the total,
+so it lacks the heat of shocks and viscosity. The file does not say so: pass the run's `inputs`, for a
+plotfile too, and the internal energy is left out, with a warning.
 
 What is not read:
 
@@ -347,7 +358,13 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     h.finest > 0 && @warn "$dir has $(h.finest + 1) levels; reading level 0 only"
     parts = filter(p -> endswith(p, "_particles") && isdir(joinpath(dir, p)), readdir(dir))
     isempty(parts) || @warn "$dir holds particles ($(join(parts, ", "))), which are not read"
-    comps, ns, ceint = _quokka_components(h, v.ncomp, dir, nscalars)
+    comps, ns, cfile = _quokka_components(h, v.ncomp, dir, nscalars)
+    unmatched = cfile !== nothing && inputs !== nothing && _inputs_no_dual_energy(inputs)
+    ceint = unmatched ? nothing : cfile
+    if unmatched
+        @warn "$inputs has hydro.use_dual_energy = 0: the internal energy in $dir lacks the heat of " *
+              "shocks and is not used, so the temperature can be wrong in cold, fast-moving gas"
+    end
 
     dlo = reduce((a, b) -> min.(a, b), first.(v.boxes))
     dhi = reduce((a, b) -> max.(a, b), last.(v.boxes))

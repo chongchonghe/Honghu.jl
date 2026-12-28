@@ -157,7 +157,9 @@ end
                                     lo::NTuple{3,Int}) where {T}
     @inbounds begin
         rho, E, e = U[IRHO, i, j, k], U[IEGAS, i, j, k], eint[i-lo[1]+1, j-lo[2]+1, k-lo[3]+1]
-        ekin = (U[IMX, i, j, k]^2 + U[IMY, i, j, k]^2 + U[IMZ, i, j, k]^2) / (2rho)
+        # by the velocities, as in `_choose_energy`
+        vx, vy, vz = U[IMX, i, j, k] / rho, U[IMY, i, j, k] / rho, U[IMZ, i, j, k] / rho
+        ekin = rho * (vx * vx + vy * vy + vz * vz) / 2
         if (rho > 0) & (e > 0) & !(E - ekin > T(_QUOKKA_ETA) * E)
             K[1, i, j, k] = _entropy(rho, pressure(eos, rho, e), _rho_gm1(rho, gm1))
             U[IEGAS, i, j, k] = ekin + e

@@ -93,7 +93,7 @@ end
     end
     @test_throws "no field gasEnergy" edited(d -> sub(d, "Header", "gasEnergy" => "E"), "plt0000004")
     # derived fields whose names begin alike are not those
-    s = @test_logs (:warn, r"not read: radial_velocity") (:warn, r"no internal energy.*wrong in cold") edited(d -> sub(d, "Header", "gasInternalEnergy" => "radial_velocity"), "plt0000004")
+    s = @test_logs (:warn, r"not read: radial_velocity") (:warn, r"no internal energy.*can be wrong in cold") edited(d -> sub(d, "Header", "gasInternalEnergy" => "radial_velocity"), "plt0000004")
     @test s.U == read_quokka(joinpath(BLAST, "plt0000004")).U && s.eint === nothing
     # a scalar that the problem has named cannot be told from a derived field
     s = @test_logs (:warn, r"not read: metals") (:warn, r"no internal energy") edited(d -> sub(d, "Header", "gasInternalEnergy" => "metals"), "plt0000004")
@@ -168,7 +168,7 @@ end
     s.U[5, :, :, :] .= s.U[1, :, :, :] .* v^2 ./ 2 .+ e0
     s.eint .= e0
     make(; T=Float64, kw...) = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, nscalars=s.nscalars, T,
-                                          eos=IdealGas(gamma=gamma), boundaries=Boundaries(Periodic()), kw...)
+                                          eos=IdealGas(gamma=T(gamma), cv=one(T)), boundaries=Boundaries(Periodic()), kw...)
     inner(A, g) = A[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]
     K(sim) = inner(sim.hw.dual.K, sim.grid)[1, :, :, :]
     want = (gamma - 1) .* e0 ./ s.U[1, :, :, :] .^ gamma
@@ -194,13 +194,39 @@ end
     s.U[1, :, :, :] .= 1; s.U[2, :, :, :] .= v; s.U[5, :, :, :] .= v^2 / 2 + e0
     a = load_quokka!(make(dual_energy=DualEnergy()), s)
     foreach(_ -> step!(a), 1:3)
-    @test maximum(abs.(K(a) .- (gamma - 1) * e0)) < 1e-10
+    @test maximum(abs.(K(a) .- (gamma - 1) * e0)) < 1e-14       # round-off: 2e-16 measured
+    # In Float32 the squares of the momenta of thin gas in CGS units underflow
+    thin = make(T=Float32, dual_energy=DualEnergy(), floors=Floors(rho=1e-35, pressure=1e-35))
+    rho, u, e = 1.0f-27, 1.0f6, 1.0f-18                         # e is 2e-3 of the kinetic energy
+    s32 = read_quokka(joinpath(PSCALAR, "plt0000004"); T=Float32)
+    for f in (1.0f0, 0.1f0)                                     # above and below the threshold
+        s32.U[1, :, :, :] .= rho; s32.U[2, :, :, :] .= rho * u; s32.U[3:end, :, :, :] .= 0
+        s32.U[5, :, :, :] .= rho * u^2 / 2 + f * e
+        s32.eint .= f * e
+        load_quokka!(thin, s32)
+        @test inner(thin.U, thin.grid)[5, :, :, :] ≈ s32.U[5, :, :, :] rtol = 4eps(Float32)
+        f == 1 && @test all(iszero, K(thin))
+        # round-off of `exp` of a logarithm of about -40
+        f == 1 || @test K(thin) ≈ fill(Float32((gamma - 1) * Float64(f * e) / Float64(rho)^gamma), s.n) rtol = 1e-4
+        k = K(thin)
+        step!(thin)
+        f == 1 || @test K(thin) ≈ k rtol = 1e-5                  # kept, not reset from the energy
+    end
     # where the total energy can tell, it counts: this one's internal energy is out of step
     s.U[2, :, :, :] .= 1
     s.U[5, :, :, :] .= 3
     s.eint .= 100
     a = load_quokka!(make(dual_energy=DualEnergy()), s)
     @test inner(a.U, a.grid) == s.U && all(iszero, K(a))
+    # a run without dual energy never matched its internal energy to the total
+    mktempdir() do dir
+        off = joinpath(dir, "inputs.toml")
+        write(off, read(joinpath(PSCALAR, "inputs.toml"), String), "\nhydro.use_dual_energy = 0  # off\n")
+        for f in ("chk0000004", "plt0000004")
+            x = @test_logs (:warn, r"use_dual_energy = 0") read_quokka(joinpath(PSCALAR, f); inputs=off)
+            @test x.eint === nothing && x.U == c.U
+        end
+    end
 end
 
 @testset "Quokka: restart from a converted checkpoint" begin
