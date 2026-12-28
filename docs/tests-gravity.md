@@ -239,10 +239,10 @@ What gravity adds to a step, over 20 steps at $64^3$ on 8 threads (AMD EPYC 7413
 | | step without gravity | multigrid | FFT | auto | solves per step, auto |
 |:---|---:|---:|---:|---:|---:|
 | Jeans wave, periodic | 22.4 ms | 19.7 ms | 4.2 ms | 4.4 ms | 1 |
-| spherical collapse, isolated | 27.5 ms | 9.4 ms | 5.8 ms | below the noise, 1.5 ms | 0.05 |
+| spherical collapse, isolated | 27.5 ms | 9.4 ms | 5.8 ms | -1.5 ms | 0.05 |
 | Sedov blast, isolated | 17.7 ms | 70.3 ms | 11.9 ms | 11.7 ms | 1 |
 
-`:auto` is the cheapest or within the noise of it on each: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes these tables, and prints the error of the lattice's Green's function against half the integration step, at most $7\times10^{-14}$ on six grids up to 2048 cells long and 100 times flatter along one direction.
+Each time is one difference of two timings, so it can be off by a millisecond or two, and a cost near zero can come out negative. `:auto` is the cheapest on each to that accuracy: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes these tables, and prints the error of the lattice's Green's function against half the integration step, at most $7\times10^{-14}$ on six grids up to 2048 cells long and 100 times flatter along one direction.
 
 ## 8. What the unit tests check
 

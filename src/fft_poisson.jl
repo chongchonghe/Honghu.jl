@@ -16,7 +16,8 @@
 # For the last, Hockney & Eastwood sample the continuum's `-1/(4 pi r)`. The Green's
 # function here is the lattice's own (`_lattice_green`), so the answer solves the same
 # difference equations as the multigrid of James's method (`src/openbc.jl`) and a run
-# does not depend on which solver it uses beyond the multigrid's tolerance.
+# depends on which solver it uses only by the multigrid's tolerance and, isolated in 2D or 3D,
+# by what James's method approximates in its boundary values (about 1e-5 of the potential).
 #
 # The transforms are those of AbstractFFTs, whose methods come with the package of the
 # arrays: AMDGPU (rocFFT), CUDA (cuFFT), or on the CPU FFTW, which the user loads. The
@@ -299,10 +300,11 @@ heat kernel, which is a product over the directions,
 in the same sense (`V` the cell area), is taken off and its value added. The substitution
 `t = s exp(pi/2 sinh u)`, `s = min(dx)^2`, makes the trapezoidal rule converge
 exponentially in its step `h`. The error is largest far from the source, where the step in
-`ln t` is long, and `L G`, a second difference, hardly shows it there. At `h = 0.015` it is
-below 1e-13 of `G` for 2048 cubic cells and for 256 cells 100 times flatter along one
-direction (`docs/make_figures.jl gravity_solvers`); at twice that step the flat cells lose
-six digits.
+`ln t` is long, and `L G`, a second difference, hardly shows it there. Against half the
+step, `h = 0.015` is right to 1e-13 for 2048 cubic cells and for 256 cells 100 times flatter
+along one direction (`docs/make_figures.jl gravity_solvers`), and twice the step is wrong by
+5e-9 on the flat ones (`test/test_gravity.jl`). `G(0)` on cubic cells is Watson's integral
+to 1e-13, the cut-offs of `u` included.
 """
 function _lattice_green(n::NTuple{3,Int}, dx::NTuple{3,Float64}; h::Float64=0.015)
     active = ntuple(d -> n[d] > 1, 3)
