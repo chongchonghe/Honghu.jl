@@ -94,7 +94,7 @@ pc = Honghu.CGS.parsec
 file, s = quokka_to_checkpoint("run1/chk0766219", "restart"; inputs = "TallBoxSf.in",
                                center = [500pc, 500pc, 0.0], box_size = 64)
 sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars,
-                 eos = IdealGas(gamma = s.gamma))  # and the run's other physics
+                 eos = IdealGas(gamma = 5 / 3))  # the gamma and the other physics of the run
 load_checkpoint!(sim, file)
 ```
 
@@ -112,7 +112,8 @@ from 1 (AMReX's index plus 1); floats are coordinates: the size is
 rounded to whole cells and the corner to the nearest cell face, and `s.xlo` and
 `s.xhi` give the box that was read. Without them the whole domain is read. Not read are derived plotfile
 fields, AMR levels above 0 and particles; radiation, dust, magnetic fields and isothermal runs are refused. A `gamma` other than
-Quokka's gives a warning.
+Quokka's gives a warning, and so does output of before December 2026, which does not say its
+`gamma`: check yourself that such a run was not isothermal.
 The checkpoint loads only into a simulation without particles and turbulence
 driving; `load_quokka!` also takes one that has them. Either way the snapshots of
 `run!` start at `data_00000.vti`.

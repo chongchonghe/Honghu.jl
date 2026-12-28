@@ -1,8 +1,8 @@
-# Reading Quokka checkpoints and plotfiles, from the smallest output that has everything the
-# reader meets: data/quokka/mini is PassiveScalar of Quokka 25.03 (commit ee7e2ed) on 8 x 4 x 4
+# Reading Quokka checkpoints and plotfiles. data/quokka/mini is real output of the smallest size: PassiveScalar of Quokka 25.03 (commit ee7e2ed) on 8 x 4 x 4
 # cells in 2 boxes, written by 2 MPI ranks to 2 files, with one scalar. It holds the checkpoint
-# and the plotfile of step 2 and the inputs file. States are compared exactly: the reader
-# copies values and does no arithmetic on them.
+# and the plotfile of step 2 and the inputs file. It varies along x only and has a
+# box per file, so the finding of a value in the files is tested on data/quokka/cells, written by make_cells.jl.
+# States are compared exactly: the reader copies values and does no arithmetic on them.
 #
 # This file is to take about a second in the suite, where compilation is all that counts. So the
 # tests, which run once, are interpreted, as a module of their own; what needs neither the full
@@ -60,6 +60,17 @@ read_at(dir; T=Float64, corner=nothing, box_size=nothing, xlo=nothing, xhi=nothi
     f32 = read_at(QPLT; T=Float32)
     @test every(q -> f32.U[q] == Float32(p.U[q]), 1:length(p.U))
 
+    # In `cells` a value says its component and cell, in boxes split along y and z, three of them in
+    # one file, and the last in Float32 with ghost cells: a wrong offset, stride or box shows.
+    value(q, i, j, k) = 1000q + 100i + 10j + k
+    dir = joinpath(@__DIR__, "data", "quokka", "cells")
+    for (corner, n) in (([1, 1, 1], (3, 4, 6)), ([2, 2, 2], (2, 2, 3)), ([1, 4, 5], (1, 1, 2)))
+        w = @test_logs (:warn, r"does not say its gamma") read_at(dir; xlo=0, xhi=1, corner, box_size=n)
+        at(q, I) = value(q, I[1] + corner[1] - 2, I[2] + corner[2] - 2, I[3] + corner[3] - 2)
+        @test w.n == n && every(q -> every(I -> w.U[q+1, I] == at(q, I), CartesianIndices(n)), 0:4)
+        @test every(I -> w.eint[I] == at(5, I), CartesianIndices(n))
+    end
+
     # the forms a cuboid comes in, on 16 x 8 x 24 cells of 0.1 from 0: the first cell, and the counts
     N, dx = (16, 8, 24), (0.1, 0.1, 0.1)
     region(corner, center, box_size) = Honghu._quokka_region(N, (0.0, 0.0, 0.0), dx, corner, center, box_size)
@@ -114,7 +125,7 @@ end
     mkdir(joinpath(amr, "Star_particles"))
     @test (@test_logs (:warn, r"2 levels") (:warn, r"Star_particles") read_quokka(amr)).step == 2
     @test_throws "isothermal" Honghu._quokka_gamma("chk", "eos:\n  gamma: 1\n  cs_isothermal: 1\n")
-    @test Honghu._quokka_gamma("chk", "eos:\n  backend: multigamma\n") === nothing
+    @test (@test_logs (:warn, r"does not say its gamma") Honghu._quokka_gamma("chk", "")) === nothing
     @test_throws "no geometry" read_quokka(QCHK)
     @test_throws ArgumentError read_quokka(@__DIR__)
 end
@@ -128,7 +139,8 @@ end
     # as in Quokka: 1 is on, the last value counts, a table's names have its prefix, and
     # several definitions may share a line
     @test every(off, ("$key = 0  # off", "[hydro]\nuse_dual_energy = 0", "$key = 1\n$key = 0", "$key = false",
-                    "$key = 0.0", "$key = 2", "amr.v = 0 $key = 0"))
+                    "$key = 0.0", "$key = 2", "amr.v = 0 $key = 0",
+                      "amr.derived_vars = []\n[hydro]\nuse_dual_energy = 0"))
     @test every(!off, ("", "$key = 0\n$key = 1", "[other]\n$key = 0", "$key = true", "$key = 1 amr.v = 0",
                      "[hydro]\n[zoom-region]\nuse_dual_energy = 0", "# $key = 0"))
     box(text) = Honghu._inputs_geometry(table(text), file)
@@ -163,7 +175,11 @@ end
     @test same(a) && (a.t, a.dt, a.step) == (s.t, s.dt, 2)
     @test run_id(a) != old && isempty(a.run.history) && a.run.written == 0
     @test every(I -> iszero(K(a, I)), cells)       # the total energy can tell the internal one: it counts
-    @test_logs (:warn, r"gamma = 1.4, the simulation 1.6") Honghu._check_gamma(make(gamma=1.6), s.gamma)
+    @test_logs (:warn, r"gamma = 1.4, the simulation 1.6") load_quokka!(make(gamma=1.6), s)
+    @test_throws "already begun" Honghu._check_undriven((; step=0))
+    @test Honghu._check_undriven((; step=-1)) && Honghu._check_undriven(nothing)
+    # the forms that take a path and the keywords of `read_quokka`
+    @test same(load_quokka!(make(), QCHK; inputs=QINPUTS))
     for other in (make(n=(4, 4, 4)), make(xhi=(2.0, 1.0, 1.0)), make(nscalars=0))
         @test_throws ArgumentError load_quokka!(other, s)
     end
@@ -192,10 +208,11 @@ end
     @test y.U == x.U && nrepaired(y) == 0
     # converting again keeps the first file, which is of another run; without the internal
     # energy the entropy is left to the total energy, whatever the simulation held before
-    none = read_quokka(QPLT; internal_energy=false)
-    again, _ = quokka_to_checkpoint(none, joinpath(dir, "c"))
+    again, none = quokka_to_checkpoint(QCHK, joinpath(dir, "c"); inputs=QINPUTS, internal_energy=false)
+    @test none.eint === nothing && none.n == s.n
     @test again == file && length(readdir(dir)) == 3
     load_checkpoint!(a, again)
+    @test_logs (:warn, r"gamma = 1.4, the simulation 1.6") load_checkpoint!(make(gamma=1.6), again)
     @test every(I -> iszero(K(a, I)), cells)
 
     # In Float32 the squares of the momenta of thin gas in CGS units underflow. Below 1e-3 of the total

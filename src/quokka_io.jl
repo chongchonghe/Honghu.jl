@@ -135,6 +135,8 @@ function _quokka_gamma(dir, meta)
     gamma = m === nothing ? nothing : tryparse(Float64, m[1])
     gamma == 1 && throw(ArgumentError(
         "$dir is of an isothermal run (gamma = 1), whose energies Quokka does not evolve: it is not read"))
+    gamma === nothing && @warn "$dir does not say its gamma, which Quokka writes since December 2026: give " *
+                               "the simulation that of the run, and do not use this if it was isothermal (gamma = 1)"
     return gamma
 end
 
@@ -145,19 +147,22 @@ end
 # `ParmParse.unset`, and a bracketed line that is no table.
 function _inputs_table(path::String)
     table, prefix, name, skipped = Dict{String,Vector{String}}(), "", "", String[]
+    depth = 0                   # of the brackets of a value
     directive = r"^\s*#\s*((el)?if\s+\(?\s*AMREX_SPACEDIM|ifn?def\s+\w+\s*$|else\s*$|endif\s*$)"
     for line in eachline(path)
         occursin(directive, line) && (push!(skipped, strip(line)); continue)
         s = strip(first(split(line, '#')))
-        if startswith(s, '[') && (isempty(name) || !isempty(table[name]))     # not a value
+        if depth <= 0 && startswith(s, '[')
             t = match(r"^\[\s*([A-Za-z_\"][\w.\"-]*)\s*\]$", s)
             t === nothing ? push!(skipped, s) : (prefix = replace(t[1], '"' => "") * ".")
             continue
         end
-        tokens = [String(m.match) for m in eachmatch(r"\"[^\"]*\"|=|[^\s\[\]=,\"\\]+", s)]
+        tokens = [String(m.match) for m in eachmatch(r"\"[^\"]*\"|[=\[\]]|[^\s\[\]=,\"\\]+", s)]
         for (q, token) in enumerate(tokens)
-            token == "=" && continue
-            if get(tokens, q + 1, "") == "="
+            if token in ("=", "[", "]")
+                depth += (token == "[") - (token == "]")
+            elseif get(tokens, q + 1, "") == "="
+                depth = 0
                 name = prefix * strip(token, '"')
                 table[name] = String[]
                 token in ("FILE", "ParmParse.unset") && push!(skipped, s)
@@ -256,25 +261,31 @@ function _fab_header(io)
     return nbytes, order[1] == 1 && nbytes > 1, lo, hi
 end
 
+# The boxes read at once, which bounds the open files: Quokka may write one per MPI process.
+const _READ_BATCH = 256
+
 # Read the cuboid `[rlo, rhi]` (0-based, inclusive): component `comps[r]` into row `r` of `U`, and
 # `ceint`, unless `nothing`, into `e`. Each thread takes a run of boxes and has a handle of its
-# own on every file of them, opened here and not in the threads: on one of Setonix's file systems
-# threads that open one file at the same time stall for 5 s, where the reads themselves do not.
+# own on every file of them. This thread opens them all: on one of Setonix's file systems an
+# `open` in several threads, even one after the other, stalls for 5 s, where the reads do not.
 function _read_boxes!(U, e, v, rlo, rhi, comps::Vector{Int}, ceint::Union{Nothing,Int})
     met = [b for b in eachindex(v.boxes) if all(max.(v.boxes[b][1], rlo) .<= min.(v.boxes[b][2], rhi))]
     sort!(met; by=b -> v.fabs[b])
-    nt = min(Threads.nthreads(), length(met))
-    runs = [met[1+(c-1)*length(met)÷nt:c*length(met)÷nt] for c in 1:nt]
-    handles = [Dict{String,IOStream}() for _ in runs]
-    try
-        for (run, files) in zip(runs, handles), b in run
-            get!(() -> open(v.fabs[b][1]), files, v.fabs[b][1])
+    for first in 1:_READ_BATCH:length(met)
+        batch = met[first:min(first + _READ_BATCH - 1, length(met))]
+        nt = min(Threads.nthreads(), length(batch))
+        runs = [batch[1+(c-1)*length(batch)÷nt:c*length(batch)÷nt] for c in 1:nt]
+        handles = [Dict{String,IOStream}() for _ in runs]
+        try
+            for (run, files) in zip(runs, handles), b in run
+                get!(() -> open(v.fabs[b][1]), files, v.fabs[b][1])
+            end
+            Threads.@threads for c in eachindex(runs)
+                _read_run!(U, e, runs[c], handles[c], v.fabs, v.boxes, rlo, rhi, comps, ceint)
+            end
+        finally
+            foreach(files -> foreach(close, values(files)), handles)
         end
-        Threads.@threads for c in eachindex(runs)
-            _read_run!(U, e, runs[c], handles[c], v.fabs, v.boxes, rlo, rhi, comps, ceint)
-        end
-    finally
-        foreach(files -> foreach(close, values(files)), handles)
     end
     return nothing
 end
@@ -427,7 +438,8 @@ What is not read:
   - particles, with a warning.
 
 Radiation, dust, magnetic fields and isothermal runs (gamma = 1, whose energies Quokka does
-not evolve) are refused. A checkpoint does not name its
+not evolve) are refused. Quokka writes `gamma` since December 2026; without it a warning
+says that an isothermal run cannot be told. A checkpoint does not name its
 components; it is read as Quokka's hydro layout, density, three momenta, total
 and internal energy, then scalars. Four or more variables after the first six may
 also be dust, so `nscalars`, their number, is then required.
@@ -531,9 +543,7 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
         "the snapshot has $(s.nscalars) scalars, the simulation $(sim.nscalars)"))
     has_radiation(sim) && throw(ArgumentError("a Quokka snapshot holds no radiation, the simulation has it"))
     has_mhd(sim) && throw(ArgumentError("a Quokka snapshot holds no magnetic field, the simulation has mhd = true"))
-    # The pattern number of the driver would be that of another time.
-    sim.turbulence === nothing || sim.turbulence.step < 0 || throw(ArgumentError(
-        "the turbulence driving of the simulation has already begun: load into a new Simulation"))
+    _check_undriven(sim.turbulence)
     _check_gamma(sim, s.gamma)
     U = _host_array(sim.U)
     _set_interior!(U, g, s.U)
@@ -548,6 +558,11 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
     enforce_state!(sim)
     return sim
 end
+
+# The pattern number of a driver that has begun would be that of another time.
+_check_undriven(driver) =
+    driver === nothing || driver.step < 0 || throw(ArgumentError(
+        "the turbulence driving of the simulation has already begun: load into a new Simulation"))
 
 # The energy is Quokka's, so another gamma makes another pressure of it. To Float32's round-off.
 _check_gamma(sim, gamma) =
@@ -577,7 +592,7 @@ pc = Honghu.CGS.parsec
 file, s = quokka_to_checkpoint("run1/chk0766219", "restart"; inputs = "TallBoxSf.in",
                                center = [500pc, 500pc, 0.0], box_size = 64)
 sim = Simulation(; n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars,
-                 eos = IdealGas(gamma = s.gamma))  # and the run's other physics
+                 eos = IdealGas(gamma = 5 / 3))  # the gamma and the other physics of the run
 load_checkpoint!(sim, file)
 ```
 
