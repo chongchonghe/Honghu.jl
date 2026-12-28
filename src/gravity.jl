@@ -1,10 +1,10 @@
 # Self-gravity: the Poisson equation `lap phi = 4 pi G rho` solved on the
 # simulation's grid, and the momentum and energy kicks `-rho grad phi`.
 #
-# The solver is chosen from the hydro boundaries as Quokka chooses it
-# (`calculateGpotAllLevels`): a periodic direction makes it multigrid, periodic
-# there and phi = 0 elsewhere; no periodic direction makes it James's method. With
-# `solver = :fft` or `:auto` one FFT solver (`fft_poisson.jl`) covers all three. The
+# The potential's boundaries follow the hydro ones as in Quokka
+# (`calculateGpotAllLevels`): with a periodic direction, periodic there and phi = 0
+# elsewhere; with none, isolated. One FFT solver (`fft_poisson.jl`) covers them all;
+# with `solver = :multigrid` the isolated ones are James's method (`openbc.jl`). The
 # kick is Quokka's `applyPoissonGravityAtLevel`. Where it is applied is not: Quokka
 # solves once after the step and kicks a full dt, Honghu kicks dt/2 before the
 # advance and dt/2 after it (Strang), around the user's `strang_sources`. A kick
@@ -36,7 +36,7 @@ rest of the step.
 boundaries follow the hydro ones, as in Quokka: with any periodic direction the
 potential is periodic there and zero on the other faces (on a fully periodic box
 the source is `4 pi G (rho - mean rho)` and `phi` has zero mean); with none it is
-the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
+the isolated potential.
 
 `solver` chooses how the Poisson equation is solved:
 

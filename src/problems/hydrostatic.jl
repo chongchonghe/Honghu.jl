@@ -156,7 +156,7 @@ isothermal Lane-Emden equation, integrated at setup. The hot medium is in hydros
 equilibrium in the potential of the sphere and itself, as if the box were a sphere,
 and fills the cube `[-box R, box R]^3`. The gas is an ideal gas with `gamma` close to 1,
 isothermal to first order; the boundaries are isolated for gravity, and their ghost
-cells hold the equilibrium state. `n` must be a multiple of 8 (James's method). `tmax`
+cells hold the equilibrium state. `n` must be a multiple of 8 with `solver = :multigrid`. `tmax`
 is `crossings` sound-crossing times `R / c_s` of the sphere. Use
 [`bonnor_ebert_measures`](@ref) for the measures. The reconstruction is [`PLM`](@ref)
 unless chosen, as in [`isothermal_atmosphere`](@ref).

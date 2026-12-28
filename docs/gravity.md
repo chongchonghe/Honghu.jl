@@ -57,11 +57,11 @@ which a trapezoidal rule in a stretched $t$ gives to $10^{-13}$, measured agains
 
 `SelfGravity(solver = ...)` chooses:
 
-- `:multigrid`, the default, needs no other package.
+- `:auto`, the default, keeps the previous potential for as long as it meets the tolerance for the current density, and solves by FFT when it does not. The previous potential solves $L\phi = f_{\rm old}$, so its residual for the current density is $f - f_{\rm old}$: the test is $4\pi G\max|\rho - \rho_{\rm old}| \le \max(\epsilon_a, \epsilon_r\|f_{\rm old}\|_\infty)$, one reduction and no Laplacian. $\rho_{\rm old}$ is the density of the last solve, not of the last step, so slow changes add up until they pass the tolerance. With `warm_start = false`, which `:auto` resolves to with gravitating particles, no potential is kept and `:auto` is `:fft`.
 - `:fft` solves by FFT whenever the density has changed. It takes any grid size, where the multigrid needs multiples of 8 for an isolated 3D box and slows down without a factor $2^k$.
-- `:auto` keeps the previous potential for as long as it meets the tolerance for the current density, and solves by FFT when it does not. The previous potential solves $L\phi = f_{\rm old}$, so its residual for the current density is $f - f_{\rm old}$: the test is $4\pi G\max|\rho - \rho_{\rm old}| \le \max(\epsilon_a, \epsilon_r\|f_{\rm old}\|_\infty)$, one reduction and no Laplacian. $\rho_{\rm old}$ is the density of the last solve, not of the last step, so slow changes add up until they pass the tolerance. With `warm_start = false`, which `:auto` resolves to with gravitating particles, no potential is kept and `:auto` is `:fft`.
+- `:multigrid` needs no other package, and is Quokka's method.
 
-The transforms come from the package of the arrays, through AbstractFFTs: rocFFT with AMDGPU and cuFFT with CUDA, loaded already in a run on a GPU, and FFTW on the CPU, which the script loads with `using FFTW` and gives its threads with `FFTW.set_num_threads(Threads.nthreads())`. On the three problems measured, on a GPU and on the CPU, `:auto` costs less than the multigrid ([On a GPU](performance.md#on-a-gpu), [The solvers compared](tests-gravity.md#the-solvers-compared)).
+The transforms come from the package of the arrays, through AbstractFFTs: rocFFT with AMDGPU and cuFFT with CUDA, loaded already in a run on a GPU, and FFTW on the CPU, which the script loads with `using FFTW` and gives its threads with `FFTW.set_num_threads(Threads.nthreads())`. `:auto` is the default because on the three problems measured, on a GPU and on the CPU, it costs less than the multigrid ([On a GPU](performance.md#on-a-gpu), [The solvers compared](tests-gravity.md#the-solvers-compared)).
 
 ### 2.5 The kick and the time step
 

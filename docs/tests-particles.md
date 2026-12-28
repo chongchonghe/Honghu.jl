@@ -50,7 +50,7 @@ A massless particle oscillates through a uniform body held static (frozen gas): 
 | Boundary conditions | isolated potential; outflow for the particle |
 | Evolution | three periods in fixed steps of $P/200$; the particle has no mass, so the potential is solved once, to `reltol = 1e-12` |
 | Reference | $x = A\sin\omega t$ with $\omega^2 = \tfrac43\pi G\rho$, $2\pi G\rho$, $4\pi G\rho$ in 3D, 2D, 1D, and $P = 2\pi/\omega$ |
-| Run | [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere)`(n = 32, dims = 3, gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, stepped with `step!(sim, P / 200)`; it returns the period $P$ in place of `tmax` |
+| Run | [`oscillation_in_sphere`](reference/problems.qmd#oscillation_in_sphere)`(n = 32, dims = 3, gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0, solver = :multigrid))`, stepped with `step!(sim, P / 200)`; it returns the period $P$ in place of `tmax` |
 
 By Gauss's law, the field inside a uniform body at distance $r$ from its centre is set by the mass within $r$ alone: $g = -GM(r)/r^2 = -\tfrac43\pi G\rho\,r$ in a sphere, $-2G\lambda(r)/r = -2\pi G\rho\,r$ in a cylinder, and $-4\pi G\rho\,x$ in a slab. Each is $-\omega^2 r$, so a particle released through the centre oscillates harmonically with the amplitude $A$ as long as $A$ is less than the radius; [`oscillation_omega2`](reference/problems.qmd#oscillation_omega2) gives $\omega^2$. With $G = \rho = 1$ the periods are 3.07, 2.51 and 1.77 in 3D, 2D and 1D. The period is measured from the times the particle crosses $x = 0$ moving in $+x$, interpolated within a step.
 

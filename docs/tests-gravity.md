@@ -72,7 +72,7 @@ Quokka's `SphericalCollapse`: a cold sphere falling in on itself, with isolated 
 | Boundary conditions | reflecting walls for the gas; the potential is isolated |
 | Evolution | $t = 0$ to 0.05 in fixed steps of $5\times10^{-5}\,(32/n)$ on $n^3$ cells, so $5\times10^{-5}$ at $32^3$, as Quokka's run (the problem's own Courant number is 0.25), and with PPM also in half these steps, to separate the time error; Poisson solve to `reltol = 1e-12` |
 | Reference | cold free fall, $\rho_c = \rho_0/\cos^6\beta$ with $t = (\beta + \sin\beta\cos\beta)/\sqrt{2GM/r_0^3}$; and, as the cross-check of the transliteration, Quokka's `SphericalCollapse` with `problem.num_particles = 0`, `hydro.reconstruction_order = 1`, `hydro.use_dual_energy = 0`, `poisson_reltol = 1e-12`, in `test/data/quokka` |
-| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(; n, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, or `reconstruction = PPM()`, stepped with `step!(sim, 5e-5 * 32 / n)` |
+| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(; n, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0, solver = :multigrid))`, or `reconstruction = PPM()`, stepped with `step!(sim, 5e-5 * 32 / n)` |
 
 For cold free fall, the sphere has $\rho_0 = 10$ and radius $r_0 = 0.5$; its pressure is small, $c_s^2/(GM/r_0) \approx 2\times10^{-3}$. Without pressure, a shell of a uniform sphere feels only the mass $M$ inside it, which does not change while shells do not cross, so every shell falls on the same time scale and the sphere stays uniform. A shell that starts at rest at $r_0$ obeys $\ddot r = -GM/r^2$, whose solution is
 
@@ -192,7 +192,7 @@ The sphere stays: at $64^3$ the central density has fallen by 3.4% and the radiu
 
 ## 6. Cost of a solve
 
-The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix), in ns of wall time per cell and solve:
+The same sequence of 40 densities from a run, solved starting from the previous potential (warm, what `solver = :multigrid` does without particles) and from zero (cold, Quokka's way and what it does with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix), in ns of wall time per cell and solve:
 
 | | warm: V-cycles | ns per cell | cold: V-cycles | ns per cell |
 |:---|---:|---:|---:|---:|
@@ -222,7 +222,7 @@ The three choices of [`SelfGravity`](reference/gravity.qmd#SelfGravity)`(solver 
 
 | | $L_1$ error of $\phi$, $32^3$ | $64^3$ | $128^3$ | $L_1$ error of $\lvert\mathbf g\rvert$, $32^3$ | $64^3$ | $128^3$ | $\max\lvert L\phi - f\rvert$, $128^3$ |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| James, multigrid (default; Quokka's method) | $3.61\times10^{-6}$ | $8.67\times10^{-7}$ | $1.99\times10^{-7}$ | $1.58\times10^{-4}$ | $3.78\times10^{-5}$ | $9.77\times10^{-6}$ | $1.3\times10^{-6}$ |
+| James, multigrid (Quokka's method) | $3.61\times10^{-6}$ | $8.67\times10^{-7}$ | $1.99\times10^{-7}$ | $1.58\times10^{-4}$ | $3.78\times10^{-5}$ | $9.77\times10^{-6}$ | $1.3\times10^{-6}$ |
 | FFT, lattice Green's function | $3.40\times10^{-6}$ | $9.54\times10^{-7}$ | $2.09\times10^{-7}$ | $1.57\times10^{-4}$ | $3.74\times10^{-5}$ | $9.56\times10^{-6}$ | $2.0\times10^{-12}$ |
 | FFT, continuum Green's function | $9.21\times10^{-6}$ | $2.54\times10^{-6}$ | $5.79\times10^{-7}$ | $2.52\times10^{-4}$ | $6.26\times10^{-5}$ | $1.61\times10^{-5}$ | $1.1\times10^{-1}$ |
 

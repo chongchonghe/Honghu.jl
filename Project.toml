@@ -62,9 +62,9 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 # a compute node never pays for the ~100-package plotting stack. Likewise HDF5:
 # `read_table` reads Quokka's HDF5 tables only once the user has loaded it, so the
 # HDF5 library is never loaded by a run that reads the CSV tables. AbstractFFTs is the
-# interface to the transforms of `SelfGravity(solver = :fft)`: FFTW, AMDGPU and CUDA each
+# interface to the transforms of `SelfGravity`'s default solver: FFTW, AMDGPU and CUDA each
 # load it, so a run on a GPU has it already, one on the CPU gets it with `using FFTW`, and
-# the default solver, multigrid, needs none of them.
+# `solver = :multigrid` needs none of them.
 [weakdeps]
 AbstractFFTs = "621f4979-c628-5d54-868e-fcf4e3e8185c"
 HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
@@ -99,7 +99,7 @@ ExplicitImports = "1.15"
 # 0.17 has `attrs` returning a dictionary of the attributes, which the extension reads.
 HDF5 = "0.17"
 # The test oracle of the multigrid, and the transforms of the FFT solver in the suite
-# (`test/test_gravity.jl`); a user who wants them on the CPU loads FFTW.
+# (`test/test_gravity.jl`); a run on the CPU with self-gravity loads it.
 FFTW = "1"
 # 0.9 and 0.10 both have the `@kernel`, `@index(Global, NTuple)` and `synchronize`
 # the extension (`KABackend`, the device path of the hydro sweep) uses.

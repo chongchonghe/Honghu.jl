@@ -1818,8 +1818,8 @@ function figure_turbulence()
         f()
         minimum(@elapsed(f()) for _ in 1:5)
     end
-    @printf("  64^3, %d modes, %d threads: a source call %.2f ms with the cached pattern, %.1f ms evaluating it (Quokka's way); a step %.1f ms\n",
-            length(d.modes), Threads.nthreads(), 1e3t[1], 1e3t[2], 1e3t[3])
+    @printf("  64^3, %d modes, %d threads: a source call %.1f wall ns per cell with the cached pattern, %.0f evaluating it (Quokka's way); a step %.0f\n",
+            length(d.modes), Threads.nthreads(), (1e9 .* t ./ 64^3)...)
 end
 
 # --- Dual energy: the entropy method beside the total energy alone and Quokka's method ---

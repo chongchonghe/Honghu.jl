@@ -746,8 +746,8 @@ _read_quokka(name) = permutedims(reduce(hcat, [parse.(Float64, split(l))
 # Quokka's order or with Strang kicks; the x line through y = z = -0.0375.
 function _collapse_line(dt, nsteps, order)
     sim, _ = _PG.spherical_collapse(n=16, reconstruction=PCM(), integrator=SSPRK2(),
-                                    riemann=QuokkaHLLC(),
-                                    gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+                                    riemann=QuokkaHLLC(),   # and Quokka's Poisson solver
+                                    gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
     for _ in 1:nsteps
         order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
     end
@@ -760,7 +760,7 @@ _reldiff(m, ref, w=axes(m, 1)) = [maximum(abs, m[w, c] .- ref[w, c+1]) / maximum
 
 @testset "gravity: the initial potential of SphericalCollapse is Quokka's" begin
     # James's method transliterated: block moments, margin, interpolation, maxorder 4
-    sim, _ = _PG.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+    sim, _ = _PG.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
     ref = _read_quokka("collapse32_init")
     @test maximum(abs, gravitational_potential(sim)[:, 16, 16] .- ref[:, 4]) < 1e-10 * maximum(abs, ref[:, 4])
 end
