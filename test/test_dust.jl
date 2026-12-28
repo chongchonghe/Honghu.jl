@@ -185,12 +185,40 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         @test temp(sim) ≈ 1e-9 rtol = 1e-6
         # A solve without a root keeps the old state: the radiation is not spent on the
         # kinetic energy, which the driver settles, and gives the dust its temperature.
-        s0 = dust_cell()
-        s = typeof(s0)(ntuple(i -> getfield(s0, i), 16)..., s0.work + 1e6, s0.Tstart)
+        s0 = dust_cell(; opacity=PowerLawOpacity(; kappa0=1.0, n=-0.5))
+        s = typeof(s0)(ntuple(i -> getfield(s0, i), 16)..., s0.work + 1e6, s0.drag, s0.Tstart)
         r = solve_coupling(BracketedCoupling(), s)
         @test !r.converged
-        @test r.Erad == s.Erad && r.Egas < s.Egas
+        @test r.Erad == s.Erad
         @test r.Tdust ≈ (sum(s.Erad) / s.a_rad)^(1 / 4)
+        # less the kinetic energy at the opacity of that temperature, as the driver adds it
+        absorp = last(Honghu.coupling_coefficients(s, r.Tdust))
+        @test r.Egas ≈ s.Egas - dot(Honghu.force_scale(absorp, s.dt * s.chat), s.kinetic) rtol = 1e-14
+        # Thick, fast and with a steep opacity: the dust stays hot and drags the radiation
+        # along. With the opacity of the drag held at the last temperature, the solve fell
+        # to cold, transparent dust, and the force vanished without a failure. The energy
+        # is that of the same run with 100 steps in place of 10.
+        function dragged(nstep)
+            rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
+                                   opacity=PowerLawOpacity(; kappa0=1e5, n=4.0))
+            sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                             boundaries=Boundaries(Periodic()))
+            set_initial_conditions!((x, y, z) -> (rho=1.0, vx=225.0, p=1.0, Erad=1.0), sim)
+            foreach(_ -> step!(sim, 1e-4 / nstep), 1:nstep)
+            @test sim.diag.newton_failures == 0
+            return conserved_totals(sim).energy_rad
+        end
+        @test dragged(10) ≈ dragged(100) rtol = 1e-3
+        @test dragged(10) > 1.05
+        # What the last pass leaves to the gas is counted when it matters: gas with next to
+        # no heat beside the kinetic energy it is given.
+        rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
+                               opacity=ConstantOpacity(1.0))
+        sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                         boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1.0, vx=1.0, p=1e-12, Erad=1.0, Fx=500.0), sim)
+        step!(sim, 7e-5)
+        @test sim.diag.newton_failures > 0
     end
 
     @testset "RadDust against the error-controlled solve" begin

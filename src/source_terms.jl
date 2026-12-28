@@ -458,7 +458,9 @@ end
     method = phys.coupling
     dust = phys.dust
     keep_beta = phys.beta_order >= 1 && UM
-    maxouter = keep_beta ? phys.max_outer_iterations : 1
+    # With dust at least two: what a single pass leaves unpaid would be the gas's.
+    maxouter = !keep_beta ? 1 : dust isa NoDust ? phys.max_outer_iterations :
+               max(phys.max_outer_iterations, 2)
     lag_tol = T(1e-13)
     # The floor bounds the total, not each bin, so it is shared out over the
     # groups exactly as `enforce_rad_floors!` shares it.
@@ -527,6 +529,7 @@ end
         kinetic = keep_beta && !(dust isa NoDust) ?
                   (mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z) * (dt / (rho * c)) :
                   zero(SVec{NG,T})
+        drag = zero(SVec{NG,T})   # the work of the v/c terms of the flux, per `absorp` too
         Tstart = Tg               # where the dust solve looks for its root
         settled = true            # has the dust paid the kinetic energy it owes?
         missed = zero(T)          # and if not, what the gas paid of it
@@ -546,7 +549,7 @@ end
                                                                   cv, op, dt, c, chatv,
                                                                   arad, kB, grp, Tfloor,
                                                                   efloor, dust, kinetic,
-                                                                  Tstart))
+                                                                  drag, Tstart))
             Eint = res.Egas
             Erad = res.Erad
             citers += res.iterations
@@ -628,10 +631,11 @@ end
                            mul(kapF, cdt / (c * c)))
                 gwork = c * sumvec(divide(work, chatv))
             else
-                gwork_prev = c * sumvec(divide(mul(force, work), chatv))
-                work = mul(mom1[1] * (F0x + vx) + mom1[2] * (F0y + vy) + mom1[3] * (F0z + vz),
-                           cdt / (rho * c * c))
-                gwork = c * sumvec(divide(mul(force, work), chatv))
+                gwork_prev = c * sumvec(divide(mul(force, work + mul(absorp, drag)), chatv))
+                scale = cdt / (rho * c * c)
+                work = mul(mom1[1] * F0x + mom1[2] * F0y + mom1[3] * F0z, scale)
+                drag = mul(mom1[1] * hx + mom1[2] * hy + mom1[3] * hz, scale)
+                gwork = c * sumvec(divide(mul(force, work + mul(absorp, drag)), chatv))
             end
             dwork = abs(gwork - gwork_prev)
             if settled && (gwork == 0 || dwork < lag_tol * Eref ||
@@ -641,7 +645,7 @@ end
         end
 
         # Out of iterations, with a part of the gas's heat gone that a user should hear of.
-        settled || abs(missed) <= T(1e-3) * abs(Eint) || (fails += 1)
+        abs(missed) <= T(1e-3) * abs(Eint) + 4 * eps(Ekin0) || (fails += 1)
 
         # --- store --------------------------------------------------------
         # `solve_coupling` left the pair admissible, but the kinetic-energy

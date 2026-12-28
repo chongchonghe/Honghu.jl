@@ -112,6 +112,9 @@ properties, and the step.
     the gas over the step, lagged and per unit of `force_scale` like `work`; the dust
     pays it (see [`dust_energy_balance`](@ref)). Zero without dust, where the gas
     absorbs the photons itself and the driver takes it from the gas after the solve
+  - `drag`      : with a dust model, the part of the work that comes from the terms of
+    order `v/c` in the flux, whose force is itself proportional to the opacity: per
+    unit of `force_scale` times `rho kappa`, and lagged. Zero without dust
   - `Tstart`    : the dust temperature the search for the root starts from: that of the
     gas, or of the previous solve in the driver's outer iteration
 
@@ -141,6 +144,7 @@ struct CouplingState{NG,M,T<:AbstractFloat,O<:AbstractOpacity,D<:AbstractDustMod
     Efloor::T
     dust::D
     kinetic::SVec{NG,T}
+    drag::SVec{NG,T}
     Tstart::T
 end
 
@@ -150,7 +154,7 @@ CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, 
                           groups, Tfloor, Efloor, dust) where {NG,M,T,O,D} =
     CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad,
                               k_B, groups, Tfloor, Efloor, dust, zero(SVec{NG,T}),
-                              max(Egas / cv, Tfloor))
+                              zero(SVec{NG,T}), max(Egas / cv, Tfloor))
 
 # Without a dust model, as every caller that predates it constructs the state.
 CouplingState{NG,M,T,O}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,
@@ -503,9 +507,9 @@ the work `W_g` in the group energies and `W_k`, are the dust's: together they ar
 Doppler shift between the radiation energy of the lab frame and what the dust absorbs
 in its own, `c rho kappa (E - 2 v . F / c^2)`, and it is the dust that absorbs. Charged
 to the gas they cool it without limit where collisions are weak. The opacity in them is
-the one at the trial `Td`, as in the emission and the absorption, so that it cancels from
-the balance of dust without collisions. Held at an earlier temperature it does not, and
-where it rises steeply with temperature the balance has false roots, or none.
+the one at the trial `Td`, as in the emission and the absorption, so that all of them grow
+and vanish with it together. Held at an earlier temperature it does not, and where it
+rises steeply with temperature the balance has false roots, or none.
 
 Steps 1 and 2 hold for every trial `Td`, so the total energy is conserved to
 round-off at every iterate, not only at the root. `H` is written with the sign
@@ -520,7 +524,7 @@ its final bracket instead.
 @inline function dust_energy_balance(s::CouplingState{NG,M,T,O,D}, Td) where {NG,M,T,O,D<:BateKetoDust}
     emis, absorp = coupling_coefficients(s, Td)
     force = force_scale(absorp, s.dt * s.chat)
-    Erad = first(_eliminate_groups(s, emis, absorp, mul(force, s.work)))
+    Erad = first(_eliminate_groups(s, emis, absorp, mul(force, s.work + mul(absorp, s.drag))))
     Egas = s.Egas - dot(gas_scale(s), Erad - (s.Erad + s.src)) - dot(force, s.kinetic)
     Tgas = gas_temperature_of(s, Egas)
     K = dust_gas_coefficient(s.dust, s.rho)
