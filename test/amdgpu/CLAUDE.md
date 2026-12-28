@@ -2,7 +2,11 @@
 
 Scripts that run Honghu on an AMD GPU against the CPU and measure its throughput, and run the same checks on the CPU when there is no GPU (`--backend=auto|cpu|amdgpu`). A tool outside the repository runs every `*_gpu.jl` here unattended, with no argument but `--json=PATH`, and reads the records it writes, so a new GPU test is one new script here. `README.md` says how to run them by hand.
 
-Start a new script from `sedov_gpu.jl`: it `include`s `common.jl`, which reads the arguments, picks the backend and writes the JSON with only the packages of `test/amdgpu/Project.toml`. Each script must:
+Start a new script from `sedov_gpu.jl`: it `include`s `common.jl`, which reads the arguments, picks the backend and writes the JSON with only the packages of `test/amdgpu/Project.toml`. `physics_cost.jl` and `sn_remnant_quokka.jl` are benchmarks run by hand: they share `common.jl`, but not the rules below.
+
+`common.jl` takes the lock of the GPU and waits while another Honghu program has it, so a script includes it before it uses the device.
+
+Each script must:
 
 - **Be named `<name>_gpu.jl`** and run with no positional arguments. Its defaults are the standard case, sized to finish in minutes on one MI250X GCD: all the scripts share a budget of under an hour.
 - **Run on both backends.** Take its positional arguments from `ARGS_POS`, size its defaults with `throughput_steps()` and `throughput_grid(gpu=..., cpu=...)` (on the CPU, a case that finishes in minutes on 16 cores), and build what it times with `BUILD_KW...`. On the GPU the agreement check runs `DEVICE` (the GPU) against `CPUThreads`; on the CPU it runs `DEVICE` (KernelAbstractions' CPU backend, the device path) against `CPUThreads`, and the throughput runs `CPUThreads` with its tiling. A check that cannot apply on the CPU, such as that the device simulation holds device arrays, runs only `if ON_GPU`, with the reason in a comment.
