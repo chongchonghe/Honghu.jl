@@ -128,7 +128,7 @@ end
 host_sim(sim) = Honghu.on_backend(sim, Honghu.CPUThreads())
 
 # The largest `reldiff` of any variable of the host copy `host` of a device simulation from
-# `cpu`'s (and with MHD of any face-field component), and whether the two are identical.
+# `cpu`'s (with radiation of any variable of `R`, with MHD of any face-field component), and whether the two are identical.
 function state_diff(host, cpu)
     a, b = host.U, cpu.U
     w = maximum(reldiff(view(a, v, :, :, :), view(b, v, :, :, :)) for v in axes(b, 1))

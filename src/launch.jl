@@ -359,6 +359,9 @@ struct _Composed{G,F}
     g::G
     f::F
 end
+# For a type as `g`, such as `Int`: the default constructor would keep it as a `DataType`,
+# and the call for every cell would be dispatched at run time.
+_Composed(::Type{G}, f::F) where {G,F} = _Composed{Type{G},F}(G, f)
 @inline (c::_Composed)(i, j, k, args::Vararg{Any,N}) where {N} = c.g(c.f(i, j, k, args...))
 
 function launch_reduce(op, init, b::KABackend, box::NTuple{3,UnitRange{Int}}, f, args...)

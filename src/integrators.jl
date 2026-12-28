@@ -79,7 +79,8 @@ end
 
 # Each entry is read, then stored once, and no other row is read after it (see `launch!`).
 @inline function _combine_cell!(i, j, k, dst, a, A, b, B, c, C, ::Val{N}) where {N}
-    v = ntuple(n -> @inbounds(a * A[n, i, j, k] + b * B[n, i, j, k] + c * C[n, i, j, k]), Val(N))
+    v = _map_rows((x, y, z) -> a * x + b * y + c * z, _load_rows(A, Val(N), i, j, k),
+                  _load_rows(B, Val(N), i, j, k), _load_rows(C, Val(N), i, j, k))
     _store_rows!(dst, v, i, j, k)
     return nothing
 end

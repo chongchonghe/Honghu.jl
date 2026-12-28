@@ -389,6 +389,18 @@ end
     @test per_pattern[2] / 32^3 < 8.0
 end
 
+@testset "a reduction through a type is not dispatched per cell" begin
+    # `launch_mapreduce(Int, ...)` kept `Int` as a `DataType`, so each cell of the radiation
+    # floors made a dynamic call, 20 times the cost of the floor itself. The result is then
+    # not inferred; it allocates nothing, so the allocation tests do not see it.
+    box = (1:4, 1:4, 1:4)
+    count = @inferred Honghu.launch_mapreduce(Int, +, 0, UInt8, Honghu.CPUSerial(), box,
+                                              (i, j, k) -> UInt8(i == j))
+    @test count == 16
+    @test isconcretetype(fieldtype(typeof(Honghu._Composed(Int, +)), :g)) ||
+          fieldtype(typeof(Honghu._Composed(Int, +)), :g) === Type{Int}
+end
+
 @testset "multigrid Poisson solve does not allocate per cell" begin
     # Serially a whole solve allocates nothing that scales with anything: every level,
     # the bottom solver's vectors and the reduction buffers are built with the solver.
