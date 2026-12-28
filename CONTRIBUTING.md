@@ -40,16 +40,23 @@ This section is the one place for these rules; the template, `REVIEW.md` and `CL
 
 ### The routine
 
-An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, the draft, the reviews, the fixes, the checks and leaving draft; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" ends it after step 6.
+An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, the draft, the reviews, the fixes, the checks and leaving draft; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" ends it before `test/pr.py ready`.
 
 1. **Write it** on a branch in its own worktree, with what "What a change is expected to include" asks for.
-2. **Push and open the pull request** as a draft, with its tier label and its status comment. One of the Low tier opens ready and goes on at step 8.
-3. **Start the checks by hand** that the tier asks for. They run beside the review.
-4. **Review, fix, push,** and review the fixes, until the series ends ("Rounds of review").
-5. **High tier: the closing review,** then rounds on its fixes until that series ends.
-6. **Bring it up to date:** merge `main` if it conflicts or touches the same code, repeat the checks that later commits reach, make the title and the body agree with the code, and fix a CI failure that the change caused. If this brings in something that needs a review, it gets a round of the current series; if that series has had its three, rule 3 there applies.
-7. **Set the status to READY and leave draft.**
-8. **Wait for CI on the head,** in the background (`gh pr checks <number> --watch`), then answer the review comments that came in. If a fix that needs a review follows, go back to draft and to step 6. When CI has finished with no failure of the change's making and every comment is answered, report to the maintainer what changed, what was found and what was not checked, and end.
+2. **Push and open the pull request** as a draft.
+3. **Run `test/pr.py next`, do what it says, and run it again,** until it says to report to the maintainer. It reads the state of the pull request from GitHub, so it also tells a new session where the last one stopped. Beside it, run the checks by hand that the tier asks for.
+
+The script knows the rules of this section that can be counted: which reviews and rounds are due, on which commits, the closing review, open review comments, failed CI. It keeps the labels, the heading and the table of reviews of the status comment, and puts a pull request that is no longer ready back to draft. What it needs from the session:
+
+| When | Run |
+|:---|:---|
+| a review is finished and its findings are judged | `test/pr.py reviewed <commit> <level> -b <findings that block>`, with the head commit that the review read, not that of the fixes; `--closing` for the closing review |
+| commits need no review of their own (rules 2 and 3 of "Rounds of review") | `test/pr.py skip "<reason>"` |
+| nothing is due, the title and the body agree with the code, and the checks by hand stand on this head | `test/pr.py ready` |
+
+A review is recorded on the commit it read, so later code asks for another. On GitHub the same script sets the check `readiness`, without which nothing merges; a session cannot set that itself. The check does not judge: a review recorded but not made, a finding wrongly dismissed or a missing check by hand passes it.
+
+When CI has finished with no failure of the change's making and every comment is answered, report to the maintainer what changed, what was found and what was not checked, and end.
 
 **Between two steps, do not ask.** The next step is already decided, so take it: whether to run a review or a check, which of the real findings to fix, and whether to leave draft are not questions. Do not offer a menu of next steps, not even with a recommendation: do what you would recommend. When a sub-agent reviews or a long check runs, go on as soon as it reports.
 
@@ -64,7 +71,7 @@ Finish every step that does not depend on the answer first. Then ask once: what 
 
 ### The tier of a change
 
-The files a change touches set how much process it gets. A pull request takes the highest tier among them and carries it as a label: `tier: low`, `tier: medium` or `tier: high`. The author's session sets the label when it opens the pull request (`gh pr create --label "tier: medium"`). After that it raises the label as soon as the table asks for a higher tier, and never lowers it. The maintainer lowers it with a comment that says so, which covers the change as it stood and the fixes to it, not what a later push adds. For a pull request from outside, the maintainer sets the label.
+The files a change touches set how much process it gets. A pull request takes the highest tier among them and carries it as a label: `tier: low`, `tier: medium` or `tier: high`. `test/pr.py` sets the label from the files, and raises it when a push asks for more; a change of comments and docstrings alone counts as Low. It cannot see a tolerance in a test, a default in output code, the checkpoint format or a number in the docs: the author's session raises the label for those, and never lowers it. The maintainer lowers it with a comment that has the line `tier: medium` (or `low`), which covers the change as it stood and the fixes to it, not what a later push adds in other files. For a pull request from outside, the maintainer sets the label.
 
 | Tier | Changes | Review before it is ready | Checks by hand |
 |:---|:---|:---|:---|
@@ -80,12 +87,14 @@ They hold only what stays true at every head. The title is a Conventional Commit
 
 ### The status comment
 
-A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). It says where the pull request stands now, so it replaces a comment per review, check or push (the exceptions are the performance comment and the threads of the closing review, both below):
+A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). `test/pr.py next` creates it and keeps its heading and its table of reviews; the session writes the rest. It says where the pull request stands now, so it replaces a comment per review, check or push (the exceptions are the performance comment and the threads of the closing review, both below):
 
 ```markdown
 ## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
 
-**Review:** the level, the round and the commit of each round; one line per real finding and its fix, and per dismissed finding and the reason
+(the table of reviews, written by `test/pr.py`)
+
+**Findings:** one line per real finding and its fix, and per dismissed finding and the reason
 **Checks by hand:** each with its commit and result; what the tier asks for and was **not** run
 **Performance:** a link to the performance comment and its result in one line; leave the line out if the change needs none
 **Not verified:** claims that nothing checked, or "none"
@@ -112,7 +121,7 @@ Time `main` and the branch one after the other on an idle machine. The scripts o
 - the change includes what "What a change is expected to include", above, asks of it, and the title and the body agree with the code;
 - no CI run has failed because of the change. CI may still be running.
 
-An edit sends no notification, so draft carries the status: the pull request leaves draft when it becomes READY, and goes back when it no longer is (`gh pr ready --undo`, and `gh pr merge --disable-auto` if auto-merge is on).
+An edit sends no notification, so draft carries the status: the pull request leaves draft when it becomes READY (`test/pr.py ready`), and goes back when it no longer is (`test/pr.py next`, which turns auto-merge off too).
 
 ### Rounds of review
 
@@ -158,7 +167,7 @@ It is a first round over again, not a later one: it covers the whole change, rep
 
 Every push to a pull request runs these on GitHub, on x86 Linux:
 
-- the lint of the workflows and shell scripts;
+- the lint of the workflows and shell scripts, and the tests of `test/pr.py`;
 - the suite on Julia 1.10 and 1.13;
 - the suite on Julia 1.13 with bounds checking on (see "Other checks");
 - the documentation build.

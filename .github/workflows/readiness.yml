@@ -1,0 +1,48 @@
+# Say on each pull request which review it still needs, and hold the merge until it has it:
+# `test/pr.py ci` sets the tier and `review: n` labels and the commit status `readiness`,
+# from the reviews that sessions record with `test/pr.py reviewed` (CONTRIBUTING.md, "The
+# routine"). `readiness` is pending while something is due, and is a required check, from the
+# source GitHub Actions, so that a status which a session sets itself does not count.
+#
+# It runs when a pull request opens, gets a push or a label or leaves draft; when a review is
+# recorded (a commit status, hence the event `status`); and when a comment is written, which
+# may be the status comment or the maintainer's `tier: x`. What the script writes with this
+# job's token starts no further run.
+#
+# pull_request_target and not pull_request: the job then runs the workflow and the script of
+# `main`, so a pull request cannot change its own check, and its token may write on one from a
+# fork too. It is safe because nothing of the pull request is checked out or run: its files,
+# comments and labels are only read, through the API, as data.
+name: Readiness
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] nothing of the pull request is run, see above
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
+  status:
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions: {}
+
+jobs:
+  update:
+    name: update readiness
+    # Of the statuses only the records of reviews, of the comments only those on an open pull request.
+    if: >-
+      (github.event_name != 'status' || startsWith(github.event.context, 'review/')) &&
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the labels
+      pull-requests: write # the labels of a pull request
+      statuses: write # `readiness`
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - run: python3 test/pr.py ci
+        env:
+          GH_TOKEN: ${{ github.token }}

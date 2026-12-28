@@ -6,6 +6,7 @@
 #               injection, credentials left on disk, over-broad permissions
 #   actionlint  workflow syntax and expressions, and ShellCheck on each `run:` block
 #   shellcheck  the shell scripts of the repository (test/ci.sh, networks/regenerate.sh)
+#   test_pr.py  the rules of test/pr.py, which readiness.yml runs
 #
 # CONTRIBUTING.md has the commands that run the same checks locally.
 name: Lint
@@ -61,3 +62,5 @@ jobs:
           "$(go env GOPATH)/bin/actionlint" -color -shellcheck="$RUNNER_TEMP/shellcheck/bin/shellcheck"
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 "$RUNNER_TEMP/shellcheck/bin/shellcheck"
+      - name: tests of test/pr.py
+        run: python3 test/test_pr.py
