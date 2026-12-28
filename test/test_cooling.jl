@@ -43,6 +43,34 @@ end
 
 const YR = Honghu.CGS.year
 
+# The script that makes a cooling table from Grackle's data (it needs HDF5).
+include(joinpath(@__DIR__, "..", "data", "cooling", "resample_grackle_table.jl"))
+
+# A file in the layout of Grackle's Cloudy tables, `[n_nH, n_z, n_T]` row-major, whose
+# rates are power laws of n_H and T, on which bilinear interpolation in the logarithms is
+# exact. Its second redshift holds other numbers, which must not be read.
+const CLOUDY_LAWS = (metal_cool=(nH, T) -> 3e-23 * nH^0.1 * (T / 1e4)^0.5,
+                     metal_heat=(nH, T) -> 2e-26 * nH^-0.3 * (T / 1e4)^-0.2,
+                     prim_cool=(nH, T) -> 1e-23 * nH^0.05 * (T / 1e4)^0.7,
+                     prim_heat=(nH, T) -> 4e-25 * nH^-0.5 * (T / 1e4)^-0.6)
+function write_cloudy(path, mmw)
+    lognH, T = collect(-6.0:1.0:4.0), exp10.(1.0:0.1:9.0)
+    HDF5.h5open(path, "w") do f
+        g = HDF5.create_group(f, "CoolingRates")
+        for (name, law) in ("Metals/Cooling" => CLOUDY_LAWS.metal_cool,
+                            "Metals/Heating" => CLOUDY_LAWS.metal_heat,
+                            "Primordial/Cooling" => CLOUDY_LAWS.prim_cool,
+                            "Primordial/Heating" => CLOUDY_LAWS.prim_heat,
+                            "Primordial/MMW" => mmw)
+            A = [z * law(exp10(n), t) for t in T, z in (1, 7), n in lognH]
+            g[name] = A
+            HDF5.attrs(g[name])["Parameter1"] = lognH
+            HDF5.attrs(g[name])["Temperature"] = T
+        end
+    end
+    return path
+end
+
 @testset "cooling" begin
     @testset "fast log" begin
         for n in -40:40
@@ -124,6 +152,90 @@ const YR = Honghu.CGS.year
         @test_throws ArgumentError read_table(bad)
         # without the extension the reader names the package to load
         @test_throws "using HDF5" Honghu._read_table_hdf5(nothing, nothing)
+    end
+
+    @testset "a table resampled from Grackle's data" begin
+        G = GrackleTable
+        dir = mktempdir()
+        mu0 = 0.6
+        src = write_cloudy(joinpath(dir, "cloudy.h5"), (nH, T) -> mu0)
+        make(name; kw...) = G.make_table(joinpath(dir, name); grackle_file=src, n_rho=9, n_eint=40, kw...)
+        t = make("a.h5"; zmet=0.3)
+        @test t.grid.n == (9, 40)
+        @test t.lo[1] ≈ 1e-6 * G.M_H / G.X_H rtol = 1e-13
+        @test t.hi[1] ≈ 1e4 * G.M_H / G.X_H rtol = 1e-13
+
+        # with a constant mean molecular weight T is proportional to e, from 25 K to the
+        # table's end, and the rate is the sum of the power laws, the dust's heating and the
+        # Compton cooling, written here from the papers; the tolerance is the round-off of
+        # the logarithms (times 23 decades)
+        node(a, i) = fast_pow2(Honghu._node(t.grid, a, i - 1))
+        expected(rho, T; zmet, pe) = begin
+            nH = rho * G.X_H / G.M_H
+            L = CLOUDY_LAWS
+            Edot = nH^2 * (zmet * (L.metal_heat(nH, T) - L.metal_cool(nH, T)) +
+                           L.prim_heat(nH, T) - L.prim_cool(nH, T))
+            # electrons: n_tot = rho / (mu m_H), less one nucleus per atom
+            ne = max(1e-4 * nH, rho / G.M_H * (1 / mu0 - G.X_H - G.Y_HE / 4 - G.Z_METAL / 16) /
+                                (1 - G.M_E / G.M_H / mu0))
+            x = 1.7 * sqrt(T) / (0.5 * ne)
+            eps = 0.049 / (1 + 0.004 * x^0.73) + 0.037 * (T / 1e4)^0.7 / (1 + 2e-4 * x)
+            pe && (Edot += zmet * 1.3e-24 * 1.7 * eps * nH)
+            compton = 4 * G.SIGMA_T * G.A_RAD * 2.725^4 / (G.M_E * G.C_LIGHT) * G.K_B * (T - 2.725) * ne
+            return Edot - compton
+        end
+        Ts = [25 * node(2, j) / node(2, 1) for j in 1:40]
+        @test Ts[end] ≈ 1e9 rtol = 1e-12
+        @test all(isapprox(t["temperature"][i, j], Ts[j]; rtol=1e-12) for i in 1:9, j in 1:40)
+        for (name, zmet, pe) in (("b.h5", 0.3, true), ("c.h5", 1.0, false), ("d.h5", 0.0, true))
+            r = make(name; zmet, include_pe=pe)
+            # relative to the terms, whose sum passes through zero at an equilibrium
+            scale(rho, T) = (nH = rho * G.X_H / G.M_H; nH^2 * CLOUDY_LAWS.prim_cool(nH, T))
+            @test maximum(abs(r["cooling_rate"][i, j] * node(1, i)^2 - expected(node(1, i), Ts[j]; zmet, pe)) /
+                          (scale(node(1, i), Ts[j]) + abs(expected(node(1, i), Ts[j]; zmet, pe)))
+                          for i in 1:9, j in 1:40) < 1e-10
+            @test ResampledCooling(r).include_pe == pe
+            @test parse(Float64, r.attributes["metallicity"]) == zmet
+        end
+        # without metals there is no dust, so the photoelectric option changes nothing
+        @test make("e.h5"; zmet=0.0, include_pe=false)["cooling_rate"] ==
+              make("e.h5"; zmet=0.0)["cooling_rate"]
+        # the derived outputs: p = (gamma - 1) rho e and c_s^2 = gamma p / rho
+        for i in (1, 5, 9), j in (1, 20, 40)
+            p = 2 / 3 * node(1, i) * node(2, j)
+            @test t["pressure"][i, j] ≈ p rtol = 1e-12
+            @test t["sound_speed"][i, j]^2 ≈ 5 / 3 * p / node(1, i) rtol = 1e-12
+        end
+        # the CSV holds the same table, bit for bit
+        c = make("a.csv"; zmet=0.3)
+        @test c.grid == t.grid && c.outputs == t.outputs && c.attributes == t.attributes
+
+        # with a mean molecular weight that falls as the gas is ionized, T solves
+        # e = 3/2 k T / (mu(n_H, T) m_H) to round-off
+        src2 = write_cloudy(joinpath(dir, "cloudy2.h5"),
+                            (nH, T) -> 0.6 + 0.67 / (1 + (T / 1.2e4)^4) + 0.001 * log10(nH))
+        cl = G.read_cloudy(src2)
+        for nH in (2e-6, 0.3, 7e3), e in exp10.(9.7:0.37:16.5)
+            T = G.temperature(cl, nH, e)
+            mu = G.bilinear(cl, cl.mmw, log10(nH), log10(T))
+            @test 1.5 * G.K_B * T / (mu * G.M_H) ≈ e rtol = 1e-13
+        end
+
+        # the command line takes Quokka's options
+        @test G.parse_args(["--shield", "--zmet", "0.5", "--exclude_pe", "--n_rho=20", "--output", "x.h5"]) ==
+              ("x.h5", Dict(:shield => true, :zmet => 0.5, :include_pe => false, :n_rho => 20))
+        @test G.parse_args(["in.h5"]) == ("resampled_cooling_tables.h5", Dict(:grackle_file => "in.h5"))
+        @test_throws ArgumentError G.parse_args(["--metallicity", "0.5"])
+        @test_throws ArgumentError G.parse_args(["--zmet"])
+        @test_throws ArgumentError make("a.txt")
+        # the source is not overwritten by its own table
+        before = read(src)
+        @test_throws ArgumentError make("cloudy.h5")
+        @test read(src) == before
+        @test_throws ArgumentError make("a.h5"; zmet=-1.0)
+        # a file on disk that is not Grackle's is refused, not resampled
+        write(joinpath(dir, G.SHIELDED[1]), "a broken download")
+        @test_throws "SHA-256" G.download_grackle(dir; shield=true)
     end
 
     @testset "TabulatedEOS" begin
