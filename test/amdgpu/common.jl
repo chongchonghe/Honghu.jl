@@ -68,6 +68,31 @@ function _gpu_usable()
     end
 end
 ON_GPU && !_gpu_usable() && error("AMDGPU finds no usable GPU on this machine: $NO_GPU_HINT")
+
+# One Honghu program on a GPU at a time: a second would slow the throughput of both, and
+# neither would say so. The lock is a file per user and GPU in /tmp, so that it holds between
+# worktrees and not between the GPUs of a node, and the kernel releases it when the process
+# ends. `test/ci-gpu.sh` holds the same lock (same path) while it runs the scripts, and says
+# so in `HONGHU_GPU_LOCKED`.
+function lock_gpu()
+    id = zeros(UInt8, 32)
+    pci = GC.@preserve id begin
+        Main.AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), Main.AMDGPU.device().device)
+        lowercase(unsafe_string(pointer(id)))
+    end
+    path = "/tmp/honghu-gpu-$(Libc.getuid())-$pci.lock"
+    io = open(path, "a")
+    # LOCK_EX | LOCK_NB, in a loop, so that Ctrl-C still stops the wait
+    trylock() = ccall(:flock, Cint, (Cint, Cint), fd(io), 2 | 4) == 0
+    trylock() && return io
+    println("waiting for another Honghu program to leave the GPU (lock: $path)")
+    while !trylock()
+        sleep(1)
+    end
+    return io
+end
+const GPU_LOCK = ON_GPU && !haskey(ENV, "HONGHU_GPU_LOCKED") ? lock_gpu() : nothing   # open until the end
+
 # The backend the agreement check runs against `CPUThreads`.
 const DEVICE = ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
                Honghu.KABackend(KernelAbstractions.CPU())
