@@ -159,34 +159,23 @@ function _quokka_region(N, xlo, dx; corner, center, box_size)
         throw(ArgumentError("center needs a box_size"))
     n = nothing
     if box_size !== nothing
-        s = _three(box_size)
-        if _spec_kind(s, "box_size") === :index
-            n = Int.(s)
-        else
-            n = ntuple(d -> round(Int, s[d] / dx[d]), 3)
-        end
+        b = _three(box_size)
+        n = _spec_kind(b, "box_size") === :index ? Int.(b) : round.(Int, b ./ dx)
         all(>=(1), n) || throw(ArgumentError("box_size = $box_size is less than one cell"))
     end
     lo = if corner !== nothing
         c = _three(corner)
-        if _spec_kind(c, "corner") === :index
-            Int.(c)
-        else
-            ntuple(d -> round(Int, (c[d] - xlo[d]) / dx[d]) + 1, 3)
-        end
+        _spec_kind(c, "corner") === :index ? Int.(c) : round.(Int, (c .- xlo) ./ dx) .+ 1
     elseif center !== nothing
         c = _three(center)
-        if _spec_kind(c, "center") === :index
-            ntuple(d -> Int(c[d]) - n[d] ÷ 2, 3)
-        else
-            ntuple(d -> round(Int, (c[d] - xlo[d]) / dx[d] - n[d] / 2) + 1, 3)
-        end
+        _spec_kind(c, "center") === :index ? Int.(c) .- n .÷ 2 :
+            round.(Int, (c .- xlo) ./ dx .- n ./ 2) .+ 1
     else
         (1, 1, 1)
     end
-    n === nothing && (n = ntuple(d -> N[d] - lo[d] + 1, 3))
+    n === nothing && (n = N .- lo .+ 1)
     for d in 1:3
-        (lo[d] >= 1 && lo[d] + n[d] - 1 <= N[d]) || throw(ArgumentError(
+        (1 <= lo[d] <= N[d] && lo[d] + n[d] - 1 <= N[d]) || throw(ArgumentError(
             "the cuboid of cells $(lo) + $(n) leaves the domain of $(N) cells along " *
             "direction $d (cells counted from 1)"))
     end
@@ -238,30 +227,44 @@ function _read_fab!(U::Array{T,4}, file, offset, vlo, vhi, rlo, rhi, comps) wher
 end
 
 # The file's component (0-based) behind each row of Honghu's state, and the number
-# of scalars.
+# of scalars. A variable that would be lost or mistaken for another is an error, or, where the
+# file cannot tell, a warning.
 function _quokka_components(h, ncomp, dir, nscalars)
     if h.kind === :checkpoint
         isfile(joinpath(dir, "Level_0", "Face_x_H")) && throw(ArgumentError(
-            "$dir holds a face-centred magnetic field; MHD checkpoints are not read"))
+            "$dir holds a face-centred magnetic field, which is not read"))
+        # Quokka writes the radiation constants for a run with radiation only
+        meta = joinpath(dir, "metadata.yaml")
+        isfile(meta) && occursin(r"^\s+a_rad:"m, read(meta, String)) && throw(ArgumentError(
+            "$dir holds radiation, which is not read"))
         # density, three momenta, total energy, the auxiliary internal energy, scalars
-        ns = nscalars === nothing ? ncomp - 6 : Int(nscalars)
-        ns >= 0 || error("$dir has $ncomp components, fewer than Quokka's 6 hydro variables")
-        6 + ns == ncomp || throw(ArgumentError(
-            "$dir has $ncomp components, not 6 hydro variables and $ns scalars: a " *
-            "checkpoint with radiation or other variables is not read"))
-        return [0, 1, 2, 3, 4, (6:5+ns)...], ns
+        extra = ncomp - 6
+        extra >= 0 || error("$dir has $ncomp components, fewer than Quokka's 6 hydro variables")
+        # a group of dust or radiation has four variables or more
+        nscalars === nothing && extra >= 4 && throw(ArgumentError(
+            "$dir has $extra components after the 6 hydro variables, and a checkpoint does " *
+            "not say whether they are scalars or dust: pass nscalars = $extra if all are scalars"))
+        ns = nscalars === nothing ? extra : Int(nscalars)
+        ns == extra || throw(ArgumentError(
+            "$dir has $extra components after the 6 hydro variables, not $ns scalars: a " *
+            "checkpoint with other variables is not read"))
+        return [0:4; 6:5+ns], ns
     end
     names = h.names
-    bad = filter(s -> startswith(s, "rad") || occursin("RadFlux", s) || occursin("BField", s), names)
+    bad = filter(contains(r"^rad|RadFlux|BField|^dust|DustMomentum"), names)
     isempty(bad) || throw(ArgumentError(
-        "$dir has radiation or magnetic fields ($(join(bad, ", "))), which are not read"))
-    idx(s) = (i = findfirst(==(s), names);
-              i === nothing ? throw(ArgumentError("$dir has no field $s")) : i - 1)
-    ns = count(s -> occursin(r"^scalar_\d+$", s), names)
+        "$dir has radiation, dust or a magnetic field ($(join(bad, ", "))), which are not read"))
+    ns = count(contains(r"^scalar_\d+$"), names)
     nscalars === nothing || nscalars == ns || throw(ArgumentError(
         "$dir has $ns scalars, not nscalars = $nscalars"))
-    return [idx("gasDensity"), idx("x-GasMomentum"), idx("y-GasMomentum"),
-            idx("z-GasMomentum"), idx("gasEnergy"), (idx("scalar_$s") for s in 0:ns-1)...], ns
+    want = ["gasDensity"; "x-GasMomentum"; "y-GasMomentum"; "z-GasMomentum"; "gasEnergy";
+            ["scalar_$q" for q in 0:ns-1]]
+    absent = setdiff(want, names)
+    isempty(absent) || throw(ArgumentError("$dir has no field $(join(absent, ", "))"))
+    # a problem may give its scalars names of its own
+    left = setdiff(names, want, ("gasInternalEnergy", "temperature", "gpot"))
+    isempty(left) || @warn "$dir has fields that are not read: $(join(left, ", "))"
+    return indexin(want, names) .- 1, ns
 end
 
 """
@@ -310,14 +313,16 @@ What is not read:
     after every stage Quokka writes it into the total energy of the cells that
     use it (`SyncDualEnergy`), so the total less the kinetic energy is the
     internal energy in cold, fast gas too;
-  - derived plotfile fields (`temperature`, `gpot`, ...);
+  - derived plotfile fields (`temperature`, `gpot`, ...); one that is none of Quokka's
+    own is named in a warning, since a problem may rename its scalars;
   - levels above 0 of an AMR run, with a warning: AMReX averages the fine levels
     down onto level 0, so level 0 is the whole state at its resolution;
   - particles, with a warning.
 
-Radiation and magnetic fields are refused. A checkpoint does not name its
+Radiation, dust and magnetic fields are refused. A checkpoint does not name its
 components; it is read as Quokka's hydro layout, density, three momenta, total
-and internal energy, then `ncomp - 6` scalars, or `nscalars` if given.
+and internal energy, then scalars. Four or more variables after the first six may
+also be dust, so `nscalars`, their number, is then required.
 """
 function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_size=nothing,
                      xlo=nothing, xhi=nothing, inputs=nothing, nscalars=nothing,
@@ -349,7 +354,7 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
                             "\"<the run's inputs file>\""))
     end
     all(phi .> plo) || throw(ArgumentError("need xhi > xlo, got $plo and $phi"))
-    dx = ntuple(d -> (phi[d] - plo[d]) / N[d], 3)
+    dx = (phi .- plo) ./ N
     lo, n = _quokka_region(N, plo, dx; corner, center, box_size)
 
     U = Array{T,4}(undef, NHYDRO + ns, n...)
@@ -360,8 +365,8 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     end
 
     # the domain's own faces where the cuboid reaches them, so the whole box keeps its extent to the bit
-    rxlo = ntuple(d -> lo[d] == 1 ? plo[d] : plo[d] + (lo[d] - 1) * dx[d], 3)
-    rxhi = ntuple(d -> lo[d] + n[d] - 1 == N[d] ? phi[d] : plo[d] + (lo[d] + n[d] - 1) * dx[d], 3)
+    rxlo = ifelse.(lo .== 1, plo, plo .+ (lo .- 1) .* dx)
+    rxhi = ifelse.(lo .+ n .- 1 .== N, phi, plo .+ (lo .+ n .- 1) .* dx)
     return QuokkaSnapshot{T}(U, n, rxlo, rxhi, lo, N, plo, phi, h.t, h.dt, h.step, ns, h.kind, dir)
 end
 
@@ -375,7 +380,8 @@ Quokka checkpoint or plotfile, read by [`read_quokka`](@ref) with `kwargs`
 continues the Quokka run in Honghu. Build `sim` with the snapshot's grid and scalars,
 `Simulation(n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars, ...)`, and
 the physics of the Quokka run; `sim` may be on a GPU. Its particles are left as they
-are, and turbulence driving starts a random sequence of its own.
+are. Turbulence driving starts a random sequence of its own, and a simulation whose
+driving has already begun is refused.
 
 Like [`set_initial_conditions!`](@ref) it fills the ghost cells from the boundary
 conditions of `sim` and applies its floors. Like [`load_checkpoint!`](@ref) it makes
@@ -395,6 +401,9 @@ function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
         "the snapshot has $(s.nscalars) scalars, the simulation $(sim.nscalars)"))
     has_radiation(sim) && throw(ArgumentError("a Quokka snapshot holds no radiation, the simulation has it"))
     has_mhd(sim) && throw(ArgumentError("a Quokka snapshot holds no magnetic field, the simulation has mhd = true"))
+    # The pattern number of the driver would be that of another time.
+    sim.turbulence === nothing || sim.turbulence.step < 0 || throw(ArgumentError(
+        "the turbulence driving of the simulation has already begun: load into a new Simulation"))
     U = _host_array(sim.U)
     _set_interior!(U, g, s.U)
     U === sim.U || copyto!(sim.U, U)
@@ -447,7 +456,7 @@ function quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost:
     s = read_quokka(path; T, kwargs...)
     g = CartesianGrid(; n=s.n, xlo=s.xlo, xhi=s.xhi, nghost, T)
     U = _set_interior!(allocate(g, size(s.U, 1)), g, s.U)
-    # any valid state will do: a step fills the ghost cells from its own boundary conditions first
+    # any valid state will do: the simulation fills the ghost cells from its boundary conditions
     fill_ghosts!(U, Boundaries(Outflow()), g, T(s.t); momentum_blocks=1)
     now = RunPoint((_new_run_id(), 0, s.step))      # no snapshot written: `run!` starts at 0
     fn = _save_checkpoint_file(out, now) do f
@@ -455,7 +464,7 @@ function quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost:
         _write_turbulence(f, nothing)
         write(f, U)
         write(f, Int64(0))      # no particle sets
-        _write_runs(f, [now])
+        _write_runs(f, [now]; converted=true)
     end
     return fn, s
 end

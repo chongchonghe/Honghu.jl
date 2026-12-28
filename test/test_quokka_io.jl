@@ -2,8 +2,8 @@
 # Quokka output (25.03, commit ee7e2ed): `hydroblast3d` is HydroBlast3D on 16 x 8 x 24
 # cells in 6 boxes, written by 2 MPI ranks to 2 data files; `passive_scalar` is
 # PassiveScalar on 16 x 8 x 8 cells with one scalar. Each holds the checkpoint and
-# the plotfile of step 4 and the inputs file of the run. Every test is exact: the
-# reader copies values and does no arithmetic on them.
+# the plotfile of step 4 and the inputs file of the run. The states are compared
+# exactly: the reader copies values and does no arithmetic on them.
 
 const QK = joinpath(@__DIR__, "data", "quokka")
 const BLAST = joinpath(QK, "hydroblast3d")
@@ -38,6 +38,7 @@ end
     s = read_quokka(plt; corner=[5, 2, 6], box_size=[7, 5, 13])
     @test s.U == W.U[:, 5:11, 2:6, 6:18]
     @test s.cell_lo == (5, 2, 6) && s.n == (7, 5, 13)
+    # round-off: the faces are xlo + (cell - 1) dx, here with xlo = 0
     @test all(isapprox.(s.xlo, (4, 1, 5) .* dx; rtol=1e-14)) &&
           all(isapprox.(s.xhi, (11, 6, 18) .* dx; rtol=1e-14))
     # the same cuboid in coordinates, a quarter cell off, rounds to the same faces
@@ -64,12 +65,41 @@ end
     @test_throws ArgumentError read_quokka(plt; center=[4, 4, 4])
     @test_throws ArgumentError read_quokka(plt; corner=[10, 1, 1], box_size=[8, 1, 1])
     @test_throws ArgumentError read_quokka(plt; corner=[0, 1, 1])
+    @test_throws "leaves the domain" read_quokka(plt; corner=[17, 1, 1])
+    @test_throws "leaves the domain" read_quokka(plt; corner=[1.2, 0.0, 0.0])    # the upper face
     @test_throws ArgumentError read_quokka(plt; center=[1, 4, 12], box_size=4)   # no wrapping
     @test_throws ArgumentError read_quokka(plt; corner=(1, 1.0, 1), box_size=2)
     @test_throws ArgumentError read_quokka(plt; corner=[1, 1], box_size=2)
     @test_throws ArgumentError read_quokka(chk)                      # no geometry
     @test_throws ArgumentError read_quokka(chk; nscalars=1, inputs=joinpath(BLAST, "inputs.toml"))
     @test_throws ArgumentError read_quokka(@__DIR__)
+end
+
+@testset "Quokka: physics that is not read is refused" begin
+    # Copies of the fixtures, edited as Quokka writes such runs (`defineComponentNames` and the
+    # metadata in its QuokkaSimulation.hpp).
+    inputs = joinpath(BLAST, "inputs.toml")
+    edited(f, name) = mktempdir() do dir
+        d = cp(joinpath(BLAST, name), joinpath(dir, name))
+        f(d)
+        read_quokka(d; (startswith(name, "chk") ? (; inputs) : (;))...)
+    end
+    sub(d, file, p) = (q = joinpath(d, file); s = read(q, String); @assert occursin(p[1], s); write(q, replace(s, p)))
+    for name in ("radEnergy-Group0", "x-RadFlux-Group0", "x-BField", "dustDensity-Group0", "x-DustMomentum-Group0")
+        @test_throws "not read" edited(d -> sub(d, "Header", "gasInternalEnergy" => name), "plt0000004")
+    end
+    @test_throws "no field gasEnergy" edited(d -> sub(d, "Header", "gasEnergy" => "E"), "plt0000004")
+    # a scalar that the problem has named cannot be told from a derived field
+    s = @test_logs (:warn, r"not read: metals") edited(d -> sub(d, "Header", "gasInternalEnergy" => "metals"), "plt0000004")
+    @test s.nscalars == 0
+    @test_throws "magnetic field" edited(d -> touch(joinpath(d, "Level_0", "Face_x_H")), "chk0000004")
+    @test_throws "radiation" edited(d -> sub(d, "metadata.yaml", "constants:" => "constants:\n  a_rad: 7.5e-15"), "chk0000004")
+    # four variables after the hydro ones may be a group of dust
+    h = (; kind=:checkpoint, names=nothing)
+    chk = joinpath(BLAST, "chk0000004")
+    @test_throws "pass nscalars = 4" Honghu._quokka_components(h, 10, chk, nothing)
+    @test Honghu._quokka_components(h, 10, chk, 4) == ([0, 1, 2, 3, 4, 6, 7, 8, 9], 4)
+    @test Honghu._quokka_components(h, 9, chk, nothing)[2] == 3
 end
 
 @testset "Quokka: finer levels and particles are left out with a warning" begin
@@ -85,7 +115,7 @@ end
     end
 end
 
-@testset "Quokka: load_quokka! applies the simulation's floors and starts a new run" begin
+@testset "Quokka: the floors of the simulation are applied, and it is a new run" begin
     s = read_quokka(joinpath(BLAST, "plt0000004"))
     make(; kw...) = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, kw...)
     rho = sum(extrema(s.U[1, :, :, :])) / 2                  # above some cells, below others
@@ -94,6 +124,23 @@ end
     load_quokka!(sim, s)
     @test minimum(field(sim, :density)[1]) >= rho && nrepaired(sim) > 0
     @test run_id(sim) != old
+    # a converted file is loaded the same, floors and ghost cells included
+    mktempdir() do dir
+        b = make(floors=Floors(rho=rho), boundaries=Boundaries(Periodic()))
+        load_checkpoint!(b, quokka_to_checkpoint(joinpath(BLAST, "plt0000004"), joinpath(dir, "c"))[1])
+        @test b.U == load_quokka!(make(floors=Floors(rho=rho), boundaries=Boundaries(Periodic())), s).U
+        @test nrepaired(b) > 0
+        # saved again it is a file of Honghu's, which is restored as it is
+        c = load_checkpoint!(make(floors=Floors(rho=2rho), boundaries=Boundaries(Periodic())),
+                             save_checkpoint(b, joinpath(dir, "d")))
+        @test c.U == b.U && nrepaired(c) == 0
+    end
+    # driving that has begun is at another time's pattern
+    turb = make(boundaries=Boundaries(Periodic()), turbulence=TurbulentDriving(velocity_dispersion=1.0))
+    load_quokka!(turb, s)
+    step!(turb)
+    @test turb.turbulence.step >= 0 && all(isfinite, turb.U)
+    @test_throws "already begun" load_quokka!(turb, s)
     # Float32 rounds the box and the state, and the box still matches
     f32 = load_quokka!(make(T=Float32), joinpath(BLAST, "plt0000004"))
     @test field(f32, :density)[1] == Float32.(s.U[1, :, :, :])

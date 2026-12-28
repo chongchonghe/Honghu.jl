@@ -395,6 +395,9 @@ end
 const _CHECKPOINT_MAGIC = b"HONGHU\x00\x06"
 # The last bytes of a checkpoint that says which run wrote it (`_write_runs`).
 const _RUNS_MAGIC = b"HONGHURN"
+# The first line of that text in a file that no simulation wrote (`quokka_to_checkpoint`), whose
+# state the floors of a simulation have not seen.
+const _CONVERTED = "converted\n"
 # The parameters of the driving's pattern in a file, in order (`_turb_pattern_params`).
 const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb",
                             "updates_per_turnover", "k_min", "k_max", "solenoidal_weight",
@@ -432,7 +435,7 @@ script that does so leaves one checkpoint: delete those you do not need.
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
-| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left |
+| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref) |
 | 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
 function save_checkpoint(sim::Simulation, path::AbstractString)
@@ -519,27 +522,31 @@ end
 
 # The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
 # where it was, and `_checkpoint_runs` finds them without reading the state.
-function _write_runs(f, runs)
-    text = join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
+function _write_runs(f, runs; converted::Bool=false)
+    text = (converted ? _CONVERTED : "") * join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
     write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
 end
 
 function _checkpoint_runs(path::AbstractString)
     runs = RunPoint[]
-    open(path) do f
-        size = filesize(f)
-        size >= 16 || return
-        seek(f, size - 16)
-        n = read(f, Int64)
-        read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return
-        seek(f, size - 16 - n)
-        for line in split(String(read(f, n)), '\n'; keepempty=false)
-            m = match(r"^(\S*) (\d+) (\d+)$", line)
-            m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
-            push!(runs, RunPoint((m[1], something(tryparse(Int, m[2]), 0), something(tryparse(Int, m[3]), 0))))
-        end
+    for line in split(_runs_text(path), '\n'; keepempty=false)
+        m = match(r"^(\S*) (\d+) (\d+)$", line)
+        m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
+        push!(runs, RunPoint((m[1], something(tryparse(Int, m[2]), 0), something(tryparse(Int, m[3]), 0))))
     end
     return runs
+end
+
+function _runs_text(path::AbstractString)
+    return open(path) do f
+        size = filesize(f)
+        size >= 16 || return ""
+        seek(f, size - 16)
+        n = read(f, Int64)
+        read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return ""
+        seek(f, size - 16 - n)
+        return String(read(f, n))
+    end
 end
 
 # What fixes the modes, the pattern's interval and the OU variance. The state in a file
@@ -680,6 +687,9 @@ checkpoint, and sets later ones aside.
 Only the current format, 6, is read: a file written by an earlier Honghu is refused, and
 can be continued only with the version that wrote it.
 
+The state is restored to the bit, but for a file of [`quokka_to_checkpoint`](@ref), to which the
+floors of `sim` are applied.
+
 With a Boris correction the extra inertia is not stored, so `field(sim, :gamma_A)` is NaN
 until the next step. With particles the types must match by name and by components, in
 order. With turbulence driving the driver's state is restored (its random sequence,
@@ -752,6 +762,10 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     runs = _checkpoint_runs(path)
     sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
     sim.run.history = isempty(runs) ? [RunPoint(("", typemax(Int), sim.step))] : runs
+    if startswith(_runs_text(path), _CONVERTED)
+        _fill_gas_ghosts!(sim, sim.U, sim.t)
+        enforce_state!(sim)
+    end
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
     has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))
