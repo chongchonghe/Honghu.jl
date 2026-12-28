@@ -220,12 +220,30 @@ end
     @test inner(a.U, a.grid) == s.U && all(iszero, K(a))
     # a run without dual energy never matched its internal energy to the total
     mktempdir() do dir
-        off = joinpath(dir, "inputs.toml")
-        write(off, read(joinpath(PSCALAR, "inputs.toml"), String), "\nhydro.use_dual_energy = 0  # off\n")
-        for f in ("chk0000004", "plt0000004")
-            x = @test_logs (:warn, r"use_dual_energy = 0") read_quokka(joinpath(PSCALAR, f); inputs=off)
+        chk, plt = joinpath.(PSCALAR, ("chk0000004", "plt0000004"))
+        base = read(joinpath(PSCALAR, "inputs.toml"), String)
+        inputs = joinpath(dir, "inputs.toml")
+        off(text) = (write(inputs, text); inputs)
+        warned = (:warn, r"use_dual_energy = 0")
+        for text in ("hydro.use_dual_energy = 0  # off", "[hydro]\nuse_dual_energy = 0",
+                     "hydro.use_dual_energy = 1\nhydro.use_dual_energy = 0")
+            x = @test_logs warned read_quokka(chk; inputs=off(base * "\n" * text * "\n"))
             @test x.eint === nothing && x.U == c.U
         end
+        # a plotfile has its own geometry, and takes only the switch from the inputs
+        x = @test_logs warned read_quokka(plt; inputs=off("hydro.use_dual_energy = 0"))
+        @test x.eint === nothing && x.xlo == c.xlo
+        @test read_quokka(plt; inputs, internal_energy=true).eint == c.eint
+        # as in Quokka the last value counts, and another table's name is another name
+        for text in ("hydro.use_dual_energy = 0\nhydro.use_dual_energy = 1", "[other]\nhydro.use_dual_energy = 0")
+            @test (@test_logs read_quokka(plt; inputs=off(text))).eint == c.eint
+        end
+        @test (@test_logs read_quokka(plt; internal_energy=false)).eint === nothing
+        @test_logs (:warn, r"includes other.toml, which is not read") read_quokka(plt; inputs=off("FILE = other.toml"))
+        # the geometry may be in a table too
+        write(inputs, "[geometry]\nprob_lo = [0, 0, 0]\nprob_hi = [2, 1, 1]\n")
+        @test read_quokka(chk; inputs).xhi == (2.0, 1.0, 1.0)
+        @test_throws "no geometry.prob_lo" read_quokka(chk; inputs=off("amr.v = 0"))
     end
 end
 

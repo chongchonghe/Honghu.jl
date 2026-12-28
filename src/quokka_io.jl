@@ -27,7 +27,7 @@ Fields:
     density, momentum, total energy, then the conserved scalar densities `rho X_s`
   - `eint` : Quokka's internal energy density, `(nx, ny, nz)`, for the entropy of a
     [`DualEnergy`](@ref); `nothing` from a plotfile without `gasInternalEnergy`, and
-    with `inputs` that switch Quokka's dual energy off
+    when [`read_quokka`](@ref) leaves it out
   - `n`, `xlo`, `xhi` : the cuboid's cell counts and physical extent, the
     `n`, `xlo` and `xhi` of the `Simulation` to load it into
   - `cell_lo` : the cuboid's first cell in the Quokka domain, counted from 1
@@ -122,26 +122,39 @@ function _vismf_header(dir)
     return (; ncomp, boxes, fabs)
 end
 
-# `geometry.prob_lo` and `prob_hi` of a Quokka inputs file, in either of its
-# syntaxes: `a b c` (ParmParse) or `[a, b, c]` (TOML).
-function _inputs_geometry(path)
-    lo = hi = nothing
+# The parameters of a Quokka inputs file by their full names, as AMReX's ParmParse takes them:
+# `name = a b c` or `name = [a, b, c]`, a TOML `[table]` before the names in it, and the last
+# of several values. A file it includes is not followed.
+function _inputs_table(path)
+    table, prefix = Dict{String,Vector{String}}(), ""
     for line in eachline(path)
-        s = strip(split(line, '#')[1])
-        m = match(r"^geometry\.prob_(lo|hi)\s*=\s*(.*)$", s)
+        s = strip(first(split(line, '#')))
+        t = match(r"^\[\s*([A-Za-z_][\w.]*)\s*\]$", s)
+        if t !== nothing
+            prefix = t[1] * "."
+            continue
+        end
+        m = match(r"^([\w.]+)\s*=\s*(.*)$", s)
         m === nothing && continue
-        v = Tuple(parse.(Float64, split(replace(m.captures[2], r"[\[\],\"]" => " "))))
-        length(v) == 3 || error("$path: geometry.prob_$(m.captures[1]) does not have three values")
-        m.captures[1] == "lo" ? (lo = v) : (hi = v)
+        m[1] == "FILE" && @warn "$path includes $(m[2]), which is not read"
+        table[prefix*m[1]] = split(replace(m[2], r"[\[\],\"]" => " "))
     end
-    (lo === nothing || hi === nothing) && error("$path has no geometry.prob_lo and geometry.prob_hi")
+    return table
+end
+
+function _inputs_geometry(table, path)
+    lo, hi = map(("geometry.prob_lo", "geometry.prob_hi")) do key
+        haskey(table, key) || error("$path has no $key: pass xlo and xhi")
+        v = Tuple(parse.(Float64, table[key]))
+        length(v) == 3 || error("$path: $key does not have three values")
+        v
+    end
     return lo, hi
 end
 
-# Whether the inputs file switches Quokka's dual energy off (on by default). The internal energy
-# in the output of such a run was never matched to the total energy, and lacks the heat of shocks.
-_inputs_no_dual_energy(path) =
-    any(l -> occursin(r"^\s*hydro\.use_dual_energy\s*=\s*0\s*(#.*)?$", l), eachline(path))
+# Whether the inputs switch Quokka's dual energy off (on by default). The internal energy in the
+# output of such a run was never matched to the total energy, and lacks the heat of shocks.
+_inputs_no_dual_energy(table) = get(table, "hydro.use_dual_energy", ["1"]) == ["0"]
 
 # --- the cuboid ---------------------------------------------------------------
 
@@ -285,7 +298,7 @@ end
 """
     read_quokka(path; corner = nothing, center = nothing, box_size = nothing,
                 xlo = nothing, xhi = nothing, inputs = nothing,
-                nscalars = nothing, T = Float64) -> QuokkaSnapshot
+                nscalars = nothing, internal_energy = nothing, T = Float64) -> QuokkaSnapshot
 
 Read the gas state of a Quokka checkpoint (`chk*`) or plotfile (`plt*`), the
 whole domain by default or a cuboid of it, as a [`QuokkaSnapshot`](@ref) in
@@ -322,19 +335,21 @@ read_quokka("run1/plt0766219"; center = star_position, box_size = 32)  # 32³ ce
 
 A checkpoint stores no geometry: give `xlo` and `xhi` (Quokka's
 `geometry.prob_lo` and `prob_hi`), or `inputs`, the path of the run's inputs
-file, which holds them. A plotfile carries its own, which these override.
+file, which holds them. A plotfile carries its own, which `xlo` and `xhi` override.
 
 Quokka's dual-energy scheme evolves the internal energy, Honghu's
 [`DualEnergy`](@ref) an entropy. The snapshot keeps the internal energy, and loading
 it into a simulation with `DualEnergy` computes the entropy from it. A checkpoint
 always holds it. A plotfile may not (`gasInternalEnergy`): the total less the kinetic
 energy then stands in, with a warning. That difference carries the round-off of the
-total energy, a relative error of about `1e-16 M^2` at Mach `M` in a file in double
-precision and `1e-7 M^2` in single.
+total energy, a relative error of about `1e-16 M^2` at Mach `M` in double precision, and
+`1e-7 M^2` if the file or `T` is in single.
 
 A run with `hydro.use_dual_energy = 0` never matches its internal energy to the total,
-so it lacks the heat of shocks and viscosity. The file does not say so: pass the run's `inputs`, for a
-plotfile too, and the internal energy is left out, with a warning.
+so it lacks the heat of shocks and viscosity. The output does not say so: pass
+the run's `inputs`, for a plotfile too, and the internal energy is left out, with a warning.
+A switch on Quokka's command line, or in a file that the inputs include, is not seen: pass
+`internal_energy = false`. `true` keeps the internal energy whatever the inputs say.
 
 What is not read:
 
@@ -351,7 +366,7 @@ also be dust, so `nscalars`, their number, is then required.
 """
 function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_size=nothing,
                      xlo=nothing, xhi=nothing, inputs=nothing, nscalars=nothing,
-                     T::Type{<:AbstractFloat}=Float64)
+                     internal_energy::Union{Nothing,Bool}=nothing, T::Type{<:AbstractFloat}=Float64)
     dir = String(path)
     h = _quokka_header(dir)
     v = _vismf_header(dir)
@@ -359,8 +374,11 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     parts = filter(p -> endswith(p, "_particles") && isdir(joinpath(dir, p)), readdir(dir))
     isempty(parts) || @warn "$dir holds particles ($(join(parts, ", "))), which are not read"
     comps, ns, cfile = _quokka_components(h, v.ncomp, dir, nscalars)
-    unmatched = cfile !== nothing && inputs !== nothing && _inputs_no_dual_energy(inputs)
-    ceint = unmatched ? nothing : cfile
+    internal_energy === true && cfile === nothing &&
+        throw(ArgumentError("$dir has no internal energy (gasInternalEnergy)"))
+    table = inputs === nothing ? Dict{String,Vector{String}}() : _inputs_table(inputs)
+    unmatched = cfile !== nothing && internal_energy === nothing && _inputs_no_dual_energy(table)
+    ceint = unmatched || internal_energy === false ? nothing : cfile
     if unmatched
         @warn "$inputs has hydro.use_dual_energy = 0: the internal energy in $dir lacks the heat of " *
               "shocks and is not used, so the temperature can be wrong in cold, fast-moving gas"
@@ -375,10 +393,10 @@ function read_quokka(path::AbstractString; corner=nothing, center=nothing, box_s
     if xlo !== nothing || xhi !== nothing
         (xlo === nothing || xhi === nothing) && throw(ArgumentError("give both xlo and xhi"))
         plo, phi = Float64.(_three(xlo)), Float64.(_three(xhi))
-    elseif inputs !== nothing
-        plo, phi = _inputs_geometry(inputs)
     elseif h.prob_lo !== nothing
         plo, phi = h.prob_lo, h.prob_hi
+    elseif inputs !== nothing
+        plo, phi = _inputs_geometry(table, inputs)
     else
         throw(ArgumentError("$dir is a checkpoint, which holds no geometry: pass xlo and " *
                             "xhi (Quokka's geometry.prob_lo and prob_hi) or inputs = " *
@@ -421,7 +439,8 @@ driving has already begun is refused.
 With a [`DualEnergy`](@ref), which a run of cold, fast-moving gas should have, the entropy is
 set from Quokka's internal energy, by Quokka's own rule (`SyncDualEnergy`): where the
 total less the kinetic energy is under 1e-3 of the total, the internal energy counts and the total
-energy is rewritten to match, and elsewhere the total energy counts.
+energy is rewritten to match, and elsewhere, or if the snapshot has no internal energy, the
+total energy counts.
 
 Like [`set_initial_conditions!`](@ref) it fills the ghost cells from the boundary
 conditions of `sim` and applies its floors. Like [`load_checkpoint!`](@ref) it makes
@@ -487,7 +506,7 @@ load_checkpoint!(sim, file)
 `nghost` must be the simulation's `sim.grid.ng[1]`: 3 for the default PPM, 2 for
 PLM, 4 with `flattening = true`. The file holds neither particles nor turbulence
 driving, and `load_checkpoint!` refuses it for a simulation with either: use
-[`load_quokka!`](@ref) for those. It holds Quokka's internal energy, from which
+[`load_quokka!`](@ref) for those. If the snapshot has Quokka's internal energy, so has the file, and from it
 `load_checkpoint!` sets the entropy of a [`DualEnergy`](@ref) as `load_quokka!` does;
 a simulation without one loads the same file.
 

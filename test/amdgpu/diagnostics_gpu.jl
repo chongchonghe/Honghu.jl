@@ -147,7 +147,11 @@ function quokka()
                         boundaries=Boundaries(Periodic()), flush_subnormals=false)
     ca, cdev = load_quokka!(cold(), s), load_quokka!(Honghu.on_backend(cold(), DEVICE), s)
     w2, same2 = state_diff(host_sim(cdev), ca)
-    w, same = any(>(0), ca.hw.dual.K) ? max(w, w2) : Inf, same && same2
+    # `TOL` of an energy that is nearly all kinetic is far above the internal energy, so the total
+    # energy must be equal: the host computes it, no cell is at a floor, and the device has a copy.
+    box = Honghu.interior_box(ca.grid)
+    exact = any(>(0), ca.hw.dual.K) && Array(cdev.U)[5, box...] == ca.U[5, box...]
+    w, same = exact ? max(w, w2) : Inf, same && same2
     @printf("load_quokka! %.2e, after 3 more steps %.2e\n", w, w1)
     return record_agreement!(TEST, "16x8x8", "load_quokka!", 3, same && same1, max(w, w1), TOL)
 end

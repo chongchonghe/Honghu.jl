@@ -103,7 +103,8 @@ ways of loading compute the one from the other. A plotfile without the field
 `gasInternalEnergy` gives a warning: the temperature is then the small difference of
 total and kinetic energy, which can be wrong in cold, fast-moving gas. A checkpoint always has it.
 For a run with `hydro.use_dual_energy = 0` pass `inputs`, for a plotfile too: its internal
-energy lacks the heat of shocks, and is then left out.
+energy lacks the heat of shocks, and is then left out. If it was switched off on the command
+line, which the inputs file does not show, pass `internal_energy = false`.
 
 The cuboid is `corner` or `center`, and `box_size`. Integers are cells, counted
 from 1 (AMReX's index plus 1); floats are coordinates: the size is
