@@ -393,9 +393,8 @@ function solve_coupling(m::BracketedCoupling,
     # From the old gas temperature (`Tstart`), as Quokka starts its dust-temperature
     # solve. Where the dust balance has several roots this selects the one connected to
     # dust as warm as the gas; storing `T_d` between steps would do better. Within a
-    # step the later solves start from the `T_d` of the one before: they differ from it
-    # by the terms of order v/c alone, which were formed with the opacity at that `T_d`
-    # and may leave no root on the way from the gas temperature.
+    # step the later solves start from the `T_d` of the one before, and so stay on its
+    # root: restarted from the gas, a thick cell can alternate between hot dust and cold.
     lo, hi, nbracket, found = _energy_bracket(H, s, s.Tstart, s.Tfloor)
     if !found
         # The old state. `kinetic` is taken off after the floors, never through them, where
@@ -405,7 +404,8 @@ function solve_coupling(m::BracketedCoupling,
         # right for strong collisions, does not.
         Egas, Erad = apply_energy_floors(s, s.Egas, s.Erad + s.src)
         Td = max(sqrt(sqrt(max(sumvec(Erad), zero(T)) / s.a_rad)), s.Tfloor)
-        return CouplingResult{NG,T}(Egas - s.kinetic, Erad, nbracket, false, Td)
+        force = force_scale(last(coupling_coefficients(s, Td)), s.dt * s.chat)
+        return CouplingResult{NG,T}(Egas - dot(force, s.kinetic), Erad, nbracket, false, Td)
     end
 
     # The root-finder stops on bracket width in `T_d`. Open with a relative width

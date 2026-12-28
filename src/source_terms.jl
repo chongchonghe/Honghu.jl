@@ -458,9 +458,6 @@ end
     method = phys.coupling
     dust = phys.dust
     keep_beta = phys.beta_order >= 1 && UM
-    # With dust the first pass only finds the dust temperature, without the terms of
-    # order v/c, so it comes on top of `max_outer_iterations`.
-    first_pass = keep_beta && !(dust isa NoDust) ? 0 : 1
     maxouter = keep_beta ? phys.max_outer_iterations : 1
     lag_tol = T(1e-13)
     # The floor bounds the total, not each bin, so it is shared out over the
@@ -519,16 +516,20 @@ end
 
         # The first work estimate uses the old momentum and flux, as the
         # grey driver's does, so a single outer iteration already carries it.
-        # With dust it starts from zero: the opacity that forms the work is the
-        # dust's, at a temperature the first solve finds, and at the gas temperature
-        # it can be wrong by any factor.
-        work = keep_beta && dust isa NoDust ?
+        # With dust the opacity in it is that of the temperature being solved for, so
+        # the work goes in per unit of `force_scale`, which the solve multiplies in.
+        work = keep_beta ?
                mul(mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z,
-                   mul(kap, cdt / (c * c))) : zero(SVec{NG,T})
+                   dust isa NoDust ? mul(kap, cdt / (c * c)) : cdt / (rho * c * c)) :
+               zero(SVec{NG,T})
         # With dust, the kinetic energy of the impulse is paid by the dust, inside the
-        # solve, so it is lagged as the work is.
-        kinetic = zero(T)
+        # solve, so it is lagged as the work is, and per unit of `force_scale` too.
+        kinetic = keep_beta && !(dust isa NoDust) ?
+                  (mom0[1] * F0x + mom0[2] * F0y + mom0[3] * F0z) * (dt / (rho * c)) :
+                  zero(SVec{NG,T})
         Tstart = Tg               # where the dust solve looks for its root
+        settled = true            # has the dust paid the kinetic energy it owes?
+        missed = zero(T)          # and if not, what the gas paid of it
         Eint = Eint0
         Erad = Erad0
         Fx = F0x
@@ -538,7 +539,7 @@ end
         dmom = zero(SVec{3,T})    # minus the impulse on the gas
         citers = 0                # coupling iterations spent on *this* cell
 
-        for outer in first_pass:maxouter
+        for _ in 1:maxouter
             res = solve_coupling(method,
                                  CouplingState{NG,M,T,typeof(op),typeof(dust)}(Eint0,
                                                                   Erad0, src, work, rho,
@@ -562,8 +563,17 @@ end
             denom = mul(rho * cdt, kapF) + one(T)
             if keep_beta
                 B = (arad * Tnew^4) * planck_fractions(grp, Tnew, kB)
-                vx, vy, vz = _beta_force(cl, Erad, F0x, F0y, F0z, kapF, B,
-                                         mom0[1], mom0[2], mom0[3], c, cdt)
+                if dust isa NoDust
+                    vx, vy, vz = _beta_force(cl, Erad, F0x, F0y, F0z, kapF, B,
+                                             mom0[1], mom0[2], mom0[3], c, cdt)
+                else
+                    # per unit of rho kappa, for the terms of the next dust solve
+                    hx, hy, hz = _beta_force(cl, Erad, F0x, F0y, F0z,
+                                             SVec{NG,T}(ntuple(_ -> one(T) / rho, Val(NG))...),
+                                             B, mom0[1], mom0[2], mom0[3], c, cdt)
+                    absorp = rho * kapF
+                    vx, vy, vz = mul(absorp, hx), mul(absorp, hy), mul(absorp, hz)
+                end
                 Fx = divide(F0x + vx, denom)
                 Fy = divide(F0y + vy, denom)
                 Fz = divide(F0z + vz, denom)
@@ -594,29 +604,44 @@ end
             # iteration converges and keeps the total energy exact.
             Ekin1 = dot(mom1, mom1) / (2 * rho)
             dkin = _impulse_work(Ekin0, Ekin1, dmom, mom0, mom1, rho, rA)
-            Eint -= dkin - kinetic
-            if !(dust isa NoDust)
-                kinetic = dkin
+            if dust isa NoDust
+                Eint -= dkin
+            else
+                force = force_scale(absorp, cdt)
+                missed = dkin - dot(force, kinetic)
+                Eint -= missed
+                settled = abs(missed) <= T(1e-8) * abs(dkin) ||
+                          abs(missed) <= T(1e-10) * Eint0 + 4 * eps(Ekin0)
                 Tstart = Tnew
+                # both terms again per unit of `force`, at the new momentum
+                um = (mom0 + mom1) / (2 * rho)
+                kinetic = divide(um[1] * (mul(F0x, cdt) - hx) + um[2] * (mul(F0y, cdt) - hy) +
+                                 um[3] * (mul(F0z, cdt) - hz), c * chatv)
             end
 
             # The convergence test is on the work as the *gas* sees it, so
             # that a per-group `chat` cannot make one group's contribution
             # look larger or smaller than the energy it actually moves.
-            gwork_prev = c * sumvec(divide(work, chatv))
-            work = mul(mom1[1] * Fx + mom1[2] * Fy + mom1[3] * Fz,
-                        mul(kapF, cdt / (c * c)))
-            gwork = c * sumvec(divide(work, chatv))
+            if dust isa NoDust
+                gwork_prev = c * sumvec(divide(work, chatv))
+                work = mul(mom1[1] * Fx + mom1[2] * Fy + mom1[3] * Fz,
+                           mul(kapF, cdt / (c * c)))
+                gwork = c * sumvec(divide(work, chatv))
+            else
+                gwork_prev = c * sumvec(divide(mul(force, work), chatv))
+                work = mul(mom1[1] * (F0x + vx) + mom1[2] * (F0y + vy) + mom1[3] * (F0z + vz),
+                           cdt / (rho * c * c))
+                gwork = c * sumvec(divide(mul(force, work), chatv))
+            end
             dwork = abs(gwork - gwork_prev)
-            # The first pass with dust has paid none of the terms, so it is the answer
-            # only when there are none, however small they are beside `Eref`.
-            if outer == 0
-                gwork == 0 && dkin == 0 && break
-            elseif gwork == 0 || dwork < lag_tol * Eref ||
-                   dwork <= T(1e-8) * abs(gwork)
+            if settled && (gwork == 0 || dwork < lag_tol * Eref ||
+                           dwork <= T(1e-8) * abs(gwork))
                 break
             end
         end
+
+        # Out of iterations, with a part of the gas's heat gone that a user should hear of.
+        settled || abs(missed) <= T(1e-3) * abs(Eint) || (fails += 1)
 
         # --- store --------------------------------------------------------
         # `solve_coupling` left the pair admissible, but the kinetic-energy

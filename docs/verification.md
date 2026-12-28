@@ -39,6 +39,7 @@ The setups and the results: [Hydrodynamics test problems](tests-hydrodynamics.md
 | [`radhydro_pulse_dyn`](reference/problems.qmd#radhydro_pulse_dyn)     | advected radiation pulse in the dynamic diffusion limit                                        | a $\hat{c} = c$ run                                                                            |         | [ARSA paper](https://scixplorer.org/abs/2026arXiv261121353H/abstract) |
 | [`radiation_shadow`](reference/problems.qmd#radiation_shadow)         | M1 casting a sharp shadow behind an opaque clump                                               | none                                                                                           |         |                                                                       |
 | [`rad_dust`](reference/problems.qmd#rad_dust)                         | gas cooling through dust that radiates, grey or multigroup                                     | [`rad_dust_reference`](reference/problems.qmd#rad_dust_reference)                              |         |                                                                       |
+| dust in a beam along or against the motion of the gas, a unit test    | without collisions the dust pays the work of the radiation force and the gas keeps its heat    | the initial temperature of the gas                                                             |         |                                                                       |
 
 The setups and the results: [Radiation test problems](tests-radiation.md).
 

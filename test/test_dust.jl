@@ -131,7 +131,7 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         for groups in (Honghu.GREY, RadiationGroups(0.1, 20.0, 4))
             # Without collisions the gas is accelerated and exchanges no heat, so its
             # temperature is exact. The outer iteration lags the work to 1e-8 of itself:
-            # measured 1.6e-9 with 20 iterations. Charged to the gas, the two terms took
+            # measured 7.6e-10 with 20 iterations. Charged to the gas, the two terms took
             # its temperature from 0.4 to 0.23.
             sim = beam(; coefficient=0.0, groups, max_outer_iterations=20)
             @test first(field(sim, :vx))[1] > 2.04
@@ -146,13 +146,16 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         end
         # The opacity is the dust's: hot or cold gas, an opacity that rises or falls with
         # temperature, thin to thick over the step, the flux along the motion or against it.
-        # The terms of order v/c formed with the opacity at the gas temperature left the
-        # solve without a root in a third of such cells, and could blow the cell up.
+        # The terms of order v/c, with the opacity held at another temperature than the one
+        # being solved for, left the solve without a root in such cells or gave it a false
+        # one. With weak collisions a thick cell has a hot root and a cold one, between
+        # which the outer iteration must not alternate.
         nfail, worst_heat, worst_total = 0, 0.0, 0.0
         for (groups, chat) in ((Honghu.GREY, 1e3), (RadiationGroups(0.1, 20.0, 4), 100.0)),
-            Tg in (0.01, 1.0, 100.0), n in (2.0, 0.0, -0.5), kappa0 in (1e-3, 1.0, 1e5), v in (1.0, -30.0)
+            Tg in (0.01, 1.0, 100.0), n in (4.0, 2.0, 0.0, -0.5), kappa0 in (1e-3, 1.0, 1e5),
+            v in (1.0, -30.0, 100.0), coefficient in (0.0, 1.0)
 
-            rad = RadiationPhysics(; c=1e3, chat, a_rad=1.0, groups, dust=BateKetoDust(coefficient=0.0),
+            rad = RadiationPhysics(; c=1e3, chat, a_rad=1.0, groups, dust=BateKetoDust(; coefficient),
                                    opacity=PowerLawOpacity(; kappa0, n))
             sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
                              boundaries=Boundaries(Periodic()))
@@ -161,18 +164,18 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
             E0 = total()
             step!(sim, 1e-3)
             nfail += sim.diag.newton_failures
-            worst_heat = max(worst_heat, abs(temp(sim) / Tg - 1))
+            coefficient == 0 && (worst_heat = max(worst_heat, abs(temp(sim) / Tg - 1)))
             worst_total = max(worst_total, abs(total() / E0 - 1))
         end
         @test nfail == 0
-        # What the last of the five outer iterations leaves, measured 1.9e-6 of the heat of
-        # the coldest gas, and what the combination of the IMEX stages drops, 3.0e-7 (the
+        # What the last of the five outer iterations leaves, measured 1.7e-7 of the heat of
+        # the gas, and what the combination of the IMEX stages drops, 3.0e-7 (the
         # same without dust).
-        @test worst_heat < 1e-5
+        @test worst_heat < 2e-6
         @test worst_total < 1e-6
         # The dust pays however little it is: at a work below the round-off of the
         # radiation energy the outer iteration must not stop before the terms are in the
-        # solve, which would charge the gas 2.3e-5 of its heat. Measured 3.7e-8.
+        # solve, which would charge the gas 2.3e-5 of its heat. Measured 5.5e-8.
         rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
                                opacity=ConstantOpacity(1e-6))
         sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
@@ -183,10 +186,10 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         # A solve without a root keeps the old state: the radiation is not spent on the
         # kinetic energy, which the driver settles, and gives the dust its temperature.
         s0 = dust_cell()
-        s = typeof(s0)(ntuple(i -> getfield(s0, i), 16)..., 1e3, s0.Tstart)
+        s = typeof(s0)(ntuple(i -> getfield(s0, i), 16)..., s0.work + 1e6, s0.Tstart)
         r = solve_coupling(BracketedCoupling(), s)
         @test !r.converged
-        @test r.Erad == s.Erad && r.Egas == s.Egas - s.kinetic
+        @test r.Erad == s.Erad && r.Egas < s.Egas
         @test r.Tdust ≈ (sum(s.Erad) / s.a_rad)^(1 / 4)
     end
 

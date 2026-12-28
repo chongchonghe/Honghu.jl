@@ -191,7 +191,7 @@ A cell whose solve reaches `max_iterations` is counted as a Newton failure in th
 
 ### Couple the radiation to dust
 
-`dust = BateKetoDust(coefficient = ...)` couples the radiation to dust at its own temperature, and the dust to the gas by collisions. The opacity is then the dust's, the gas has none, and the coupling solver must be the default. [`rad_dust`](reference/problems.qmd#rad_dust) is Quokka's test, in CGS:
+`dust = BateKetoDust(coefficient = ...)` couples the radiation to dust at its own temperature, and the dust to the gas by collisions. The opacity is then the dust's, the gas has none, and the coupling solver must be the default. In moving gas the dust also pays the work of the radiation force, so without collisions the radiation accelerates the gas and leaves its temperature alone ([Dust](radiation.md#dust)). [`rad_dust`](reference/problems.qmd#rad_dust) is Quokka's test, in CGS:
 
 ```julia
 using Honghu
