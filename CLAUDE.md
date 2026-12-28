@@ -23,7 +23,13 @@ Claude Code loads a nested `CLAUDE.md` or a rule file when you open a file it co
 
 [Quokka](https://github.com/quokka-astro/quokka) is a baseline, not the target. Its source is at `$QUOKKA_PATH`: read it to learn how it does something and to compare results. Whether a design would port to Quokka never decides a choice. [pyro2](https://github.com/python-hydro/pyro2) is the code whose style of short kernels, built-in problems and one-call runs Honghu follows.
 
-The sources of the other codes on this machine are at `$QUOKKA_PATH`, `$ATHENA_PATH` (Athena++) and `$ATHENAK_PATH`. A shell that is not interactive may not have these variables: then take the path from `grep _PATH= ~/.bashrc`. Where one is not set at all, read the code on GitHub.
+Other codes whose source is on this machine:
+
+- `$ATHENA_PATH`: [Athena++](https://github.com/PrincetonUniversity/athena), a production MHD code in C++ for CPUs.
+- `$ATHENAK_PATH`: [AthenaK](https://github.com/IAS-Astrophysics/athenak), a performance-portable version of Athena++, built on Kokkos, for CPUs and GPUs.
+- `$AETHER_PATH`: [Aether.jl](https://github.com/MHDFlows/Aether.jl), compressible hydrodynamics and MHD with multifluid dust in Julia, on KernelAbstractions.jl, for CPUs and GPUs.
+
+A shell that is not interactive may not have these variables: then take the path from `grep _PATH= ~/.bashrc`. Where one is not set at all, read the code on GitHub.
 
 1. **Survey before writing.** List Quokka's method, those of other current codes (Athena++, AthenaK, RAMSES, AREPO, ...) and the recent literature. Pick the one that wins on accuracy, robustness and cost, and state the reason in one line.
 2. **Show the evidence.** Run the chosen method and Quokka's as rows of one results table, made by one `docs/make_figures.jl` target. Give the reason in the docstring and on the Physics page, and add a departure to "Where Honghu departs from Quokka" in `docs/overview.md`. `BracketedCoupling` is the model: over 240 test cells it fails none where Quokka's Newton iteration (`QuokkaCoupling`) fails 75.
