@@ -137,6 +137,17 @@ With radiation the state agrees with the CPU's to round-off: within $10^{-10}$ o
 | `OrdinaryDiffEqChem` | `RosenbrockChem()`, the default |
 | more than 32 radiation groups | 32 or fewer |
 
+What radiation and photochemistry cost on a device, from `test/amdgpu/radiation_gpu.jl` and `test/amdgpu/photochemistry_gpu.jl` on an MI210: 100 whole steps at $128^3$, each with its several radiation substeps.
+
+| problem | time per step (s) | Mzcps |
+|:--|--:|--:|
+| hot sphere in a moving gas, grey | 0.084 | 24.9 |
+| the same, 4 groups | 1.07 | 2.0 |
+| D-type front, `RosenbrockChem` | 0.68 | 3.1 |
+| D-type front, `BackwardEulerChem` | 0.17 | 12.3 |
+
+These steps cost far more than a hydrodynamic one, since the radiation takes several substeps to one of the gas. With several groups most of the time goes to the implicit coupling, which solves an equation over all the groups in every cell; the transport's share grows only in proportion to the number of groups.
+
 What self-gravity costs on a device, from `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with `SelfGravity` and again with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a whole loop of `step!`, the device synchronised at its two ends only, and gravity's share is the difference of the two times over the time with gravity. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 
 | problem | grid | boundaries | Mzcps, no gravity | Mzcps, gravity | gravity's share of the step | V-cycles per solve |
