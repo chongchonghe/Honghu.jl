@@ -70,7 +70,7 @@ function target(nc; L=nc * 4PC, tight=true, kw...)
     return P.sn_remnant(; n=nc, L, table=TABLE, gravity, gravitating=true, cfl=0.3, kw...)
 end
 schemeof(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ") *
-              " flattening SelfGravity MassiveStar"
+              " flattening SelfGravity $(s.gw.params.solver) MassiveStar"
 
 # A star of 15 M_sun at `where` (fractions of the box), moving at `v` along x, dying at `tdeath`.
 function add_star!(sim, where, v, tdeath)

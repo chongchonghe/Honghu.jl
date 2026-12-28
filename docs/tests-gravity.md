@@ -216,6 +216,19 @@ What the tolerance buys: the solver's share of the error, the $L_1$ norm of the 
 
 Under AMReX's rule the sphere's solver error grows with the resolution: the second solve of James's method has boundary values, and a cold start's residual carries them over $\Delta x^2$, 52, 274 and 1313 times the source at $32^3$, $64^3$ and $128^3$, so the target loosens as the grid is refined. Relative to the source it is at most 0.2% of the truncation error at `reltol = 1e-5`, for two to four more V-cycles. A periodic box has no boundary values, and a warm start a residual below the source, so there the two rules are the same. The default `reltol = 1e-5` is the loosest of these that keeps the solver's share at or below 10% of the truncation error on both problems at both resolutions.
 
+These are the multigrid's errors. The default solver, `:auto`, solves to round-off when it solves, and its error is that of the potentials it keeps. The table compares it with a run that solves for every density (`:fft`): the $L_1$ difference at the end, in density and in momentum, as a share of the truncation error, which is the difference from a run with cells half as wide. The collapse is isolated, at 0.6 of its usual time; the sheet is a self-gravitating layer in a box periodic along $x$ with $\phi = 0$ on the $y$ faces. In both the error is far below the grid's at `reltol = 1e-5`; the collapse keeps few potentials at this resolution there, and the looser tolerances show how the error grows with the potentials kept:
+
+| Problem | `reltol` | solves per step | density | momentum |
+|:---|---:|---:|---:|---:|
+| collapse, $32^3$ | $10^{-5}$ | 0.97 | 0.0001% | 0.0006% |
+| | $10^{-4}$ | 0.73 | 0.01% | 0.05% |
+| | $10^{-3}$ | 0.11 | 0.17% | 1.4% |
+| sheet, $64^2$ | $10^{-5}$ | 1.04 | 0 | 0 |
+| | $10^{-4}$ | 1.04 | 0 | 0 |
+| | $10^{-3}$ | 1.00 | 0.08% | 0.03% |
+
+`docs/make_figures.jl gravity_auto` makes it.
+
 ## 7. The solvers compared
 
 The three choices of [`SelfGravity`](reference/gravity.qmd#SelfGravity)`(solver = ...)` ([The FFT solver and the choice of solver](gravity.md#the-fft-solver-and-the-choice-of-solver)). First the isolated uniform sphere of [§1](#analytic-potentials), at the default tolerance, by James's method with multigrid, and by FFT with the lattice's Green's function, which Honghu uses, and with the continuum's $-1/(4\pi r)$ sampled at the cell separations (Hockney & Eastwood 1988; at zero separation, its average over the cell):

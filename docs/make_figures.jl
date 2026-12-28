@@ -1140,6 +1140,53 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
     end
 end
 
+# The error of the potentials that `:auto` keeps, against a run that solves for every
+# density (`:fft`), as a share of the truncation error, the difference of that run from one
+# with cells half as wide: the collapse, isolated, and a self-gravitating sheet in a box
+# periodic along x only, whose y faces have phi = 0.
+function table_gravity_auto(tols=(1e-5, 1e-4, 1e-3))
+    function collapse(n, gravity)
+        sim, tmax = P.spherical_collapse(; n, gravity)
+        return sim, 0.6tmax
+    end
+    function sheet(n, gravity)
+        sim = Simulation(; n=(n, n, 1), xlo=(0, -1, 0), xhi=(2, 1, 1), eos=IdealGas(gamma=5 / 3), reconstruction=PLM(),
+                         boundaries=Boundaries((Periodic(), Periodic()), (Outflow(), Outflow()), (Periodic(), Periodic())), gravity)
+        H = 0.2
+        set_initial_conditions!(sim) do x, y, z
+            (rho=(1 + 0.1cospi(x)) * sech(y / H)^2 + 0.01, p=2pi * H^2 * (sech(y / H)^2 + 0.01))
+        end
+        return sim, 0.3
+    end
+    function final(mk, n, gravity)
+        sim, tmax = mk(n, gravity)
+        while sim.t < tmax * (1 - 1e-12)
+            step!(sim, min(timestep(sim), tmax - sim.t))
+        end
+        g = sim.grid
+        return sim.U[1:4, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]], sim.diag.gravity_solves / sim.step
+    end
+    # the mean over blocks of `r` cells
+    function coarsen(A, r)
+        B = zeros(4, (size(A)[2:4] .÷ r)...)
+        for K in CartesianIndices(size(A)[2:4])
+            B[:, ((Tuple(K) .- 1) .÷ r .+ 1)...] .+= A[:, K]
+        end
+        return B ./ prod(r)
+    end
+    l1(A, B, v) = sum(abs, A[v, :, :, :] .- B[v, :, :, :])
+    println("  :auto: L1 share of the truncation error in rho and in momentum, %, and solves per step")
+    for (name, mk, n, r) in (("collapse", collapse, 32, (2, 2, 2)), ("sheet", sheet, 64, (2, 2, 1)))
+        every, _ = final(mk, n, SelfGravity(G=1.0, solver=:fft))
+        fine = coarsen(first(final(mk, 2n, SelfGravity(G=1.0, solver=:fft))), r)
+        for tol in tols
+            U, per = final(mk, n, SelfGravity(G=1.0, reltol=tol))
+            @printf("    %-8s n = %2d reltol %.0e: %.1e %.1e  %.2f\n", name, n, tol,
+                    (100l1(U, every, v) / l1(every, fine, v) for v in (1, 2:4))..., per)
+        end
+    end
+end
+
 # Warm and cold starts on the same sequence of densities: V-cycles and wall time per
 # solve, on the Jeans wave (periodic) and the collapse (isolated), 64^3.
 function table_gravity_warm_start(nsteps=40)
@@ -1981,13 +2028,14 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
 end
 (want("boris") || "boris_sources" in ARGS) && table_boris_sources()
 (want("boris") || "boris_radiation" in ARGS) && table_boris_radiation()
-# `gravity` makes all three, the warm-start, the reltol and the solvers tables, `gravity_<name>` one of them
+# `gravity` makes all three, the warm-start, the reltol, the auto and the solvers tables, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
 gwant("reltol") && table_gravity_reltol()
+gwant("auto") && table_gravity_auto()
 gwant("solvers") && table_gravity_solvers()
 # `hydrostatic` makes both, `hydrostatic_<name>` one
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS

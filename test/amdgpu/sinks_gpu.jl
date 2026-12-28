@@ -83,7 +83,7 @@ function add_sinks!(sim, np; seed=1)
     return sim
 end
 
-schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
+schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") * " $(sim.gw.params.solver)"
 
 const COMPS = (:x, :y, :z, :vx, :vy, :vz, :mass, :mdot, :Lx, :Ly, :Lz)
 agrees = true

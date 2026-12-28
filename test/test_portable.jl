@@ -823,10 +823,10 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=200, nscalars=0, kw...)
+const _TIGHT_MULTIGRID = SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=200, nscalars=0, gravity=_TIGHT_MULTIGRID, kw...)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
-    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
-                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid),
+    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars, gravity,
                      particles=(Gravitating(name=:p),), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
@@ -868,6 +868,10 @@ end
         "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
         "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
+        # the default solver, an FFT for every change of the density with particles
+        "periodic, default solver" => () -> _particle_blast(; gravity=SelfGravity(G=1.0)),
+        "mixed, default solver" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow()), gravity=SelfGravity(G=1.0)),
+        "isolated, default solver" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow(), gravity=SelfGravity(G=1.0)),
         # More particles than a workgroup holds (`PARTICLE_WORKGROUP = 64`), so that the
         # KernelAbstractions CPU backend runs several groups and their atomic adds
         # interleave; 1000 makes a deposit redone for nothing miss the density cache.
@@ -1196,10 +1200,10 @@ end
 # them beside a cell above the Jeans density that accretion clamps, and two peaks
 # outside every zone, at a tie, which form one sink. The mass scalars leave with the
 # gas, at fixed mass fraction.
-function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink(), nscalars=0)
+function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink(), nscalars=0, gravity=_TIGHT_MULTIGRID)
     sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(bc), mhd, nscalars,
                      reconstruction=PLM(), riemann=mhd ? HLLD() : HLLC(),
-                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid), particles=(sink,))
+                     gravity, particles=(sink,))
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.3)^2 + (y - 0.3)^2 + (z - 0.3)^2
         hot = (abs(x - 0.71875) < 0.04 && abs(y - 0.71875) < 0.04 && 0.65 < z < 0.75)
@@ -1221,6 +1225,8 @@ end
         "outflow, MHD" => () -> _sink_portable(; bc=Outflow(), mhd=true),
         "uniform kernel" => () -> _sink_portable(; sink=Sink(kernel=:uniform)),
         "mass scalar" => () -> _sink_portable(; nscalars=1),
+        "periodic, default solver" => () -> _sink_portable(; gravity=SelfGravity(G=1.0)),
+        "outflow, default solver" => () -> _sink_portable(; bc=Outflow(), gravity=SelfGravity(G=1.0)),
     ]
     # The device adds the requests of overlapping zones atomically, in an order of its
     # own, and sums over each zone by its own reduction: the gas and the sinks agree
@@ -1248,7 +1254,7 @@ end
         @test ok
         # gas plus sinks keep their mass on the device path (all boundaries are closed
         # to mass but the outflow, whose loss the step does not count here)
-        name == "outflow, MHD" || @test abs(total(b) - m0) / m0 < 1e-14
+        startswith(name, "outflow") || @test abs(total(b) - m0) / m0 < 1e-14
         # the buffers are clear between steps
         @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
         # and back: the host copy continues the run as the CPU one does

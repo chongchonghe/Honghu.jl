@@ -89,7 +89,7 @@ function cluster(n, bc; np=1000, gravity=SelfGravity(G=1.0), kw...)
     return sim
 end
 
-schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ")
+schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") * " $(sim.gw.params.solver)"
 
 ok = true
 # --- agreement ---------------------------------------------------------------
