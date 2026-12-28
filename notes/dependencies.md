@@ -28,9 +28,10 @@ plotting stack.
 dependency, and the reasoning is worth keeping because it is what the tiers
 actually mean:
 
-- Two things need it. `RosenbrockChem`, the default chemistry integrator, is one
-  reused OrdinaryDiffEq integrator per workspace, so every photoionization run
-  calls it. The other is `AdaptiveCoupling`, the error-controlled reference, and
+- Two things need it. `OrdinaryDiffEqChem` is one reused OrdinaryDiffEq integrator
+  per workspace: it was the default chemistry integrator, and is now the
+  independent check of `RosenbrockChem`, which writes the same method out as a loop
+  because no library integrator runs in a device kernel. The other is `AdaptiveCoupling`, the error-controlled reference, and
   it is the only coupling path that *can* need it: the other two eliminate the
   group block algebraically, which is possible after an implicit step is taken
   and not along an ODE trajectory. A solver behind an extension boundary is one
@@ -53,8 +54,8 @@ actually mean:
   not `using OrdinaryDiffEq`, because it exports `step!` and so does this
   package; a blanket import would make `step!(sim)` ambiguous for every user with
   both in scope. The first five names are `AdaptiveCoupling`'s (`Rosenbrock23` is
-  the default algorithm of `RosenbrockChem` too), and `init`, `solve!`, `reinit!`
-  and `SciMLLogging` are `RosenbrockChem`'s: it builds one integrator per
+  the default algorithm of `OrdinaryDiffEqChem` too), and `init`, `solve!`, `reinit!`
+  and `SciMLLogging` are `OrdinaryDiffEqChem`'s: it builds one integrator per
   workspace and re-aims it at each cell, and passes `SciMLLogging.None()` so that a
   failing cell is reported through its `ChemStats` and not by a warning per cell.
   `using LinearAlgebra: lu!, ldiv!` is there for the same reason as the first
@@ -94,8 +95,8 @@ root-finders that are easy to get wrong, both handled in
   `_energy_bracket(G::F, s) where {F}` rather than `(G, s)`: without the type
   parameter the same code allocated 2.8 kB a cell.
 
-`LinearSolve` is there for a measured reason, and for one name. `RosenbrockChem`,
-the default chemistry integrator, is one reused OrdinaryDiffEq integrator per row
+`LinearSolve` is there for a measured reason, and for one name. `OrdinaryDiffEqChem`,
+once the default chemistry integrator, is one reused OrdinaryDiffEq integrator per row
 of cells, and it solves a 4x4 linear system at every stage. The integrator's
 default factorisation and solve call OpenBLAS (`dgetrf`, `dgetrs`), whose buffer
 allocation takes one global lock on every call, so the threads of the chemistry

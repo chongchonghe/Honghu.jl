@@ -65,19 +65,23 @@ Number of right-hand-side evaluations per step.
 nstages(i::AbstractIntegrator) = length(tableau(i))
 
 """
-    combine!(dst, a, A, b, B, c, C, grid, nvar)
+    combine!(dst, a, A, b, B, c, C, grid, nvar; backend = CPUThreads())
 
-Interior-cell kernel `dst = a A + b B + c C`. `dst` may alias `A` or `B`.
+Interior-cell kernel `dst = a A + b B + c C`, launched on `backend`. `dst` may alias `A`
+or `B`.
 """
 function combine!(dst::AbstractArray{T,4}, a::T, A::AbstractArray{T,4},
                   b::T, B::AbstractArray{T,4}, c::T, C::AbstractArray{T,4},
-                  g::CartesianGrid{T}, nvar::Int) where {T}
-    ir = g.lo[1]:g.hi[1]
-    threaded_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]) do j, k
-        @inbounds for i in ir, n in 1:nvar
-            dst[n, i, j, k] = a * A[n, i, j, k] + b * B[n, i, j, k] + c * C[n, i, j, k]
-        end
-    end
+                  g::CartesianGrid{T}, nvar::Int; backend::AbstractBackend=CPUThreads()) where {T}
+    launch!(backend, interior_box(g), _combine_cell!, dst, a, A, b, B, c, C, Val(nvar))
+    return nothing
+end
+
+# Each entry is read, then stored once, and no other row is read after it (see `launch!`).
+@inline function _combine_cell!(i, j, k, dst, a, A, b, B, c, C, ::Val{N}) where {N}
+    v = _map_rows((x, y, z) -> a * x + b * y + c * z, _load_rows(A, Val(N), i, j, k),
+                  _load_rows(B, Val(N), i, j, k), _load_rows(C, Val(N), i, j, k))
+    _store_rows!(dst, v, i, j, k)
     return nothing
 end
 
@@ -101,7 +105,7 @@ const IMEX_AIM_33 = 0.5
 const IMEX_ALPHA = IMEX_AIM_32 / IMEX_AIM_22
 
 """
-    combine_gas!(U, alpha, Utmp, grid; bfield = nothing)
+    combine_gas!(U, alpha, Utmp, grid; bfield = nothing, backend = CPUThreads())
 
 `U <- (1 - alpha) U + alpha Utmp` for the gas state, combining density, momentum
 and *internal* energy and then rebuilding the total energy. With MHD, `bfield`
@@ -114,26 +118,22 @@ Combining the total energy directly would leave a spurious kinetic residual
 implicit solve, which can drive the temperature negative in cells straddling a
 radiation front.
 """
-function combine_gas!(U::A, alpha::T, Utmp::A, g::CartesianGrid{T};
-                      bfield=nothing) where {T,A<:AbstractArray{T,4}}
-    w = one(T) - alpha
-    ir = g.lo[1]:g.hi[1]
-    threaded_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]) do j, k
-        @inbounds for i in ir
-            u = getstate(U, Val(NHYDRO), i, j, k)
-            v = getstate(Utmp, Val(NHYDRO), i, j, k)
-            emag = magnetic_energy(bfield, i, j, k)
-            eint = w * (internal_energy(u) - emag) + alpha * (internal_energy(v) - emag)
-            rho = w * u[IRHO] + alpha * v[IRHO]
-            mx = w * u[IMX] + alpha * v[IMX]
-            my = w * u[IMY] + alpha * v[IMY]
-            mz = w * u[IMZ] + alpha * v[IMZ]
-            U[IRHO, i, j, k] = rho
-            U[IMX, i, j, k] = mx
-            U[IMY, i, j, k] = my
-            U[IMZ, i, j, k] = mz
-            U[IEGAS, i, j, k] = eint + (mx * mx + my * my + mz * mz) / (2 * rho) + emag
-        end
-    end
+function combine_gas!(U::A, alpha::T, Utmp::A, g::CartesianGrid{T}; bfield=nothing,
+                      backend::AbstractBackend=CPUThreads()) where {T,A<:AbstractArray{T,4}}
+    launch!(backend, interior_box(g), _combine_gas_cell!, U, one(T) - alpha, alpha, Utmp, bfield)
+    return nothing
+end
+
+@inline function _combine_gas_cell!(i, j, k, U, w, alpha, Utmp, bfield)
+    u = getstate(U, Val(NHYDRO), i, j, k)
+    v = getstate(Utmp, Val(NHYDRO), i, j, k)
+    emag = magnetic_energy(bfield, i, j, k)
+    eint = w * (internal_energy(u) - emag) + alpha * (internal_energy(v) - emag)
+    rho = w * u[IRHO] + alpha * v[IRHO]
+    mx = w * u[IMX] + alpha * v[IMX]
+    my = w * u[IMY] + alpha * v[IMY]
+    mz = w * u[IMZ] + alpha * v[IMZ]
+    E = eint + (mx * mx + my * my + mz * mz) / (2 * rho) + emag
+    _store_rows!(U, (rho, mx, my, mz, E), i, j, k)
     return nothing
 end

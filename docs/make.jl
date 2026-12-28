@@ -42,7 +42,7 @@ const PAGES = [
     "rsla" => ("Reduced speed of light", ["rsla.jl"]),
     "coupling" => ("Matter-radiation coupling",
                    ["coupling.jl", "coupling_solvers.jl", "coupling_ode.jl", "source_terms.jl",
-                    "dust.jl", "newton.jl"]),
+                    "dust.jl", "newton.jl", "brent.jl"]),
     "chemistry" => ("Photoionization chemistry",
                     ["chemistry.jl", "chemistry_solvers.jl", "chemistry_step.jl",
                      "networks/"]),

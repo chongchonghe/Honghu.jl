@@ -182,7 +182,7 @@ position of a front, so a sharp front and a smeared one of the same total give t
 """
 function ionized_radius(sim; centered::Bool=false, x0=0.0)
     g = sim.grid
-    U = sim.U
+    U = Honghu._host_array(sim.U)                         # may be on a device
     i1, i2 = Honghu.scalar_index(1), Honghu.scalar_index(2)
     m1, m2 = Honghu.species_masses(sim.chemistry.network)
     V = 0.0

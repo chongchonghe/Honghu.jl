@@ -68,7 +68,7 @@ Inner loops are allocation-free and threaded loops race-free. Three traps have b
 
 **A whole-grid pass costs memory bandwidth,** the limit past about 8 threads and the reason the hydro sweep is tiled. Prefer joining an existing pass to adding one.
 
-**Every new hot kernel gets a row in `test/test_performance.jl`:** under 8 bytes per interior cell, and allocation per step that does not grow with the grid. The one exception is `chemistry_step!` with `RosenbrockChem` (about 350 bytes per cell inside OrdinaryDiffEq, bounded at 2 kB); `BackwardEulerChem` is held to the 8 bytes. Check a change with `@allocated some_kernel!(args...)` after a warm-up call, find a non-zero one with `Profile.Allocs.@profile sample_rate=0.02`, and time it with `test/benchmarks.jl`.
+**Every new hot kernel gets a row in `test/test_performance.jl`:** under 8 bytes per interior cell, and allocation per step that does not grow with the grid. The one exception is `chemistry_step!` with `OrdinaryDiffEqChem` (about 350 bytes per cell inside OrdinaryDiffEq, bounded at 2 kB). Check a change with `@allocated some_kernel!(args...)` after a warm-up call, find a non-zero one with `Profile.Allocs.@profile sample_rate=0.02`, and time it with `test/benchmarks.jl`.
 
 **An iteration never fails silently.** Cap it, and test for NaN: `while r > tol` alone is false for NaN and returns a NaN answer. A grid-wide solve checks `isfinite(r)` in the loop and throws (`poisson.jl`); a per-cell solve counts the failed cell in `Diagnostics` (`newton_failures`, `chem_failures`, `cool_failures`).
 
@@ -79,5 +79,7 @@ Inner loops are allocation-free and threaded loops race-free. Three traps have b
 **Every device is a target, CUDA included.** `src/` and `ext/` use KernelAbstractions (its `@atomic` for atomics) and generic array operations (`mapreduce`, broadcasting, `copyto!`), and read a device array by a kernel or a whole-array copy. Vendor packages stay in `test/amdgpu/` and `test/gpu/`.
 
 **A diagnostic, an output or a setter takes a simulation on a device:** it runs a kernel on `sim.hw.backend` or copies whole arrays with `_host_array`, and returns host `Array`s. KernelAbstractions' CPU backend keeps host arrays, so only `test/amdgpu/diagnostics_gpu.jl` catches an element read of a device array: add a new accessor there.
+
+**Scratch of a kernel is an `MVec` or `MMat`** (`staticvec.jl`), which stays on the stack only while every function it is passed to is inlined: write `@inline` at the call of a function that a user or a generator writes, such as a network's `chem_rhs!`. No library solver runs in a kernel (SciML's `solve` crashes GPUCompiler), hence the loops of `brent.jl` and `RosenbrockChem`, each held to its library by a test.
 
 **A module runs on a device** once `on_backend` moves its state and `_check_device` (`simulation.jl`) stops refusing it.

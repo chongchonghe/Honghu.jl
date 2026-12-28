@@ -77,6 +77,10 @@ them share a residual, an iteration or a linear solve.
 """
 abstract type AbstractCoupling end
 
+# Whether a coupling solver runs in a device kernel: `isbits`, and allocating nothing. What
+# `on_backend` asks before it takes a simulation whose coupling goes through one.
+_runs_on_device(::AbstractCoupling) = false
+
 """
     CouplingState{NG,T}
 
