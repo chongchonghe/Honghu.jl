@@ -206,14 +206,6 @@ Base.@propagate_inbounds Base.setindex!(r::GroupRows, v, n::Int, i::Int, j::Int,
     return nothing
 end
 
-# `f` of the entries of two or three such tuples, row by row. Not `map`, which past 31
-# entries (eight radiation groups) builds its answer in an array: an allocation per cell
-# on the CPU, and no kernel at all on a device.
-@inline _map_rows(f::F, a::NTuple{N,Any}, b::NTuple{N,Any}) where {F,N} =
-    ntuple(n -> f(a[n], b[n]), Val(N))
-@inline _map_rows(f::F, a::NTuple{N,Any}, b::NTuple{N,Any}, c::NTuple{N,Any}) where {F,N} =
-    ntuple(n -> f(a[n], b[n], c[n]), Val(N))
-
 """
     StaticRows{R}(data, dims, offset)
 

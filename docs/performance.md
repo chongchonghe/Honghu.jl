@@ -126,7 +126,7 @@ On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), th
 
 With radiation the state agrees with the CPU's to round-off: within $10^{-10}$ of each variable's scale after 100 steps (`test/amdgpu/radiation_gpu.jl`), since the device's `^` and `exp` differ from Julia's in the last bit. Photochemistry agrees as well with `BackwardEulerChem`, and to the tolerance of the solver with `RosenbrockChem`, whose choice of step sizes round-off can change ([Photochemistry](photochemistry.md#the-local-problem-an-error-controlled-rosenbrock-integrator)); `test/amdgpu/photochemistry_gpu.jl` compares both.
 
-`on_backend` refuses what cannot run in a kernel, and names it. Each has an alternative that runs on both:
+`on_backend` refuses what cannot run in a kernel, and names it. For each, the table names what runs on both:
 
 | Refused on a device | Take instead |
 |:---|:---|
@@ -135,6 +135,7 @@ With radiation the state agrees with the CPU's to round-off: within $10^{-10}$ o
 | a function that holds an array (it is not `isbits`) | for a boundary or an opacity, a callable struct whose table `Honghu._map_tables` moves; for a radiation source or an `emission`, a formula in position and time |
 | `AdaptiveCoupling`; `QuokkaCoupling` with `DenseSolve`; `BracketedCoupling` with a root-finder other than `Brent` | `BracketedCoupling()`, the default |
 | `OrdinaryDiffEqChem` | `RosenbrockChem()`, the default |
+| more than 32 radiation groups | 32 or fewer |
 
 What self-gravity costs on a device, from `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with `SelfGravity` and again with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a whole loop of `step!`, the device synchronised at its two ends only, and gravity's share is the difference of the two times over the time with gravity. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 

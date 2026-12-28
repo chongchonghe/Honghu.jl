@@ -53,6 +53,8 @@ const _RAD_KA = Honghu.KABackend(KernelAbstractions.CPU())
         # a large `eta`, so that some cells do take their energy from the entropy
         "grey, dual energy" => () -> _rad_flow(; dual_energy=DualEnergy(eta=0.5)),
         "multigroup, MHD, dual energy" => () -> _rad_flow(; ng=3, mhd=true, dual_energy=DualEnergy(eta=0.5)),
+        # past 10 and 31 entries `ntuple` and `map` build arrays, which a kernel cannot
+        "32 groups" => () -> _rad_flow(; ng=32),
         "a user's opacity" => () -> _rad_flow(; opacity=UserOpacity((rho, T) -> 10.0 / (1 + T))),
         "held faces, 2D" => () -> P.radiation_shadow(; n=20)[1],
         "Marshak wall" => () -> P.marshak_wave(; n=32)[1],
@@ -109,6 +111,7 @@ end
     moved(sim) = Honghu.on_backend(sim, _RAD_KA)
     refused(what, sim) = @test_throws what moved(sim)
     refused("AdaptiveCoupling", _rad_flow(; ng=3, coupling=AdaptiveCoupling()))
+    refused("33 radiation groups", _rad_flow(; ng=33))
     refused("DenseSolve", _rad_flow(; ng=3, coupling=QuokkaCoupling(linsolve=Honghu.DenseSolve())))
     refused("root-finder ITP", _rad_flow(; ng=3, coupling=BracketedCoupling(root_finder=BracketingNonlinearSolve.ITP())))
     # the grey driver has its own solve, so its coupling is not asked
@@ -116,6 +119,29 @@ end
     table = [1.0, 2.0]
     refused("opacity UserOpacity", _rad_flow(; opacity=UserOpacity((rho, T) -> table[1])))
     refused("radiation source", _rad_flow(; source=(x, y, z, t) -> table[1]))
+end
+
+# A single-precision run: the couplings keep a Float64 tolerance, which the root-finder must
+# take. The state is Float32 throughout, and both backends agree to its round-off.
+@testset "multigroup radiation in single precision on the device path" begin
+    function mk()
+        rad = RadiationPhysics(c=20.0f0, chat=5.0f0, a_rad=1.0f0, k_B=1.0f0, tolerance=1.0f-6,
+                               groups=RadiationGroups(0.1f0, 20.0f0, 3), opacity=ConstantOpacity(3.0f0),
+                               coupling=BracketedCoupling(tolerance=1e-5))
+        sim = Simulation(; T=Float32, n=(8, 6, 4), radiation=rad, eos=IdealGas(gamma=5.0f0 / 3, cv=1.5f0),
+                         boundaries=Boundaries(Periodic()))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x), vx=0.3, p=1 + 0.5sinpi(2y), Erad=1.0), sim)
+        return sim
+    end
+    a, b = mk(), Honghu.on_backend(mk(), _RAD_KA)
+    for _ in 1:2
+        dt = timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    @test eltype(b.R) == Float32 && a.diag.newton_failures == b.diag.newton_failures == 0
+    @test _rowdiff(_interior(a, b.U), _interior(a, a.U)) < 1e-4       # 1e-5 of the energy, twice
+    @test _rowdiff(_interior(a, b.R), _interior(a, a.R)) < 1e-4
 end
 
 # A user's opacity that holds a table: `_map_tables` moves it, as for an equation of state.

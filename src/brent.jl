@@ -23,9 +23,10 @@ kernel. The caller judges convergence on what it needs small, not on a return co
     return (sol.u, sol.left, sol.right)
 end
 
-@inline function _bracketed_root(G::F, lo::T, hi::T, p, ::Brent; abstol::T,
+@inline function _bracketed_root(G::F, lo::T, hi::T, p, ::Brent; abstol::Real,
                                  maxiters::Int) where {F,T}
     left, right = lo, hi
+    tol = T(abstol)             # a solver's tolerance is a Float64 also in a Float32 run
     fl = G(left, p)
     iszero(fl) && return (left, left, left)
     isnan(fl) && return (left, left, right)
@@ -38,10 +39,10 @@ end
     a, fa, b, fb, c, fc, d, e = _brent_order(left, fl, right, fr, right, fr, right - left,
                                              right - left)
     for _ in 1:maxiters
-        (abs((c - b) / 2) < abstol || nextfloat(left) == right) && return (b, left, right)
-        d, e = _brent_step(a, fa, b, fb, c, fc, d, e, abstol)
+        (abs((c - b) / 2) < tol || nextfloat(left) == right) && return (b, left, right)
+        d, e = _brent_step(a, fa, b, fb, c, fc, d, e, tol)
         xm = (c - b) / 2
-        tol1 = 2 * eps(b) + abstol
+        tol1 = 2 * eps(b) + tol
         # the minimum step: never less than `tol1`, taken towards the far end
         t = b + ((abs(d) > tol1 || abs(xm) <= tol1) ? d : copysign(tol1, xm))
         t = _inside(t, left, right)

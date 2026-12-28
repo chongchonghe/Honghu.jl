@@ -1897,9 +1897,15 @@ function _check_device_boundaries(no, sim::Simulation, boundaries::Boundaries, n
     return nothing
 end
 
+# The group vectors (`SVec`) of the coupling are built from their entries as arguments, and
+# past 32 of those Julia collects them in an array, which a kernel cannot.
+const _MAX_DEVICE_GROUPS = 32
+
 # What the radiation module reads in a kernel: its physics, its source and its boundaries.
 function _check_radiation_device(no, sim::Simulation)
     phys = sim.radiation
+    ngroups(phys) <= _MAX_DEVICE_GROUPS ||
+        no("$(ngroups(phys)) radiation groups; a device kernel takes at most $_MAX_DEVICE_GROUPS")
     # the coupling solver of a multigroup or a dusty run; the grey driver has its own
     if !(ngroups(phys) == 1 && phys.dust isa NoDust)
         c = phys.coupling

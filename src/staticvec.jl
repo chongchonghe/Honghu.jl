@@ -22,6 +22,16 @@ struct SVec{N,T}
     data::NTuple{N,T}
 end
 
+# `f` of the entries of one, two or three tuples of the same length, entry by entry. Not
+# `map`, which past 31 entries builds its answer in an array: an allocation per cell on the
+# CPU, and no kernel at all on a device. `ntuple` needs its length as a `Val` for the same
+# reason, past 10.
+@inline _map_rows(f::F, a::NTuple{N,Any}) where {F,N} = ntuple(n -> f(a[n]), Val(N))
+@inline _map_rows(f::F, a::NTuple{N,Any}, b::NTuple{N,Any}) where {F,N} =
+    ntuple(n -> f(a[n], b[n]), Val(N))
+@inline _map_rows(f::F, a::NTuple{N,Any}, b::NTuple{N,Any}, c::NTuple{N,Any}) where {F,N} =
+    ntuple(n -> f(a[n], b[n], c[n]), Val(N))
+
 @inline SVec(xs::Vararg{Number,N}) where {N} = SVec(promote(xs...))
 @inline SVec{N,T}(xs::Vararg{Number,N}) where {N,T} = SVec{N,T}(convert(NTuple{N,T}, xs))
 
@@ -30,28 +40,28 @@ end
 @inline Base.getindex(v::SVec, i::Int) = v.data[i]
 @inline Base.iterate(v::SVec, s::Int=1) = s > length(v) ? nothing : (v.data[s], s + 1)
 @inline Base.Tuple(v::SVec) = v.data
-@inline Base.zero(::Type{SVec{N,T}}) where {N,T} = SVec(ntuple(_ -> zero(T), N))
+@inline Base.zero(::Type{SVec{N,T}}) where {N,T} = SVec(ntuple(_ -> zero(T), Val(N)))
 
-@inline Base.:+(a::SVec{N}, b::SVec{N}) where {N} = SVec(map(+, a.data, b.data))
-@inline Base.:-(a::SVec{N}, b::SVec{N}) where {N} = SVec(map(-, a.data, b.data))
-@inline Base.:-(a::SVec) = SVec(map(-, a.data))
-@inline Base.:*(s::Number, a::SVec) = SVec(map(x -> s * x, a.data))
+@inline Base.:+(a::SVec{N}, b::SVec{N}) where {N} = SVec(_map_rows(+, a.data, b.data))
+@inline Base.:-(a::SVec{N}, b::SVec{N}) where {N} = SVec(_map_rows(-, a.data, b.data))
+@inline Base.:-(a::SVec) = SVec(_map_rows(-, a.data))
+@inline Base.:*(s::Number, a::SVec) = SVec(_map_rows(x -> s * x, a.data))
 @inline Base.:*(a::SVec, s::Number) = s * a
-@inline Base.:/(a::SVec, s::Number) = SVec(map(x -> x / s, a.data))
-@inline Base.:+(a::SVec, s::Number) = SVec(map(x -> x + s, a.data))
+@inline Base.:/(a::SVec, s::Number) = SVec(_map_rows(x -> x / s, a.data))
+@inline Base.:+(a::SVec, s::Number) = SVec(_map_rows(x -> x + s, a.data))
 @inline Base.:+(s::Number, a::SVec) = a + s
-@inline Base.:-(a::SVec, s::Number) = SVec(map(x -> x - s, a.data))
+@inline Base.:-(a::SVec, s::Number) = SVec(_map_rows(x -> x - s, a.data))
 # ... and the other way round, so that `I - dt * J` can be written as it reads
 # when `J` is the diagonal block of a Jacobian.
-@inline Base.:-(s::Number, a::SVec) = SVec(map(x -> s - x, a.data))
+@inline Base.:-(s::Number, a::SVec) = SVec(_map_rows(x -> s - x, a.data))
 
 # Elementwise products and quotients between two group vectors. Multigroup
 # coupling is full of them -- `kappaP .* fourPiB`, `Erad ./ kappaPoverE` -- and
 # spelling them with `map` here keeps the call sites readable without pulling in
 # broadcasting, which `SVec` deliberately does not support (a stray broadcast on
 # a state vector is exactly the allocation this type exists to prevent).
-@inline mul(a::SVec{N}, b::SVec{N}) where {N} = SVec(map(*, a.data, b.data))
-@inline divide(a::SVec{N}, b::SVec{N}) where {N} = SVec(map(/, a.data, b.data))
+@inline mul(a::SVec{N}, b::SVec{N}) where {N} = SVec(_map_rows(*, a.data, b.data))
+@inline divide(a::SVec{N}, b::SVec{N}) where {N} = SVec(_map_rows(/, a.data, b.data))
 
 """
     sumvec(a::SVec)
@@ -66,14 +76,14 @@ the generic iterator machinery into a hot loop.
 
 Largest absolute component, for convergence tests on a group vector.
 """
-@inline maxabs(a::SVec) = maximum(map(abs, a.data))
+@inline maxabs(a::SVec) = maximum(_map_rows(abs, a.data))
 
 """
     dot(a::SVec, b::SVec)
 
 Euclidean inner product. (Local to Honghu; not `LinearAlgebra.dot`.)
 """
-@inline dot(a::SVec{N}, b::SVec{N}) where {N} = sum(map(*, a.data, b.data))
+@inline dot(a::SVec{N}, b::SVec{N}) where {N} = sum(_map_rows(*, a.data, b.data))
 
 """
     norm(a::SVec)
