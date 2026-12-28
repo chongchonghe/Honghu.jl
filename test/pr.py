@@ -5,9 +5,9 @@ The rules are those of CONTRIBUTING.md, "Pull requests". This script keeps the c
 session that works on one, from what GitHub holds and not from what the session remembers:
 
   test/pr.py next                      what to do next; run it after every step
-  test/pr.py reviewed medium -b 2      record a finished review of the pushed head, with the
-                                       number of its findings that block (0 for none)
-  test/pr.py reviewed high -b 0 --closing   ... the closing review of the High tier
+  test/pr.py reviewed 1a2b3c4 medium -b 2   record a finished review: the head commit that it
+                                       read, and the number of its findings that block
+  test/pr.py reviewed 1a2b3c4 high -b 0 --closing   ... the closing review of the High tier
   test/pr.py skip "reason"             the commits up to the head need no review of their own
                                        (rules 2 and 3 of "Rounds of review")
   test/pr.py ready                     set the status to READY and leave draft, if nothing is due
@@ -82,15 +82,15 @@ def julia_code(text):
         elif c == "#":
             while i < n and text[i] != "\n":
                 i += 1
-        elif c == '"':
-            q = '"""' if text.startswith('"""', i) else '"'
+        elif c in '"`':
+            q = 3 * c if text.startswith(3 * c, i) else c
             j = i + len(q)
             while j < n and not text.startswith(q, j):
                 j += 2 if text[j] == "\\" else 1
             j = min(n, j + len(q))
             line = text[text.rfind("\n", 0, i) + 1:i]
             # a string that opens at the first column and has no code after it is a docstring
-            if line or text[j:j + 1] not in ("", "\n"):
+            if c == "`" or line or text[j:j + 1] not in ("", "\n"):
                 out.append(text[i:j])
             i = j
         elif c == "'":
@@ -145,16 +145,16 @@ def series(tier, records):
     return reviews[max(enough[:1] + starts):]
 
 
-def review_step(tier, records, due, moved, number):
+def review_step(tier, records, due, moved, number, head):
     """What the rounds of review ask for next, or None. `records` are in order of time, `due` the
     commits after the last record that need a review, as (sha, why), and `moved` whether any
-    commit came after it."""
+    commit came after it; `head` is the commit that a review now would read."""
     if tier == "low":
         return None
     current = series(tier, records)
     if current is None:
         return (f"Review the whole change: `/code-review {tier}`. Then record it: "
-                f"`test/pr.py reviewed {tier} -b <number of findings that block>`.")
+                f"`test/pr.py reviewed {head[:7]} {tier} -b <number of findings that block>`.")
     last = records[-1]
     if last["kind"] == "review" and last["blocking"] and not moved:
         return (f"Fix the {last['blocking']} blocking finding(s) of review {last['n']}, commit and push.")
@@ -165,11 +165,11 @@ def review_step(tier, records, due, moved, number):
                     "If you are confident in them, name them in the status comment and run "
                     "`test/pr.py skip \"<the checks that would fail if they were wrong>\"`. If not, ask the maintainer.")
         return (f"Review the commits since {last['sha'][:7]}: `/code-review {tier} {last['sha'][:7]}..HEAD`, for {what}. "
-                f"Then `test/pr.py reviewed {tier} -b <n>`. If they only answer a finding, in docs or rules, "
+                f"Then `test/pr.py reviewed {head[:7]} {tier} -b <n>`. If they only answer a finding, in docs or rules, "
                 "read their diff and run `test/pr.py skip \"<reason>\"` instead.")
     if tier == "high" and not any(r["kind"] == "review" and r["covers"] == CLOSING for r in records):
         return (f"Closing review: `/code-review high {number} --include-pre-existing`, post every finding as a thread, "
-                "judge them, then `test/pr.py reviewed high -b <n> --closing`. If the first review is the only one "
+                f"judge them, then `test/pr.py reviewed {head[:7]} high -b <n> --closing`. If the first review is the only one "
                 "that was due, post that one and record it so.")
     return None
 
@@ -189,13 +189,13 @@ CONFLICT = "Merge `origin/main`: the branch conflicts with it."
 
 def steps(facts):
     """What is still due: the gates of the `readiness` check, and the rest."""
-    gate = [review_step(facts["tier"], facts["records"], facts["due"], facts["moved"], facts["number"]),
+    gate = [review_step(facts["tier"], facts["records"], facts["due"], facts["moved"], facts["number"], facts["head"]),
             comment_step(facts["tier"], facts["comment"])]
     rest = []
     for url in facts.get("unanswered", ()):
         rest.append(f"Answer the review comment {url}")
     for name in facts.get("failed", ()):
-        rest.append(f"CI failed: {name}. Fix what the change caused; rerun what it did not, and tell the maintainer.")
+        rest.append(f"CI failed or was cancelled: {name}. Fix what the change caused; rerun what it did not, and tell the maintainer.")
     return [s for s in gate if s], rest
 
 
@@ -377,7 +377,7 @@ class Pull:
     def facts(self, everything=True):
         self.load()
         comment = self.status_comment()
-        facts = {"number": self.number, "tier": self.tier(), "records": self.records, "due": self.due(),
+        facts = {"number": self.number, "head": self.head, "tier": self.tier(), "records": self.records, "due": self.due(),
                  "moved": self.moved, "comment": comment and comment["body"]}
         if everything:
             facts["conflicts"] = self.pr["mergeable"] is False
@@ -386,7 +386,7 @@ class Pull:
                 if not t["isResolved"] and not (t["comments"]["totalCount"] > 1 and t["comments"]["nodes"][0]["body"].lstrip().startswith("🤖"))]
             out = gh("pr", "checks", str(self.number), "-R", self.repo, "--json", "name,bucket", ok=(0, 1, 8))
             self.checks = json.loads(out or "[]")
-            facts["failed"] = [c["name"] for c in self.checks if c["bucket"] == "fail"]
+            facts["failed"] = [c["name"] for c in self.checks if c["bucket"] in ("fail", "cancel")]
         return facts
 
     # what needs no judgement
@@ -429,16 +429,22 @@ def this_repo():
     return os.environ.get("GITHUB_REPOSITORY") or json.loads(gh("repo", "view", "--json", "nameWithOwner"))["nameWithOwner"]
 
 
-def own_pull():
+def own_pull(at_head=True):
     """The pull request of the checked-out branch, whose head must be what is checked out."""
     out = json.loads(gh("pr", "view", "--json", "number,state"))
     if out["state"] != "OPEN":
         raise SystemExit(f"pull request {out['number']} is {out['state'].lower()}")
     pull = Pull(this_repo(), out["number"])
     here = git("rev-parse", "HEAD")
-    if here != pull.head:
+    if at_head and here != pull.head:
         raise SystemExit(f"the checkout is at {here[:7]} and the pull request at {pull.head[:7]}: push, or merge the remote branch, first")
     return pull
+
+
+def ci_finished(checks):
+    """Whether CI has run: right after a push no check is listed yet."""
+    buckets = [c["bucket"] for c in checks if c["name"] != "readiness"]
+    return bool(buckets) and "pending" not in buckets
 
 
 def cmd_next(args):
@@ -471,14 +477,14 @@ def cmd_next(args):
     elif pull.draft:
         print("NEXT: Check that the title and the body agree with the code and that every check by hand still "
               "stands on this head. Then `test/pr.py ready`, unless you were told to keep it a draft.")
-    elif any(c["bucket"] == "pending" for c in pull.checks if c["name"] != "readiness"):
+    elif not ci_finished(pull.checks):
         print(f"READY. NEXT: wait for CI in the background, `gh pr checks {pull.number} --watch`, then run this again.")
     else:
         print("READY, and CI has passed. NEXT: report to the maintainer, who merges.")
 
 
 def cmd_reviewed(args):
-    pull = own_pull()
+    pull = own_pull(at_head=False)      # the fixes may be there already
     pull.load()
     reviews = [r for r in pull.records if r["kind"] == "review"]
     if args.amend:
@@ -487,7 +493,10 @@ def cmd_reviewed(args):
         n, sha = reviews[-1]["n"], reviews[-1]["sha"]
         reviews = reviews[:-1]
     else:
-        n, sha = max((r["n"] for r in reviews), default=0) + 1, pull.head
+        n = max((r["n"] for r in reviews), default=0) + 1
+        sha = git("rev-parse", "--verify", "--quiet", args.commit + "^{commit}")
+        if sha not in [c["oid"] for c in pull.commits]:
+            raise SystemExit(f"{args.commit} is not a commit of pull request {pull.number} on GitHub")
     tier = pull.tier()
     covers = CLOSING if args.closing else WHOLE if args.whole or series(tier, reviews) is None else SINCE
     pull.set_status(sha, f"review/{n}", "success", describe(args.level, covers, args.blocking, args.new_series))
@@ -552,15 +561,22 @@ def cmd_ci(args):
         pulls = json.loads(gh("api", f"repos/{repo}/commits/{event['sha']}/pulls"))
         numbers = [p["number"] for p in pulls if p["state"] == "open"]
     for n in numbers:
-        pull = Pull(repo, n)
-        if pull.pr["state"] != "open":
-            continue
-        facts = pull.facts(everything=False)
-        if pull.author == MAINTAINER:
-            pull.sync_labels(facts["tier"])
-        state, text = ci_verdict(pull.author, facts)
-        pull.set_status(pull.head, "readiness", state, text)
-        print(f"{n} at {pull.head[:7]}: {state}: {text}")
+        # Two runs can overlap, and the one that read the older state may write last. So each
+        # reads again after it wrote, until what it wrote is still true.
+        written = None
+        for _ in range(5):
+            pull = Pull(repo, n)
+            if pull.pr["state"] != "open":
+                break
+            facts = pull.facts(everything=False)
+            answer = pull.head, *ci_verdict(pull.author, facts)
+            if answer == written:
+                break
+            if pull.author == MAINTAINER:
+                pull.sync_labels(facts["tier"])
+            pull.set_status(pull.head, "readiness", *answer[1:])
+            written = answer
+            print(f"{n} at {pull.head[:7]}: {answer[1]}: {answer[2]}")
 
 
 def main():
@@ -569,7 +585,8 @@ def main():
     s = sub.add_parser("next", help="what to do next")
     s.add_argument("number", nargs="?", type=int, help="another pull request, only read")
     s.set_defaults(run=cmd_next)
-    s = sub.add_parser("reviewed", help="record a review of the head")
+    s = sub.add_parser("reviewed", help="record a review")
+    s.add_argument("commit", help="the head commit that the review read, not that of its fixes")
     s.add_argument("level", choices=LEVELS)
     s.add_argument("-b", "--blocking", type=int, required=True, help="the findings that block")
     s.add_argument("--closing", action="store_true", help="the closing review of the High tier")

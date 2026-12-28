@@ -50,7 +50,7 @@ The script knows the rules of this section that can be counted: which reviews an
 
 | When | Run |
 |:---|:---|
-| a review is finished and its findings are judged | `test/pr.py reviewed <level> -b <findings that block>`, before pushing the fixes; `--closing` for the closing review |
+| a review is finished and its findings are judged | `test/pr.py reviewed <commit> <level> -b <findings that block>`, with the head commit that the review read, not that of the fixes; `--closing` for the closing review |
 | commits need no review of their own (rules 2 and 3 of "Rounds of review") | `test/pr.py skip "<reason>"` |
 | nothing is due, the title and the body agree with the code, and the checks by hand stand on this head | `test/pr.py ready` |
 

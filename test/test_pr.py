@@ -18,7 +18,7 @@ DUE = [("b" * 40, "src/eos.jl")]
 
 
 def step(tier, records, due=(), moved=False):
-    return pr.review_step(tier, records, list(due), moved, 7)
+    return pr.review_step(tier, records, list(due), moved, 7, "c" * 40)
 
 
 class Tiers(unittest.TestCase):
@@ -43,6 +43,10 @@ class Tiers(unittest.TestCase):
                          ('"a" * b', '"c" * b')]:
             self.assertEqual(pr.file_tier("src/a.jl", lambda: old, lambda: new), "high", new)
 
+    def test_a_quote_between_backticks_hides_no_code(self):
+        text = 'a = `echo "`\n"""\nWords.\n"""\nf(x) = {}x\n"""\nWords.\n"""\ng(x) = x\n'
+        self.assertEqual(pr.file_tier("src/a.jl", lambda: text.format(1), lambda: text.format(2)), "high")
+
     def test_the_label_is_raised_and_only_the_maintainer_lowers_it(self):
         self.assertEqual(pr.wanted_tier(None, "medium", None, None), "medium")
         self.assertEqual(pr.wanted_tier("low", "high", None, None), "high")
@@ -65,6 +69,7 @@ class Rounds(unittest.TestCase):
 
     def test_first_reviews_the_whole_change(self):
         self.assertIn("whole change", step("medium", []))
+        self.assertIn("reviewed ccccccc medium", step("medium", []))
 
     def test_done(self):
         self.assertIsNone(step("medium", [review(1)]))
@@ -122,8 +127,16 @@ class Comment(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
+    def test_ci_has_finished(self):
+        def checks(**buckets):
+            return [{"name": k, "bucket": v} for k, v in buckets.items()]
+        self.assertFalse(pr.ci_finished([]))
+        self.assertFalse(pr.ci_finished(checks(readiness="pass")))
+        self.assertFalse(pr.ci_finished(checks(lint="pass", build="pending")))
+        self.assertTrue(pr.ci_finished(checks(readiness="pending", lint="pass", deploy="skipping")))
+
     def test_states(self):
-        facts = {"tier": "medium", "records": [], "due": [], "moved": True, "comment": "x", "number": 7}
+        facts = {"tier": "medium", "records": [], "due": [], "moved": True, "comment": "x", "number": 7, "head": "c" * 40}
         state, text = pr.ci_verdict(pr.MAINTAINER, facts)
         self.assertEqual(state, "pending")
         self.assertLessEqual(len(text), 140)
