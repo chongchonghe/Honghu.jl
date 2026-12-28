@@ -82,7 +82,7 @@ function add_cluster!(sim, np; seed=1, fast=true, e=0.59)
 end
 
 function cluster(n, bc; np=1000, tight=true, kw...)
-    gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0) : SelfGravity(G=1.0)
+    gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid) : SelfGravity(G=1.0)
     sim = P.spherical_collapse(; n, gravity, boundaries=Boundaries(bc),
                                particles=(Gravitating(),), kw...)[1]
     np > 0 && add_cluster!(sim, np)

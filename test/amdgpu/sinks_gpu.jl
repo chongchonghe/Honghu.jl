@@ -56,7 +56,7 @@ sink_steps(mhd) = agreement_steps(100; fast=mhd ? 50 : FAST_STEPS)
 const TOL = 1e-10
 
 function collapse(n; mhd=false, sink=Sink(), tight=true, bc=Reflecting(), kw...)
-    gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0) : SelfGravity(G=1.0)
+    gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid) : SelfGravity(G=1.0)
     sim = Simulation(; n=(n, n, n), xlo=(-0.6, -0.6, -0.6), xhi=(0.6, 0.6, 0.6), mhd,
                      riemann=mhd ? HLLD() : HLLC(), reconstruction=PLM(),
                      eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(bc), gravity,

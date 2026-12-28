@@ -24,7 +24,7 @@
 # source, but it is not kicked.
 
 """
-    SelfGravity(; G, solver = :multigrid, reltol = 1e-5, abstol = 1e-5, maxorder = 3,
+    SelfGravity(; G, solver = :auto, reltol = 1e-5, abstol = 1e-5, maxorder = 3,
                 warm_start = :auto)
 
 Self-gravity for [`Simulation`](@ref)`(gravity = SelfGravity(G = ...))`: the
@@ -40,20 +40,20 @@ the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
 
 `solver` chooses how the Poisson equation is solved:
 
-  - `:multigrid` (the default): V-cycles down to the tolerance ([`MultigridPoisson`](@ref),
-    [`OpenBoundaryPoisson`](@ref)), which needs no other package;
+  - `:auto` (the default): the previous potential for as long as it meets the tolerance for
+    the current density, and the FFT when it does not;
   - `:fft`: a direct solve by fast Fourier transform whenever the density has changed
     ([`FFTPoisson`](@ref)), exact to round-off, for any grid size;
-  - `:auto`: the previous potential for as long as it meets the tolerance for the current
-    density, and the FFT when it does not.
+  - `:multigrid`: V-cycles down to the tolerance ([`MultigridPoisson`](@ref),
+    [`OpenBoundaryPoisson`](@ref)), which needs no other package.
 
 The FFT solves the multigrid's difference equations, so on a periodic box the three agree
 to the tolerance. With isolated boundaries in 2D and 3D they differ by what James's method
 approximates in its boundary values as well, about 1e-5 of the potential for a smooth
 clump on 32 or 64 cells a side, however tight the tolerance (in 1D it is exact);
 and on the faces with `phi = 0` of a box periodic along some directions only, the FFT has
-the ghost cells of `maxorder = 2` whatever `maxorder` says. It needs a
-package that supplies the transforms: on a GPU the device's own, which is loaded already;
+the ghost cells of `maxorder = 2` whatever `maxorder` says. The FFT, and so the default,
+needs a package that supplies the transforms: on a GPU the device's own, which is loaded already;
 for a run on the CPU `using FFTW`, and `FFTW.set_num_threads(Threads.nthreads())` before the
 run, since FFTW uses one thread unless told otherwise.
 
@@ -87,13 +87,13 @@ struct SelfGravity{T<:AbstractFloat}
     abstol::T
     maxorder::Int
     warm_start::Union{Bool,Symbol}      # true, false, or :auto (resolved by the workspace)
-    solver::Symbol                      # :multigrid, :fft or :auto
+    solver::Symbol                      # :auto, :fft or :multigrid
 end
 
 function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::Integer=3,
-                     warm_start::Union{Bool,Symbol}=:auto, solver::Symbol=:multigrid)
+                     warm_start::Union{Bool,Symbol}=:auto, solver::Symbol=:auto)
     solver in (:multigrid, :fft, :auto) ||
-        throw(ArgumentError("solver must be :multigrid, :fft or :auto, got :$solver"))
+        throw(ArgumentError("solver must be :auto, :fft or :multigrid, got :$solver"))
     warm_start isa Bool || warm_start === :auto ||
         throw(ArgumentError("warm_start must be true, false or :auto, got :$warm_start"))
     (isfinite(G) && G > 0) || throw(ArgumentError("SelfGravity needs a positive, finite G, got $G"))

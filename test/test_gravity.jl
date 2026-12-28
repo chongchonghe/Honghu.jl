@@ -140,7 +140,7 @@ end
         mg.rhs[5, 6, 7] = NaN
         @test_throws ErrorException _H.poisson_solve!(mg)
     end
-    sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
+    sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, solver=:multigrid))
     set_initial_conditions!((x, y, z) -> (rho=1.0 + x, p=1.0), sim)
     Honghu.update_potential!(sim)                     # a good potential, cached as solved
     @test sim.gw.solved
@@ -559,7 +559,9 @@ end
     @test_throws ArgumentError SelfGravity(G=-1.0)
     @test_throws ArgumentError Simulation(n=16, hydro=false, radiation=RadiationPhysics(c=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0)),
                                           gravity=SelfGravity(G=1.0))
-    @test_throws ArgumentError Simulation(n=12, gravity=SelfGravity(G=1.0))   # isolated 3D: n % 8
+    # isolated 3D: James's method needs n % 8 == 0, the default solver does not
+    @test_throws ArgumentError Simulation(n=12, gravity=SelfGravity(G=1.0, solver=:multigrid))
+    @test Simulation(n=12, gravity=SelfGravity(G=1.0)).gw.solver isa Honghu.FFTPoisson
     # Quokka's rule over the active directions
     per = Boundaries((Periodic(), Periodic()), (Outflow(), Outflow()), (Outflow(), Outflow()))
     @test Simulation(n=16, boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0)).gw.kind === :periodic
@@ -613,8 +615,8 @@ end
     end
 end
 
-@testset "gravity: one solve per step, and a new one when the density changes" begin
-    sim = _lumpy(gravity=SelfGravity(G=1.0))
+@testset "gravity: one solve per step, and a new one when the density changes ($solver)" for solver in (:multigrid, :fft)
+    sim = _lumpy(gravity=SelfGravity(; G=1.0, solver))
     for _ in 1:4
         step!(sim)
     end
@@ -633,11 +635,11 @@ end
 end
 
 @testset "gravity: solver = :auto solves when the old potential fails the tolerance" begin
-    @test SelfGravity(G=1.0).solver === :multigrid
+    @test SelfGravity(G=1.0).solver === :auto
     @test_throws ArgumentError SelfGravity(G=1.0, solver=:cg)
     # 4 pi G rho on a periodic box, less its mean, has norm F; a change of the density by
     # d leaves a residual of 4 pi G d
-    mk(; kw...) = _lumpy(; gravity=SelfGravity(; G=1.0, solver=:auto, reltol=1e-3, abstol=0.0, kw...))
+    mk(; kw...) = _lumpy(; gravity=SelfGravity(; G=1.0, reltol=1e-3, abstol=0.0, kw...))
     sim = mk()
     Honghu.update_potential!(sim)
     rho = Honghu.primitives(sim)[Honghu.IRHO, :, :, :]

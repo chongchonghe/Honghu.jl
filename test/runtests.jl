@@ -8,7 +8,7 @@ using Honghu: SVec, dot, norm, minmod, limit, ppm_edges, eddington_factor,
 const P = Honghu.Problems
 
 # `test/ka` holds KernelAbstractions, which `test_portable.jl` needs and the
-# package only names as a weak dependency, and FFTW, the oracle of `test_gravity.jl`.
+# package only names as a weak dependency, and FFTW, the transforms of self-gravity and the oracle of `test_gravity.jl`.
 # Stacked here rather than skipped when absent: a test that skips itself is a test
 # most checkouts never run.
 push!(LOAD_PATH, joinpath(@__DIR__, "ka"))
@@ -16,6 +16,10 @@ push!(LOAD_PATH, joinpath(@__DIR__, "ka"))
 # The default root-finder, `Brent`, and the alternatives the suite checks it
 # against all come from BracketingNonlinearSolve, a dependency of the package.
 import BracketingNonlinearSolve
+
+# The transforms of `SelfGravity`'s default solver on the CPU: every file with self-gravity
+# needs them.
+import FFTW
 
 # Every file of the suite, in the order it runs.
 const TESTFILES = [
