@@ -501,7 +501,7 @@ def cmd_reviewed(args):
     covers = CLOSING if args.closing else WHOLE if args.whole or series(tier, reviews) is None else SINCE
     pull.set_status(sha, f"review/{n}", "success", describe(args.level, covers, args.blocking, args.new_series))
     print(f"review {n} of {sha[:7]}: {describe(args.level, covers, args.blocking, args.new_series)}")
-    again(args)
+    again(args, pull)
 
 
 def cmd_skip(args):
@@ -510,10 +510,15 @@ def cmd_skip(args):
     pull = own_pull()
     pull.set_status(pull.head, "review/skip", "success", args.reason)
     print(f"no review needed up to {pull.head[:7]}: {args.reason}")
-    again(args)
+    again(args, pull)
 
 
-def again(args):
+def again(args, pull):
+    """`next` after a record, unless the fixes wait to be pushed: it would refuse, and the record
+    would look as if it had failed."""
+    if git("rev-parse", "HEAD") != pull.head:
+        print("NEXT: Push, then run `test/pr.py next`.")
+        return
     args.number = None
     cmd_next(args)
 
