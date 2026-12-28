@@ -184,13 +184,14 @@ def comment_step(tier, body):
     return None
 
 
+CONFLICT = "Merge `origin/main`: the branch conflicts with it."
+
+
 def steps(facts):
-    """Everything that is still due, in order: the gates of the `readiness` check first."""
+    """What is still due: the gates of the `readiness` check, and the rest."""
     gate = [review_step(facts["tier"], facts["records"], facts["due"], facts["moved"], facts["number"]),
             comment_step(facts["tier"], facts["comment"])]
     rest = []
-    if facts.get("conflicts"):
-        rest.append("Merge `origin/main`: the branch conflicts with it.")
     for url in facts.get("unanswered", ()):
         rest.append(f"Answer the review comment {url}")
     for name in facts.get("failed", ()):
@@ -461,6 +462,8 @@ def cmd_next(args):
     print(f"pull request {pull.number} at {pull.head[:7]}, tier {facts['tier']}, "
           f"{sum(r['kind'] == 'review' for r in pull.records)} review(s), {'draft' if pull.draft else 'not a draft'}")
     todo = gate + rest
+    if facts["conflicts"]:      # before a review, which the merge would outdate
+        todo.insert(0, CONFLICT)
     if todo:
         print(f"NEXT: {todo[0]}")
         for s in todo[1:]:
@@ -510,6 +513,8 @@ def cmd_ready(args):
     pull = own_pull()
     facts = pull.facts()
     gate, rest = steps(facts)
+    if facts["conflicts"]:
+        rest.insert(0, CONFLICT)
     if gate or rest:
         print("NOT READY")
         for s in gate + rest:

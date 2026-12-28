@@ -25,7 +25,7 @@ What a change is expected to include:
 - **A test that would fail without it.** For physics, prefer invariants that must hold exactly (conservation on periodic boundaries, direction isotropy, positivity without floor repairs) over thresholds tuned to the current scheme. The section "Testing changes" in `CLAUDE.md` describes the patterns the suite uses.
 - **No allocation in hot loops.** `test/test_performance.jl` checks that every hot kernel allocates almost nothing per cell. Extend it if you add a kernel.
 - **Kernels that run on any device.** A kernel goes through `launch!`, `test/test_portable.jl` checks it against the threaded CPU (`==`, or a stated `rtol` with its reason), `test/test_parallel.jl` checks that results are bit-identical across thread counts, and nothing in `src/` or `ext/` depends on a GPU vendor's package.
-- **Its performance, on the CPU and on a GPU.** A non-trivial change to the core solver or to a physics module reports the time of a step on both: `main` against the branch, and a new option off and on. The runs compared use the same machine, grid and thread count, and the final code. An agreement check on a GPU does not replace it. The numbers go in the status comment, which says so when the changed code does not run on a GPU and gives the CPU's alone.
+- **Its performance, on the CPU and on a GPU.** A non-trivial change to the core solver or to a physics module reports the time of a step on both: `main` against the branch, and a new option off and on. The runs compared use the same machine, grid and thread count, and the final code. An agreement check on a GPU does not replace it. The session that wrote the change measures them and posts them in the performance comment ("The performance comment", below).
 - **A docstring for every exported name**, saying what it is for. Cross-references are written as ``[`name`](@ref)``, and the documentation build fails if `name` has no docstring.
 - **Its documentation.** A change to physics or a numerical method updates `docs/<module>.md`, `docs/tests-<area>.md` and `docs/howto-setup.md` together. A number or a figure in the docs is made by its `docs/make_figures.jl` target, which is run again when the change reaches it.
 - **A release note.** A change to results, defaults or the interface has an entry in `next-release.md`, with how to get the old behaviour back.
@@ -87,7 +87,7 @@ They hold only what stays true at every head. The title is a Conventional Commit
 
 ### The status comment
 
-A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). `test/pr.py next` creates it and keeps its heading and its table of reviews; the session writes the rest. It says where the pull request stands now, so it replaces a comment per review, check or push (the threads of the closing review, below, are the one exception):
+A pull request of the Medium or High tier has **one** status comment, which everyone working on it edits in place (`gh api -X PATCH repos/chongchonghe/Honghu.jl/issues/comments/<id> -F body=@status.md`). `test/pr.py next` creates it and keeps its heading and its table of reviews; the session writes the rest. It says where the pull request stands now, so it replaces a comment per review, check or push (the exceptions are the performance comment and the threads of the closing review, both below):
 
 ```markdown
 ## 🤖 Status: READY | WORK IN PROGRESS, at <short commit hash>
@@ -96,12 +96,23 @@ A pull request of the Medium or High tier has **one** status comment, which ever
 
 **Findings:** one line per real finding and its fix, and per dismissed finding and the reason
 **Checks by hand:** each with its commit and result; what the tier asks for and was **not** run
-**Performance:** the time of a step on the CPU and on a GPU, `main` against the branch, with the machine, grid, thread count and commit; leave the line out if the change needs none
+**Performance:** a link to the performance comment and its result in one line; leave the line out if the change needs none
 **Not verified:** claims that nothing checked, or "none"
 **For the maintainer:** open decisions, findings left open and failures the change did not cause, each with a link, or "none"
 ```
 
 A long log goes in a `<details>` block, or in a comment of its own that the status comment links. The report a script writes is pasted as it is: a result retyped from memory can claim a run that did not happen.
+
+### The performance comment
+
+A change that has to report its performance does so in one comment of its own, edited in place, which the status comment links. It is a table a reader takes in at a glance:
+
+- **Unit:** nanoseconds per cell update (one whole step of one cell), on one GPU and on the CPU. Never the time of a step, which depends on the grid.
+- **Columns:** `main`, the branch and the change in per cent. A case `main` cannot run has the branch alone.
+- **Rows, progressive:** hydrodynamics alone, then one piece of physics more in each row, radiation at 1 and at 3 substeps. `test/amdgpu/physics_cost.jl` measures these rows for the checkout it runs in (`--backend=cpu` for the CPU): run it on `main` and on the branch. New physics adds its row there. Leave out the rows that the change cannot reach, but not the first.
+- **Below it:** the machine, grid, thread count and commits, and why a row became slower. Say so when the changed code does not run on a GPU, and give the CPU's numbers alone.
+
+Time `main` and the branch one after the other on an idle machine. The scripts of `test/amdgpu/` wait for each other on the GPU, but not for other programs: `amd-smi process` shows those.
 
 **The status is READY when, on this head,** all of these hold, and WORK IN PROGRESS as soon as one does not:
 
@@ -191,6 +202,8 @@ test/ci.sh --bounds           # and the bounds-checked suite
 test/ci.sh --docs             # and the documentation build
 ```
 
+Several worktrees can run it, and `test/ci-gpu.sh`, at the same time: each has its own copies and logs. They share the installed packages, and take turns on the GPU.
+
 The suite is run directly rather than through `Pkg.test`, because `Pkg.test` turns bounds checking on, and that changes what the allocation tests measure.
 
 ## Other checks
@@ -224,7 +237,10 @@ The site is built from the docstrings, the README and the hand-written pages in 
 ```bash
 julia --project=. docs/make.jl                  # full build into docs/_site
 julia --project=. docs/make.jl --generate-only  # write the pages only, then `quarto preview docs`
+test/ci.sh --docs-only                          # the full build as CI runs it, to check it: in a copy, removed at the end
 ```
+
+On a network file system Quarto can hang: use the last one there, which builds on the local disk.
 
 The build is strict: an unresolved ``[`name`](@ref)``, a source file with docstrings but no reference page, or a broken link fails it. [The documentation](https://chongchonghe.github.io/Honghu.jl/documentation.html) explains the system and how to update each kind of page.
 
