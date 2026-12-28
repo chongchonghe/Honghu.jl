@@ -114,8 +114,16 @@ _entropy_bc(::BoundaryCondition) = Fixed((0.0, 0.0))
 _entropy_boundaries(b::Boundaries) =
     Boundaries(map(_entropy_bc, b.x), map(_entropy_bc, b.y), map(_entropy_bc, b.z))
 
-# `K` is reconstructed as the gas is, by one of the methods that have a cell kernel.
+# `K` is reconstructed as the gas is, by one of the methods that have a cell kernel. It is
+# about 1e26 in interstellar gas in CGS units, whose square is no Float32: of the limiters
+# only van Leer's uses the size of the product of two differences, not just its sign.
 _entropy_recon(r::AbstractReconstruction) = has_tiled_method(r) ? r : PLM()
+_entropy_recon(::PLM{VanLeer}) = PLM(_WideVanLeer())
+struct _WideVanLeer <: AbstractLimiter end
+@inline function limit(::_WideVanLeer, dL::T, dR::T) where {T}
+    same = ((dL > 0) & (dR > 0)) | ((dL < 0) & (dR < 0))
+    return same ? 2 * dL * (dR / (dL + dR)) : zero(T)
+end
 
 # --- before the sweeps ------------------------------------------------------------------
 
@@ -230,7 +238,9 @@ end
 @inline function _choose_energy(rho::T, mx, my, mz, E, emag, rhoK, K0, scale, eos, gm1::T,
                                 eta::T) where {T}
     (rho > 0) & isfinite(E) || return zero(T), E, false
-    bulk = (mx * mx + my * my + mz * mz) / (2rho) + emag
+    # by the velocities: the square of a momentum of thin gas in CGS units is no Float32
+    vx, vy, vz = mx / rho, my / rho, mz / rho
+    bulk = rho * (vx * vx + vy * vy + vz * vz) / 2 + emag
     eint = E - bulk
     w = _rho_gm1(rho, gm1)
     eint > eta * scale && return _entropy(rho, pressure(eos, rho, eint), w), E, false

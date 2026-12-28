@@ -72,8 +72,8 @@ end
         # the fused sweep flattens the scalar rows as the CPU's pass does
         "scalars flattening" => () -> _portable_blast(; reconstruction=PLM(), flattening=true),
         # cells on both sides of the threshold, with the scalars. The entropy's `exp` and `log`
-        # are POCL's on this backend, whose last bit differs for some 3% of arguments, so
-        # these are compared to 1e-12 (measured 2e-15)
+        # are POCL's on this backend, whose last bits differ for some 7% of arguments, by
+        # up to 1.1e-15, so these are compared to 1e-12 (measured 3e-17: few cells take `E` from it)
         "dual energy" => () -> _portable_blast(; dual_energy=DualEnergy(eta=0.1)),
         "dual energy, held boundaries" => () -> _held_blast(; dual_energy=DualEnergy(eta=0.1)),
         "dual energy, MHD" => () -> _cold_mhd(),

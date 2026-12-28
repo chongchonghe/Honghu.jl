@@ -80,16 +80,32 @@ end
     end
 end
 
-@testset "single precision at interstellar densities" begin
-    # rho^gamma is below the smallest normal Float32 here; rho^(gamma - 1) is not
+# The entropy `K` of a sine of pressure carried at Mach 77 and more in Float32, in units of the
+# density `d` and the speed `v`, and the simulation.
+function _carried_entropy(d::Float32, v::Float32, reconstruction)
     sim = Simulation(; n=(32, 1, 1), T=Float32, eos=IdealGas(gamma=5.0f0 / 3, cv=1.0f0),
-                     boundaries=Boundaries(Periodic()), dual_energy=DualEnergy())
-    set_initial_conditions!((x, y, z) -> (rho=1.0f-24, vx=2.0f6 * sinpi(2x), p=1.0f-14), sim)
-    foreach(_ -> step!(sim), 1:5)
-    @test nrepaired(sim) == 0
-    # the flow has hardly moved: the pressure is still of its first size
-    @test all(p -> 1.0f-15 < p < 1.0f-13, primitives(sim)[5, :, 1, 1])
-    @test all(isfinite, view(sim.hw.dual.K, 1, Honghu.interior_box(sim.grid)...))
+                     boundaries=Boundaries(Periodic()), reconstruction, riemann=LLF(),
+                     floors=Floors(rho=1.0f-6 * d, pressure=1.0f-12 * d * v * v), dual_energy=DualEnergy())
+    set_initial_conditions!((x, y, z) -> (rho=d, vx=v, p=1.0f-4 * d * v * v * (1 + 0.5f0 * sinpi(2x))), sim)
+    for _ in 1:20
+        step!(sim, 0.003f0 / v)
+    end
+    return Float64.(sim.hw.dual.K[1, Honghu.interior_box(sim.grid)...]) .* Float64(d)^(2 / 3) ./ Float64(v)^2, sim
+end
+
+@testset "single precision at interstellar densities" begin
+    # In CGS units rho^gamma, the square of a momentum and that of a difference of the entropy
+    # are all outside the range of Float32 here. The same run with density and speed 1, where
+    # nothing is, is the reference.
+    for d in (1.0f-24, 1.0f-26), recon in (PLM(VanLeer()), PLM(), PPM())
+        cgs, sim = _carried_entropy(d, 1.0f6, recon)
+        ref, _ = _carried_entropy(1.0f0, 1.0f0, recon)
+        @test cgs !== ref && nrepaired(sim) == 0
+        @test sim.diag.dual_energy_cells == 20 * 2 * 32     # every cell, every stage
+        # the entropy starts from the pressure in `E`, known to the round-off of `E`, 6e-8 of an
+        # energy 3000 times the internal one: measured 3e-4
+        @test cgs ≈ ref rtol = 5e-3
+    end
 end
 
 @testset "cold compression in a strong field" begin
