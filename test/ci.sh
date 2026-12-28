@@ -12,6 +12,10 @@
 # GitHub. The depots are kept between runs, as CI's cache keeps its own, so only the
 # first run of a version downloads and precompiles everything.
 #
+# Checkouts and worktrees can run at the same time: each has its own copies and logs, in
+# trees/<name>-<checksum of its path>, and they share the depots, into which one run
+# installs at a time.
+#
 #   test/ci.sh                    # the suite on every CI version, one after the other
 #   test/ci.sh -v 1.10            # one version
 #   test/ci.sh -j                 # all versions at the same time (a log file each)
@@ -42,8 +46,9 @@ Options:
   --in-place        run in this checkout with the `julia` on PATH and its depot (CI)
   -h, --help        this text
 Arguments after the options are test files to run, as runtests.jl takes them.
-Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci; for the documentation build
-a folder in $TMPDIR, default /tmp, removed at the end.
+Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci, with the logs of this checkout
+in trees/; for the documentation build a folder in $TMPDIR, default /tmp. A copy of the
+tree is removed when its run passes.
 EOF
 }
 
@@ -89,6 +94,17 @@ docs_version() {
 group() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::group::$*"; else echo "== $*"; fi; }
 endgroup() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi; }
 
+# One install into a depot at a time: the depots are shared between the checkouts, and
+# Julia 1.10 does not lock a package's folder as it unpacks it. `depotlock` is set by the
+# local run; CI has a depot of its own. A Mac has no `flock`, and goes without.
+depotlock=
+lock_depot() {
+    [[ -n $depotlock ]] && command -v flock >/dev/null || return 0
+    exec 8>"$depotlock"
+    flock -n 8 || { echo "waiting for another run to install into this depot (lock: $depotlock)"; flock 8; }
+}
+unlock_depot() { exec 8>&-; }
+
 # --- the CI steps: the commands both workflows run --------------------------------------
 
 # The test suite, in the current directory, with the Julia command "$@". `Pkg.resolve()`
@@ -104,6 +120,7 @@ suite_steps() {
     # The suite's flags go to the installs too: package images are compiled for the
     # flags of the process that asks, so a bounds-checked run that installed without
     # them would compile the whole tree a second time, serially, as it loads.
+    lock_depot
     group "Install package dependencies"
     "$@" ${suiteflags[@]+"${suiteflags[@]}"} --project=. \
         -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.resolve(); Pkg.instantiate()'
@@ -112,6 +129,7 @@ suite_steps() {
     "$@" ${suiteflags[@]+"${suiteflags[@]}"} --project=test/ka \
         -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
     endgroup
+    unlock_depot
     # Not `Pkg.test`: it forces bounds checking on, which disables every `@inbounds`
     # and so changes what test_performance.jl measures. --bounds asks for exactly that,
     # to find an index out of range that `@inbounds` hides; runtests.jl then leaves
@@ -122,10 +140,12 @@ suite_steps() {
 
 # The documentation build, in the current directory, with the Julia command "$@".
 docs_steps() {
+    lock_depot
     group "Install package dependencies"
     "$@" --project=. \
         -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.resolve(); Pkg.instantiate()'
     endgroup
+    unlock_depot
     "$@" --project=. docs/make.jl
 }
 
@@ -155,6 +175,9 @@ if ((docs)); then
 fi
 base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
 mkdir -p "$base"
+base=$(cd "$base" && pwd)   # absolute: a task changes directory
+tree="$base/trees/$(basename "$root")-$(printf %s "$root" | cksum | cut -d' ' -f1)"
+mkdir -p "$tree"
 
 # awk matches the channel itself and reads `juliaup status` to the end: a `grep -q` at the
 # end of the pipe would exit at the first match, and juliaup, killed by SIGPIPE as it wrote
@@ -185,7 +208,7 @@ copy_tree() {
 # removed when the task ends: on a network file system, where a home folder and $base often
 # are, Quarto fails to open its cache (a database) or hangs as it renders.
 run_task() {
-    local task=$1 v=$2 work="$base/work-$1-$2" depot="$base/depot-$2"
+    local task=$1 v=$2 work="$tree/work-$1-$2" depot="$base/depot-$2"
     if [[ $task == docs ]]; then
         scratch=$(mktemp -d "${TMPDIR:-/tmp}/honghu-docs.XXXXXX")
         trap 'rm -rf "$scratch"' EXIT   # of the task's own subshell
@@ -195,8 +218,11 @@ run_task() {
     fi
     [[ $task == bounds ]] && depot="$base/depot-$2-bounds" && suiteflags=("${BOUNDS_FLAGS[@]}")
     ensure_channel "$v"
-    ((fresh)) && rm -rf "$depot"
+    depotlock="$depot.lock"
+    if ((fresh)); then lock_depot; rm -rf "$depot"; unlock_depot; fi
     mkdir -p "$depot"
+    # Pkg's garbage collection would remove what only the copy of another checkout uses
+    export JULIA_PKG_GC_AUTO=false
     local share
     share=$(julia +"$v" --startup-file=no -e 'print(normpath(Sys.BINDIR, "..", "share", "julia"))')
     copy_tree "$root" "$work"
@@ -209,6 +235,8 @@ run_task() {
     # index, or hold index.lock while you commit
     export GIT_DIR GIT_OPTIONAL_LOCKS=0
     if [[ $task == docs ]]; then docs_steps julia +"$v"; else suite_steps julia +"$v"; fi
+    cd "$tree"
+    rm -rf "$work"
 }
 
 jobs=()
@@ -218,9 +246,18 @@ jobs=()
 ((bounds)) && jobs+=("bounds ${versions[${#versions[@]}-1]}")
 ((docs)) && jobs+=("docs $dv")
 
+# A second run of a task in this checkout would remove the copy and the log of the first.
+# The runs hold the locks open, so they last until every process of this run has ended.
+if command -v flock >/dev/null; then
+    for job in "${jobs[@]}"; do
+        exec {fd}>"$tree/${job/ /-}.lock"
+        flock -n "$fd" || { echo "test/ci.sh is already running '$job' in this checkout (lock: $tree/${job/ /-}.lock)" >&2; exit 1; }
+    done
+fi
+
 for n in "${!jobs[@]}"; do
     read -r task v <<<"${jobs[$n]}"
-    log="$base/$task-$v.log"
+    log="$tree/$task-$v.log"
     rm -f "$log.status"
     # `set +e` to collect the status, `set -e` again inside the job, so that it stops at
     # its first failed step
@@ -236,15 +273,15 @@ for n in "${!jobs[@]}"; do
         echo "$rc $((SECONDS - start))" >"$log.status"
     fi
 done
-((parallel)) && { echo "running ${jobs[*]/%/;} logs in $base"; wait; }
+((parallel)) && { echo "running ${jobs[*]/%/;} logs in $tree"; wait; }
 
 fail=0
 echo
 for job in "${jobs[@]}"; do
     read -r task v <<<"$job"
-    read -r rc s <"$base/$task-$v.log.status"
+    read -r rc s <"$tree/$task-$v.log.status"
     ((rc)) && fail=1
     printf '%-6s Julia %-6s %-5s %3d min %02d s   %s\n' "$task" "$v" \
-        "$( ((rc)) && echo FAIL || echo pass)" $((s / 60)) $((s % 60)) "$base/$task-$v.log"
+        "$( ((rc)) && echo FAIL || echo pass)" $((s / 60)) $((s % 60)) "$tree/$task-$v.log"
 done
 exit $fail

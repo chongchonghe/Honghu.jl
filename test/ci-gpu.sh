@@ -7,6 +7,9 @@
 # As there, the scripts run in a copy of the working tree (tracked and untracked files,
 # not the ignored ones), with the environment resolved afresh in a depot of its own that
 # is kept between runs, so only the first run downloads and precompiles everything.
+# Checkouts and worktrees can start it at the same time, with a copy, logs and records
+# each: they take turns on the GPU, by the lock that common.jl takes for a script run by
+# hand.
 #
 #   test/ci-gpu.sh                  # every script
 #   test/ci-gpu.sh sedov gravity    # sedov_gpu.jl and gravity_gpu.jl
@@ -38,7 +41,8 @@ Options:
   --fresh-depot     empty the depot first (a first install: slow)
   --list            print the names of the scripts
   -h, --help        this text
-Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci; logs and JSON records in gpu/.
+Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci; logs and JSON records in
+trees/<this checkout>/gpu/. The copy of the tree is removed when the run passes.
 EOF
 }
 
@@ -84,16 +88,17 @@ export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
 base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
 mkdir -p "$base"
 base=$(cd "$base" && pwd)   # absolute: the script changes directory
-work="$base/work-gpu"
+tree="$base/trees/$(basename "$root")-$(printf %s "$root" | cksum | cut -d' ' -f1)"
+work="$tree/work-gpu"
 depot="$base/depot-$version-gpu"
-out="$base/gpu"
+out="$tree/gpu"
 flags=()
-if ((fast)); then out="$base/gpu-fast" flags=(--fast); fi
+if ((fast)); then out="$tree/gpu-fast" flags=(--fast); fi
 mkdir -p "$out"
 
-# One run at a time: two would share the GPU, and the copy below.
-exec 9>"$base/gpu.lock"
-flock -n 9 || { echo "another test/ci-gpu.sh is running (lock: $base/gpu.lock)" >&2; exit 1; }
+# One run at a time in this checkout: two would share the copy below.
+exec 9>"$tree/gpu.lock"
+flock -n 9 || { echo "test/ci-gpu.sh is already running in this checkout (lock: $tree/gpu.lock)" >&2; exit 1; }
 # No results of an earlier run may be taken for this one's.
 rm -f "$out/comment.md"
 : >"$out/status.tsv"
@@ -105,6 +110,9 @@ juliaup status | awk -v c="$version" 'NR > 2 && ($1 == "*" ? $2 : $1) == (c "") 
 commit=$(git -C "$root" rev-parse HEAD)
 [[ -z $(git -C "$root" status --porcelain) ]] || commit+=" with uncommitted changes"
 
+# One install into the depot at a time: the checkouts share it.
+exec 8>"$depot.lock"
+flock -n 8 || { echo "waiting for another run to install into this depot (lock: $depot.lock)"; flock 8; }
 ((fresh)) && rm -rf "$depot"
 rm -rf "$work"
 mkdir -p "$work" "$depot"
@@ -115,6 +123,8 @@ cd "$work"
 
 share=$(julia +"$version" --startup-file=no -e 'print(normpath(Sys.BINDIR, "..", "share", "julia"))')
 export JULIA_DEPOT_PATH="$depot:$share"
+# Pkg's garbage collection would remove what only the copy of another checkout uses.
+export JULIA_PKG_GC_AUTO=false
 jl=(julia +"$version" --startup-file=no --project=test/amdgpu)
 
 echo "== install (log: $out/install.log)"
@@ -128,6 +138,21 @@ if ! { "${jl[@]}" -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.
     echo "FAIL: the installation" >&2
     exit 1
 fi
+exec 8>&-
+
+# The PCI address of the device AMDGPU.jl uses.
+pci=$("${jl[@]}" -e 'using AMDGPU
+    id = zeros(UInt8, 32)
+    AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), AMDGPU.device().device)
+    print(lowercase(unsafe_string(pointer(id))))' 2>/dev/null) || pci=
+
+# One Honghu program on a GPU at a time: two would slow each other's throughput. The lock is
+# common.jl's `lock_gpu`, which does not take it again in the scripts started below. It is in
+# /tmp and not in $HONGHU_CI_DIR, which can differ between runs, or be shared by machines.
+gpulock="/tmp/honghu-gpu-$(id -u)-${pci:-unknown}.lock"
+exec 7>"$gpulock"
+flock -n 7 || { echo "waiting for another Honghu program to leave the GPU (lock: $gpulock)"; flock 7; }
+export HONGHU_GPU_LOCKED=1
 
 report="$out/report.txt"
 {
@@ -139,14 +164,10 @@ report="$out/report.txt"
                 "   AMDGPU.jl  ", pkgversion(AMDGPU), "   Julia  ", VERSION)' 2>/dev/null
 } | tee "$report"
 
-# The device AMDGPU.jl uses, found in /sys by its PCI address: whether something else is on
+# The device, found in /sys by its PCI address: whether something else is on
 # it, and the CPUs beside it, for the CPU reference. A caller or a job that limits this
 # script to some of the CPUs has made its own choice: it is then left as it is.
 pin=()
-pci=$("${jl[@]}" -e 'using AMDGPU
-    id = zeros(UInt8, 32)
-    AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), AMDGPU.device().device)
-    print(lowercase(unsafe_string(pointer(id))))' 2>/dev/null) || pci=
 dev=/sys/bus/pci/devices/$pci
 if [[ -n $pci && -r $dev/mem_info_vram_used ]]; then
     node=$(<"$dev/numa_node")
@@ -223,7 +244,7 @@ with open(f"{out}/comment.md", "w", encoding="utf-8") as f:
 EOF
 }
 # `timeout` puts Julia in a process group of its own, which neither a Ctrl-C
-# nor a closed terminal reaches: each script runs in the background, without the lock, and
+# nor a closed terminal reaches: each script runs in the background, without the locks, and
 # either signal stops it and the run.
 child=
 # shellcheck disable=SC2329  # the trap calls it
@@ -246,7 +267,7 @@ for name in "${names[@]}"; do
     # No --backend: test/amdgpu/CLAUDE.md promises --json alone, and `auto` takes the GPU
     # wherever /dev/kfd is, or stops.
     ${pin[@]+"${pin[@]}"} timeout --kill-after=30 "${minutes}m" \
-        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" ${flags[@]+"${flags[@]}"} >"$log" 2>&1 9>&- &
+        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" ${flags[@]+"${flags[@]}"} >"$log" 2>&1 7>&- 9>&- &
     child=$!
     wait "$child" || rc=$?
     child=
@@ -271,4 +292,5 @@ if ((fail)); then echo "$what FAILED"; else echo "$what passed"; fi | tee -a "$r
 echo "report: $report"
 # The checks decide the exit status, not the writing of their summary.
 if comment; then echo "for a pull request: $out/comment.md"; else echo "warning: no comment.md written" >&2; fi
+if ((!fail)); then cd "$tree"; rm -rf "$work"; fi
 exit $fail

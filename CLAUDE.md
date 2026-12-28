@@ -21,7 +21,9 @@ Claude Code loads a nested `CLAUDE.md` or a rule file when you open a file it co
 
 ## Choosing a method
 
-[Quokka](https://github.com/quokka-astro/quokka) is a baseline, not the target. Its source is at `/Users/u1149259/softwares/quokka/quokka-local`: read it to learn how it does something and to compare results. Whether a design would port to Quokka never decides a choice. [pyro2](https://github.com/python-hydro/pyro2), whose style of short kernels, built-in problems and one-call runs Honghu follows, is at `/Users/u1149259/softwares/pyro2`.
+[Quokka](https://github.com/quokka-astro/quokka) is a baseline, not the target. Its source is at `$QUOKKA_PATH`: read it to learn how it does something and to compare results. Whether a design would port to Quokka never decides a choice. [pyro2](https://github.com/python-hydro/pyro2) is the code whose style of short kernels, built-in problems and one-call runs Honghu follows.
+
+The sources of the other codes on this machine are at `$QUOKKA_PATH`, `$ATHENA_PATH` (Athena++) and `$ATHENAK_PATH`. A shell that is not interactive may not have these variables: then take the path from `grep _PATH= ~/.bashrc`. Where one is not set at all, read the code on GitHub.
 
 1. **Survey before writing.** List Quokka's method, those of other current codes (Athena++, AthenaK, RAMSES, AREPO, ...) and the recent literature. Pick the one that wins on accuracy, robustness and cost, and state the reason in one line.
 2. **Show the evidence.** Run the chosen method and Quokka's as rows of one results table, made by one `docs/make_figures.jl` target. Give the reason in the docstring and on the Physics page, and add a departure to "Where Honghu departs from Quokka" in `docs/overview.md`. `BracketedCoupling` is the model: over 240 test cells it fails none where Quokka's Newton iteration (`QuokkaCoupling`) fails 75.
@@ -36,7 +38,7 @@ julia --project=. -t 4 test/runtests.jl mhd boris   # only test_mhd.jl and test_
 test/ci.sh -j --bounds                              # the suite as CI runs it: Julia 1.10, 1.13, and 1.13 with bounds checking
 test/pre-pr.sh [--docs-only | --no-docs]            # optional: every check of CI, on this machine
 test/ci-gpu.sh [name ...]                           # every test/amdgpu script, on a machine with an AMD GPU
-julia --project=. docs/make.jl                      # build and check the docs site (needs quarto)
+test/ci.sh --docs-only                              # build and check the docs site (needs quarto)
 julia --project=. -t auto docs/make_figures.jl [name ...]  # figures and numbers of docs/tests-*.md, ~20 min for all
 julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without precompiling
 ```
