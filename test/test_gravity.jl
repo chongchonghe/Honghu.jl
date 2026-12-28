@@ -140,7 +140,7 @@ end
         mg.rhs[5, 6, 7] = NaN
         @test_throws ErrorException _H.poisson_solve!(mg)
     end
-    sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
+    sim = Simulation(n=(16, 16, 16), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, solver=:multigrid))
     set_initial_conditions!((x, y, z) -> (rho=1.0 + x, p=1.0), sim)
     Honghu.update_potential!(sim)                     # a good potential, cached as solved
     @test sim.gw.solved
@@ -559,7 +559,9 @@ end
     @test_throws ArgumentError SelfGravity(G=-1.0)
     @test_throws ArgumentError Simulation(n=16, hydro=false, radiation=RadiationPhysics(c=1.0, a_rad=1.0, opacity=ConstantOpacity(1.0)),
                                           gravity=SelfGravity(G=1.0))
-    @test_throws ArgumentError Simulation(n=12, gravity=SelfGravity(G=1.0))   # isolated 3D: n % 8
+    # isolated 3D: James's method needs n % 8 == 0, the default solver does not
+    @test_throws ArgumentError Simulation(n=12, gravity=SelfGravity(G=1.0, solver=:multigrid))
+    @test Simulation(n=12, gravity=SelfGravity(G=1.0)).gw.solver isa Honghu.FFTPoisson
     # Quokka's rule over the active directions
     per = Boundaries((Periodic(), Periodic()), (Outflow(), Outflow()), (Outflow(), Outflow()))
     @test Simulation(n=16, boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0)).gw.kind === :periodic
@@ -613,8 +615,8 @@ end
     end
 end
 
-@testset "gravity: one solve per step, and a new one when the density changes" begin
-    sim = _lumpy(gravity=SelfGravity(G=1.0))
+@testset "gravity: one solve per step, and a new one when the density changes ($solver)" for solver in (:multigrid, :fft)
+    sim = _lumpy(gravity=SelfGravity(; G=1.0, solver))
     for _ in 1:4
         step!(sim)
     end
@@ -633,11 +635,14 @@ end
 end
 
 @testset "gravity: solver = :auto solves when the old potential fails the tolerance" begin
-    @test SelfGravity(G=1.0).solver === :multigrid
+    @test SelfGravity(G=1.0).solver === :auto
     @test_throws ArgumentError SelfGravity(G=1.0, solver=:cg)
+    # the FFT has the ghost cells of one order, so another is refused, not ignored
+    @test_throws r"maxorder = 2" SelfGravity(G=1.0, maxorder=3)
+    @test (SelfGravity(G=1.0).maxorder, SelfGravity(G=1.0, solver=:multigrid).maxorder) == (2, 3)
     # 4 pi G rho on a periodic box, less its mean, has norm F; a change of the density by
     # d leaves a residual of 4 pi G d
-    mk(; kw...) = _lumpy(; gravity=SelfGravity(; G=1.0, solver=:auto, reltol=1e-3, abstol=0.0, kw...))
+    mk(; kw...) = _lumpy(; gravity=SelfGravity(; G=1.0, reltol=1e-3, abstol=0.0, kw...))
     sim = mk()
     Honghu.update_potential!(sim)
     rho = Honghu.primitives(sim)[Honghu.IRHO, :, :, :]
@@ -658,8 +663,12 @@ end
 end
 
 @testset "gravity: restart from a checkpoint" begin
-    for (warm, solver) in ((false, :multigrid), (true, :multigrid), (false, :fft), (false, :auto))
-        mk() = _lumpy(gravity=SelfGravity(; G=1.0, warm_start=warm, solver))
+    # `:auto` warm, the default of a gas run, at a tolerance at which it keeps a potential
+    # over a step; the restart, which has none, solves (measured 1.6e-4, where gravity itself
+    # changes the state by 0.019)
+    for (warm, solver, reltol, tol) in ((false, :multigrid, 1e-5, 0), (true, :multigrid, 1e-5, 1e-7), (false, :fft, 1e-5, 0),
+                                        (false, :auto, 1e-5, 0), (true, :auto, 0.1, 5e-4))
+        mk() = _lumpy(gravity=SelfGravity(; G=1.0, warm_start=warm, solver, reltol, abstol=min(reltol, 1e-5)))
         a = mk()
         for _ in 1:3
             step!(a, 0.01)
@@ -677,7 +686,7 @@ end
         if warm
             # the restart solves from zero, the run from its last potential: equal to
             # the tolerance, not to the bit
-            @test b.U ≈ a.U rtol = 1e-7
+            @test b.U ≈ a.U rtol = tol
             @test b.U != a.U
         else
             @test b.U == a.U
@@ -744,8 +753,8 @@ _read_quokka(name) = permutedims(reduce(hcat, [parse.(Float64, split(l))
 # Quokka's order or with Strang kicks; the x line through y = z = -0.0375.
 function _collapse_line(dt, nsteps, order)
     sim, _ = _PG.spherical_collapse(n=16, reconstruction=PCM(), integrator=SSPRK2(),
-                                    riemann=QuokkaHLLC(),
-                                    gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+                                    riemann=QuokkaHLLC(),   # and Quokka's Poisson solver
+                                    gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
     for _ in 1:nsteps
         order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
     end
@@ -758,7 +767,7 @@ _reldiff(m, ref, w=axes(m, 1)) = [maximum(abs, m[w, c] .- ref[w, c+1]) / maximum
 
 @testset "gravity: the initial potential of SphericalCollapse is Quokka's" begin
     # James's method transliterated: block moments, margin, interpolation, maxorder 4
-    sim, _ = _PG.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+    sim, _ = _PG.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
     ref = _read_quokka("collapse32_init")
     @test maximum(abs, gravitational_potential(sim)[:, 16, 16] .- ref[:, 4]) < 1e-10 * maximum(abs, ref[:, 4])
 end

@@ -256,7 +256,7 @@ function measures()
     return record_agreement!(TEST, "problems", "measures and driver", 10, w == 0, w, TOL)
 end
 
-sphere() = P.bonnor_ebert(; n=16, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0), flush_subnormals=false)[1]
+sphere() = P.bonnor_ebert(; n=16, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid), flush_subnormals=false)[1]
 
 agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
               reads("16^3 everything", everything),

@@ -304,7 +304,7 @@ Honghu.fill_face!(A, ::_HostOnlyBC, g, dir, side, t) = Honghu.fill_face!(A, Outf
 function _boris_gravity_blast(; kw...)
     sim = Simulation(; n=(12, 10, 8), mhd=true, boris=AdaptiveBoris(0.2), reconstruction=PLM(),
                      boundaries=Boundaries(Periodic()),
-                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), kw...)
+                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
         (rho=1.0 + 4exp(-r2 / 0.02), vx=0.1, p=r2 < 0.02 ? 2.0 : 0.5, bx=0.7, by=0.2)
@@ -707,7 +707,7 @@ end
 # round-off at 16^3) and compare each variable to 1e-10 of its scale, the potential to
 # 1e-9. The external kick alone has no reduction
 # and stays bit for bit.
-function _gravity_blast(; n=(12, 10, 8), bc=Periodic(), gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
+function _gravity_blast(; n=(12, 10, 8), bc=Periodic(), gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid),
                         external_gravity=nothing, reconstruction=PLM(), nscalars=0)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
     sim = Simulation(; n, boundaries=bcs, reconstruction, gravity, external_gravity, nscalars)
@@ -724,7 +724,7 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
 
 @testset "self-gravity and an external field on the device path" begin
     P = Honghu.Problems
-    tight = SelfGravity(G=1.0, reltol=1e-11, abstol=0.0)
+    tight = SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid)
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
@@ -733,7 +733,7 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
         # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened, to 1e-10:
         # its small amplitude puts 1e-11 at the round-off floor of the residual
         "jeans wave 3D" => () -> P.jeans_wave(; n=(16, 16, 16), kJ_over_k=0.5, amplitude=1e-2,
-                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-10, abstol=0.0))[1],
+                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-10, abstol=0.0, solver=:multigrid))[1],
         "mixed (periodic x)" => () -> _gravity_blast(; bc=(Periodic(), Reflecting(), Reflecting())),
         "isolated 3D" => () -> _gravity_blast(; n=(16, 8, 8), bc=Reflecting()),
         "collapse" => () -> P.spherical_collapse(; n=16, gravity=tight)[1],
@@ -823,10 +823,10 @@ end
 end
 
 # Gas, self-gravity and gravitating particles, some of them about to cross a face.
-function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=200, nscalars=0, kw...)
+const _TIGHT_MULTIGRID = SelfGravity(G=1.0, reltol=1e-11, abstol=0.0, solver=:multigrid)
+function _particle_blast(; n=(12, 10, 8), bc=Periodic(), np=200, nscalars=0, gravity=_TIGHT_MULTIGRID, kw...)
     bcs = bc isa Tuple ? Boundaries(map(b -> (b, b), bc)...) : Boundaries(bc)
-    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars,
-                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0),
+    sim = Simulation(; n, boundaries=bcs, reconstruction=PLM(), nscalars, gravity,
                      particles=(Gravitating(name=:p),), kw...)
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.4)^2 + (y - 0.6)^2 + (z - 0.5)^2
@@ -854,7 +854,7 @@ end
 function _tabulated_particle_blast(; kw...)
     L = 10 * Honghu.CGS.parsec
     sim = _tabulated_blast(; boundaries=Boundaries(Periodic()),
-                           gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0),
+                           gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0, solver=:multigrid),
                            particles=(Gravitating(name=:p),), kw...)
     return _add_blast_particles!(sim; L, M=1e-24 * L^3, V=1e5)
 end
@@ -868,6 +868,10 @@ end
         "isolated, outflow" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow()),
         "mixed, reflecting" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow())),
         "2D" => () -> _particle_blast(; n=(16, 12, 1), bc=Outflow()),
+        # the default solver, an FFT for every change of the density with particles
+        "periodic, default solver" => () -> _particle_blast(; gravity=SelfGravity(G=1.0)),
+        "mixed, default solver" => () -> _particle_blast(; bc=(Periodic(), Reflecting(), Outflow()), gravity=SelfGravity(G=1.0)),
+        "isolated, default solver" => () -> _particle_blast(; n=(16, 8, 8), bc=Outflow(), gravity=SelfGravity(G=1.0)),
         # More particles than a workgroup holds (`PARTICLE_WORKGROUP = 64`), so that the
         # KernelAbstractions CPU backend runs several groups and their atomic adds
         # interleave; 1000 makes a deposit redone for nothing miss the density cache.
@@ -906,7 +910,7 @@ end
         ok = _close(a.U, b.U) && pclose(a.particles.p, b.particles.p)
         ok || @info "particles: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
-        name == "isolated, outflow" && @test a.diag.particles_lost > 0
+        startswith(name, "isolated") && @test a.diag.particles_lost > 0
         tb, ta = particle_totals(b), particle_totals(a)
         @test isapprox(tb.mass, ta.mass; rtol=1e-14)
         # particles added and removed on the device form
@@ -1055,7 +1059,7 @@ end
     # the state agrees to the solver's tolerance.
     P = Honghu.Problems
     mk() = P.sn_remnant(; n=16, L=64 * Honghu.CGS.parsec, gravitating=true,
-                        gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0))[1]
+                        gravity=SelfGravity(G=Honghu.CGS.G_grav, reltol=1e-11, abstol=0.0, solver=:multigrid))[1]
     a = mk()
     b = Honghu.on_backend(mk(), backends[2])
     @test radial_momentum(b, P.sn_center(b)) == radial_momentum(a, P.sn_center(a))
@@ -1196,10 +1200,10 @@ end
 # them beside a cell above the Jeans density that accretion clamps, and two peaks
 # outside every zone, at a tie, which form one sink. The mass scalars leave with the
 # gas, at fixed mass fraction.
-function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink(), nscalars=0)
+function _sink_portable(; bc=Periodic(), mhd=false, sink=Sink(), nscalars=0, gravity=_TIGHT_MULTIGRID)
     sim = Simulation(; n=(16, 16, 16), boundaries=Boundaries(bc), mhd, nscalars,
                      reconstruction=PLM(), riemann=mhd ? HLLD() : HLLC(),
-                     gravity=SelfGravity(G=1.0, reltol=1e-11, abstol=0.0), particles=(sink,))
+                     gravity, particles=(sink,))
     set_initial_conditions!(sim) do x, y, z
         r2 = (x - 0.3)^2 + (y - 0.3)^2 + (z - 0.3)^2
         hot = (abs(x - 0.71875) < 0.04 && abs(y - 0.71875) < 0.04 && 0.65 < z < 0.75)
@@ -1221,6 +1225,8 @@ end
         "outflow, MHD" => () -> _sink_portable(; bc=Outflow(), mhd=true),
         "uniform kernel" => () -> _sink_portable(; sink=Sink(kernel=:uniform)),
         "mass scalar" => () -> _sink_portable(; nscalars=1),
+        "periodic, default solver" => () -> _sink_portable(; gravity=SelfGravity(G=1.0)),
+        "outflow, default solver" => () -> _sink_portable(; bc=Outflow(), gravity=SelfGravity(G=1.0)),
     ]
     # The device adds the requests of overlapping zones atomically, in an order of its
     # own, and sums over each zone by its own reduction: the gas and the sinks agree
@@ -1248,7 +1254,7 @@ end
         @test ok
         # gas plus sinks keep their mass on the device path (all boundaries are closed
         # to mass but the outflow, whose loss the step does not count here)
-        name == "outflow, MHD" || @test abs(total(b) - m0) / m0 < 1e-14
+        startswith(name, "outflow") || @test abs(total(b) - m0) / m0 < 1e-14
         # the buffers are clear between steps
         @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
         # and back: the host copy continues the run as the CPU one does
@@ -1387,7 +1393,7 @@ Honghu._kernel_form(s::_HighFace) = _HighFace(s.state, nothing)
 
 # A boundary whose function reads a table: the table moves with the simulation.
 @testset "a boundary with a table on the device path" begin
-    mk() = Honghu.Problems.bonnor_ebert(; n=8, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))[1]
+    mk() = Honghu.Problems.bonnor_ebert(; n=8, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))[1]
     a, b = mk(), Honghu.on_backend(mk(), Honghu.KABackend(KernelAbstractions.CPU()))
     @test b.boundaries.x[1].f.psi !== a.boundaries.x[1].f.psi
     @test b.boundaries.x[1].f.psi == a.boundaries.x[1].f.psi

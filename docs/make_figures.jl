@@ -6,7 +6,8 @@
 #   julia --project=. -t auto docs/make_figures.jl stromgren    # only the named ones
 #   julia --project=. -t auto docs/make_figures.jl --outdir=DIR # elsewhere than docs/figures/
 #
-# `gravity_solvers` takes FFTW from the test suite's environment, set up once with
+# FFTW, the transforms of self-gravity on the CPU, comes from the test suite's
+# environment, set up once with
 #
 #   julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
 #
@@ -20,6 +21,13 @@ using Honghu
 using Plots
 using Printf
 const P = Honghu.Problems
+
+# before the first figure, so that a missing FFTW does not stop a long run half way
+push!(LOAD_PATH, joinpath(@__DIR__, "..", "test", "ka"))
+Base.find_package("FFTW") === nothing &&
+    error("the figures of self-gravity need FFTW: set up test/ka once (the command is in this script's header)")
+import FFTW
+FFTW.set_num_threads(Threads.nthreads())          # its default is one
 
 # The site's figures by default; `test/runtests.jl --figures` writes to the
 # git-ignored `figures/` instead, so a test run leaves the checkout clean. The flag
@@ -932,7 +940,7 @@ function figure_gravity_collapse()
     central(sim) = (c = sim.grid.n[1] ÷ 2; sum(first(field(sim, :density))[c:c+1, c:c+1, c:c+1]) / 8)
     function freefall_run(n, reconstruction; dt=5e-5 * 32 / n, p=0.1)
         local sim, _ = P.spherical_collapse(; n, reconstruction, integrator=SSPRK2(),
-                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
         p == 0.1 || set_initial_conditions!(sim) do x, y, z
             (rho=max(1e-5, 10 * (tanh((0.5 - sqrt(x^2 + y^2 + z^2)) / 0.025) + 1) / 2), p=p)
         end
@@ -986,7 +994,7 @@ function figure_gravity_collapse()
     ref(dt) = readline_quokka("collapse32_t0.05_dt$(dt).txt")
     function line(dt, riemann, order)
         local sim, _ = P.spherical_collapse(; n=32, reconstruction=PCM(), integrator=SSPRK2(), riemann,
-                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
         for _ in 1:round(Int, 0.05 / dt)
             order === :quokka ? Honghu._step_quokka_order!(sim, dt) : step!(sim, dt)
         end
@@ -996,7 +1004,7 @@ function figure_gravity_collapse()
     rel(m, q, w=2:31) = [maximum(abs, m[w, c] .- q[w, c+1]) / maximum(abs, q[w, c+1]) for c in 1:3]
     q = ref("5e-5")
     q0 = readline_quokka("collapse32_init.txt")
-    s0, _ = P.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+    s0, _ = P.spherical_collapse(n=32, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
     @printf("  collapse 32^3, initial potential: max relative difference from Quokka %.1e\n",
             maximum(abs, gravitational_potential(s0)[:, 16, 16] .- q0[:, 4]) / maximum(abs, q0[:, 4]))
     hh, sim = line(5e-5, HLLC(), :strang)
@@ -1013,7 +1021,7 @@ function figure_gravity_collapse()
     ds = map(("1e-4", "5e-5", "2.5e-5")) do t
         dt = parse(Float64, t)
         local sim, _ = P.spherical_collapse(; n=16, reconstruction=PCM(), integrator=SSPRK2(), riemann=QuokkaHLLC(),
-                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))
+                                      gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid))
         for _ in 1:round(Int, 0.004 / dt)
             step!(sim, dt)
         end
@@ -1115,7 +1123,7 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
     G = (0.5 * 2pi)^2 / (4pi)
     for n in (32, 128)
         function run(tol)
-            sim, tmax = P.jeans_wave(; n, kJ_over_k=0.5, gravity=SelfGravity(; G, reltol=tol, abstol=0.0))
+            sim, tmax = P.jeans_wave(; n, kJ_over_k=0.5, gravity=SelfGravity(; G, reltol=tol, abstol=0.0, solver=:multigrid))
             while sim.t < tmax * (1 - 1e-12)
                 step!(sim, min(timestep(sim), tmax - sim.t))
             end
@@ -1129,6 +1137,54 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
             @sprintf("%.1f%% (%.1f)", 100abs(m - mref) / abs(mref - l), cps)
         end
         @printf("    n = %3d %s\n", n, join(row, "   "))
+    end
+end
+
+# The error of the potentials that `:auto` keeps, against a run that solves for every
+# density (`:fft`), as a share of the truncation error, the difference of that run from one
+# with cells half as wide: the collapse, isolated, and a self-gravitating sheet in a box
+# periodic along x only, whose y faces have phi = 0.
+function table_gravity_auto(tols=(1e-5, 1e-4, 1e-3))
+    function collapse(n, gravity)
+        sim, tmax = P.spherical_collapse(; n, gravity)
+        return sim, 0.05tmax          # the start, where the density changes least and most potentials are kept
+    end
+    function sheet(n, gravity)
+        sim = Simulation(; n=(n, n, 1), xlo=(0, -1, 0), xhi=(2, 1, 1), eos=IdealGas(gamma=5 / 3), reconstruction=PLM(),
+                         boundaries=Boundaries((Periodic(), Periodic()), (Outflow(), Outflow()), (Periodic(), Periodic())), gravity)
+        H = 0.2
+        set_initial_conditions!(sim) do x, y, z
+            (rho=(1 + 0.1cospi(x)) * sech(y / H)^2 + 0.01, p=2pi * H^2 * (sech(y / H)^2 + 0.01))
+        end
+        return sim, 0.3
+    end
+    function final(mk, n, gravity)
+        sim, tmax = mk(n, gravity)
+        while sim.t < tmax * (1 - 1e-12)
+            step!(sim, min(timestep(sim), tmax - sim.t))
+        end
+        g = sim.grid
+        return sim.U[1:4, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]], 1 - (sim.diag.gravity_solves - 1) / sim.step   # the first solve is before the first step
+    end
+    # the mean over blocks of `r` cells
+    function coarsen(A, r)
+        B = zeros(4, (size(A)[2:4] .÷ r)...)
+        for K in CartesianIndices(size(A)[2:4])
+            B[:, ((Tuple(K) .- 1) .÷ r .+ 1)...] .+= A[:, K]
+        end
+        return B ./ prod(r)
+    end
+    l1(A, B, v) = sum(abs, A[v, :, :, :] .- B[v, :, :, :])
+    println("  :auto: L1 share of the truncation error in rho and in momentum, %, and the steps that keep the potential, %")
+    for (name, mk, n, r) in (("collapse", collapse, 32, (2, 2, 2)), ("collapse", collapse, 64, (2, 2, 2)),
+                             ("sheet", sheet, 64, (2, 2, 1)))
+        every, _ = final(mk, n, SelfGravity(G=1.0, solver=:fft))
+        fine = coarsen(first(final(mk, 2n, SelfGravity(G=1.0, solver=:fft))), r)
+        for tol in tols
+            U, kept = final(mk, n, SelfGravity(G=1.0, reltol=tol))
+            @printf("    %-8s n = %2d reltol %.0e: %.1e %.1e  %.0f\n", name, n, tol,
+                    (100l1(U, every, v) / l1(every, fine, v) for v in (1, 2:4))..., 100kept)
+        end
     end
 end
 
@@ -1156,8 +1212,8 @@ function table_gravity_warm_start(nsteps=40)
         end
     end
     G = (2 * 2pi * sqrt(3))^2 / (4pi)
-    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, cfl=0.4, gravity=SelfGravity(; G, warm_start=w)))),
-                      ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w)))))
+    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, cfl=0.4, gravity=SelfGravity(; G, warm_start=w, solver=:multigrid)))),
+                      ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w, solver=:multigrid)))))
         (wc, wt), (cc, ct) = measure(mk)
         @printf("  %-26s warm %.1f cycles %.0f ns, cold %.1f cycles %.0f ns per cell and solve (%d threads)\n",
                 lbl, wc, wt, cc, ct, Threads.nthreads())
@@ -1359,7 +1415,7 @@ end
 function _particle_force_error(sepc, dir; n=32)
     pt = Gravitating(name=:p)
     sim = Simulation(n=(n, n, n), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0), hydro=false,
-                     gravity=SelfGravity(G=1.0, reltol=1e-10, abstol=0.0),
+                     gravity=SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid),
                      boundaries=Boundaries(Outflow()), particles=(pt,))
     set_initial_conditions!((x, y, z) -> (rho=0.0, p=1.0), sim)
     d = sepc * 2 / n
@@ -1426,7 +1482,7 @@ end
 function table_particles_warm_start(; orbits=3)
     for sep in (8, 16), warm in (true, false)
         sim, tmax = P.binary_orbit(; n=32, dims=3, separation=sep, orbits,
-                                   gravity=SelfGravity(G=1.0, warm_start=warm))
+                                   gravity=SelfGravity(G=1.0, warm_start=warm, solver=:multigrid))
         s0 = P.binary_state(sim)
         while sim.t < tmax
             step!(sim, min(timestep(sim), tmax - sim.t))
@@ -1441,7 +1497,7 @@ end
 # A massless particle through a uniform slab (1D), cylinder (2D) and sphere (3D), with
 # a fixed step of P/200 for three periods: the trajectory and the period error.
 function figure_particles_oscillation()
-    tight = SelfGravity(G=1.0, reltol=1e-12, abstol=0.0)
+    tight = SelfGravity(G=1.0, reltol=1e-12, abstol=0.0, solver=:multigrid)
     function run(dims, n; nstep=200, nper=3)
         sim, Pd = P.oscillation_in_sphere(; n, dims, gravity=tight)
         dt = Pd / nstep
@@ -1810,8 +1866,8 @@ function figure_turbulence()
         f()
         minimum(@elapsed(f()) for _ in 1:5)
     end
-    @printf("  64^3, %d modes, %d threads: a source call %.2f ms with the cached pattern, %.1f ms evaluating it (Quokka's way); a step %.1f ms\n",
-            length(d.modes), Threads.nthreads(), 1e3t[1], 1e3t[2], 1e3t[3])
+    @printf("  64^3, %d modes, %d threads: a source call %.1f wall ns per cell with the cached pattern, %.0f evaluating it (Quokka's way); a step %.0f\n",
+            length(d.modes), Threads.nthreads(), (1e9 .* t ./ 64^3)...)
 end
 
 # --- Dual energy: the entropy method beside the total energy alone and Quokka's method ---
@@ -1973,25 +2029,15 @@ if want("boris")          # `boris` makes both figures of docs/boris.md
 end
 (want("boris") || "boris_sources" in ARGS) && table_boris_sources()
 (want("boris") || "boris_radiation" in ARGS) && table_boris_radiation()
-# `gravity` makes all three, the warm-start, the reltol and the solvers tables, `gravity_<name>` one of them
+# `gravity` makes all three, the warm-start, the reltol, the auto and the solvers tables, `gravity_<name>` one of them
 gwant(name) = want("gravity") || "gravity_$name" in ARGS
 gwant("convergence") && figure_gravity_convergence()
 gwant("jeans") && figure_gravity_jeans()
 gwant("collapse") && figure_gravity_collapse()
 gwant("warm") && table_gravity_warm_start()
 gwant("reltol") && table_gravity_reltol()
-if gwant("solvers")        # with the transforms of FFTW, from the suite's environment
-    push!(LOAD_PATH, joinpath(@__DIR__, "..", "test", "ka"))
-    if Base.find_package("FFTW") === nothing
-        # named alone, this target cannot do its work; among others, it must not stop them
-        msg = "gravity_solvers needs FFTW: set up test/ka once (the command is in this script's header)"
-        "gravity_solvers" in ARGS ? error(msg) : @warn(msg * "; skipped")
-    else
-        @eval import FFTW
-        @eval FFTW.set_num_threads(Threads.nthreads())   # its default is one
-        @eval table_gravity_solvers()
-    end
-end
+gwant("auto") && table_gravity_auto()
+gwant("solvers") && table_gravity_solvers()
 # `hydrostatic` makes both, `hydrostatic_<name>` one
 hwant(name) = want("hydrostatic") || "hydrostatic_$name" in ARGS
 hwant("atmosphere") && figure_hydrostatic_atmosphere()

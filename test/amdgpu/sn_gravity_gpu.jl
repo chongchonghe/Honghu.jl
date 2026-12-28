@@ -66,11 +66,12 @@ P = Honghu.Problems
 # The target: `sn_remnant` at 4 pc with self-gravity and a gravitating star, at a Courant
 # number of 0.3 as in `cooling_gpu.jl`.
 function target(nc; L=nc * 4PC, tight=true, kw...)
-    gravity = tight ? SelfGravity(G=CGS.G_grav, reltol=1e-10, abstol=0.0) : SelfGravity(G=CGS.G_grav)
+    gravity = tight ? SelfGravity(G=CGS.G_grav, reltol=1e-10, abstol=0.0, solver=:multigrid) : SelfGravity(G=CGS.G_grav)
     return P.sn_remnant(; n=nc, L, table=TABLE, gravity, gravitating=true, cfl=0.3, kw...)
 end
+# the records of the multigrid keep the name they had before there was a choice of solver
 schemeof(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ") *
-              " flattening SelfGravity MassiveStar"
+              " flattening SelfGravity" * (s.gw.params.solver === :multigrid ? "" : " $(s.gw.params.solver)") * " MassiveStar"
 
 # A star of 15 M_sun at `where` (fractions of the box), moving at `v` along x, dying at `tdeath`.
 function add_star!(sim, where, v, tdeath)
@@ -82,7 +83,7 @@ end
 
 # --- the remnant to tmax, on the device and on the CPU ---------------------------------
 function remnant_pmax(onto)
-    sim, tmax = P.sn_remnant(; n=64, table=TABLE, gravity=SelfGravity(G=CGS.G_grav, reltol=1e-10, abstol=0.0),
+    sim, tmax = P.sn_remnant(; n=64, table=TABLE, gravity=SelfGravity(G=CGS.G_grav, reltol=1e-10, abstol=0.0, solver=:multigrid),
                              gravitating=true, cfl=0.3, flush_subnormals=false)
     c = P.sn_center(sim)
     rs = onto === nothing ? sim : Honghu.on_backend(sim, onto)

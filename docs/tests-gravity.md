@@ -55,10 +55,10 @@ with $k_J^2 = 4\pi G\rho_0/c_s^2$. The initial pressure $p = \rho^\gamma/\gamma$
 
 | relative error of the amplitude at the end | 1D, 32 | 1D, 128 | 2D, $64^2$ |
 |:---|---:|---:|---:|
-| $k_J/k = 1/2$, half a period | $5.1\times10^{-5}$ | $7.3\times10^{-6}$ | $3.4\times10^{-5}$ |
+| $k_J/k = 1/2$, half a period | $5.0\times10^{-5}$ | $7.9\times10^{-6}$ | $3.4\times10^{-5}$ |
 | $k_J/k = 2$, $\gamma t = 2$ | $4.6\times10^{-3}$ | $3.0\times10^{-4}$ | $1.5\times10^{-3}$ |
 
-The growing wave converges at second order; the oscillating one is within $5.1\times10^{-5}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
+The growing wave converges at second order; the oscillating one is within $5.0\times10^{-5}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
 
 ## 3. Spherical collapse
 
@@ -72,7 +72,7 @@ Quokka's `SphericalCollapse`: a cold sphere falling in on itself, with isolated 
 | Boundary conditions | reflecting walls for the gas; the potential is isolated |
 | Evolution | $t = 0$ to 0.05 in fixed steps of $5\times10^{-5}\,(32/n)$ on $n^3$ cells, so $5\times10^{-5}$ at $32^3$, as Quokka's run (the problem's own Courant number is 0.25), and with PPM also in half these steps, to separate the time error; Poisson solve to `reltol = 1e-12` |
 | Reference | cold free fall, $\rho_c = \rho_0/\cos^6\beta$ with $t = (\beta + \sin\beta\cos\beta)/\sqrt{2GM/r_0^3}$; and, as the cross-check of the transliteration, Quokka's `SphericalCollapse` with `problem.num_particles = 0`, `hydro.reconstruction_order = 1`, `hydro.use_dual_energy = 0`, `poisson_reltol = 1e-12`, in `test/data/quokka` |
-| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(; n, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0))`, or `reconstruction = PPM()`, stepped with `step!(sim, 5e-5 * 32 / n)` |
+| Run | [`spherical_collapse`](reference/problems.qmd#spherical_collapse)`(; n, reconstruction = PCM(), integrator = SSPRK2(), gravity = SelfGravity(G = 1.0, reltol = 1e-12, abstol = 0.0, solver = :multigrid))`, or `reconstruction = PPM()`, stepped with `step!(sim, 5e-5 * 32 / n)` |
 
 For cold free fall, the sphere has $\rho_0 = 10$ and radius $r_0 = 0.5$; its pressure is small, $c_s^2/(GM/r_0) \approx 2\times10^{-3}$. Without pressure, a shell of a uniform sphere feels only the mass $M$ inside it, which does not change while shells do not cross, so every shell falls on the same time scale and the sphere stays uniform. A shell that starts at rest at $r_0$ obeys $\ddot r = -GM/r^2$, whose solution is
 
@@ -192,7 +192,7 @@ The sphere stays: at $64^3$ the central density has fallen by 3.4% and the radiu
 
 ## 6. Cost of a solve
 
-The same sequence of 40 densities from a run, solved starting from the previous potential (warm, the default without particles) and from zero (cold, Quokka's way and the default with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix), in ns of wall time per cell and solve:
+The same sequence of 40 densities from a run, solved starting from the previous potential (warm, what `solver = :multigrid` does without particles) and from zero (cold, Quokka's way and what it does with particles), at $64^3$ on 8 threads (AMD EPYC 7763, Setonix), in ns of wall time per cell and solve:
 
 | | warm: V-cycles | ns per cell | cold: V-cycles | ns per cell |
 |:---|---:|---:|---:|---:|
@@ -216,13 +216,29 @@ What the tolerance buys: the solver's share of the error, the $L_1$ norm of the 
 
 Under AMReX's rule the sphere's solver error grows with the resolution: the second solve of James's method has boundary values, and a cold start's residual carries them over $\Delta x^2$, 52, 274 and 1313 times the source at $32^3$, $64^3$ and $128^3$, so the target loosens as the grid is refined. Relative to the source it is at most 0.2% of the truncation error at `reltol = 1e-5`, for two to four more V-cycles. A periodic box has no boundary values, and a warm start a residual below the source, so there the two rules are the same. The default `reltol = 1e-5` is the loosest of these that keeps the solver's share at or below 10% of the truncation error on both problems at both resolutions.
 
+These are the multigrid's errors. The default solver, `:auto`, solves to round-off when it solves, and its error is that of the potentials it keeps. The table compares it with a run that solves for every density (`:fft`): the $L_1$ difference at the end, in density and in momentum, as a share of the truncation error, which is the difference from a run with cells half as wide. The collapse is isolated, over the first twentieth of its usual time, where the density changes least and most potentials are kept; the sheet is a self-gravitating layer in a box periodic along $x$ with $\phi = 0$ on the $y$ faces:
+
+| Problem | `reltol` | steps that keep the potential | density | momentum |
+|:---|---:|---:|---:|---:|
+| collapse, $32^3$ | $10^{-5}$ | 35% | 0.00001% | 0.005% |
+| | $10^{-4}$ | 91% | 0.0001% | 0.1% |
+| | $10^{-3}$ | 99% | 0.0004% | 0.8% |
+| collapse, $64^3$ | $10^{-5}$ | 59% | 0.00003% | 0.03% |
+| | $10^{-4}$ | 95% | 0.0003% | 0.4% |
+| | $10^{-3}$ | 100% | 0.001% | 2.9% |
+| sheet, $64^2$ | $10^{-5}$ | 0 | 0 | 0 |
+| | $10^{-4}$ | 0 | 0 | 0 |
+| | $10^{-3}$ | 4% | 0.08% | 0.03% |
+
+At `reltol = 1e-5` the kept potentials add at most 0.03% of the truncation error. The share grows with the resolution, as the truncation error falls and more potentials are kept: the same collapse at $128^3$, run once on a GPU, keeps 76% and adds 0.15% in momentum. The sheet's density changes by more than the tolerance in every step until `reltol = 1e-3`, so at the default it is a run of `:fft`. `docs/make_figures.jl gravity_auto` makes the table.
+
 ## 7. The solvers compared
 
 The three choices of [`SelfGravity`](reference/gravity.qmd#SelfGravity)`(solver = ...)` ([The FFT solver and the choice of solver](gravity.md#the-fft-solver-and-the-choice-of-solver)). First the isolated uniform sphere of [§1](#analytic-potentials), at the default tolerance, by James's method with multigrid, and by FFT with the lattice's Green's function, which Honghu uses, and with the continuum's $-1/(4\pi r)$ sampled at the cell separations (Hockney & Eastwood 1988; at zero separation, its average over the cell):
 
 | | $L_1$ error of $\phi$, $32^3$ | $64^3$ | $128^3$ | $L_1$ error of $\lvert\mathbf g\rvert$, $32^3$ | $64^3$ | $128^3$ | $\max\lvert L\phi - f\rvert$, $128^3$ |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| James, multigrid (default; Quokka's method) | $3.61\times10^{-6}$ | $8.67\times10^{-7}$ | $1.99\times10^{-7}$ | $1.58\times10^{-4}$ | $3.78\times10^{-5}$ | $9.77\times10^{-6}$ | $1.3\times10^{-6}$ |
+| James, multigrid (Quokka's method) | $3.61\times10^{-6}$ | $8.67\times10^{-7}$ | $1.99\times10^{-7}$ | $1.58\times10^{-4}$ | $3.78\times10^{-5}$ | $9.77\times10^{-6}$ | $1.3\times10^{-6}$ |
 | FFT, lattice Green's function | $3.40\times10^{-6}$ | $9.54\times10^{-7}$ | $2.09\times10^{-7}$ | $1.57\times10^{-4}$ | $3.74\times10^{-5}$ | $9.56\times10^{-6}$ | $2.0\times10^{-12}$ |
 | FFT, continuum Green's function | $9.21\times10^{-6}$ | $2.54\times10^{-6}$ | $5.79\times10^{-7}$ | $2.52\times10^{-4}$ | $6.26\times10^{-5}$ | $1.61\times10^{-5}$ | $1.1\times10^{-1}$ |
 
@@ -253,8 +269,8 @@ The unit tests check:
 - a run with `:multigrid`, `:fft` and `:auto` giving the same state to the tolerance, and `:auto` solving exactly when the density has moved by more than the tolerance since the last solve, small changes adding up;
 - second-order convergence for every boundary order $p$, the sphere, the 2D disk, the 1D slab equal to its discrete Green's function sum, and a symmetric source giving a symmetric potential;
 - the kick changes only momentum and kinetic energy (density, scalars, field and pressure untouched), and on a periodic box conserves momentum to the solver's residual;
-- one solve per step, and a new one after any change of density between steps, a floor included;
-- a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one;
+- with `:multigrid` and `:fft`, one solve per step, and a new one after any change of density between steps, a floor included;
+- a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one, `:auto` with a kept potential included;
 - the Jeans wave against linear theory, second order in time, and the collapsing sphere's centre against free fall;
 - the comparisons with Quokka of section 3, and allocation per cell in every new kernel;
 - the uniform external field: a uniform gas falls freely, $\mathbf u = \mathbf g t$, with its pressure untouched; with self-gravity the kick and the fields `:gx`, `:gy`, `:gz` are those of self-gravity plus $\mathbf g_{\rm ext}$, for the gas and for the particles; the errors of its construction;

@@ -180,7 +180,7 @@ The forcing is density-weighted, $\rho\mathbf a$, and its pattern has zero mean 
 
 In weakly compressible turbulence the forcing gives the gas a bulk flow of 0.4% of its dispersion in four turnover times; in compressive driving at Mach 2, 9%, close to the 10% at which Quokka warns. Removing it leaves round-off, and changes the dispersion by 2% or less.
 
-The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.22 ms with the field kept, 13.3 ms when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 25.9 ms with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
+The cost, at $64^3$ with 96 modes on 8 threads of the CPU: a source call takes 0.8 ns of wall time per cell with the field kept, 51 ns when it evaluates the mode sum, as Quokka's does in every call; a step, with its two calls, takes 99 ns per cell with the field kept. On a GPU, `test/amdgpu/turbulence_gpu.jl` measures the same costs and the driving's share of a step ([its README](https://github.com/chongchonghe/Honghu.jl/tree/main/test/amdgpu)).
 
 ## 7. Cold compression
 

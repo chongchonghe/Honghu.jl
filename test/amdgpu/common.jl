@@ -26,6 +26,7 @@
 # the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
 
 using Honghu, KernelAbstractions, Printf
+import FFTW                # the transforms of self-gravity on the CPU's side of a comparison
 
 # --- arguments ---------------------------------------------------------------
 # `--json=PATH`, `--backend=NAME` and `--fast` anywhere among the arguments; the rest, in order,

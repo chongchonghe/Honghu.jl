@@ -46,7 +46,7 @@ In 2D the boundary values are summed directly from every face charge, without mo
 On a uniform grid the Fourier modes are the eigenvectors of $L$, so one transform each way solves $L\phi = f$ to round-off, without iterating. The three kinds of boundary are one convolution on a periodic grid of $N_d$ cells along $d$:
 
 - Periodic: $N_d = n_d$, and each mode is divided by its eigenvalue $-\sum_d 4\Delta x_d^{-2}\sin^2(\pi m_d/N_d)$; the mean, whose eigenvalue is zero, is set to zero.
-- $\phi = 0$ on the faces: $N_d = 2n_d$, the source continued oddly across the face, and the same division. The ghost cell is then $-\phi_1$, that of $p = 2$, whatever `maxorder` says; with the multigrid's default $p = 3$ the two differ by the truncation error at those faces.
+- $\phi = 0$ on the faces: $N_d = 2n_d$, the source continued oddly across the face, and the same division. The ghost cell is then $-\phi_1$, that of $p = 2$, and another `maxorder` is an error; with the multigrid's default $p = 3$ the two differ by the truncation error at those faces.
 - Isolated: $N_d = 2n_d$, the source padded with zeros (Hockney & Eastwood 1988), and each mode multiplied by the transform of the Green's function $G$. In 2D and 3D the half of the padded grid that is empty along the last direction is left out of the transforms of the others.
 
 Hockney & Eastwood sample the continuum's $G = -1/(4\pi r)$. Honghu takes the lattice's own, the solution of $LG = 1$ in one cell and 0 elsewhere on an infinite grid, so the FFT's potential satisfies the same difference equations as the multigrid's, up to the wall and in the ghost layer. What is left between the two is the approximation of James's method, whose boundary values come from the continuum's Green's function, in 3D by truncated expansions and interpolation: about $10^{-5}$ of the potential of a smooth clump, on 32 or 64 cells a side in 2D and 3D, however tight the tolerance. In 1D there is none. $G$ is an integral over the lattice's heat kernel, with $I_m$ the modified Bessel function,
@@ -57,11 +57,11 @@ which a trapezoidal rule in a stretched $t$ gives to $10^{-13}$, measured agains
 
 `SelfGravity(solver = ...)` chooses:
 
-- `:multigrid`, the default, needs no other package.
+- `:auto`, the default, keeps the previous potential for as long as it meets the tolerance for the current density, and solves by FFT when it does not. The previous potential solves $L\phi = f_{\rm old}$, so its residual for the current density is $f - f_{\rm old}$: the test is $4\pi G\max|\rho - \rho_{\rm old}| \le \max(\epsilon_a, \epsilon_r\|f_{\rm old}\|_\infty)$, one reduction and no Laplacian. $\rho_{\rm old}$ is the density of the last solve, not of the last step, so slow changes add up until they pass the tolerance. With `warm_start = false`, which `:auto` resolves to with gravitating particles, no potential is kept and `:auto` is `:fft`.
 - `:fft` solves by FFT whenever the density has changed. It takes any grid size, where the multigrid needs multiples of 8 for an isolated 3D box and slows down without a factor $2^k$.
-- `:auto` keeps the previous potential for as long as it meets the tolerance for the current density, and solves by FFT when it does not. The previous potential solves $L\phi = f_{\rm old}$, so its residual for the current density is $f - f_{\rm old}$: the test is $4\pi G\max|\rho - \rho_{\rm old}| \le \max(\epsilon_a, \epsilon_r\|f_{\rm old}\|_\infty)$, one reduction and no Laplacian. $\rho_{\rm old}$ is the density of the last solve, not of the last step, so slow changes add up until they pass the tolerance. With `warm_start = false`, which `:auto` resolves to with gravitating particles, no potential is kept and `:auto` is `:fft`.
+- `:multigrid` needs no other package, and is Quokka's method.
 
-The transforms come from the package of the arrays, through AbstractFFTs: rocFFT with AMDGPU and cuFFT with CUDA, loaded already in a run on a GPU, and FFTW on the CPU, which the script loads with `using FFTW` and gives its threads with `FFTW.set_num_threads(Threads.nthreads())`. On the three problems measured, on a GPU and on the CPU, `:auto` costs less than the multigrid ([On a GPU](performance.md#on-a-gpu), [The solvers compared](tests-gravity.md#the-solvers-compared)).
+The transforms come from the package of the arrays, through AbstractFFTs: rocFFT with AMDGPU and cuFFT with CUDA, loaded already in a run on a GPU, and FFTW on the CPU, which the script loads with `using FFTW` and gives its threads with `FFTW.set_num_threads(Threads.nthreads())`. `:auto` is the default because on the three problems measured, on a GPU and on the CPU, it costs less than the multigrid ([On a GPU](performance.md#on-a-gpu), [The solvers compared](tests-gravity.md#the-solvers-compared)).
 
 ### 2.5 The kick and the time step
 
@@ -73,7 +73,7 @@ Quokka's `applyPoissonGravityAtLevel`. It changes neither $\rho$ nor the interna
 
 $$K_{\Delta t/2}\;S^{\rm user}_{\Delta t/2}\;A_{\Delta t}\;S^{\rm user}_{\Delta t/2}\;K_{\Delta t/2},$$
 
-$A$ the advance of hydrodynamics and radiation and $S^{\rm user}$ the `strang_sources`, a palindrome and so second order. The kicks change no density, so the potential of the closing kick of one step is the potential of the opening kick of the next: the solver keeps the density it solved for and solves again only when the density differs, so a step costs one solve. By default (`warm_start = :auto`) a solve starts from the previous potential, unless the simulation has gravitating particles, where it starts from zero ([Particles](particles.md), §2.2).
+$A$ the advance of hydrodynamics and radiation and $S^{\rm user}$ the `strang_sources`, a palindrome and so second order. The kicks change no density, so the potential of the closing kick of one step is the potential of the opening kick of the next: the solver keeps the density it solved for and solves again only when the density differs, by more than the tolerance with `:auto` and by a bit with the other two, so a step costs one solve at most. A multigrid solve starts from the previous potential by default (`warm_start = :auto`), unless the simulation has gravitating particles, where it starts from zero and `:auto` keeps no potential ([Particles](particles.md), §2.2).
 
 Quokka solves once after the advance and kicks a full step, $K_{\Delta t}(\phi^{n+1})\,A_{\Delta t}$. Since $K_{\Delta t} = K_{\Delta t/2}K_{\Delta t/2}$ for a fixed density,
 

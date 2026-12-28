@@ -16,6 +16,9 @@
 #    flow of `radiation_gpu.jl`, in a periodic box.
 #  - Photochemistry: the D-type front, hydrogen with one ionizing band. "Transport only" is
 #    the same box and three species without the chemistry, so the rows below it show the burn.
+#  - Self-gravity: the gas of the sphere with the default solver, in the periodic box and with
+#    outflow faces, whose gravity is isolated. Its density changes in every step, so every
+#    step solves.
 #
 # A step is timed in blocks of about a second. The table gives the median block and the
 # fastest; when they differ by more than a few per cent, another program was on the device
@@ -26,10 +29,11 @@ include(joinpath(@__DIR__, "common.jl"))
 const NCELL = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=128, cpu=48)
 const NBLOCK = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : 7
 ON_GPU && Main.AMDGPU.allowscalar(false)
+FFTW.set_num_threads(Threads.nthreads())     # one unless told otherwise; the CPU's self-gravity
 
 const GAS = (; reconstruction=PPM(), integrator=SSPRK2())
 
-function sphere(n; groups=0, substeps=1, mhd=false, dust=false)
+function sphere(n; groups=0, substeps=1, mhd=false, dust=false, gravity=nothing, bc=Periodic())
     rad = groups == 0 ? nothing :
           RadiationPhysics(; c=20.0, chat=5.0, a_rad=1.0,
                            groups=groups == 1 ? Honghu.GREY : RadiationGroups(0.1, 20.0, groups),
@@ -37,7 +41,7 @@ function sphere(n; groups=0, substeps=1, mhd=false, dust=false)
                            (dust ? (; dust=BateKetoDust(coefficient=1e2)) : (;))...)
     sim = Simulation(; n=(n, n, n), GAS..., riemann=mhd ? HLLD() : HLLC(), mhd, radiation=rad,
                      max_radiation_substeps=substeps, eos=IdealGas(gamma=5 / 3, cv=1.5),
-                     boundaries=Boundaries(Periodic()), BUILD_KW...)
+                     boundaries=Boundaries(bc), gravity, BUILD_KW...)
     set_initial_conditions!(sim) do x, y, z
         hot = (x - 0.5)^2 + (y - 0.5)^2 + (z - 0.5)^2 < 0.06
         s = (rho=1 + 0.5sinpi(2x), vx=0.3, vy=-0.2sinpi(2y), p=hot ? 3.0 : 0.5)
@@ -79,6 +83,8 @@ const CASES = [
     ("MHD", 0, n -> sphere(n; mhd=true)),
     ("MHD + grey radiation", 1, n -> sphere(n; mhd=true, groups=1, substeps=1)),
     ("MHD + 4 radiation groups", 3, n -> sphere(n; mhd=true, groups=4, substeps=3)),
+    ("hydro + self-gravity, periodic", 0, n -> sphere(n; gravity=SelfGravity(G=1.0))),
+    ("hydro + self-gravity, isolated", 0, n -> sphere(n; gravity=SelfGravity(G=1.0), bc=Outflow())),
 ]
 
 function timed(mk)
