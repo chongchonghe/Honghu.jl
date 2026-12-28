@@ -233,7 +233,11 @@ end
         load_checkpoint!(b, file)
         foreach(_ -> (step!(a); step!(b)), 1:5)
         @test a.U == b.U
-        plain = _P.cold_compression(; n=32, field)[1]
-        @test_throws ErrorException load_checkpoint!(plain, file)
+        # a run with one scalar has as many rows: only the flag tells the entropy from it
+        plain = _P.cold_compression(; n=32, field, nscalars=1)[1]
+        @test size(plain.U) == size(a.U)
+        @test_throws "holds the entropy" load_checkpoint!(plain, file)
+        save_checkpoint(plain, file)
+        @test_throws "holds no entropy" load_checkpoint!(mk(), file)
     end
 end

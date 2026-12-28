@@ -48,9 +48,9 @@ Mass, momentum and magnetic flux are conserved as before. `eta = 0` takes the en
 where the internal energy is not positive.
 
 A cell that takes the entropy does not see sources that change its internal energy by
-less than eight units of round-off of its total energy in a step. That is negligible in
-`Float64`, but 1e-6 of the total energy in `Float32`: use `Float64` for slow cooling or
-heating of cold gas.
+less than eight units of round-off of its total energy in a step. At Mach `M` that is about
+`1e-15 M^2` of the internal energy in `Float64` and `5e-7 M^2` in `Float32`: use `Float64`
+for slow cooling or heating of cold gas.
 """
 struct DualEnergy{T<:AbstractFloat}
     eta::T

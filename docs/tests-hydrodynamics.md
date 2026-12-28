@@ -198,7 +198,7 @@ Cold gas that runs into itself at Mach 1000: a test of the [dual energy formalis
 
 The pressure is too small to act, so each parcel keeps its velocity and moves from $x_0$ to $x_0 + t\sin 2\pi x_0$. The parcels first meet at $t = 1/2\pi = 0.159$, at $x = 0.5$. Until then there is no shock, and the entropy of every parcel, the same at the start, is constant. At $t = 0.1$ the gas at the centre is compressed by $1/(1 - 0.2\pi) = 2.7$. The internal energy is about $10^{-6}$ of the peak kinetic energy, below the truncation error of $E$.
 
-"Quokka's method" is the internal energy advected with the source $-p\,\partial_x u$ and used where $E - \rho u^2/2 \le 10^{-3}E$ in the cell. The step is Quokka's, whose second Runge-Kutta stage starts again from the old state with the mean fluxes and the old pressure; the fluxes are Honghu's, and the internal energy is reconstructed per volume, where Quokka's default is per mass. The columns give the extremes of $K/K_0$, the cells where it is more than 10% off, the floor repairs and the relative change of the total energy.
+"Quokka's method" is the internal energy advected with the source $-p\,\partial_x u$ and used where $E - \rho u^2/2 \le 10^{-3}E$ in the cell. The step is Quokka's, whose second Runge-Kutta stage starts again from the old state with the mean fluxes and the old pressure; the fluxes are Honghu's, and the internal energy is reconstructed per volume, where Quokka's default is per mass; Quokka's flux correction is left out. The columns give the extremes of $K/K_0$, the cells where it is more than 10% off, the floor repairs and the relative change of the total energy.
 
 | method | $n$ | min $K/K_0$ | max $K/K_0$ | wrong cells | floor repairs | energy change |
 |:---|---:|---:|---:|---:|---:|---:|
@@ -236,7 +236,7 @@ The price shows where there are shocks. The first table has Sod's tube (section 
 | `DualEnergy(eta = 3e-3)` | $-1.3\times10^{-3}$ | $-2.0\times10^{-3}$ | $-2.9\times10^{-3}$ | 0.3530 |
 | `DualEnergy()` | $-1.2\times10^{-2}$ | $-2.3\times10^{-2}$ | $-3.9\times10^{-2}$ | 0.3514 |
 
-The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.
+The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The changes with the total energy only are the round-off of the sum over the cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.
 
 ## 8. What the unit tests check
 

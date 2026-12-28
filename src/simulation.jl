@@ -1751,14 +1751,15 @@ conversion, the sweeps, the stage update and the time step, with no copy to the
 host but the floor count, the time step and the cooling's work counts; with
 self-gravity the host also reads whether the density changed (once per kick) and the
 residual norm after every V-cycle, and solves the multigrid's bottom level itself,
-its right-hand side copied over and the answer back. Without cooling or self-gravity
-the state is that of a CPU run with `flush_subnormals = false` to the bit. With
+its right-hand side copied over and the answer back. Without cooling, self-gravity
+or a [`DualEnergy`](@ref) the state is that of a CPU run with `flush_subnormals = false` to
+the bit. The entropy of a `DualEnergy` takes the device's own `^`, so to round-off. With
 cooling the device's `log1p` and `^` are its own and differ from Julia's in the last
 bit: [`ExactCooling`](@ref) turns that into round-off, while
 [`HeunEulerCooling`](@ref) can take another substep sequence, a difference of its
 own error tolerance. It covers the
 hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
-`Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
+`DualEnergy`; `Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
 boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
 with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces,
 the EMFs, the induction update and `divergence_b` included), self-gravity (the
