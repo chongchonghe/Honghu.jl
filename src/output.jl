@@ -395,6 +395,11 @@ end
 const _CHECKPOINT_MAGIC = b"HONGHU\x00\x06"
 # The last bytes of a checkpoint that says which run wrote it (`_write_runs`).
 const _RUNS_MAGIC = b"HONGHURN"
+# The first line of that text in a file that no simulation wrote (`quokka_to_checkpoint`), whose
+# state the floors of a simulation have not seen.
+const _CONVERTED = "converted\n"
+# The next line, where the internal energy of Quokka comes before the text.
+const _WITH_EINT = "internal energy\n"
 # The parameters of the driving's pattern in a file, in order (`_turb_pattern_params`).
 const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb",
                             "updates_per_turnover", "k_min", "k_max", "solenoidal_weight",
@@ -432,35 +437,14 @@ script that does so leaves one checkpoint: delete those you do not need.
 | ... | `U`, then the entropy `p / rho^gamma` with a `DualEnergy`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
-| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left |
+| ... | only from [`quokka_to_checkpoint`](@ref): Quokka's internal energy density in the interior cells |
+| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref), `internal energy` if the entry above is there, and `gamma` with Quokka's |
 | 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
-function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
-    fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
-    g = sim.grid
-    target = _link_target(fn)
-    # `mv` would remove the folder
-    isdir(target) && throw(ArgumentError("cannot save a checkpoint to $fn: it is a folder"))
-    # Written under another name first: a run that is killed as it saves over its last checkpoint
-    # must not lose that one too.
-    part = target * ".part"
-    open(part, "w") do f
-        write(f, _CHECKPOINT_MAGIC)
-        write(f, Int64(sizeof(T)))
-        for d in 1:3
-            write(f, Int64(g.n[d]))
-        end
-        for d in 1:3
-            write(f, Int64(g.ng[d]))
-        end
-        write(f, Float64(sim.t), Float64(sim.dt), Int64(sim.step))
-        write(f, Int64(has_radiation(sim) ? 1 : 0))
-        write(f, Int64(size(sim.U, 1)), Int64(size(sim.R, 1)))
-        # bit 0: a magnetic field; bit 1: the entropy of `DualEnergy`
-        write(f, Int64(has_mhd(sim) + 2 * has_dual_energy(sim)))
-        for x in (g.xlo..., g.xhi...)
-            write(f, Float64(x))
-        end
+function save_checkpoint(sim::Simulation, path::AbstractString)
+    return _save_checkpoint_file(path, _run_point!(sim)) do f
+        _write_checkpoint_head(f, sim.grid, sim.t, sim.dt, sim.step, size(sim.U, 1), size(sim.R, 1),
+                               has_radiation(sim), has_mhd(sim), has_dual_energy(sim))
         _write_turbulence(f, sim.turbulence)
         write(f, _host_array(sim.U))
         has_dual_energy(sim) && write(f, _host_array(sim.hw.dual.K))
@@ -483,17 +467,53 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
                 write(f, getproperty(ps, c))
             end
         end
-        _write_runs(f, sim)
+        _write_runs(f, vcat(_run_point!(sim), sim.run.history))
     end
+end
+
+# Write a checkpoint with `writer(io)` for the run that is at `now`, and return its path. The
+# way of every checkpoint to the disk, `quokka_to_checkpoint`'s included: a file of another run
+# is set aside, and one of the same run replaced only by a complete one.
+function _save_checkpoint_file(writer::F, path::AbstractString, now) where {F}
+    fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
+    target = _link_target(fn)
+    # `mv` would remove the folder
+    isdir(target) && throw(ArgumentError("cannot save a checkpoint to $fn: it is a folder"))
+    # Written under another name first: a run that is killed as it saves over its last checkpoint
+    # must not lose that one too.
+    part = target * ".part"
+    open(writer, part, "w")
     if isfile(target)
         runs = _checkpoint_runs(target)
-        p, now = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs), _run_point!(sim)
+        p = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs)
         stem, ext = splitext(target)
         p.id == now.id && p.count <= now.count && p.step <= now.step ||
             _set_aside(target, stem, isempty(p.id) ? _new_hash() : p.id, ext)
     end
     mv(part, target; force=true)
     return fn
+end
+
+# A checkpoint from its first byte to the edges of the box, for `nu` rows of `U` and `nr` of `R`.
+function _write_checkpoint_head(f, g::CartesianGrid{T}, t, dt, step, nu, nr, hasrad, hasmhd,
+                                hasdual) where {T}
+    write(f, _CHECKPOINT_MAGIC)
+    write(f, Int64(sizeof(T)))
+    for d in 1:3
+        write(f, Int64(g.n[d]))
+    end
+    for d in 1:3
+        write(f, Int64(g.ng[d]))
+    end
+    write(f, Float64(t), Float64(dt), Int64(step))
+    write(f, Int64(hasrad ? 1 : 0))
+    write(f, Int64(nu), Int64(nr))
+    # bit 0: a magnetic field; bit 1: the entropy of `DualEnergy`
+    write(f, Int64(hasmhd + 2 * hasdual))
+    for x in (g.xlo..., g.xhi...)
+        write(f, Float64(x))
+    end
+    return nothing
 end
 
 # The file a path stands for, through links, whose target need not exist yet: a new file goes
@@ -508,28 +528,31 @@ end
 
 # The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
 # where it was, and `_checkpoint_runs` finds them without reading the state.
-function _write_runs(f, sim::Simulation)
-    runs = vcat(_run_point!(sim), sim.run.history)
-    text = join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
+function _write_runs(f, runs; note::String="")
+    text = note * join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
     write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
 end
 
 function _checkpoint_runs(path::AbstractString)
     runs = RunPoint[]
-    open(path) do f
-        size = filesize(f)
-        size >= 16 || return
-        seek(f, size - 16)
-        n = read(f, Int64)
-        read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return
-        seek(f, size - 16 - n)
-        for line in split(String(read(f, n)), '\n'; keepempty=false)
-            m = match(r"^(\S*) (\d+) (\d+)$", line)
-            m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
-            push!(runs, RunPoint((m[1], something(tryparse(Int, m[2]), 0), something(tryparse(Int, m[3]), 0))))
-        end
+    for line in split(_runs_text(path), '\n'; keepempty=false)
+        m = match(r"^(\S*) (\d+) (\d+)$", line)
+        m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
+        push!(runs, RunPoint((m[1], something(tryparse(Int, m[2]), 0), something(tryparse(Int, m[3]), 0))))
     end
     return runs
+end
+
+function _runs_text(path::AbstractString)
+    return open(path) do f
+        size = filesize(f)
+        size >= 16 || return ""
+        seek(f, size - 16)
+        n = read(f, Int64)
+        read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return ""
+        seek(f, size - 16 - n)
+        return String(read(f, n))
+    end
 end
 
 # What fixes the modes, the pattern's interval and the OU variance. The state in a file
@@ -671,6 +694,10 @@ checkpoint, and sets later ones aside.
 Only the current format, 6, is read: a file written by an earlier Honghu is refused, and
 can be continued only with the version that wrote it.
 
+The state is restored to the bit, but for a file of [`quokka_to_checkpoint`](@ref), to which the
+floors of `sim` are applied, and which sets the entropy of a `DualEnergy` from Quokka's
+internal energy.
+
 With a Boris correction the extra inertia is not stored, so `field(sim, :gamma_A)` is NaN
 until the next step. With particles the types must match by name and by components, in
 order. With turbulence driving the driver's state is restored (its random sequence,
@@ -682,6 +709,8 @@ change. A file with driving does not load into a simulation without it, or the r
 """
 function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     g = sim.grid
+    note = _runs_text(path)
+    converted = startswith(note, _CONVERTED)
     open(path, "r") do f
         magic = read(f, length(_CHECKPOINT_MAGIC))
         if magic != _CHECKPOINT_MAGIC
@@ -710,7 +739,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         nu, nr = read(f, Int64), read(f, Int64)
         flags = read(f, Int64)
         hasmhd, hasdual = isodd(flags), flags & 2 != 0
-        hasdual == has_dual_energy(sim) ||
+        hasdual == has_dual_energy(sim) || converted ||       # it gets its entropy below
             error(hasdual ? "checkpoint holds the entropy of a DualEnergy, the simulation has none" :
                   "checkpoint holds no entropy, the simulation has a DualEnergy")
         nu == size(sim.U, 1) ||
@@ -741,6 +770,10 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
             end
         end
         _read_particles!(f, sim, counts)
+        m = converted ? match(r"^gamma (\S+)$"m, note) : nothing
+        m === nothing || _check_gamma(sim, parse(Float64, m[1]))
+        converted && has_dual_energy(sim) &&
+            set_entropy!(sim, startswith(note, _CONVERTED * _WITH_EINT) ? read!(f, Array{T,3}(undef, g.n)) : nothing)
         set_turbulence!()
         sim.t, sim.dt, sim.step = t, dt, step
     end
@@ -748,6 +781,10 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     runs = _checkpoint_runs(path)
     sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
     sim.run.history = isempty(runs) ? [RunPoint(("", typemax(Int), sim.step))] : runs
+    if converted
+        _fill_gas_ghosts!(sim, sim.U, sim.t)
+        enforce_state!(sim)
+    end
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
     has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))

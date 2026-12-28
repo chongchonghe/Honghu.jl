@@ -137,16 +137,26 @@ With radiation the state agrees with the CPU's to round-off: within $10^{-10}$ o
 | `OrdinaryDiffEqChem` | `RosenbrockChem()`, the default |
 | more than 32 radiation groups | 32 or fewer |
 
-What radiation and photochemistry cost on a device, from `test/amdgpu/radiation_gpu.jl` and `test/amdgpu/photochemistry_gpu.jl` on an MI210: 100 whole steps at $128^3$, each with its several radiation substeps.
+What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` on an MI210: every row adds one thing to the row it names, on $128^3$ cells with PPM, HLLC (HLLD with MHD) and SSP-RK2. A cell update is one whole step of one cell: both stages of the gas and every radiation substep with its implicit coupling and chemistry. The number of radiation substeps is fixed at 1 or 3. The radiation and MHD rows are a hot sphere full of radiation in a moving gas; the photoionization rows are the D-type front at its start, where `RosenbrockChem` takes about 11 internal steps per cell and burn. Each number is the median of seven blocks of about a second.
 
-| problem | time per step (s) | Mzcps |
-|:--|--:|--:|
-| hot sphere in a moving gas, grey | 0.084 | 24.9 |
-| the same, 4 groups | 1.07 | 2.0 |
-| D-type front, `RosenbrockChem` | 0.68 | 3.1 |
-| D-type front, `BackwardEulerChem` | 0.17 | 12.3 |
+| # | physics | radiation substeps | ns per cell update | relative to hydrodynamics | Mzcps |
+|--:|:--|--:|--:|--:|--:|
+| 1 | hydrodynamics | none | 3.0 | 1.0 | 331.1 |
+| 2 | 1 + grey radiation | 1 | 8.0 | 2.7 | 124.3 |
+| 3 | 1 + grey radiation | 3 | 18.0 | 6.0 | 55.5 |
+| 4 | 1 + 4 radiation groups | 1 | 69.3 | 22.9 | 14.4 |
+| 5 | 1 + 4 radiation groups | 3 | 202.2 | 66.9 | 4.9 |
+| 6 | 4 + dust | 1 | 73.1 | 24.2 | 13.7 |
+| 7 | 1 + 3 species and an ionizing band, no chemistry | 1 | 12.1 | 4.0 | 82.6 |
+| 8 | 7 + hydrogen photoionization, `RosenbrockChem` | 1 | 36.8 | 12.2 | 27.2 |
+| 9 | 7 + hydrogen photoionization, `RosenbrockChem` | 3 | 95.5 | 31.6 | 10.5 |
+| 10 | 7 + hydrogen photoionization, `BackwardEulerChem` | 1 | 15.0 | 5.0 | 66.6 |
+| 11 | 7 + hydrogen photoionization, `BackwardEulerChem` | 3 | 29.6 | 9.8 | 33.8 |
+| 12 | ideal MHD | none | 6.5 | 2.1 | 154.5 |
+| 13 | 12 + grey radiation | 1 | 11.7 | 3.9 | 85.7 |
+| 14 | 12 + 4 radiation groups | 3 | 207.3 | 68.6 | 4.8 |
 
-These steps cost far more than a hydrodynamic one, since the radiation takes several substeps to one of the gas. With several groups most of the time goes to the implicit coupling, which solves an equation over all the groups in every cell; the transport's share grows only in proportion to the number of groups.
+A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it).
 
 What self-gravity costs on a device, from `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with `SelfGravity` and again with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a whole loop of `step!`, the device synchronised at its two ends only, and gravity's share is the difference of the two times over the time with gravity. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 

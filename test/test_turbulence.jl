@@ -169,6 +169,9 @@ turb_total(sim, v) = sum(sim.U[v, interior_box(sim.grid)...])
         end
         @test all(k -> k[3] == 0, d.modes)
         @test d.step == 4
+        # its pattern is of this time: a state of another run is refused
+        quokka = read_quokka(joinpath(@__DIR__, "data", "quokka", "mini", "plt0000002"))
+        @test_throws "already begun" load_quokka!(sim, quokka)
         @test d.amplitude[3] == 1 && d.amplitude[1] != 1 && all(isfinite, d.amplitude)
         @test all(isfinite, turb_interior(sim, sim.U))
         @test all(iszero, turb_interior(sim, sim.U)[IMZ, :, :, :])

@@ -174,6 +174,15 @@ round-off steers its step sizes; the script's header has the numbers:
 julia --project=test/amdgpu -t 8 test/amdgpu/photochemistry_gpu.jl [n] [steps]
 ```
 
+`physics_cost.jl` is the table of "On a GPU" in `docs/performance.md`: the nanoseconds per
+cell update of hydrodynamics, then with grey and multigroup radiation at 1 and 3 substeps,
+photochemistry, and MHD. It is not one of the unattended scripts, and needs the GPU to
+itself:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/physics_cost.jl [n] [blocks]
+```
+
 `sinks_gpu.jl` runs sinks in a self-gravitating collapse: Quokka's spherical collapse at
 32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
 clumps just below the Jeans density, so that nearly all the sinks form in the first few
