@@ -86,23 +86,22 @@ _runs_on_device(::RosenbrockChem) = true
 # method.
 const _ROS_MAX_STEPS = 100_000
 
-# `sqrt(mean((x_i / (atol_i + reltol s_i))^2))`, the norm every error is measured in, with
-# `x(i)` and `s(i)` given as functions of the row.
-@inline function _ros_norm(x::X, s::S, atol, reltol::T, n) where {X,S,T}
-    r = zero(T)
-    @inbounds for i in 1:n
-        r += (x(i) / (atol[i] + reltol * s(i)))^2
-    end
-    return sqrt(r / n)
-end
+# One term of `sqrt(mean((x_i / (atol_i + reltol s_i))^2))`, the norm every error is measured
+# in. The sums are loops where they are needed, not a function that takes `x` and `s` as
+# closures: Julia 1.10 puts the vectors a closure holds on the heap, which allocates on the
+# CPU and which a device kernel cannot do.
+@inline _ros_term(x, s, atol, reltol) = (x / (atol + reltol * s))^2
 
 # The first step (Hairer, Norsett & Wanner, "Solving ODEs I", II.4), as the library takes
 # it: `f0` holds the right-hand side at `u`, and `ut` and `f1` are scratch.
 @inline function _ros_first_step(w::RosenbrockWork, net, cell, u, reltol::T, n) where {T}
     small = T(1e-6)
-    size_u = i -> @inbounds(abs(u[i]))
-    d0 = _ros_norm(i -> @inbounds(u[i]), size_u, w.atol, reltol, n)
-    d1 = _ros_norm(i -> @inbounds(w.f0[i]), size_u, w.atol, reltol, n)
+    d0 = d1 = d2 = zero(T)
+    @inbounds for i in 1:n
+        d0 += _ros_term(u[i], abs(u[i]), w.atol[i], reltol)
+        d1 += _ros_term(w.f0[i], abs(u[i]), w.atol[i], reltol)
+    end
+    d0, d1 = sqrt(d0 / n), sqrt(d1 / n)
     h0 = (d0 < T(1e-5) || d1 < T(1e-5)) ? small : d0 / d1 / 100
     same = true
     @inbounds for i in 1:n
@@ -113,7 +112,10 @@ end
         same &= w.f1[i] == w.f0[i]
     end
     same && return 100h0
-    d2 = _ros_norm(i -> @inbounds(w.f1[i] - w.f0[i]), size_u, w.atol, reltol, n) / h0
+    @inbounds for i in 1:n
+        d2 += _ros_term(w.f1[i] - w.f0[i], abs(u[i]), w.atol[i], reltol)
+    end
+    d2 = sqrt(d2 / n) / h0
     d = max(d1, d2)
     h1 = d <= T(1e-15) ? max(small, h0 / 1000) : T(10)^(-(2 + log10(d)) / 2)
     return min(100h0, h1)
@@ -173,8 +175,12 @@ end
                 w.k3[i] += w.f1[i]
             end
             _lu_solve!(w.W, w.piv, w.k3)
-            err = _ros_norm(i -> @inbounds(h / 6 * (w.k1[i] - 2 * w.k2[i] + w.k3[i])),
-                            i -> @inbounds(max(abs(u[i]), abs(w.ut[i]))), w.atol, reltol, n)
+            err = zero(T)
+            @inbounds for i in 1:n
+                err += _ros_term(h / 6 * (w.k1[i] - 2 * w.k2[i] + w.k3[i]), max(abs(u[i]), abs(w.ut[i])),
+                                 w.atol[i], reltol)
+            end
+            err = sqrt(err / n)
         end
         # The controller: the step is divided by `q`, between 1/10 (1/10000 after the first
         # step) and 5.

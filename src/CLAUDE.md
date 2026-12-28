@@ -39,6 +39,10 @@ Each file's header says what it holds and why: `head -n 20 src/*.jl src/riemann/
 
 **The total energy holds the magnetic energy.** With MHD every read of the internal energy subtracts `magnetic_energy(bfield, i, j, k)` and every write adds it back. A new site that writes `eint + ekin` silently deletes the field's energy. Pass the field as the `bfield` keyword; without MHD the helper returns `false`, so hydrodynamic bits are unchanged.
 
+**The entropy of `dual_energy` is not a row of `sim.U`.** It is `sim.hw.dual.K`, in an array of its own, because a sixth row costs every pass over the state a fifth more memory traffic. Only `src/dual_energy.jl` reads it. A source changes `E` and leaves the entropy alone; `refresh_entropy!` resets it before it is advected.
+
+**The stages of a step do not overwrite its first state.** `advance_hydro!` keeps the start of the step in `sim.U` and writes the stages to `hw.U0`; the last returns to `sim.U`. Code inside a right-hand side reads the state it is given (`U`), never `sim.U`, and the ghost cells of `sim.U` after a step are old: fill them before reading them.
+
 **A momentum source kicks `(rho + rho_A) u`, never `rho u`,** or a stratified atmosphere collapses under the Boris correction (`docs/boris.md` §2). A new kick, a built-in source's included, goes through `_kick_cell!` with `rhoA`. Only the user's `strang_sources` hook is corrected for you (`_boris_source_cell!` in `apply_strang_sources!`). Both keep the ideal bits where `rho_A = 0`.
 
 **Direction permutation.** The transverse directions of a sweep along `D` are `_tdir1(Val(D))` and `_tdir2(Val(D))`, cyclic (1→2,3; 2→3,1; 3→1,2), written as literal methods so that they constant-fold.

@@ -3,8 +3,8 @@
 # Miyoshi & Kusano (2005), hereafter MK5, with the corrections of Minoshima &
 # Miyoshi (2021), hereafter MM21. Line for line, with Quokka's grouping of the
 # transverse components (for floating-point symmetry under reflection), minus the
-# dual-energy and passive-scalar components, which this code does not carry
-# through the solver.
+# dual-energy and passive-scalar components, which this code advects with the mass
+# flux outside the solver.
 
 "Quokka's `DELTA`: the relative size of `rho (S - u)(S - S_M) - bx^2` below which MK5's star state is degenerate."
 const HLLD_DELTA = 1.0e-4

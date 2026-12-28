@@ -193,14 +193,15 @@ function hydro_sweep!(dU::AbstractArray{T,4}, prim::AbstractArray{T,4}, scratch:
                       recon::AbstractReconstruction, eos::AbstractEOS,
                       solver::AbstractRiemannSolver, ::Val{D}, g::CartesianGrid{T},
                       nvar::Int, nscalars::Int, overwrite::Bool, update,
-                      backend::AbstractBackend, tiles::Union{Nothing,HydroTiles}, chi=nothing) where {T,D}
+                      backend::AbstractBackend, tiles::Union{Nothing,HydroTiles}, chi=nothing,
+                      ent=nothing) where {T,D}
     # `overwrite` becomes a type here, so that no kernel tests it per cell
     if overwrite
         _hydro_sweep!(dU, prim, scratch, recon, eos, solver, Val(D), g, nvar, nscalars,
-                      Val(true), update, backend, tiles, chi)
+                      Val(true), update, backend, tiles, chi, ent)
     else
         _hydro_sweep!(dU, prim, scratch, recon, eos, solver, Val(D), g, nvar, nscalars,
-                      Val(false), update, backend, tiles, chi)
+                      Val(false), update, backend, tiles, chi, ent)
     end
     return nothing
 end
@@ -211,7 +212,7 @@ _uses_tiles(tiles, recon::AbstractReconstruction, backend::AbstractBackend) =
     tiles !== nothing && has_tiled_method(recon) && backend isa CPUThreads
 
 function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::CartesianGrid{T},
-                       nvar, nscalars, ow::Val, update, backend, tiles, chi=nothing) where {T,D}
+                       nvar, nscalars, ow::Val, update, backend, tiles, chi=nothing, ent=nothing) where {T,D}
     gam = T(adiabatic_index(eos))
     act1 = g.active[_tdir1(Val(D))]
     act2 = g.active[_tdir2(Val(D))]
@@ -220,7 +221,7 @@ function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::Carte
         nch = min(length(tiles.scratch), length(tiles.boxes[D]))
         if nch <= 1
             _sweep_chunk!(dU, prim, tiles, 1, 1, recon, eos, solver, Val(D), g, gam, act1,
-                          act2, invdx, Val(nvar), nscalars, ow, update, chi)
+                          act2, invdx, Val(nvar), nscalars, ow, update, chi, ent)
         else
             # Each task picks its scratch and its boxes from its chunk number `c`, the
             # loop variable, which is a fresh binding per iteration. Destructuring the
@@ -230,20 +231,20 @@ function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::Carte
             @sync for c in 1:nch
                 Threads.@spawn _with_ftz(_sweep_chunk!, ftz, dU, prim, tiles, c, nch, recon,
                                          eos, solver, Val(D), g, gam, act1, act2, invdx,
-                                         Val(nvar), nscalars, ow, update, chi)
+                                         Val(nvar), nscalars, ow, update, chi, ent)
             end
         end
     else
         qL, qR, fl = scratch
         _sweep_box!(backend, interior_box(g), qL, qR, fl, dU, prim, recon, eos, solver,
-                    Val(D), g, gam, act1, act2, invdx, nvar, nscalars, ow, update, chi)
+                    Val(D), g, gam, act1, act2, invdx, nvar, nscalars, ow, update, chi, ent)
     end
     return nothing
 end
 
 function _sweep_chunk!(dU, prim, tiles::HydroTiles, c::Int, nch::Int, recon, eos, solver,
                        ::Val{D}, g, gam, act1, act2, invdx, nv::Val{NV}, nscalars, ow::Val,
-                       update, chi=nothing) where {D,NV}
+                       update, chi=nothing, ent=nothing) where {D,NV}
     qL, qR, fl = tiles.scratch[c]
     boxes = tiles.boxes[D]
     dims = tiles.dims[D]
@@ -256,7 +257,7 @@ function _sweep_chunk!(dU, prim, tiles::HydroTiles, c::Int, nch::Int, recon, eos
         _sweep_box!(CPUSerial(), box, _static_tile(qL, dims, off, nv),
                     _static_tile(qR, dims, off, nv), _static_tile(fl, dims, off, nv), dUs,
                     prims, recon, eos, solver, Val(D), g, gam, act1, act2, invdx, nv,
-                    nscalars, ow, updates, chi)
+                    nscalars, ow, updates, chi, ent)
     end
     return nothing
 end
@@ -275,11 +276,11 @@ faces `lo:hi+1` along `D` (as [`face_ranges`](@ref)), and the divergence over
 """
 function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL, qR, fl, dU,
                      prim, recon, eos, solver, ::Val{D}, g, gam, act1, act2, invdx, nvar,
-                     nscalars, ow::Val, update, chi=nothing) where {D}
+                     nscalars, ow::Val, update, chi=nothing, ent=nothing) where {D}
     if _fuses_faces(backend) && has_tiled_method(recon)
         # a device: the Riemann kernel reconstructs, and flattens, as it reads (`FaceStates`)
         _fused_sweep_box!(backend, box, fl, dU, prim, recon, eos, solver, Val(D), gam, act1,
-                          act2, invdx, nvar, nscalars, ow, update, chi)
+                          act2, invdx, nvar, nscalars, ow, update, chi, ent)
         return nothing
     end
     cr = ntuple(d -> d == D ? ((first(box[d]) - 1):(last(box[d]) + 1)) : box[d], Val(3))
@@ -294,6 +295,7 @@ function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL
     launch!(backend, fr, _hydro_flux_cell!, fl, qL, qR, prim, eos, solver, Val(D), gam, act1,
             act2)
     nscalars > 0 && launch!(backend, fr, _scalar_flux_cell!, fl, qL, qR, prim, Val(D), nscalars)
+    _entropy_sweep!(backend, box, fl, ent, Val(D), invdx, ow)
     launch!(backend, box, _divergence_cell!, dU, fl, Val(D), invdx, _val(nvar), ow, update)
     return nothing
 end
@@ -308,12 +310,13 @@ _fuses_faces(::AbstractBackend) = true
 # three-launch sweep, to the bit; `qL` and `qR` are neither written nor read.
 function _fused_sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, fl, dU,
                            prim, recon, eos, solver, ::Val{D}, gam, act1, act2, invdx, nvar,
-                           nscalars, ow::Val, update, chi=nothing) where {D}
+                           nscalars, ow::Val, update, chi=nothing, ent=nothing) where {D}
     qL = FaceStates{:L}(prim, recon, Val(D), chi)
     qR = FaceStates{:R}(prim, recon, Val(D), chi)
     fr = ntuple(d -> d == D ? (first(box[d]):(last(box[d]) + 1)) : box[d], Val(3))
     _launch_face_fluxes!(backend, fr, fl, qL, qR, prim, eos, solver, Val(D), gam, act1, act2,
                          nscalars)
+    _entropy_sweep!(backend, box, fl, ent, Val(D), invdx, ow)
     launch!(backend, box, _divergence_cell!, dU, fl, Val(D), invdx, _val(nvar), ow, update)
     return nothing
 end
@@ -343,6 +346,16 @@ end
 function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
                            g::CartesianGrid{T}, nvar::Int, nscalars::Int, update,
                            backend::AbstractBackend, chi=nothing) where {T}
+    _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g, nscalars, backend, chi)
+    invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
+    launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
+            fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
+            _val(nvar), update)
+    return nothing
+end
+
+function _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g::CartesianGrid{T}, nscalars,
+                              backend, chi) where {T}
     gam = T(adiabatic_index(eos))
     g.active[1] && _fused_fluxes!(backend, fluxes[1], prim, recon, eos, solver, Val(1), g,
                                   gam, nscalars, chi)
@@ -350,12 +363,14 @@ function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
                                   gam, nscalars, chi)
     g.active[3] && _fused_fluxes!(backend, fluxes[3], prim, recon, eos, solver, Val(3), g,
                                   gam, nscalars, chi)
-    invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
-    launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
-            fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
-            _val(nvar), update)
     return nothing
 end
+
+# The fluxes of every direction of a device step, with or without a magnetic field.
+_fused_fluxes!(fluxes::NTuple{3,Any}, sim) =
+    has_mhd(sim) ? _fused_mhd_fluxes!(fluxes, sim) :
+    _fused_hydro_fluxes!(fluxes, sim.hw.prim, sim.reconstruction, sim.eos, sim.riemann, sim.grid,
+                         sim.nscalars, sim.hw.backend, sim.hw.chi)
 
 function _fused_fluxes!(backend, fl, prim, recon, eos, solver, ::Val{D}, g, gam,
                         nscalars, chi) where {D}
@@ -389,20 +404,24 @@ end
 end
 
 @inline _stage_store!(dU, d, ::Nothing, nv, i, j, k, rhoA=nothing) = _store_rows!(dU, d, i, j, k)
-@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k, ::Nothing=nothing)
+@inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k, rhoA=nothing)
+    _store_rows!(_stage_target(update), _stage_state(d, update, nv, i, j, k, rhoA), i, j, k)
+    return nothing
+end
+
+# The state of the cell after the stage `U = a U0 + b U + c d`, every row loaded.
+@inline function _stage_state(d, update::Tuple, nv, i, j, k, ::Nothing)
     a, U0, b, U, c = update
     u0 = _load_rows(U0, nv, i, j, k)
     u1 = _load_rows(U, nv, i, j, k)
-    _store_rows!(U, _map_rows((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d), i, j, k)
-    return nothing
+    return _map_rows((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d)
 end
 
 # The stage with a Boris correction, from the divergence `d` of every direction: the
 # arithmetic of the Boris `_divergence_cell!` (`hydro_system.jl`, which says why each line is
-# so), with `d[n]` in place of its divergence of the last sweep, the same numbers. Loads
-# every entry before it stores any. No mass scalars: `_fuses_mhd_rhs` keeps them on the sweeps.
-@inline function _stage_store!(dU, d::NTuple{5,Any}, update::Tuple, nv, i, j, k,
-                               rhoA::AbstractArray)
+# so), with `d[n]` in place of its divergence of the last sweep, the same numbers. No mass scalars: `_fuses_mhd_rhs` keeps them on the sweeps.
+@inline function _stage_state(d::NTuple{5,Any}, update::Tuple, nv, i, j, k,
+                              rhoA::AbstractArray)
     a, U0, b, U, c = update
     @inbounds begin
         rA = rhoA[1, i, j, k]
@@ -418,8 +437,7 @@ end
             b * (E1 + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2) + c * d[IEGAS]
         m = rho + rA
         u, v, w = mx / m, my / m, mz / m
-        _store_rows!(U, (rho, ifelse(rA > 0, rho * u, mx), ifelse(rA > 0, rho * v, my),
-                         ifelse(rA > 0, rho * w, mz), E - rA * (u * u + v * v + w * w) / 2), i, j, k)
+        return (rho, ifelse(rA > 0, rho * u, mx), ifelse(rA > 0, rho * v, my),
+                ifelse(rA > 0, rho * w, mz), E - rA * (u * u + v * v + w * w) / 2)
     end
-    return nothing
 end
