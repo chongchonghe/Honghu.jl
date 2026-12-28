@@ -22,11 +22,10 @@
 # the density cache and cost a solve. The cases differ in the boundaries:
 #
 #   - `periodic`, NAGREE steps (500 on the GPU, 100 on the CPU): the multigrid, particles wrapping across the faces;
-#   - `outflow`, 100 steps: isolated gravity by James's method, and outflow faces, where
+#   - `outflow`, 100 steps: isolated gravity by the default solver, an FFT, and outflow faces, where
 #     the eight fast particles, started 0.001 from the faces, leave within about 20 steps
-#     and are removed on the device. 100 steps, not 500: James's method on the CPU
-#     costs 0.8 s a step at 32^3, and 500 steps took seven of the script's ten minutes
-#     while the removal, the one kernel this case adds, is over by step 20. Reflecting
+#     and are removed on the device. 100 steps, not 500: the removal, the one kernel
+#     this case adds, is over by step 20. Reflecting
 #     walls, which `test/test_portable.jl` covers, would add minutes for no kernel of
 #     their own.
 #
@@ -37,8 +36,8 @@
 #
 # The device deposits the particles' mass with atomic adds, in an order of its own, and
 # the multigrid's norms are its own reductions: the potentials agree to the solver's
-# tolerance, not to the bit. The runs therefore solve to `reltol = 1e-10, abstol = 0`,
-# as `gravity_gpu.jl`'s, and the gas and the particles (positions, velocities, masses)
+# tolerance, not to the bit. The multigrid's run therefore solves to `reltol = 1e-10,
+# abstol = 0`, as `gravity_gpu.jl`'s; the FFT solves to round-off at any tolerance. In both the gas and the particles (positions, velocities, masses)
 # must agree to 1e-10 of each variable's scale. The CPU keeps subnormals
 # (`flush_subnormals = false`), as the device does.
 #
@@ -46,8 +45,8 @@
 # 100000 particles and the default tolerances, `steps` steps each (default 500 on the GPU,
 # 100 on the CPU) after two warm-up steps,
 # in Mcell-updates per second (interior cells times steps over the wall time); the
-# differences come mostly from the V-cycles a cold-started solve takes for each density
-# (printed), the particles' own passes costing about 1 ms of a 21 ms step. The state must
+# solver is the default, an FFT for each density, so the differences are the particles'
+# own passes. The state must
 # then still be finite.
 
 include(joinpath(@__DIR__, "common.jl"))
@@ -89,7 +88,9 @@ function cluster(n, bc; np=1000, gravity=SelfGravity(G=1.0), kw...)
     return sim
 end
 
-schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") * " $(sim.gw.params.solver)"
+# the records of the multigrid keep the name they had before there was a choice of solver
+schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") *
+                (sim.gw.params.solver === :multigrid ? "" : " $(sim.gw.params.solver)")
 
 ok = true
 # --- agreement ---------------------------------------------------------------

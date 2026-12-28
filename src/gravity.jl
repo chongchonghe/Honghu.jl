@@ -69,7 +69,7 @@ the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver'
 share of the error at or below 10% of the truncation error on an isolated sphere
 (at most 0.2% up to `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
 does (`docs/tests-gravity.md`, "Cost of a solve"); the potentials that `:auto` keeps at it
-add less than 0.001% on a collapsing sphere. `maxorder` is the polynomial order of the ghost cells on faces with
+add at most 0.15% on a collapsing sphere up to `128^3`. `maxorder` is the polynomial order of the ghost cells on faces with
 `phi = 0`: 2, 3 or 4 with the multigrid (3 unless given, AMReX's default), and 2 with the
 FFT, which refuses another. With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which

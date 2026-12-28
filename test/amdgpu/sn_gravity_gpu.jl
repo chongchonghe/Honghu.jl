@@ -69,8 +69,9 @@ function target(nc; L=nc * 4PC, tight=true, kw...)
     gravity = tight ? SelfGravity(G=CGS.G_grav, reltol=1e-10, abstol=0.0, solver=:multigrid) : SelfGravity(G=CGS.G_grav)
     return P.sn_remnant(; n=nc, L, table=TABLE, gravity, gravitating=true, cfl=0.3, kw...)
 end
+# the records of the multigrid keep the name they had before there was a choice of solver
 schemeof(s) = join((nameof(typeof(x)) for x in (s.reconstruction, s.riemann, s.integrator)), " ") *
-              " flattening SelfGravity $(s.gw.params.solver) MassiveStar"
+              " flattening SelfGravity" * (s.gw.params.solver === :multigrid ? "" : " $(s.gw.params.solver)") * " MassiveStar"
 
 # A star of 15 M_sun at `where` (fractions of the box), moving at `v` along x, dying at `tdeath`.
 function add_star!(sim, where, v, tdeath)

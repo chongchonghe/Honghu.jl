@@ -12,7 +12,7 @@
 # (`common.jl` says what each backend compares).
 #
 # The collapse: Quokka's spherical collapse (a sphere of radius 0.5 and mean density 10
-# in the box [-0.6, 0.6]^3, reflecting walls, isolated gravity by James's method, G = 1,
+# in the box [-0.6, 0.6]^3, reflecting walls, isolated gravity, G = 1,
 # gamma = 5/3), PLM, its density perturbed by 30% with six plane waves of random
 # direction and phase (fixed seed), so that it has no symmetry, and so no ties for a
 # sink to break by round-off, and at a pressure of 1, so that the Jeans density at 32^3,
@@ -23,24 +23,23 @@
 # Agreement, each case 100 steps on `CPUThreads` and as many on the device, each taking
 # its own time step, at 32^3:
 #
-#   - `hydro`: HLLC, reflecting walls;
+#   - `hydro`: HLLC, reflecting walls, the default solver (an FFT);
 #   - `mhd`: HLLD with a uniform field (`b_x = 0.3`, beta ~ 20), outflow faces, the
-#     uniform kernel and `max_alfven_speed = 3`.
+#     uniform kernel and `max_alfven_speed = 3`, the multigrid with James's method.
 #
 # On the device the requests of overlapping zones add atomically and the sums over each
 # zone are the device's reductions, each in an order of its own, and the multigrid's
 # norms are its own reductions: the sinks and the gas agree to round-off and to the
-# solver's tolerance, not to the bit. The runs therefore solve to `reltol = 1e-10,
-# abstol = 0`, and the gas and the sinks (count, positions, velocities, masses) must
+# solver's tolerance, not to the bit. The multigrid's run therefore solves to `reltol = 1e-10,
+# abstol = 0` (the FFT solves to round-off at any tolerance), and the gas and the sinks (count, positions, velocities, masses) must
 # agree to 1e-10 of each variable's scale. The CPU keeps subnormals
 # (`flush_subnormals = false`), as the device does.
 #
 # Then the throughput: the hydro collapse at 128^3 (64^3 on the CPU) with the default
 # tolerances, with no sinks to start with and with 1000 sinks placed in the sphere (mass
 # 1e-4 each, at rest), `steps` steps each (default 500 on the GPU, 100 on the CPU) after
-# two warm-up steps, in Mcell-updates per second, with the Poisson solves and their
-# V-cycles (with particles the solver starts cold, `warm_start = :auto`, so a solve takes
-# 13 to 15 V-cycles with isolated boundaries: the step's cost is mostly gravity's), and
+# two warm-up steps, in Mcell-updates per second, with the Poisson solves (the
+# default solver, an FFT for every density with particles), and
 # the time of the sinks' own step alone (`sink_step!` with the run's time step, 20 times).
 # The state must then still be finite.
 
@@ -83,7 +82,9 @@ function add_sinks!(sim, np; seed=1)
     return sim
 end
 
-schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") * " $(sim.gw.params.solver)"
+# the records of the multigrid keep the name they had before there was a choice of solver
+schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.riemann, sim.integrator)), " ") *
+                (sim.gw.params.solver === :multigrid ? "" : " $(sim.gw.params.solver)")
 
 const COMPS = (:x, :y, :z, :vx, :vy, :vz, :mass, :mdot, :Lx, :Ly, :Lz)
 agrees = true

@@ -216,18 +216,21 @@ What the tolerance buys: the solver's share of the error, the $L_1$ norm of the 
 
 Under AMReX's rule the sphere's solver error grows with the resolution: the second solve of James's method has boundary values, and a cold start's residual carries them over $\Delta x^2$, 52, 274 and 1313 times the source at $32^3$, $64^3$ and $128^3$, so the target loosens as the grid is refined. Relative to the source it is at most 0.2% of the truncation error at `reltol = 1e-5`, for two to four more V-cycles. A periodic box has no boundary values, and a warm start a residual below the source, so there the two rules are the same. The default `reltol = 1e-5` is the loosest of these that keeps the solver's share at or below 10% of the truncation error on both problems at both resolutions.
 
-These are the multigrid's errors. The default solver, `:auto`, solves to round-off when it solves, and its error is that of the potentials it keeps. The table compares it with a run that solves for every density (`:fft`): the $L_1$ difference at the end, in density and in momentum, as a share of the truncation error, which is the difference from a run with cells half as wide. The collapse is isolated, at 0.6 of its usual time; the sheet is a self-gravitating layer in a box periodic along $x$ with $\phi = 0$ on the $y$ faces. In both the error is far below the grid's at `reltol = 1e-5`; the collapse keeps few potentials at this resolution there, and the looser tolerances show how the error grows with the potentials kept:
+These are the multigrid's errors. The default solver, `:auto`, solves to round-off when it solves, and its error is that of the potentials it keeps. The table compares it with a run that solves for every density (`:fft`): the $L_1$ difference at the end, in density and in momentum, as a share of the truncation error, which is the difference from a run with cells half as wide. The collapse is isolated, over the first twentieth of its usual time, where the density changes least and most potentials are kept; the sheet is a self-gravitating layer in a box periodic along $x$ with $\phi = 0$ on the $y$ faces:
 
-| Problem | `reltol` | solves per step | density | momentum |
+| Problem | `reltol` | steps that keep the potential | density | momentum |
 |:---|---:|---:|---:|---:|
-| collapse, $32^3$ | $10^{-5}$ | 0.97 | 0.0001% | 0.0006% |
-| | $10^{-4}$ | 0.73 | 0.01% | 0.05% |
-| | $10^{-3}$ | 0.11 | 0.17% | 1.4% |
-| sheet, $64^2$ | $10^{-5}$ | 1.04 | 0 | 0 |
-| | $10^{-4}$ | 1.04 | 0 | 0 |
-| | $10^{-3}$ | 1.00 | 0.08% | 0.03% |
+| collapse, $32^3$ | $10^{-5}$ | 35% | 0.00001% | 0.005% |
+| | $10^{-4}$ | 91% | 0.0001% | 0.1% |
+| | $10^{-3}$ | 99% | 0.0004% | 0.8% |
+| collapse, $64^3$ | $10^{-5}$ | 59% | 0.00003% | 0.03% |
+| | $10^{-4}$ | 95% | 0.0003% | 0.4% |
+| | $10^{-3}$ | 100% | 0.001% | 2.9% |
+| sheet, $64^2$ | $10^{-5}$ | 0 | 0 | 0 |
+| | $10^{-4}$ | 0 | 0 | 0 |
+| | $10^{-3}$ | 4% | 0.08% | 0.03% |
 
-`docs/make_figures.jl gravity_auto` makes it.
+At `reltol = 1e-5` the kept potentials add at most 0.03% of the truncation error. The share grows with the resolution, as the truncation error falls and more potentials are kept: the same collapse at $128^3$, run once on a GPU, keeps 76% and adds 0.15% in momentum. The sheet's density changes by more than the tolerance in every step until `reltol = 1e-3`, so at the default it is a run of `:fft`. `docs/make_figures.jl gravity_auto` makes the table.
 
 ## 7. The solvers compared
 

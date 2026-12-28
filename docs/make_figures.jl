@@ -1147,7 +1147,7 @@ end
 function table_gravity_auto(tols=(1e-5, 1e-4, 1e-3))
     function collapse(n, gravity)
         sim, tmax = P.spherical_collapse(; n, gravity)
-        return sim, 0.6tmax
+        return sim, 0.05tmax          # the start, where the density changes least and most potentials are kept
     end
     function sheet(n, gravity)
         sim = Simulation(; n=(n, n, 1), xlo=(0, -1, 0), xhi=(2, 1, 1), eos=IdealGas(gamma=5 / 3), reconstruction=PLM(),
@@ -1164,7 +1164,7 @@ function table_gravity_auto(tols=(1e-5, 1e-4, 1e-3))
             step!(sim, min(timestep(sim), tmax - sim.t))
         end
         g = sim.grid
-        return sim.U[1:4, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]], sim.diag.gravity_solves / sim.step
+        return sim.U[1:4, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]], 1 - (sim.diag.gravity_solves - 1) / sim.step   # the first solve is before the first step
     end
     # the mean over blocks of `r` cells
     function coarsen(A, r)
@@ -1175,14 +1175,15 @@ function table_gravity_auto(tols=(1e-5, 1e-4, 1e-3))
         return B ./ prod(r)
     end
     l1(A, B, v) = sum(abs, A[v, :, :, :] .- B[v, :, :, :])
-    println("  :auto: L1 share of the truncation error in rho and in momentum, %, and solves per step")
-    for (name, mk, n, r) in (("collapse", collapse, 32, (2, 2, 2)), ("sheet", sheet, 64, (2, 2, 1)))
+    println("  :auto: L1 share of the truncation error in rho and in momentum, %, and the steps that keep the potential, %")
+    for (name, mk, n, r) in (("collapse", collapse, 32, (2, 2, 2)), ("collapse", collapse, 64, (2, 2, 2)),
+                             ("sheet", sheet, 64, (2, 2, 1)))
         every, _ = final(mk, n, SelfGravity(G=1.0, solver=:fft))
         fine = coarsen(first(final(mk, 2n, SelfGravity(G=1.0, solver=:fft))), r)
         for tol in tols
-            U, per = final(mk, n, SelfGravity(G=1.0, reltol=tol))
-            @printf("    %-8s n = %2d reltol %.0e: %.1e %.1e  %.2f\n", name, n, tol,
-                    (100l1(U, every, v) / l1(every, fine, v) for v in (1, 2:4))..., per)
+            U, kept = final(mk, n, SelfGravity(G=1.0, reltol=tol))
+            @printf("    %-8s n = %2d reltol %.0e: %.1e %.1e  %.0f\n", name, n, tol,
+                    (100l1(U, every, v) / l1(every, fine, v) for v in (1, 2:4))..., 100kept)
         end
     end
 end

@@ -910,7 +910,7 @@ end
         ok = _close(a.U, b.U) && pclose(a.particles.p, b.particles.p)
         ok || @info "particles: on_backend differs from CPUThreads" name maximum(abs, a.U .- b.U)
         @test ok
-        name == "isolated, outflow" && @test a.diag.particles_lost > 0
+        startswith(name, "isolated") && @test a.diag.particles_lost > 0
         tb, ta = particle_totals(b), particle_totals(a)
         @test isapprox(tb.mass, ta.mass; rtol=1e-14)
         # particles added and removed on the device form

@@ -110,10 +110,10 @@ julia --project=test/amdgpu -t 8 test/amdgpu/gravity_gpu.jl [steps]
 `particles_gpu.jl` runs gravitating particles in a self-gravitating gas: Quokka's
 spherical collapse at 32^3 with 1000 `Gravitating` particles in the sphere and eight fast
 ones near the faces, in a periodic box (multigrid, 500 steps) and with outflow faces
-(James's method, the fast particles leaving the box, 100 steps), 100 particles added
+(the default solver, an FFT, the fast particles leaving the box, 100 steps), 100 particles added
 and every tenth removed halfway, against the CPU; then the throughput of the periodic collapse at 128^3 with 0, 1000 and
 100000 particles. The device deposits the particles' mass by atomic adds, in an order of
-its own, so the agreement runs solve to `reltol = 1e-10` and must agree, gas and
+its own, so the multigrid's run solves to `reltol = 1e-10`, and both must agree, gas and
 particles, to `1e-10`, with the same number of Poisson solves. On an MI210 (ROCm
 10.2) the gas agrees to between 2e-15 and 3e-13 of its scale and the particles to 2e-15
 (the last bits change from run to run with the order of the atomic adds), with the same
@@ -188,12 +188,12 @@ julia --project=test/amdgpu -t 8 test/amdgpu/physics_cost.jl [n] [blocks]
 clumps just below the Jeans density, so that nearly all the sinks form in the first few
 steps and accrete from then on (17 by step 100 with HLLC and reflecting walls, 11 with
 HLLD, a uniform field and outflow faces), each 100 steps against the CPU on either backend; then the throughput of the
-collapse at 128^3 (64^3 on the CPU) with no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
+collapse at 128^3 (64^3 on the CPU) with no sinks and with 1000, with its Poisson solves, by the default solver. The device adds the sinks'
 requests atomically and sums over their zones by its own reductions, so the runs agree
 to round-off, not to the bit. On an MI210 (ROCm 10.2) the device forms the same
 sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their
-scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 54 ms step, most of which
-is gravity (13 V-cycles per solve: with particles the solver starts cold). Run it
+scales, and the sinks' step with 1000 sinks takes 0.3 of the 6.7 device ns per cell
+update of a whole step. Run it
 with 8 CPUs (`srun -c8`), which the CPU reference uses.
 
 ```bash
