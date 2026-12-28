@@ -140,6 +140,51 @@ function launch!(::CPUSerial, box::NTuple{3,UnitRange{Int}}, f::F,
     return nothing
 end
 
+"""
+    launch_groups!(backend, box, f, Val(NG), args...)
+
+Run `f(gr, i, j, k, args...)` for each of the `NG` radiation groups of every cell of `box`,
+for a kernel that treats the groups independently. The contract is [`launch!`](@ref)'s.
+
+The CPU runs the groups of a cell one after the other. A device gives each group a
+work-item of its own, the groups of a cell side by side: work-items load their values one
+at a time, so 64 of them that each want the 16 values of four groups fetch the same cache
+lines over and over, and the cost of a pass grows with the square of `NG`. This way it grows
+with `NG`: the transport of four groups at 128^3 on an MI210 takes 9 ms and not 48.
+"""
+launch_groups!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, f::F, v::Val,
+               args::Vararg{Any,N}) where {F,N} = launch!(backend, box, _every_group!, f, v, args...)
+
+function launch_groups!(backend::KABackend, box::NTuple{3,UnitRange{Int}}, f::F, v::Val{NG},
+                        args::Vararg{Any,N}) where {F,NG,N}
+    ir = (NG*(first(box[1])-1)+1):(NG*last(box[1]))
+    return launch!(backend, (ir, box[2], box[3]), _one_group!, f, v, args...)
+end
+
+@inline function _every_group!(i, j, k, f::F, ::Val{NG}, args::Vararg{Any,N}) where {F,NG,N}
+    for gr in 1:NG
+        f(gr, i, j, k, args...)
+    end
+    return nothing
+end
+
+@inline function _one_group!(q, j, k, f::F, ::Val{NG}, args::Vararg{Any,N}) where {F,NG,N}
+    i, gr = divrem(q - 1, NG)
+    f(gr + 1, i + 1, j, k, args...)
+    return nothing
+end
+
+# The rows of one group of `A`, `A[off+n, i, j, k]` read and written as `[n, i, j, k]`: made
+# inside a kernel, to call a kernel of a few rows on one group.
+struct GroupRows{A}
+    a::A
+    off::Int
+end
+Base.@propagate_inbounds Base.getindex(r::GroupRows, n::Int, i::Int, j::Int, k::Int) =
+    r.a[n+r.off, i, j, k]
+Base.@propagate_inbounds Base.setindex!(r::GroupRows, v, n::Int, i::Int, j::Int, k::Int) =
+    (r.a[n+r.off, i, j, k] = v)
+
 # The number of variables a kernel loops over, given as an `Int` or as `Val(n)`. The
 # launch sites pass `Val(nvar)`: a constant trip count lets LLVM unroll the loop over
 # variables, which leaves the loop over `i` innermost, the one it vectorises.

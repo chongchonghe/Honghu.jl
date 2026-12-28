@@ -360,12 +360,12 @@ admissible state the reduced flux this computes automatically satisfies
 function rad_cons2prim!(rprim::A, R::A, phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T};
                         backend::AbstractBackend=CPUThreads()) where {NG,M,T,A<:AbstractArray{T,4}}
     n1, n2, n3 = g.dims
-    launch!(backend, (1:n1, 1:n2, 1:n3), _rad_prim_cell!, rprim, R, phys.c, Val(NG))
+    launch_groups!(backend, (1:n1, 1:n2, 1:n3), _rad_prim_group!, Val(NG), rprim, R, phys.c)
     return rprim
 end
 
-@inline function _rad_prim_cell!(i, j, k, rprim, R, c, ::Val{NG}) where {NG}
-    @inbounds for gr in 1:NG
+@inline function _rad_prim_group!(gr, i, j, k, rprim, R, c)
+    @inbounds begin
         b = gbase(gr)
         er = R[b+IERAD, i, j, k]
         # Divide rather than multiply by a reciprocal. The two differ in the
@@ -408,8 +408,8 @@ function rad_fluxes!(flux::A, qL::A, qR::A, R::A, chat::Union{A,Nothing},
                      phys::RadiationPhysics{NG,MM,T},
                      ::Val{D}, g::CartesianGrid{T},
                      chiF::Union{A,Nothing}=nothing) where {NG,MM,T,A<:AbstractArray{T,4},D}
-    launch!(CPUThreads(), face_ranges(g, Val(D)), _rad_flux_cell!, flux, qL, qR, R, chat,
-            phys.c, phys.closure, g.dx[D], chiF, Val(D), Val(NG))
+    launch_groups!(CPUThreads(), face_ranges(g, Val(D)), _rad_flux_group!, Val(NG), flux, qL, qR,
+                   R, chat, phys.c, phys.closure, g.dx[D], chiF, Val(D))
     return nothing
 end
 
@@ -422,30 +422,38 @@ function _fused_rad_rhs!(dR, prim, fluxes::NTuple{3,Any}, R, chat, phys::Radiati
     g.active[1] && _fused_rad_fluxes!(backend, fluxes[1], prim, R, chat, phys, recon, Val(1), g, chiF)
     g.active[2] && _fused_rad_fluxes!(backend, fluxes[2], prim, R, chat, phys, recon, Val(2), g, chiF)
     g.active[3] && _fused_rad_fluxes!(backend, fluxes[3], prim, R, chat, phys, recon, Val(3), g, chiF)
-    launch!(backend, interior_box(g), _divergence3_cell!, dR, fluxes[1], fluxes[2], fluxes[3],
-            ntuple(d -> one(T) / g.dx[d], Val(3)), Val(g.active[1]), Val(g.active[2]),
-            Val(g.active[3]), Val(NRAD * NG), nothing)
+    launch_groups!(backend, interior_box(g), _rad_divergence_group!, Val(NG), dR, fluxes[1],
+                   fluxes[2], fluxes[3], ntuple(d -> one(T) / g.dx[d], Val(3)), Val(g.active[1]),
+                   Val(g.active[2]), Val(g.active[3]))
+    return nothing
+end
+
+@inline function _rad_divergence_group!(gr, i, j, k, dR, f1, f2, f3, invdx, a1, a2, a3)
+    rows(A) = GroupRows(A, gbase(gr))
+    _divergence3_cell!(i, j, k, rows(dR), rows(f1), rows(f2), rows(f3), invdx, a1, a2, a3,
+                       Val(NRAD), nothing)
     return nothing
 end
 
 function _fused_rad_fluxes!(backend, flux, prim, R, chat, phys::RadiationPhysics{NG}, recon,
                             ::Val{D}, g, chiF) where {NG,D}
-    launch!(_sweep_backend(backend, Val(D)), face_ranges(g, Val(D)), _rad_flux_cell!, flux,
-            FaceStates{:L}(prim, recon, Val(D)), FaceStates{:R}(prim, recon, Val(D)), R, chat,
-            phys.c, phys.closure, g.dx[D], chiF, Val(D), Val(NG))
+    launch_groups!(_sweep_backend(backend, Val(D)), face_ranges(g, Val(D)), _rad_flux_group!,
+                   Val(NG), flux, FaceStates{:L}(prim, recon, Val(D)),
+                   FaceStates{:R}(prim, recon, Val(D)), R, chat, phys.c, phys.closure, g.dx[D],
+                   chiF, Val(D))
     return nothing
 end
 
-# The body of `rad_fluxes!` for the face `(i, j, k)`, a kernel for `launch!`. Groups
-# are transported independently -- the M1 system couples them only through the
-# implicit source term -- so this is the single-group flux run NG times at an offset,
-# and `hll_radiation` never learns about groups. The fallback is a select of two
-# loaded states, not a branch, so that the loop over a row vectorises.
-@inline function _rad_flux_cell!(i, j, k, flux, qL, qR, R, chat, c::T, cl, dl::T, chiF,
-                                 ::Val{D}, ::Val{NG}) where {T,D,NG}
+# The body of `rad_fluxes!` for group `gr` at the face `(i, j, k)`, a kernel for
+# `launch_groups!`. Groups are transported independently -- the M1 system couples them only
+# through the implicit source term -- so this is the single-group flux at an offset, and
+# `hll_radiation` never learns about groups. The fallback is a select of two loaded states,
+# not a branch, so that the loop over a row vectorises.
+@inline function _rad_flux_group!(gr, i, j, k, flux, qL, qR, R, chat, c::T, cl, dl::T, chiF,
+                                  ::Val{D}) where {T,D}
     e1, e2, e3 = _shift(Val(D))
     im, jm, km = i - e1, j - e2, k - e3
-    @inbounds for gr in 1:NG
+    @inbounds begin
         b = gbase(gr)
 
         erL = qL[b+IERAD, i, j, k]
