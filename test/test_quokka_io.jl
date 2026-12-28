@@ -85,7 +85,7 @@ end
         read_quokka(d; (startswith(name, "chk") ? (; inputs) : (;))...)
     end
     sub(d, file, p) = (q = joinpath(d, file); s = read(q, String); @assert occursin(p[1], s); write(q, replace(s, p)))
-    for name in ("radEnergy-Group0", "x-RadFlux-Group0", "x-BField", "dustDensity-Group0", "x-DustMomentum-Group0")
+    for name in ("radEnergy-Group0", "x-RadFlux-Group0", "radEnergy", "x-RadFlux", "x-BField", "dustDensity-Group0", "x-DustMomentum-Group0")
         @test_throws "not read" edited(d -> sub(d, "Header", "gasInternalEnergy" => name), "plt0000004")
     end
     @test_throws "no field gasEnergy" edited(d -> sub(d, "Header", "gasEnergy" => "E"), "plt0000004")
