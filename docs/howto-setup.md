@@ -45,7 +45,7 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
 
 ### Cold gas in fast motion
 
-Where the kinetic or the magnetic energy is far above the internal energy (a Mach number above about 100, or a plasma $\beta$ below about $10^{-3}$), turn on the [dual energy formalism](hydrodynamics.md#dual-energy), for hydrodynamics or MHD:
+Where the kinetic or the magnetic energy is far above the internal energy (a Mach number above about 100, or a plasma $\beta$ below about $10^{-4}$, an estimate from the same ratio of energies), turn on the [dual energy formalism](hydrodynamics.md#dual-energy), for hydrodynamics or MHD:
 
 ```julia
 using Honghu
@@ -57,7 +57,7 @@ end
 run!(sim; tmax = 0.1)
 ```
 
-It keeps the temperature and gives up exact conservation of energy, so compare `conserved_totals(sim).energy_gas` before and after. If strong shocks into cold gas lose too much, pass a smaller threshold, `DualEnergy(eta = 3e-3)`. Between Mach 30 and 300 the default leaves a few cells wrong ([the range](hydrodynamics.md#dual-energy)); a larger `eta` helps there if the flow has no strong shocks. A `Fixed` or `FunctionBC` state and a `CellSource` are written as without it; a boundary condition of your own may leave the last row of `sim.U`, the entropy, alone, since it is reset where it does not match the energy. `sim.diag.dual_energy_cells` counts the cell updates that used the entropy. A step at $64^3$ costs 1.6 times as much with hydrodynamics and 1.35 times with MHD on one thread, 1.8 and 1.45 times on eight (`docs/make_figures.jl dual_energy`).
+It keeps the temperature and gives up exact conservation of energy, so compare `conserved_totals(sim).energy_gas` before and after. If strong shocks into cold gas lose too much, pass a smaller threshold, `DualEnergy(eta = 3e-3)`. At Mach 100 the default still leaves a few cells wrong, and at Mach 30 it changes little ([the range](hydrodynamics.md#dual-energy)); a larger `eta` helps there if the flow has no strong shocks. A `Fixed` or `FunctionBC` state and a `CellSource` are written as without it; a boundary condition of your own may leave the last row of `sim.U`, the entropy, alone, since it is reset where it does not match the energy. `sim.diag.dual_energy_cells` counts the cell updates that used the entropy. A step at $64^3$ costs 1.6 times as much with hydrodynamics and 1.35 times with MHD on one thread, 1.8 and 1.45 times on eight (`docs/make_figures.jl dual_energy`).
 
 ### The initial conditions
 

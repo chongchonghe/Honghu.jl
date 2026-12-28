@@ -41,9 +41,10 @@ reset from it.
 The price is exact conservation of energy: the rewritten cells gain or lose the truncation
 error they would have held as heat, and a shock in gas that stays below the threshold does
 not heat it. A larger `eta` keeps more of the error out and loses more of both: the
-default is right from about Mach 300 up, and leaves some cells wrong at Mach 30 to 100. The change
-is visible in [`conserved_totals`](@ref), and `sim.diag.dual_energy_cells` counts the cell
-updates that took the entropy.
+default is right from about Mach 300 up, and leaves some cells wrong at Mach 30 to 100. The
+change is visible in [`conserved_totals`](@ref), and `sim.diag.dual_energy_cells` counts the
+cell updates that took the entropy. Among them are cells beside a shock whose own entropy a
+stage used up, and which got that of the start of the step back.
 
 Mass, momentum and magnetic flux are conserved as before. `eta = 0` takes the entropy only
 where the internal energy is not positive.
