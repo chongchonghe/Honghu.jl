@@ -177,7 +177,7 @@ end
         for s in 1:nsp
             U[scalar_index(s), i, j, k] = max(u[s], z) * species_mass(net, s)
         end
-        U[IEGAS, i, j, k] += chem_internal_energy(net, u) - e
+        U[IEGAS, i, j, k] += (@inline chem_internal_energy(net, u)) - e
         for b in 1:nb
             gr = band_group(net, b)
             base = gbase(gr)
