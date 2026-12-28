@@ -18,6 +18,6 @@ Use a package when it earns its place, in the right tier, and measure its cost b
 | `[extras]` / test target, and `test/ka` | anything only the test suite uses | nothing |
 | `[deps]` | anything the package itself calls, on any path a user might take | load and precompile time, every run |
 
-- **A dependency required for a code path goes in `[deps]`,** whatever it costs: behind an extension boundary it is untested in most checkouts.
+- **A dependency required for a code path goes in `[deps]`,** whatever it costs: behind an extension boundary it is untested in most checkouts. One exception, by the maintainer's decision: FFTW, which the default gravity solver needs on the CPU, is loaded by the user (`notes/dependencies.md`); do not move it to `[deps]`.
 - **`src/plotting.jl` is the pattern for a weak one:** stubs and docstrings in `src/`, methods in `ext/`, a fallback that names the package to load.
 - **Import by name** (`using OrdinaryDiffEq: ODEProblem, ...`): the whole package exports `step!`, as this one does. `test/test_quality.jl` checks this with ExplicitImports, and ambiguities, piracy and `[compat]` entries with Aqua.

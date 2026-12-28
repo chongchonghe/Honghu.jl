@@ -283,15 +283,17 @@ end
 end
 
 @testset "binary orbit" begin
-    # Measured with the default cold start: in 3D at 8 cells the orbit runs 1.0%
+    # Measured with a cold-started multigrid, and the default solver's are the same to 6%
+    # (phase 1.05% in 3D): in 3D at 8 cells the orbit runs 1.0%
     # ahead in one period, because the mesh force is 2.7% too strong there (CIC with
     # the 7-point Laplacian; it falls as (dx/d)^2), max |dE/E| 1.4e-3, |dL/L| 6.7e-4,
     # |dr/r| 6.3e-3; in 2D over 2 orbits the phase is 8e-4, |dE/E| 2.0e-3, |dL/L|
-    # 3.9e-4, |dr/r| 5.1e-3. The bounds are about twice these. A warm start fails
-    # them (docs/particles.md, section 2.2).
-    for (dims, orbits, tphase, tE, tL, tr) in ((2, 2, 1.6e-3, 4e-3, 8e-4, 1e-2),
+    # 3.9e-4, |dr/r| 5.1e-3. The bounds are about twice these. A warm-started
+    # multigrid fails them (docs/particles.md, section 2.2).
+    for solver in (:auto, :multigrid),
+        (dims, orbits, tphase, tE, tL, tr) in ((2, 2, 1.6e-3, 4e-3, 8e-4, 1e-2),
                                                (3, 1, 2e-2, 3e-3, 1.4e-3, 1.3e-2))
-        sim, tmax = P.binary_orbit(n=32, dims=dims, separation=8, orbits=orbits)
+        sim, tmax = P.binary_orbit(; n=32, dims, separation=8, orbits, gravity=SelfGravity(; G=1.0, solver))
         s0 = P.binary_state(sim)
         prev, turns, dE, dL, dr = s0.angle, 0.0, 0.0, 0.0, 0.0
         while sim.t < tmax

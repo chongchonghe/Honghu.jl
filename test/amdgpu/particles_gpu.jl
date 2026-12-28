@@ -81,8 +81,8 @@ function add_cluster!(sim, np; seed=1, fast=true, e=0.59)
     return sim
 end
 
-function cluster(n, bc; np=1000, tight=true, kw...)
-    gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid) : SelfGravity(G=1.0)
+const TIGHT = SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid)
+function cluster(n, bc; np=1000, gravity=SelfGravity(G=1.0), kw...)
     sim = P.spherical_collapse(; n, gravity, boundaries=Boundaries(bc),
                                particles=(Gravitating(),), kw...)[1]
     np > 0 && add_cluster!(sim, np)
@@ -112,9 +112,10 @@ function edit_halfway(nst)
 end
 # the fast particles of `outflow` cross 0.001 in about 20 steps; the 10 of `--fast` start
 # them ten times closer, so that they still leave
-for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59),
-                           ("outflow", Outflow(), agreement_steps(100), FAST ? 0.5999 : 0.599))
-    mk = () -> cluster_at(32, bc, e; flush_subnormals=false)
+# the default solver, an FFT every step with particles, and the multigrid
+for (name, bc, nst, e, gravity) in (("periodic", Periodic(), NAGREE, 0.59, TIGHT),
+                                    ("outflow", Outflow(), agreement_steps(100), FAST ? 0.5999 : 0.599, SelfGravity(G=1.0)))
+    mk = () -> cluster_at(32, bc, e; gravity, flush_subnormals=false)
     if ON_GPU
         dev = Honghu.on_backend(mk(), DEVICE)
         pd = dev.particles.gravitating

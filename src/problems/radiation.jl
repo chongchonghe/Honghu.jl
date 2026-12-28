@@ -514,9 +514,10 @@ function total_erad(sim)
     g = sim.grid
     NG = ngroups(sim.radiation)
     ir, jr, kr = g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]
-    out = zeros(eltype(sim.R), length(ir), length(jr), length(kr))
+    R = Honghu._host_array(sim.R)                         # may be on a device
+    out = zeros(eltype(R), length(ir), length(jr), length(kr))
     for gr in 1:NG
-        out .+= @view sim.R[Honghu.gbase(gr)+Honghu.IERAD, ir, jr, kr]
+        out .+= @view R[Honghu.gbase(gr)+Honghu.IERAD, ir, jr, kr]
     end
     return out
 end

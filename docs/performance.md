@@ -88,10 +88,10 @@ Allocation per step is flat in the grid size (152 KiB for hydrodynamics, 284 KiB
 
 The 3D Sedov blast at $128^3$, `Honghu.Problems.sedov_blast(n = 128, reconstruction = PLM())` with SSP-RK2, the default, 20 steps after one warm-up step, Apple M5 Max, Julia 1.13, measured 2026-11-28:
 
-| Threads | 20 steps | per step | throughput |
+| Threads | 20 steps | wall ns per cell update | throughput |
 |:---|---:|---:|---:|
-| 1 | 5.11 s | 0.256 s | 8.21 Mcell-updates/s |
-| 4 | 1.83 s | 0.091 s | 22.9 Mcell-updates/s |
+| 1 | 5.11 s | 122 | 8.21 Mcell-updates/s |
+| 4 | 1.83 s | 43.6 | 22.9 Mcell-updates/s |
 
 Four threads are 2.8 times faster than one. To measure it on your machine, save this as `sedov_timing.jl` and run it with `-t 1` and with `-t 4`:
 
@@ -100,7 +100,7 @@ using Honghu
 sim, _ = Honghu.Problems.sedov_blast(n = 128, reconstruction = PLM())
 step!(sim)                                         # warm-up: compiles the step
 t = @elapsed for _ in 1:20; step!(sim); end
-println(Threads.nthreads(), " threads: ", t / 20, " s per step")
+println(Threads.nthreads(), " threads: ", 1e9t / 20 / 128^3, " wall ns per cell update")
 ```
 
 ```bash
@@ -110,19 +110,53 @@ julia --project=. -t 4 sedov_timing.jl
 
 ## On a compute node
 
-On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), the Sedov blast with PPM and SSP-RK3, the defaults before 2026-11-27, measured with `test/benchmarks_parallel.jl`:
+On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), the Sedov blast with PPM and SSP-RK3, the defaults before 2026-11-27, measured with `test/benchmarks_parallel.jl`, in ns of wall time per cell update:
 
-| threads | $128^3$ per step | $256^3$ per step |
+| threads | $128^3$ | $256^3$ |
 |---:|---:|---:|
-| 1 | 1.20 s | 9.5 s |
-| 8 | 0.20 s | 1.63 s |
-| 16 | 0.115 s | 0.88 s |
-| 32, pinned | 0.082 s | 0.67 s |
-| 64, pinned | 0.078 s | 0.64 s |
+| 1 | 572 | 566 |
+| 8 | 95 | 97 |
+| 16 | 55 | 52 |
+| 32, pinned | 39 | 40 |
+| 64, pinned | 37 | 38 |
 
 ## On a GPU
 
-`Honghu.on_backend` copies a simulation built on the CPU to a GPU, where every pass of the hydrodynamic step runs as a cell kernel: ghost cells, floors, conversion, the Riemann solves, the stage update and the time step, with nothing copied to the host but the time step, the floor count and, with cooling, its four work counts (with self-gravity also whether the density changed, once per kick, and with particles whether one has moved since the last deposit, also once per kick, and whether one has left through an outflow face, with sinks the number of cells flagged to form one and the mass accreted, once per step (a step that forms sinks also copies the flagged cells' candidates and adds the new sinks on the host), and the residual norm after every V-cycle; the multigrid's bottom level is solved on the host, its right-hand side copied over and the answer back). The kernels are the CPU's. Without cooling, self-gravity or `DualEnergy`, the state after a step is that of a CPU run that keeps subnormal numbers (`Simulation(flush_subnormals = false)`), to the bit; the GPU keeps them too. With the CPU's default flush, the two differ only where a result underflows below `floatmin(Float64)`: in a blast in CGS units, the momentum ahead of the shock, at $10^{-164}$ of its scale; with shock flattening, ahead of a blast, at $10^{-240}$ of a variable's scale after 500 steps. The entropy of `DualEnergy` is a power of the density, taken with the device's `exp` and `log`, so with it the state agrees to round-off. With cooling, the device's `log1p` and `^` are its own library's and differ from Julia's in the last bit for some arguments: `ExactCooling` turns that into round-off, and `HeunEulerCooling` can turn it into a different substep sequence, a difference of its own error tolerance, small for a smooth law but not bounded by round-off (after 500 steps of a supernova remnant on an MI210, the table's cooling is the CPU's to the bit, a power law within $5\times10^{-13}$ of each variable's scale and a magnetic field within $1.3\times10^{-12}$: [Radiative cooling](cooling.md), Limits). The device covers the hydrodynamics (PCM, or PLM or PPM with or without shock flattening; `DualEnergy`; HLLC or LLF; periodic, outflow, reflecting, `Fixed` or `FunctionBC` boundaries; mass scalars; a user source given as a [`CellSource`](reference/simulation.qmd#CellSource); two mass scalars cost a PPM blast 1.7 times its time at $256^3$ on an MI210, 210 million cell updates per second against 363), ideal MHD (`HLLD`, `LLFMHD` or `HLLMHD`, with constrained transport: the field's ghost faces, the EMFs, the induction update and `divergence_b` are cell kernels too; periodic or outflow boundaries) and self-gravity with a uniform external field (the multigrid, James's method for isolated boundaries and the kicks, [Self-gravity](gravity.md#limitations)) with gravitating particles (their drift, kicks, boundaries, time step and cloud-in-cell deposit as kernels over the particles, [Particles](particles.md#limitations)), sinks (accretion as kernels over the cells of each sink's zone, formation's scan as a cell kernel), with either equation of state, `IdealGas` or `TabulatedEOS` (whose table moves to the device with it), radiative cooling (`cooling_step!` a cell kernel, the cooling table moved with it), and the Boris corrections of MHD (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step, the two-inertia solvers, the stage update in the Boris variables and the step's bound are cell kernels too, the stage update joining the kernel that takes the divergence of all three directions, a second form of the CPU's arithmetic that `test/test_portable.jl` holds to the bit; a low-beta blast with `AdaptiveBoris` runs at 153 million cell updates per second at $256^3$ on an MI210, against 170 million in ideal MHD, `test/amdgpu/boris_gpu.jl`), and supernova feedback (each exploding star's block of cells gathered by a kernel, the deposit computed on the host as on the CPU, and applied by a kernel over the touched cells), and refuses a simulation with anything else. With self-gravity the state agrees with the CPU's to the solver's tolerance rather than to the bit: the norms that stop the multigrid and the mean of a periodic right-hand side are the device's own reductions, which add in an order of their own, and so do the particles' atomic deposit and the sinks' atomic requests and sums over their zones.
+`Honghu.on_backend` copies a simulation built on the CPU to a GPU, where every pass of the hydrodynamic step runs as a cell kernel: ghost cells, floors, conversion, the Riemann solves, the stage update and the time step, with nothing copied to the host but the time step, the floor count and, with cooling, its four work counts (with self-gravity also whether the density changed, once per kick, and with particles whether one has moved since the last deposit, also once per kick, and whether one has left through an outflow face, with sinks the number of cells flagged to form one and the mass accreted, once per step (a step that forms sinks also copies the flagged cells' candidates and adds the new sinks on the host), and the residual norm after every V-cycle; the multigrid's bottom level is solved on the host, its right-hand side copied over and the answer back). The kernels are the CPU's. Without cooling, self-gravity or `DualEnergy`, the state after a step is that of a CPU run that keeps subnormal numbers (`Simulation(flush_subnormals = false)`), to the bit; the GPU keeps them too. With the CPU's default flush, the two differ only where a result underflows below `floatmin(Float64)`: in a blast in CGS units, the momentum ahead of the shock, at $10^{-164}$ of its scale; with shock flattening, ahead of a blast, at $10^{-240}$ of a variable's scale after 500 steps. The entropy of `DualEnergy` is a power of the density, taken with the device's `exp` and `log`, so with it the state agrees to round-off. With cooling, the device's `log1p` and `^` are its own library's and differ from Julia's in the last bit for some arguments: `ExactCooling` turns that into round-off, and `HeunEulerCooling` can turn it into a different substep sequence, a difference of its own error tolerance, small for a smooth law but not bounded by round-off (after 500 steps of a supernova remnant on an MI210, the table's cooling is the CPU's to the bit, a power law within $5\times10^{-13}$ of each variable's scale and a magnetic field within $1.3\times10^{-12}$: [Radiative cooling](cooling.md), Limits). The device covers the hydrodynamics (PCM, or PLM or PPM with or without shock flattening; `DualEnergy`; HLLC or LLF; periodic, outflow, reflecting, `Fixed` or `FunctionBC` boundaries; mass scalars; a user source given as a [`CellSource`](reference/simulation.qmd#CellSource); two mass scalars cost a PPM blast 1.7 times its time at $256^3$ on an MI210, 210 million cell updates per second against 363), ideal MHD (`HLLD`, `LLFMHD` or `HLLMHD`, with constrained transport: the field's ghost faces, the EMFs, the induction update and `divergence_b` are cell kernels too; periodic or outflow boundaries) and self-gravity with a uniform external field (the multigrid, James's method for isolated boundaries and the kicks, [Self-gravity](gravity.md#limitations)) with gravitating particles (their drift, kicks, boundaries, time step and cloud-in-cell deposit as kernels over the particles, [Particles](particles.md#limitations)), sinks (accretion as kernels over the cells of each sink's zone, formation's scan as a cell kernel), with either equation of state, `IdealGas` or `TabulatedEOS` (whose table moves to the device with it), radiative cooling (`cooling_step!` a cell kernel, the cooling table moved with it), and the Boris corrections of MHD (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step, the two-inertia solvers, the stage update in the Boris variables and the step's bound are cell kernels too, the stage update joining the kernel that takes the divergence of all three directions, a second form of the CPU's arithmetic that `test/test_portable.jl` holds to the bit; a low-beta blast with `AdaptiveBoris` runs at 153 million cell updates per second at $256^3$ on an MI210, against 170 million in ideal MHD, `test/amdgpu/boris_gpu.jl`), and supernova feedback (each exploding star's block of cells gathered by a kernel, the deposit computed on the host as on the CPU, and applied by a kernel over the touched cells), M1 radiation (grey or multigroup; every limiter of the reduced speed of light; dust; the implicit coupling a kernel over the cells), and photochemistry (`RosenbrockChem` or `BackwardEulerChem` in every cell). With self-gravity the state agrees with the CPU's to the solver's tolerance rather than to the bit: the norms that stop the multigrid and the mean of a periodic right-hand side are the device's own reductions, which add in an order of their own, and so do the particles' atomic deposit and the sinks' atomic requests and sums over their zones.
+
+With radiation the state agrees with the CPU's to round-off: within $10^{-10}$ of each variable's scale after 100 steps (`test/amdgpu/radiation_gpu.jl`), since the device's `^` and `exp` differ from Julia's in the last bit. Photochemistry agrees as well with `BackwardEulerChem`, and to the tolerance of the solver with `RosenbrockChem`, whose choice of step sizes round-off can change ([Photochemistry](photochemistry.md#the-local-problem-an-error-controlled-rosenbrock-integrator)); `test/amdgpu/photochemistry_gpu.jl` compares both.
+
+`on_backend` refuses what cannot run in a kernel, and names it. For each, the table names what runs on both:
+
+| Refused on a device | Take instead |
+|:---|:---|
+| `strang_sources` given as a function of the simulation | a [`CellSource`](reference/simulation.qmd#CellSource) |
+| a boundary condition type of your own without a cell kernel | [`FunctionBC`](reference/simulation.qmd#FunctionBC) |
+| a function that holds an array (it is not `isbits`) | for a boundary or an opacity, a callable struct whose table `Honghu._map_tables` moves; for a radiation source or an `emission`, a formula in position and time |
+| `AdaptiveCoupling`; `QuokkaCoupling` with `DenseSolve`; `BracketedCoupling` with a root-finder other than `Brent` | `BracketedCoupling()`, the default |
+| `OrdinaryDiffEqChem` | `RosenbrockChem()`, the default |
+| more than 32 radiation groups | 32 or fewer |
+
+What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` on an MI210: every row adds one thing to the row it names, on $128^3$ cells with PPM, HLLC (HLLD with MHD) and SSP-RK2. A cell update is one whole step of one cell: both stages of the gas and every radiation substep with its implicit coupling and chemistry. The number of radiation substeps is fixed at 1 or 3. The radiation and MHD rows are a hot sphere full of radiation in a moving gas; the photoionization rows are the D-type front at its start, where `RosenbrockChem` takes about 11 internal steps per cell and burn. Each number is the median of seven blocks of about a second.
+
+| # | physics | radiation substeps | ns per cell update | relative to hydrodynamics | Mzcps |
+|--:|:--|--:|--:|--:|--:|
+| 1 | hydrodynamics | none | 3.0 | 1.0 | 331.1 |
+| 2 | 1 + grey radiation | 1 | 8.0 | 2.7 | 124.3 |
+| 3 | 1 + grey radiation | 3 | 18.0 | 6.0 | 55.5 |
+| 4 | 1 + 4 radiation groups | 1 | 69.3 | 22.9 | 14.4 |
+| 5 | 1 + 4 radiation groups | 3 | 202.2 | 66.9 | 4.9 |
+| 6 | 4 + dust | 1 | 73.1 | 24.2 | 13.7 |
+| 7 | 1 + 3 species and an ionizing band, no chemistry | 1 | 12.1 | 4.0 | 82.6 |
+| 8 | 7 + hydrogen photoionization, `RosenbrockChem` | 1 | 36.8 | 12.2 | 27.2 |
+| 9 | 7 + hydrogen photoionization, `RosenbrockChem` | 3 | 95.5 | 31.6 | 10.5 |
+| 10 | 7 + hydrogen photoionization, `BackwardEulerChem` | 1 | 15.0 | 5.0 | 66.6 |
+| 11 | 7 + hydrogen photoionization, `BackwardEulerChem` | 3 | 29.6 | 9.8 | 33.8 |
+| 12 | ideal MHD | none | 6.5 | 2.1 | 154.5 |
+| 13 | 12 + grey radiation | 1 | 11.7 | 3.9 | 85.7 |
+| 14 | 12 + 4 radiation groups | 3 | 207.3 | 68.6 | 4.8 |
+
+A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it).
 
 What self-gravity costs on a device, from the throughput runs of `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with each `solver` of `SelfGravity` and with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a loop of `step!`, the device synchronised at its ends only, and what gravity adds is the difference from the run without it, in ns of the device's time per cell and step. The times below come from runs during which no other process used the GPU, checked every 50 steps. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 
@@ -232,18 +266,20 @@ The throughput of the MI210, each the mean over 500 steps after two warm-up step
 | Linear wave, MHD, PLM, LLFMHD | $512\times256\times256$ | 218.0 |
 | ... with `DualEnergy` | $512\times256\times256$ | 199.3 |
 | Sedov blast, PLM, HLLC | $256^3$ | 431.0 |
-| ... with self-gravity (isolated) | $256^3$ | 98.8 |
+| ... with self-gravity (isolated) | $256^3$ | 163.0 |
 | Blast in CGS units, tabulated equation of state, PLM, HLLC | $256^3$ | 425.0 |
 | Sedov blast, PPM, HLLC, shock flattening | $256^3$ | 313.7 |
 | Blast, PPM, HLLC, two mass scalars | $256^3$ | 210.3 |
 | Low-beta MHD blast, PPM, HLLD | $256^3$ | 170.3 |
 | ... with the adaptive Boris correction | $256^3$ | 153.0 |
 | Cooling supernova remnant, PPM, HLLC | $256^3$ | 311.7 |
-| Supernova remnant with cooling, self-gravity, a star and shock flattening | $256^3$ | 134.1 |
-| Jeans wave with self-gravity (periodic), PPM, HLLC | $256^3$ | 160.1 |
+| Supernova remnant with cooling, self-gravity, a star and shock flattening | $256^3$ | 202.3 |
+| Jeans wave with self-gravity (periodic), PPM, HLLC | $256^3$ | 273.1 |
 | Driven turbulence at Mach 0.2, PPM, HLLC | $256^3$ | 274.7 |
-| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 97.5 |
-| Collapse with 1000 sinks, PLM, HLLC | $128^3$ | 38.9 |
+| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 220.0 |
+| Collapse with 1000 sinks, PLM, HLLC | $128^3$ | 148.9 |
+
+Self-gravity is solved by the default, `solver = :auto`.
 
 The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script used cores of the other socket. The linear wave is `test/benchmarks_athenak.jl` at $128^3$, the best of three runs of 10 steps; the Sedov blast is `test/benchmarks_parallel.jl` at $128^3$, the best of seven steps:
 

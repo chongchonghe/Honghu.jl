@@ -126,6 +126,14 @@ function RadiationPhysics(; c, chat=c, a_rad, opacity,
                      _convert_dust(dust, typeof(cc)), wavespeed_correction)
 end
 
+# Its opacity law may read tables (`_map_tables`, `tables.jl`); nothing else in it does.
+_map_tables(f, p::RadiationPhysics) = _with_opacity(p, _map_tables(f, p.opacity))
+_kernel_form(p::RadiationPhysics) = _with_opacity(p, _kernel_form(p.opacity))
+_with_opacity(p::RadiationPhysics, opacity) =
+    RadiationPhysics(p.c, p.chat, p.a_rad, p.k_B, p.groups, opacity, p.closure, p.coupling,
+                     p.chat_limiter, p.beta_order, p.tolerance, p.max_iterations,
+                     p.max_outer_iterations, p.dust, p.wavespeed_correction)
+
 # A limiter's parameters must be the simulation's float type, for the same
 # reason `GREY`'s edges are: `chat_factor` is called with `T` arguments in the
 # inner loop and a `Float64` `beta` in a `Float32` run would promote every one.
@@ -217,7 +225,7 @@ passes the flux through `(F / cE) cE`.
 end
 
 """
-    enforce_rad_floors!(R, phys, grid, floors) -> Int
+    enforce_rad_floors!(R, phys, grid, floors; backend = CPUThreads()) -> Int
 
 Project the radiation state onto the admissible set of the M1 closure over the
 whole array, ghost cells included (see [`amend_rad`](@ref)). Returns the number
@@ -227,13 +235,14 @@ The radiation counterpart of [`enforce_floors!`](@ref), and separate from
 [`rad_cons2prim!`](@ref) for the same reason.
 """
 function enforce_rad_floors!(R::AbstractArray{T,4}, phys::RadiationPhysics{NG,M,T},
-                             g::CartesianGrid{T}, floors::Floors{T}) where {NG,M,T}
+                             g::CartesianGrid{T}, floors::Floors{T};
+                             backend::AbstractBackend=CPUThreads()) where {NG,M,T}
     n1, n2, n3 = g.dims
-    _amend_range!(R, phys, floors, 1:n1, 1:n2, 1:n3)
+    _amend_range!(backend, R, phys, floors, (1:n1, 1:n2, 1:n3))
 end
 
 """
-    amend_rad_state!(R, phys, grid, floors) -> Int
+    amend_rad_state!(R, phys, grid, floors; backend = CPUThreads()) -> Int
 
 Repair the radiation state of the *interior* cells in place. Used after each
 implicit coupling solve of the IMEX scheme, so that every stage hands the next
@@ -243,12 +252,14 @@ ghost cells are refilled from the boundary conditions before they are next read,
 so there is no point touching them here.
 """
 function amend_rad_state!(R::AbstractArray{T,4}, phys::RadiationPhysics{NG,M,T},
-                          g::CartesianGrid{T}, floors::Floors{T}) where {NG,M,T}
-    _amend_range!(R, phys, floors, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3])
+                          g::CartesianGrid{T}, floors::Floors{T};
+                          backend::AbstractBackend=CPUThreads()) where {NG,M,T}
+    _amend_range!(backend, R, phys, floors, interior_box(g))
 end
 
 """
-    floor_rad_energy!(R, U, chat, phys, grid, floors; bfield = nothing) -> Int
+    floor_rad_energy!(R, U, chat, phys, grid, floors; bfield = nothing,
+                      backend = CPUThreads()) -> Int
 
 Hand the transport stage's radiation state to the implicit coupling solve
 unchanged where the solve can absorb it, and floor the radiation energy only
@@ -274,73 +285,69 @@ before; the full repair, [`amend_rad_state!`](@ref), runs after the solve.
 """
 function floor_rad_energy!(R::AbstractArray{T,4}, U::AbstractArray{T,4},
                            chat::AbstractArray{T,4}, phys::RadiationPhysics{NG,M,T},
-                           g::CartesianGrid{T}, floors::Floors{T}; bfield=nothing) where {NG,M,T}
-    ef = floors.erad / NG
-    c = phys.c
-    nbad = Threads.Atomic{Int}(0)
-    threaded_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]) do j, k
-        local bad = 0
-        @inbounds for i in g.lo[1]:g.hi[1]
-            rho = U[IRHO, i, j, k]
-            mx, my, mz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
-            budget = U[IEGAS, i, j, k] - (mx * mx + my * my + mz * mz) / (2 * rho) -
-                     magnetic_energy(bfield, i, j, k)
-            low = false
-            for gr in 1:NG
-                er = R[gbase(gr)+IERAD, i, j, k]
-                budget += er * c / chat[gr, i, j, k]
-                low |= !(er > ef)
-            end
-            (low && !(budget > 0)) || continue
-            for gr in 1:NG
-                b = gbase(gr)
-                R[b+IERAD, i, j, k] > ef || (R[b+IERAD, i, j, k] = ef)
-            end
-            bad += 1
-        end
-        bad > 0 && Threads.atomic_add!(nbad, bad)
-    end
-    return nbad[]
+                           g::CartesianGrid{T}, floors::Floors{T}; bfield=nothing,
+                           backend::AbstractBackend=CPUThreads()) where {NG,M,T}
+    return launch_mapreduce(Int, +, 0, UInt8, backend, interior_box(g), _floor_rad_cell!, R, U,
+                            chat, phys.c, floors.erad / NG, bfield, Val(NG))
 end
 
-function _amend_range!(R::AbstractArray{T,4}, phys::RadiationPhysics{NG,M,T},
-                       floors::Floors{T}, ir, jr, kr) where {NG,M,T}
-    c = phys.c
+# One cell of `floor_rad_energy!`: 1 if it was floored. One byte per cell is what a
+# device stores for the count (`launch_mapreduce`).
+@inline function _floor_rad_cell!(i, j, k, R, U, chat, c, ef, bfield, ::Val{NG}) where {NG}
+    @inbounds begin
+        rho = U[IRHO, i, j, k]
+        mx, my, mz = U[IMX, i, j, k], U[IMY, i, j, k], U[IMZ, i, j, k]
+        budget = U[IEGAS, i, j, k] - (mx * mx + my * my + mz * mz) / (2 * rho) -
+                 magnetic_energy(bfield, i, j, k)
+        low = false
+        for gr in 1:NG
+            er = R[gbase(gr)+IERAD, i, j, k]
+            budget += er * c / chat[gr, i, j, k]
+            low |= !(er > ef)
+        end
+        (low && !(budget > 0)) || return 0x00
+        for gr in 1:NG
+            b = gbase(gr)
+            R[b+IERAD, i, j, k] > ef || (R[b+IERAD, i, j, k] = ef)
+        end
+    end
+    return 0x01
+end
+
+function _amend_range!(backend::AbstractBackend, R::AbstractArray{T,4},
+                       phys::RadiationPhysics{NG,M,T}, floors::Floors{T},
+                       box::NTuple{3,UnitRange{Int}}) where {NG,M,T}
     # The floor is per group, so a spectrum split NG ways is not driven below it
     # group by group. Quokka divides its `Erad_floor` by nGroups for the same
     # reason: the floor is a property of the total, not of each bin.
-    ef = floors.erad / NG
-    nbad = Threads.Atomic{Int}(0)
-    threaded_jk(jr, kr) do j, k
-        local bad = 0
-        @inbounds for i in ir
-            local hit = false
-            for gr in 1:NG
-                b = gbase(gr)
-                e0 = R[b+IERAD, i, j, k]
-                er, Fx, Fy, Fz, _, _, _, rep = amend_rad(e0, R[b+IFRX, i, j, k],
-                                                         R[b+IFRY, i, j, k], R[b+IFRZ, i, j, k],
-                                                         c, ef)
-                # A cell exactly at the floor is written back too, as it always was, so the
-                # state of a run is bit for bit what it was (its flux goes through the
-                # `(F / cE) cE` round trip); it is only not counted, because it did not change.
-                if rep || !(e0 > ef)
-                    R[b+IERAD, i, j, k] = er
-                    R[b+IFRX, i, j, k] = Fx
-                    R[b+IFRY, i, j, k] = Fy
-                    R[b+IFRZ, i, j, k] = Fz
-                end
-                rep && (hit = true)
-            end
-            hit && (bad += 1)
+    return launch_mapreduce(Int, +, 0, UInt8, backend, box, _amend_cell!, R, phys.c,
+                            floors.erad / NG, Val(NG))
+end
+
+# One cell of the repair: 1 if any of its groups was repaired.
+@inline function _amend_cell!(i, j, k, R, c, ef, ::Val{NG}) where {NG}
+    hit = false
+    @inbounds for gr in 1:NG
+        b = gbase(gr)
+        e0 = R[b+IERAD, i, j, k]
+        er, Fx, Fy, Fz, _, _, _, rep = amend_rad(e0, R[b+IFRX, i, j, k], R[b+IFRY, i, j, k],
+                                                 R[b+IFRZ, i, j, k], c, ef)
+        # A cell exactly at the floor is written back too, as it always was, so the
+        # state of a run is bit for bit what it was (its flux goes through the
+        # `(F / cE) cE` round trip); it is only not counted, because it did not change.
+        if rep || !(e0 > ef)
+            R[b+IERAD, i, j, k] = er
+            R[b+IFRX, i, j, k] = Fx
+            R[b+IFRY, i, j, k] = Fy
+            R[b+IFRZ, i, j, k] = Fz
         end
-        bad > 0 && Threads.atomic_add!(nbad, bad)
+        hit |= rep
     end
-    return nbad[]
+    return UInt8(hit)
 end
 
 """
-    rad_cons2prim!(rprim, R, phys, grid)
+    rad_cons2prim!(rprim, R, phys, grid; backend = CPUThreads())
 
 Fill the radiation primitives `(Erad, fx, fy, fz)` from the conserved state over
 the whole array, ghost cells included.
@@ -350,26 +357,28 @@ the whole array, ghost cells included.
 admissible state the reduced flux this computes automatically satisfies
 `|f| < 1`.
 """
-function rad_cons2prim!(rprim::A, R::A, phys::RadiationPhysics{NG,M,T},
-                        g::CartesianGrid{T}) where {NG,M,T,A<:AbstractArray{T,4}}
+function rad_cons2prim!(rprim::A, R::A, phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T};
+                        backend::AbstractBackend=CPUThreads()) where {NG,M,T,A<:AbstractArray{T,4}}
     n1, n2, n3 = g.dims
-    c = phys.c
-    threaded_jk(1:n2, 1:n3) do j, k
-        @inbounds for i in 1:n1, gr in 1:NG
-            b = gbase(gr)
-            er = R[b+IERAD, i, j, k]
-            # Divide rather than multiply by a reciprocal. The two differ in the
-            # last bit, and this kernel is memory-bound, so the two saved
-            # divisions buy nothing while the changed bits would make every
-            # radiation result differ from the pre-split code for no reason.
-            ce = c * er
-            rprim[b+IERAD, i, j, k] = er
-            rprim[b+IFRX, i, j, k] = R[b+IFRX, i, j, k] / ce
-            rprim[b+IFRY, i, j, k] = R[b+IFRY, i, j, k] / ce
-            rprim[b+IFRZ, i, j, k] = R[b+IFRZ, i, j, k] / ce
-        end
-    end
+    launch_groups!(backend, (1:n1, 1:n2, 1:n3), _rad_prim_group!, Val(NG), rprim, R, phys.c)
     return rprim
+end
+
+@inline function _rad_prim_group!(gr, i, j, k, rprim, R, c)
+    @inbounds begin
+        b = gbase(gr)
+        er = R[b+IERAD, i, j, k]
+        # Divide rather than multiply by a reciprocal. The two differ in the
+        # last bit, and this kernel is memory-bound, so the two saved
+        # divisions buy nothing while the changed bits would make every
+        # radiation result differ from the pre-split code for no reason.
+        ce = c * er
+        rprim[b+IERAD, i, j, k] = er
+        rprim[b+IFRX, i, j, k] = R[b+IFRX, i, j, k] / ce
+        rprim[b+IFRY, i, j, k] = R[b+IFRY, i, j, k] / ce
+        rprim[b+IFRZ, i, j, k] = R[b+IFRZ, i, j, k] / ce
+    end
+    return nothing
 end
 
 """
@@ -399,21 +408,52 @@ function rad_fluxes!(flux::A, qL::A, qR::A, R::A, chat::Union{A,Nothing},
                      phys::RadiationPhysics{NG,MM,T},
                      ::Val{D}, g::CartesianGrid{T},
                      chiF::Union{A,Nothing}=nothing) where {NG,MM,T,A<:AbstractArray{T,4},D}
-    launch!(CPUThreads(), face_ranges(g, Val(D)), _rad_flux_cell!, flux, qL, qR, R, chat,
-            phys.c, phys.closure, g.dx[D], chiF, Val(D), Val(NG))
+    launch_groups!(CPUThreads(), face_ranges(g, Val(D)), _rad_flux_group!, Val(NG), flux, qL, qR,
+                   R, chat, phys.c, phys.closure, g.dx[D], chiF, Val(D))
     return nothing
 end
 
-# The body of `rad_fluxes!` for the face `(i, j, k)`, a kernel for `launch!`. Groups
-# are transported independently -- the M1 system couples them only through the
-# implicit source term -- so this is the single-group flux run NG times at an offset,
-# and `hll_radiation` never learns about groups. The fallback is a select of two
-# loaded states, not a branch, so that the loop over a row vectorises.
-@inline function _rad_flux_cell!(i, j, k, flux, qL, qR, R, chat, c::T, cl, dl::T, chiF,
-                                 ::Val{D}, ::Val{NG}) where {T,D,NG}
+# The transport right-hand side of a device, as `_fused_hydro_rhs!` (`tiling.jl`) is of the
+# gas: the fluxes of every active direction first, each kernel reconstructing as it reads
+# (`FaceStates`), then one divergence over the three. `fluxes` is three whole-grid arrays.
+# The numbers are those of the CPU's three sweeps, to the bit.
+function _fused_rad_rhs!(dR, prim, fluxes::NTuple{3,Any}, R, chat, phys::RadiationPhysics{NG,M,T},
+                         recon, g::CartesianGrid{T}, chiF, backend::AbstractBackend) where {NG,M,T}
+    g.active[1] && _fused_rad_fluxes!(backend, fluxes[1], prim, R, chat, phys, recon, Val(1), g, chiF)
+    g.active[2] && _fused_rad_fluxes!(backend, fluxes[2], prim, R, chat, phys, recon, Val(2), g, chiF)
+    g.active[3] && _fused_rad_fluxes!(backend, fluxes[3], prim, R, chat, phys, recon, Val(3), g, chiF)
+    launch_groups!(backend, interior_box(g), _rad_divergence_group!, Val(NG), dR, fluxes[1],
+                   fluxes[2], fluxes[3], ntuple(d -> one(T) / g.dx[d], Val(3)), Val(g.active[1]),
+                   Val(g.active[2]), Val(g.active[3]))
+    return nothing
+end
+
+@inline function _rad_divergence_group!(gr, i, j, k, dR, f1, f2, f3, invdx, a1, a2, a3)
+    rows(A) = GroupRows(A, gbase(gr))
+    _divergence3_cell!(i, j, k, rows(dR), rows(f1), rows(f2), rows(f3), invdx, a1, a2, a3,
+                       Val(NRAD), nothing)
+    return nothing
+end
+
+function _fused_rad_fluxes!(backend, flux, prim, R, chat, phys::RadiationPhysics{NG}, recon,
+                            ::Val{D}, g, chiF) where {NG,D}
+    launch_groups!(_sweep_backend(backend, Val(D)), face_ranges(g, Val(D)), _rad_flux_group!,
+                   Val(NG), flux, FaceStates{:L}(prim, recon, Val(D)),
+                   FaceStates{:R}(prim, recon, Val(D)), R, chat, phys.c, phys.closure, g.dx[D],
+                   chiF, Val(D))
+    return nothing
+end
+
+# The body of `rad_fluxes!` for group `gr` at the face `(i, j, k)`, a kernel for
+# `launch_groups!`. Groups are transported independently -- the M1 system couples them only
+# through the implicit source term -- so this is the single-group flux at an offset, and
+# `hll_radiation` never learns about groups. The fallback is a select of two loaded states,
+# not a branch, so that the loop over a row vectorises.
+@inline function _rad_flux_group!(gr, i, j, k, flux, qL, qR, R, chat, c::T, cl, dl::T, chiF,
+                                  ::Val{D}) where {T,D}
     e1, e2, e3 = _shift(Val(D))
     im, jm, km = i - e1, j - e2, k - e3
-    @inbounds for gr in 1:NG
+    @inbounds begin
         b = gbase(gr)
 
         erL = qL[b+IERAD, i, j, k]
@@ -476,28 +516,30 @@ end
 end
 
 """
-    scale_by_phi!(dR, chat, phys, grid)
+    scale_by_phi!(dR, chat, phys, grid; backend = CPUThreads())
 
 Multiply each interior cell's radiation right-hand side by its own reduction
 `chat_g/c`, group by group: the time-derivative form of a local reduced speed of
 light (see [`flux_form`](@ref)).
 """
 function scale_by_phi!(dR::AbstractArray{T,4}, chat::AbstractArray{T,4},
-                       phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T}) where {NG,M,T}
-    c = phys.c
-    ir = g.lo[1]:g.hi[1]
-    threaded_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]) do j, k
-        @inbounds for i in ir, gr in 1:NG
-            # A division, not a multiplication by 1/c: it is exactly one where
-            # chat = c, so a cell at phi = 1 runs the unmodified scheme bit for bit.
-            phi = chat[gr, i, j, k] / c
-            b = gbase(gr)
-            for n in IERAD:IFRZ
-                dR[b+n, i, j, k] *= phi
-            end
+                       phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T};
+                       backend::AbstractBackend=CPUThreads()) where {NG,M,T}
+    launch!(backend, interior_box(g), _scale_phi_cell!, dR, chat, phys.c, Val(NG))
+    return dR
+end
+
+@inline function _scale_phi_cell!(i, j, k, dR, chat, c, ::Val{NG}) where {NG}
+    @inbounds for gr in 1:NG
+        # A division, not a multiplication by 1/c: it is exactly one where
+        # chat = c, so a cell at phi = 1 runs the unmodified scheme bit for bit.
+        phi = chat[gr, i, j, k] / c
+        b = gbase(gr)
+        for n in IERAD:IFRZ
+            dR[b+n, i, j, k] *= phi
         end
     end
-    return dR
+    return nothing
 end
 
 """
@@ -530,10 +572,8 @@ smallest cell width (read by the fitting form), the reciprocal-width sum the CFL
 number is built from (the same one `radiation_timestep` forms), and the
 per-direction reciprocal widths, zero in an inactive direction.
 
-A free function because both callers capture the result in a threaded closure,
-and a variable assigned inside a loop in the enclosing scope would be boxed --
-every cell would then allocate. That is not hypothetical: written inline it cost
-54 bytes a cell.
+A free function because both callers need it, and the numbers go to their cell
+kernels as arguments.
 """
 @inline function _grid_scales(g::CartesianGrid{T}) where {T}
     dxmin = T(Inf)
@@ -588,7 +628,8 @@ bounded as if it beamed along every axis at once.
 end
 
 """
-    update_chiF!(chiF, U, eos, phys, grid, floors; bfield = nothing)
+    update_chiF!(chiF, U, eos, phys, grid, floors; bfield = nothing,
+                 backend = CPUThreads())
 
 Fill the per-cell, per-group flux absorption coefficient `rho kappa_F` over the
 whole array including ghost cells, for the wave-speed correction of
@@ -596,28 +637,28 @@ whole array including ghost cells, for the wave-speed correction of
 """
 function update_chiF!(chiF::AbstractArray{T,4}, U::AbstractArray{T,4}, eos::AbstractEOS,
                       phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T},
-                      floors::Floors{T}; bfield=nothing) where {NG,M,T}
+                      floors::Floors{T}; bfield=nothing,
+                      backend::AbstractBackend=CPUThreads()) where {NG,M,T}
     n1, n2, n3 = g.dims
-    op = phys.opacity
-    groups = phys.groups
-    rhomin = floors.rho
-    pmin = floors.pressure
-    threaded_jk(1:n2, 1:n3) do j, k
-        @inbounds for i in 1:n1
-            rho, Tgas = _cell_temperature(U, eos, i, j, k, rhomin, pmin, bfield)
-            kappa = group_opacities(op, groups, rho, Tgas)
-            for gr in 1:NG
-                kF = last(_limiter_opacities(op, groups, kappa, rho, Tgas, gr))
-                chiF[gr, i, j, k] = rho * kF
-            end
-        end
-    end
+    launch!(backend, (1:n1, 1:n2, 1:n3), _chiF_cell!, chiF, U, eos, phys, floors, bfield)
     return chiF
+end
+
+@inline function _chiF_cell!(i, j, k, chiF, U, eos, phys::RadiationPhysics{NG}, floors,
+                             bfield) where {NG}
+    op, groups = phys.opacity, phys.groups
+    rho, Tgas = _cell_temperature(U, eos, i, j, k, floors.rho, floors.pressure, bfield)
+    kappa = group_opacities(op, groups, rho, Tgas)
+    @inbounds for gr in 1:NG
+        kF = last(_limiter_opacities(op, groups, kappa, rho, Tgas, gr))
+        chiF[gr, i, j, k] = rho * kF
+    end
+    return nothing
 end
 
 """
     update_chat!(chat, U, R, eos, phys, grid, floors, dt; update_momentum = true,
-                 bfield = nothing, rhoA = nothing)
+                 bfield = nothing, rhoA = nothing, backend = CPUThreads())
 
 Fill the per-cell, per-group reduced speed of light `chat[g, i, j, k]` from the
 current state, over the *whole* array including ghost cells.
@@ -639,14 +680,15 @@ array was filled with `phys.chat` when the simulation was built and cannot
 change.
 """
 @inline update_chat!(chat, U, R, eos, phys, g, floors, dt; update_momentum::Bool=true,
-                     bfield=nothing, rhoA=nothing) =
+                     bfield=nothing, rhoA=nothing, backend::AbstractBackend=CPUThreads()) =
     _fill_chat!(chat, phys.chat_limiter, U, R, eos, phys, g, floors, dt, update_momentum, bfield,
-                rhoA)
+                rhoA, backend)
 
 @inline _fill_chat!(chat::AbstractArray{T,4}, ::ConstantChat, U::AbstractArray{T,4},
                     R::AbstractArray{T,4}, eos::AbstractEOS,
                     phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T},
-                    floors::Floors{T}, dt::T, ::Bool, bfield, rhoA) where {NG,M,T} = chat
+                    floors::Floors{T}, dt::T, ::Bool, bfield, rhoA,
+                    ::AbstractBackend) where {NG,M,T} = chat
 
 # The gas temperature of cell (i, j, k), with the same floors the coupling uses.
 @inline function _cell_temperature(U::AbstractArray{T,4}, eos, i, j, k,
@@ -709,64 +751,65 @@ function _fill_chat!(chat::AbstractArray{T,4}, lim::AbstractChatLimiter,
                      U::AbstractArray{T,4}, R::AbstractArray{T,4}, eos::AbstractEOS,
                      phys::RadiationPhysics{NG,M,T}, g::CartesianGrid{T},
                      floors::Floors{T}, dt::T, update_momentum::Bool,
-                     bfield, rhoA) where {NG,M,T}
+                     bfield, rhoA, backend::AbstractBackend) where {NG,M,T}
     n1, n2, n3 = g.dims
-    c = phys.c
-    phi0 = phys.chat / c
-    op = phys.opacity
-    cl = phys.closure
-    groups = phys.groups
-    arad = phys.a_rad
-
     # The bound is a statement about the step actually being taken, which is
     # `dt` here -- never the nominal CFL number, which a subcycled or
     # hydro-limited step may undershoot or overshoot.
     dxmin, _, inv3 = _grid_scales(g)
-    cdt = c * dt
-    rhomin = floors.rho
-    pmin = floors.pressure
-
-    threaded_jk(1:n2, 1:n3) do j, k
-        @inbounds for i in 1:n1
-            rho, Tgas = _cell_temperature(U, eos, i, j, k, rhomin, pmin, bfield)
-            # 4 a T^3 / (rho c_v): the radiation-to-gas heat capacity ratio that
-            # sets how much damping the coupling can supply (see StabilityBound).
-            hcap = 4 * arad * Tgas^3 / heat_capacity(eos, rho, Tgas)
-            kappa = group_opacities(op, groups, rho, Tgas)
-            # the gas inertia is rho + rho_A with a Boris correction (rho + 0 is rho)
-            rinert = update_momentum ?
-                     _radiation_inertia(cl, R, i, j, k, c, rho + _extra_inertia(rhoA, i, j, k, T),
-                                        NG) : zero(T)
-            if NG == 1 || per_group(lim)
-                for gr in 1:NG
-                    kP, kE, kF = _limiter_opacities(op, groups, kappa, rho, Tgas, gr)
-                    w = LocalCell(cdt, _signal_sum(cl, R, i, j, k, gr, c, inv3),
-                                  rho * kE, rho * kF, kE > 0 ? hcap * kP / kE : zero(T),
-                                  dxmin, rinert)
-                    chat[gr, i, j, k] = c * chat_factor(lim, phi0, w)
-                end
-            else
-                # The fitting form with `per_group = false`: one `phi` for the whole
-                # cell, from the most restrictive group (see [`per_group`](@ref)).
-                phi = one(T)
-                for gr in 1:NG
-                    kP, kE, kF = _limiter_opacities(op, groups, kappa, rho, Tgas, gr)
-                    w = LocalCell(cdt, _signal_sum(cl, R, i, j, k, gr, c, inv3),
-                                  rho * kE, rho * kF, kE > 0 ? hcap * kP / kE : zero(T),
-                                  dxmin, rinert)
-                    phi = min(phi, chat_factor(lim, phi0, w))
-                end
-                for gr in 1:NG
-                    chat[gr, i, j, k] = c * phi
-                end
-            end
-        end
-    end
+    launch!(backend, (1:n1, 1:n2, 1:n3), _chat_cell!, chat, lim, U, R, eos, phys, floors,
+            phys.c * dt, dxmin, inv3, Val(update_momentum), bfield, rhoA)
     return chat
 end
 
+# The limiter in one cell, for every group.
+@inline function _chat_cell!(i, j, k, chat, lim, U::AbstractArray{T,4}, R, eos,
+                             phys::RadiationPhysics{NG}, floors, cdt, dxmin, inv3, ::Val{UM},
+                             bfield, rhoA) where {T,NG,UM}
+    c = phys.c
+    phi0 = phys.chat / c
+    op, cl, groups = phys.opacity, phys.closure, phys.groups
+    rho, Tgas = _cell_temperature(U, eos, i, j, k, floors.rho, floors.pressure, bfield)
+    # 4 a T^3 / (rho c_v): the radiation-to-gas heat capacity ratio that
+    # sets how much damping the coupling can supply (see StabilityBound).
+    hcap = 4 * phys.a_rad * Tgas^3 / heat_capacity(eos, rho, Tgas)
+    kappa = group_opacities(op, groups, rho, Tgas)
+    # the gas inertia is rho + rho_A with a Boris correction (rho + 0 is rho)
+    rinert = UM ? _radiation_inertia(cl, R, i, j, k, c, rho + _extra_inertia(rhoA, i, j, k, T),
+                                     NG) : zero(T)
+    if NG == 1 || per_group(lim)
+        @inbounds for gr in 1:NG
+            w = _local_cell(op, cl, groups, kappa, rho, Tgas, R, i, j, k, gr, c, cdt, inv3, hcap,
+                            dxmin, rinert)
+            chat[gr, i, j, k] = c * chat_factor(lim, phi0, w)
+        end
+    else
+        # The fitting form with `per_group = false`: one `phi` for the whole
+        # cell, from the most restrictive group (see [`per_group`](@ref)).
+        phi = one(T)
+        for gr in 1:NG
+            w = _local_cell(op, cl, groups, kappa, rho, Tgas, R, i, j, k, gr, c, cdt, inv3, hcap,
+                            dxmin, rinert)
+            phi = min(phi, chat_factor(lim, phi0, w))
+        end
+        @inbounds for gr in 1:NG
+            chat[gr, i, j, k] = c * phi
+        end
+    end
+    return nothing
+end
+
+# What the limiter reads of group `gr` of a cell.
+@inline function _local_cell(op, cl, groups, kappa, rho, Tgas, R, i, j, k, gr, c, cdt, inv3, hcap,
+                             dxmin, rinert)
+    kP, kE, kF = _limiter_opacities(op, groups, kappa, rho, Tgas, gr)
+    return LocalCell(cdt, _signal_sum(cl, R, i, j, k, gr, c, inv3), rho * kE, rho * kF,
+                     kE > 0 ? hcap * kP / kE : zero(hcap), dxmin, rinert)
+end
+
 """
-    energy_exchange_dt(U, R, eos, phys, grid, xi, floors; bfield = nothing) -> dt
+    energy_exchange_dt(U, R, eos, phys, grid, xi, floors; bfield = nothing,
+                       backend = CPUThreads()) -> dt
 
 The longest substep at which every optically thick cell may run at `phi = 1`,
 `dt = xi / (c max_i [4 a_rad T^3 / (rho c_v) * sum_d sigma_d/dx_d])` minimised
@@ -787,27 +830,21 @@ cannot move.
 """
 function energy_exchange_dt(U::AbstractArray{T,4}, R::AbstractArray{T,4},
                             eos::AbstractEOS, phys::RadiationPhysics{NG,M,T},
-                            g::CartesianGrid{T}, xi::Real,
-                            floors::Floors{T}; bfield=nothing) where {NG,M,T}
-    c = phys.c
-    arad = phys.a_rad
-    cl = phys.closure
+                            g::CartesianGrid{T}, xi::Real, floors::Floors{T}; bfield=nothing,
+                            backend::AbstractBackend=CPUThreads()) where {NG,M,T}
     _, _, inv3 = _grid_scales(g)
-    rhomin = floors.rho
-    pmin = floors.pressure
+    rate = launch_reduce(max, zero(T), backend, interior_box(g), _exchange_rate_cell, U, R, eos,
+                         phys, floors, inv3, bfield)
+    return rate > 0 ? T(xi) / (phys.c * rate) : T(Inf)
+end
 
-    rate = reduce_max_jk(g.lo[2]:g.hi[2], g.lo[3]:g.hi[3], T) do j, k
-        local m = zero(T)
-        @inbounds for i in g.lo[1]:g.hi[1]
-            rho, Tgas = _cell_temperature(U, eos, i, j, k, rhomin, pmin, bfield)
-            hcap = 4 * arad * Tgas^3 / heat_capacity(eos, rho, Tgas)
-            s = zero(T)
-            for gr in 1:NG
-                s = max(s, _signal_sum(cl, R, i, j, k, gr, c, inv3))
-            end
-            m = max(m, hcap * s)
-        end
-        return m
+@inline function _exchange_rate_cell(i, j, k, U::AbstractArray{T,4}, R, eos,
+                                     phys::RadiationPhysics{NG}, floors, inv3, bfield) where {T,NG}
+    rho, Tgas = _cell_temperature(U, eos, i, j, k, floors.rho, floors.pressure, bfield)
+    hcap = 4 * phys.a_rad * Tgas^3 / heat_capacity(eos, rho, Tgas)
+    s = zero(T)
+    for gr in 1:NG
+        s = max(s, _signal_sum(phys.closure, R, i, j, k, gr, phys.c, inv3))
     end
-    return rate > 0 ? T(xi) / (c * rate) : T(Inf)
+    return hcap * s
 end

@@ -91,7 +91,7 @@ run!(sim; tmax = 0.2)
 
 The radiation has its own conditions, `radiation_boundaries`, which default to `boundaries`.
 
-On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. A callable struct that reads a table can run too: see [`FunctionBC`](reference/simulation.qmd#FunctionBC). `on_backend` refuses any other function that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit.
+On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. A callable struct that reads a table can run too: see [`FunctionBC`](reference/simulation.qmd#FunctionBC). `on_backend` refuses any other function that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit. The functions of radiation and photochemistry are called inside kernels too, and the same rules hold for them: a `UserOpacity`, a radiation `source` and the `emission` of `Photochemistry`.
 
 ### Units
 
@@ -281,7 +281,7 @@ run!(sim; tmax = 0.3)        # the free-fall time is 0.54
 phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
 ```
 
-The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
+The default solver keeps a potential, and the multigrid stops, at `reltol = 1e-5`. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
 
 The default, `solver = :auto`, skips the solve while the previous potential still meets the tolerance, and otherwise solves by fast Fourier transform. `solver = :fft` never skips. `solver = :multigrid` needs no FFTW; it is slower where the density changes much in a step (times in [Performance](performance.md#on-a-gpu)), and in 3D an isolated potential needs every `n` to be a multiple of 8 with it.
 
@@ -549,7 +549,7 @@ The same works for `AbstractEOS`, `AbstractLimiter`, `AbstractReconstruction`, `
 A particle type is a struct with a `name` and its parameters, a list of components, and the physics modules that act on it. A planet that gravitates like `Gravitating`, under its own name:
 
 ```julia
-using Honghu
+using Honghu, FFTW
 struct Planet <: Honghu.AbstractParticleType
     name::Symbol
 end

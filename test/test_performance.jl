@@ -337,30 +337,36 @@ end
     @test b32 < 4 * b16 + 200_000
 end
 
-@testset "chemistry step does not allocate per cell (backward Euler)" begin
+@testset "chemistry step does not allocate per cell" begin
     net = HydrogenIliev2(photon_energy=29.65 * Honghu.CGS.eV)
     rad = RadiationPhysics(c=Honghu.CGS.c_light, chat=1e-3 * Honghu.CGS.c_light,
                            a_rad=Honghu.CGS.a_rad, k_B=Honghu.CGS.k_B,
                            opacity=ConstantOpacity(0.0), beta_order=0)
-    sim = Simulation(n=(16, 16, 16), xhi=(1e21, 1e21, 1e21), hydro=false, radiation=rad,
-                     chemistry=Photochemistry(net; solver=BackwardEulerChem()))
-    m = species_masses(net)
-    set_initial_conditions!((x, y, z) -> (rho=1e-3 * m[1], T=100.0,
-                                          X=(0.99, 0.01m[2] / m[1], 0.01m[3] / m[1]), Erad=1e-12), sim)
-    @test bytes_per_cell(() -> Honghu.chemistry_step!(sim, 1e10, 0.0), sim) < 8.0
+    for solver in (RosenbrockChem(), BackwardEulerChem())
+        sim = Simulation(n=(16, 16, 16), xhi=(1e21, 1e21, 1e21), hydro=false, radiation=rad,
+                         chemistry=Photochemistry(net; solver))
+        m = species_masses(net)
+        set_initial_conditions!((x, y, z) -> (rho=1e-3 * m[1], T=100.0,
+                                              X=(0.99, 0.01m[2] / m[1], 0.01m[3] / m[1]), Erad=1e-12), sim)
+        @test bytes_per_cell(() -> Honghu.chemistry_step!(sim, 1e10, 0.0), sim) < 8.0
+        # ... nor the kernel of a device, whose scratch is on the stack
+        rw, ch, g = sim.rw, sim.chemistry, sim.grid
+        @test bytes_per_cell(() -> Honghu._chemistry_step!(Honghu.CPUSerial(), sim.U, sim.R, rw.chat, ch,
+                                                           nothing, rad, g, 1e10, 0.0), sim) < 8.0
+    end
 end
 
-@testset "chemistry step with the default RosenbrockChem: allocation is bounded" begin
+@testset "chemistry step with OrdinaryDiffEqChem: allocation is bounded" begin
     # The one hot path that is allowed to allocate per cell: the reused OrdinaryDiffEq
     # integrator allocates inside `reinit!` and `solve!` (~350 B per cell measured on this
-    # box), where `BackwardEulerChem` above allocates nothing. The bound is an upper limit,
+    # box), where the solvers above allocate nothing. The bound is an upper limit,
     # so a boxed closure or an integrator rebuilt per cell (~8 kB) still fails it.
     net = HydrogenIliev2(photon_energy=29.65 * Honghu.CGS.eV)
     rad = RadiationPhysics(c=Honghu.CGS.c_light, chat=1e-3 * Honghu.CGS.c_light,
                            a_rad=Honghu.CGS.a_rad, k_B=Honghu.CGS.k_B,
                            opacity=ConstantOpacity(0.0), beta_order=0)
     sim = Simulation(n=(16, 16, 16), xhi=(1e21, 1e21, 1e21), hydro=false, radiation=rad,
-                     chemistry=Photochemistry(net))
+                     chemistry=Photochemistry(net; solver=OrdinaryDiffEqChem()))
     m = species_masses(net)
     set_initial_conditions!((x, y, z) -> (rho=1e-3 * m[1], T=100.0,
                                           X=(0.99, 0.01m[2] / m[1], 0.01m[3] / m[1]), Erad=1e-12), sim)
@@ -399,6 +405,18 @@ end
     step!(s)
     @test bytes_per_cell(() -> (s.turbulence.amax = NaN; Honghu.timestep(s)), s) < 8.0
     @test per_pattern[2] / 32^3 < 8.0
+end
+
+@testset "a reduction through a type is not dispatched per cell" begin
+    # `launch_mapreduce(Int, ...)` kept `Int` as a `DataType`, so each cell of the radiation
+    # floors made a dynamic call, 20 times the cost of the floor itself. The result is then
+    # not inferred; it allocates nothing, so the allocation tests do not see it.
+    box = (1:4, 1:4, 1:4)
+    count = @inferred Honghu.launch_mapreduce(Int, +, 0, UInt8, Honghu.CPUSerial(), box,
+                                              (i, j, k) -> UInt8(i == j))
+    @test count == 16
+    @test isconcretetype(fieldtype(typeof(Honghu._Composed(Int, +)), :g)) ||
+          fieldtype(typeof(Honghu._Composed(Int, +)), :g) === Type{Int}
 end
 
 @testset "multigrid Poisson solve does not allocate per cell" begin

@@ -9,9 +9,10 @@
 # solves once after the step and kicks a full dt, Honghu kicks dt/2 before the
 # advance and dt/2 after it (Strang), around the user's `strang_sources`. A kick
 # leaves rho, and so phi, unchanged, so the density at the closing solve of one step
-# is the density at the opening kick of the next, and a step costs one solve: the
-# workspace keeps the density its phi was solved for and solves again only when the
-# density differs, bit for bit, whatever changed it.
+# is the density at the opening kick of the next, and a step costs one solve at most:
+# the workspace keeps the density its phi was solved for and solves again only when the
+# density differs, whatever changed it: bit for bit with `:fft` and `:multigrid`, by more
+# than the tolerance with `:auto`.
 #
 # A uniform external field, `Simulation(external_gravity = (gx, gy, gz))`, is kicked in
 # the same slots by the same update, added to -grad phi when there is self-gravity and
@@ -24,7 +25,7 @@
 # source, but it is not kicked.
 
 """
-    SelfGravity(; G, solver = :auto, reltol = 1e-5, abstol = 1e-5, maxorder = 3,
+    SelfGravity(; G, solver = :auto, reltol = 1e-5, abstol = 1e-5, maxorder,
                 warm_start = :auto)
 
 Self-gravity for [`Simulation`](@ref)`(gravity = SelfGravity(G = ...))`: the
@@ -52,7 +53,7 @@ to the tolerance. With isolated boundaries in 2D and 3D they differ by what Jame
 approximates in its boundary values as well, about 1e-5 of the potential for a smooth
 clump on 32 or 64 cells a side, however tight the tolerance (in 1D it is exact);
 and on the faces with `phi = 0` of a box periodic along some directions only, the FFT has
-the ghost cells of `maxorder = 2` whatever `maxorder` says. The FFT, and so the default,
+the ghost cells of `maxorder = 2`, so the two differ by the truncation error there. The FFT, and so the default,
 needs a package that supplies the transforms: on a GPU the device's own, which is loaded already;
 for a run on the CPU `using FFTW`, and `FFTW.set_num_threads(Threads.nthreads())` before the
 run, since FFTW uses one thread unless told otherwise.
@@ -68,7 +69,8 @@ the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver'
 share of the error at or below 10% of the truncation error on an isolated sphere
 (at most 0.2% up to `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
 does (`docs/tests-gravity.md`, "Cost of a solve"). `maxorder` is the polynomial order of the ghost cells on faces with
-`phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
+`phi = 0`: 2, 3 or 4 with the multigrid (3 unless given, AMReX's default), and 2 with the
+FFT, which refuses another. With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which
 makes a run restarted from a checkpoint repeat an uninterrupted one to the bit
 (the warm start repeats it to the solver tolerance; the potential is not saved).
@@ -90,10 +92,14 @@ struct SelfGravity{T<:AbstractFloat}
     solver::Symbol                      # :auto, :fft or :multigrid
 end
 
-function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::Integer=3,
-                     warm_start::Union{Bool,Symbol}=:auto, solver::Symbol=:auto)
+function SelfGravity(; G::Real, solver::Symbol=:auto, reltol::Real=1e-5, abstol::Real=1e-5,
+                     maxorder::Integer=solver === :multigrid ? 3 : 2,
+                     warm_start::Union{Bool,Symbol}=:auto)
     solver in (:multigrid, :fft, :auto) ||
         throw(ArgumentError("solver must be :auto, :fft or :multigrid, got :$solver"))
+    solver === :multigrid || maxorder == 2 ||
+        throw(ArgumentError("the FFT solves the equations of maxorder = 2 only, got maxorder = $maxorder: " *
+                            "choose SelfGravity(solver = :multigrid) for another order"))
     warm_start isa Bool || warm_start === :auto ||
         throw(ArgumentError("warm_start must be true, false or :auto, got :$warm_start"))
     (isfinite(G) && G > 0) || throw(ArgumentError("SelfGravity needs a positive, finite G, got $G"))

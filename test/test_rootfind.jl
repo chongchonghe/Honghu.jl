@@ -59,4 +59,30 @@ end
         run(1.0, 2.0, 2.0)
         @test minimum(@allocated(run(1.0, 2.0, 2.0)) for _ in 1:3) == 0
     end
+
+    # `BracketedCoupling` runs the method as a loop of Honghu's own, which a device kernel can
+    # hold (`src/brent.jl`). It is the library's to the bit: the same points in the same order,
+    # and the same root and final bracket.
+    @testset "the loop of a kernel is the library's method" begin
+        function traced_loop(f, lo, hi; abstol)
+            xs = Float64[]
+            g = (x, p) -> (push!(xs, x); f(x))
+            Honghu._bracketed_root(g, lo, hi, nothing, Brent(); abstol, maxiters=1000), xs
+        end
+        fs = (x -> x^2 - 2, x -> x^4 - 2, x -> exp(x) - 5, x -> x - 0.75, x -> cbrt(x - 1.1),
+              x -> 1e-12 * (x - 1.3)^3, x -> x < 1.2 ? -1.0 : 1.0, x -> 1.0 + x,
+              x -> x == 1.75 ? 0.0 : x - 2.0)
+        for f in fs, (lo, hi) in ((0.5, 4.0), (0.0, 1.5), (1.0, 2.0), (0.75, 9.0), (-3.0, 0.75)),
+            abstol in (1e-14, 1e-6, 0.1)
+
+            sol, xs = traced_solve(f, lo, hi, Brent(); abstol)
+            (u, left, right), ys = traced_loop(f, lo, hi; abstol)
+            @test (u, left, right) === (sol.u, sol.left, sol.right)
+            @test ys == xs
+        end
+        h(x, p) = x^2 - p
+        root(p) = Honghu._bracketed_root(h, 1.0, 2.0, p, Brent(); abstol=1e-12, maxiters=100)[1]
+        root(2.0)
+        @test minimum(@allocated(root(2.0)) for _ in 1:3) == 0
+    end
 end

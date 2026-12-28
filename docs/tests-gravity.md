@@ -253,8 +253,8 @@ The unit tests check:
 - a run with `:multigrid`, `:fft` and `:auto` giving the same state to the tolerance, and `:auto` solving exactly when the density has moved by more than the tolerance since the last solve, small changes adding up;
 - second-order convergence for every boundary order $p$, the sphere, the 2D disk, the 1D slab equal to its discrete Green's function sum, and a symmetric source giving a symmetric potential;
 - the kick changes only momentum and kinetic energy (density, scalars, field and pressure untouched), and on a periodic box conserves momentum to the solver's residual;
-- one solve per step, and a new one after any change of density between steps, a floor included;
-- a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one;
+- with `:multigrid` and `:fft`, one solve per step, and a new one after any change of density between steps, a floor included;
+- a restart from a checkpoint repeats an uninterrupted run to the bit with a cold start and to the tolerance with a warm one, `:auto` with a kept potential included;
 - the Jeans wave against linear theory, second order in time, and the collapsing sphere's centre against free fall;
 - the comparisons with Quokka of section 3, and allocation per cell in every new kernel;
 - the uniform external field: a uniform gas falls freely, $\mathbf u = \mathbf g t$, with its pressure untouched; with self-gravity the kick and the fields `:gx`, `:gy`, `:gz` are those of self-gravity plus $\mathbf g_{\rm ext}$, for the gas and for the particles; the errors of its construction;

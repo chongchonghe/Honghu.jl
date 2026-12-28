@@ -368,7 +368,7 @@ _uses_tiles(hw::HydroWorkspace, recon::AbstractReconstruction) =
     _uses_tiles(hw.tiling, recon, hw.backend)
 
 """
-    RadiationWorkspace{T}
+    RadiationWorkspace{T,A}
 
 Scratch arrays for the radiation sweeps and the IMEX stages.
 
@@ -379,17 +379,22 @@ a state (see [`update_chat!`](@ref)). It is filled with the constant
 [`ConstantChat`](@ref) limiter reads exactly the number it always did and never
 writes to it again.
 """
-struct RadiationWorkspace{T<:AbstractFloat}
-    prim::Array{T,4}
-    qL::Array{T,4}
-    qR::Array{T,4}
-    flux::Array{T,4}
-    dR::Array{T,4}
-    Rtmp::Array{T,4}
-    Utmp::Array{T,4}
-    chat::Array{T,4}
-    chiF::Array{T,4}
+struct RadiationWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4}}
+    prim::A
+    qL::A
+    qR::A
+    flux::A
+    dR::A
+    Rtmp::A
+    Utmp::A
+    chat::A
+    chiF::A
 end
+
+# The scratch where `backend` runs.
+_workspace_to(backend::AbstractBackend, rw::RadiationWorkspace) =
+    RadiationWorkspace(ntuple(i -> to_backend(backend, getfield(rw, i)),
+                              Val(fieldcount(RadiationWorkspace)))...)
 
 function RadiationWorkspace(g::CartesianGrid{T}, nrad::Integer=NRAD,
                             ng::Integer=nrad ÷ NRAD, nvar_gas::Integer=NHYDRO) where {T}
@@ -596,7 +601,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const hydro_enabled::Bool
     const nscalars::Int
     const U::A
-    const R::Array{T,4}
+    const R::A
     const B::MB
     const hw::HW
     const rw::RW
@@ -1003,6 +1008,7 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
     # set in host arrays, which are then copied there.
     eos = _map_tables(_host_array, sim.eos)
     U = _host_array(sim.U)
+    R = _host_array(sim.R)
     B = _host_field(sim.B)
     z0 = zero(T)
     ch = sim.chemistry
@@ -1065,21 +1071,23 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
             frac = planck_fractions(phys.groups, sqrt(sqrt(er / phys.a_rad)), phys.k_B)
             for gr in 1:ngroups(phys)
                 b = gbase(gr)
-                sim.R[b+IERAD, i, j, k] = er * frac[gr]
-                sim.R[b+IFRX, i, j, k] = fx * frac[gr]
-                sim.R[b+IFRY, i, j, k] = fy * frac[gr]
-                sim.R[b+IFRZ, i, j, k] = fz * frac[gr]
+                R[b+IERAD, i, j, k] = er * frac[gr]
+                R[b+IFRX, i, j, k] = fx * frac[gr]
+                R[b+IFRY, i, j, k] = fy * frac[gr]
+                R[b+IFRZ, i, j, k] = fz * frac[gr]
             end
         end
     end
     if U !== sim.U
         copyto!(sim.U, U)
+        has_radiation(sim) && copyto!(sim.R, R)
         has_mhd(sim) && foreach(copyto!, sim.B.b, B.b)
     end
     # Ghosts first: `enforce_state!` sweeps the whole array, and until the
     # boundary conditions have run the ghost cells hold uninitialised memory.
     _fill_gas_ghosts!(sim, sim.U, sim.t)
-    has_radiation(sim) && fill_ghosts!(sim.R, sim.radiation_boundaries, g, sim.t)
+    has_radiation(sim) && fill_ghosts!(sim.R, sim.radiation_boundaries, g, sim.t;
+                                       backend=sim.hw.backend)
     enforce_state!(sim)
     return sim
 end
@@ -1232,17 +1240,28 @@ Method-of-lines right-hand side of the M1 transport operator (the explicit part
 of the IMEX scheme). Repairs `R` in place first, so the state handed to the HLL
 solver always satisfies `E > 0` and `|F| < cE`.
 """
-function rad_rhs!(dR::Array{T,4}, R::Array{T,4}, sim::Simulation{T}, t::T) where {T}
+function rad_rhs!(dR::AbstractArray{T,4}, R::AbstractArray{T,4}, sim::Simulation{T}, t::T) where {T}
     g = sim.grid
-    fill_ghosts!(R, sim.radiation_boundaries, g, t)
-    sim.diag.floors_rad += enforce_rad_floors!(R, sim.radiation, g, sim.floors)
-    rad_cons2prim!(sim.rw.prim, R, sim.radiation, g)
+    rw = sim.rw
+    backend = sim.hw.backend
+    fill_ghosts!(R, sim.radiation_boundaries, g, t; backend)
+    sim.diag.floors_rad += enforce_rad_floors!(R, sim.radiation, g, sim.floors; backend)
+    rad_cons2prim!(rw.prim, R, sim.radiation, g; backend)
     dfirst = findfirst(g.active)       # overwrites `dR`, as in `hydro_rhs!`
-    dfirst === nothing && threaded_fill!(dR, zero(T))
-    g.active[1] && _rad_sweep!(dR, R, sim, Val(1), dfirst == 1)
-    g.active[2] && _rad_sweep!(dR, R, sim, Val(2), dfirst == 2)
-    g.active[3] && _rad_sweep!(dR, R, sim, Val(3), dfirst == 3)
-    _sweep_chat(sim) === nothing && scale_by_phi!(dR, sim.rw.chat, sim.radiation, g)
+    if dfirst === nothing
+        fill!(dR, zero(T))             # a single cell, no ghosts
+    elseif _fuses_faces(backend)
+        # a device: every direction's fluxes, then one divergence (`_check_device` has
+        # made sure that the reconstruction has a cell kernel)
+        _fused_rad_rhs!(dR, rw.prim, (rw.flux, rw.qL, rw.qR), R, _sweep_chat(sim), sim.radiation,
+                        sim.radiation_reconstruction, g,
+                        sim.radiation.wavespeed_correction ? rw.chiF : nothing, backend)
+    else
+        g.active[1] && _rad_sweep!(dR, R, sim, Val(1), dfirst == 1)
+        g.active[2] && _rad_sweep!(dR, R, sim, Val(2), dfirst == 2)
+        g.active[3] && _rad_sweep!(dR, R, sim, Val(3), dfirst == 3)
+    end
+    _sweep_chat(sim) === nothing && scale_by_phi!(dR, rw.chat, sim.radiation, g; backend)
     return dR
 end
 
@@ -1310,34 +1329,37 @@ end
 @inline _stage_chat!(sim::Simulation, U, R, dt, t) =
     _stage_chat!(sim, sim.radiation.chat_limiter, U, R, dt, t)
 
-function _stage_chat!(sim::Simulation{T}, ::ConstantChat, U::Array{T,4}, R::Array{T,4},
-                      dt::T, t::T) where {T}
+function _stage_chat!(sim::Simulation{T}, ::ConstantChat, U::AbstractArray{T,4},
+                      R::AbstractArray{T,4}, dt::T, t::T) where {T}
     sim.radiation.wavespeed_correction || return nothing
     _fill_gas_ghosts!(sim, U, t)
-    update_chiF!(sim.rw.chiF, U, sim.eos, sim.radiation, sim.grid, sim.floors; bfield=sim.B)
+    update_chiF!(sim.rw.chiF, U, sim.eos, sim.radiation, sim.grid, sim.floors; bfield=sim.B,
+                 backend=sim.hw.backend)
     return nothing
 end
 
 # The flux absorption coefficient of the wave-speed correction for one stage,
 # from the state that stage transports.
-function _stage_chiF!(sim::Simulation{T}, U::Array{T,4}, t::T) where {T}
+function _stage_chiF!(sim::Simulation{T}, U::AbstractArray{T,4}, t::T) where {T}
     sim.radiation.wavespeed_correction || return nothing
     _fill_gas_ghosts!(sim, U, t)
-    update_chiF!(sim.rw.chiF, U, sim.eos, sim.radiation, sim.grid, sim.floors; bfield=sim.B)
+    update_chiF!(sim.rw.chiF, U, sim.eos, sim.radiation, sim.grid, sim.floors; bfield=sim.B,
+                 backend=sim.hw.backend)
     return nothing
 end
 
-function _stage_chat!(sim::Simulation{T}, ::AbstractChatLimiter, U::Array{T,4},
-                      R::Array{T,4}, dt::T, t::T) where {T}
+function _stage_chat!(sim::Simulation{T}, ::AbstractChatLimiter, U::AbstractArray{T,4},
+                      R::AbstractArray{T,4}, dt::T, t::T) where {T}
     g = sim.grid
     # The limiter is evaluated in ghost cells as well, so that the transport
     # step has a value on both sides of every interface bounding the domain.
     # `rad_rhs!` fills `R`'s ghosts again a moment later, which costs one
     # boundary sweep and keeps the ordering here independent of what it does.
     _fill_gas_ghosts!(sim, U, t)
-    fill_ghosts!(R, sim.radiation_boundaries, g, t)
+    fill_ghosts!(R, sim.radiation_boundaries, g, t; backend=sim.hw.backend)
     update_chat!(sim.rw.chat, U, R, sim.eos, sim.radiation, g, sim.floors, dt;
-                 update_momentum=sim.hydro_enabled, bfield=sim.B, rhoA=_rad_inertia(sim))
+                 update_momentum=sim.hydro_enabled, bfield=sim.B, rhoA=_rad_inertia(sim),
+                 backend=sim.hw.backend)
     return nothing
 end
 
@@ -1368,24 +1390,25 @@ function imex_substep!(sim::Simulation{T}, dt::T, t::T) where {T}
     phys = sim.radiation
     fl = sim.floors
     upd = sim.hydro_enabled
+    backend = sim.hw.backend
 
     # --- stage 2: U(2) = U^n + dt Aex21 s(U^n), then implicit coupling -------
     _stage_chat!(sim, sim.U, sim.R, dt, t)
     rad_rhs!(rw.dR, sim.R, sim, t)
     combine!(rw.Rtmp, one(T), sim.R, zero(T), sim.R, T(IMEX_AEX_21) * dt, rw.dR, g,
-             nradvars(sim.radiation))
-    threaded_copyto!(rw.Utmp, sim.U)
+             nradvars(sim.radiation); backend)
+    _copyto!(backend, rw.Utmp, sim.U)
     # The transport stage's state goes to the solve as it is: the flux of a thick
     # cell at a large local CFL number is turned into the diffusion flux by the
     # solve, and a negative energy is absorbed by it (see floor_rad_energy!).
     d = sim.diag
     d.floors_presolve += floor_rad_energy!(rw.Rtmp, rw.Utmp, rw.chat, phys, g, fl;
-                                           bfield=sim.B)
+                                           bfield=sim.B, backend)
     s1 = radiation_source_step!(rw.Utmp, rw.Rtmp, rw.chat, sim.eos, phys, g,
                                 T(IMEX_AIM_22) * dt,
                                 sim.source, t + dt, fl; update_momentum=upd, bfield=sim.B,
-                                rhoA=_rad_inertia(sim))
-    d.repairs_postsolve += amend_rad_state!(rw.Rtmp, phys, g, fl)
+                                rhoA=_rad_inertia(sim), backend)
+    d.repairs_postsolve += amend_rad_state!(rw.Rtmp, phys, g, fl; backend)
 
     # --- stage 3: Shu-Osher combination + implicit coupling ------------------
     # Same `chat` as stage 2; only the wave-speed correction's `chiF` follows
@@ -1393,14 +1416,15 @@ function imex_substep!(sim::Simulation{T}, dt::T, t::T) where {T}
     _stage_chiF!(sim, rw.Utmp, t + dt)
     rad_rhs!(rw.dR, rw.Rtmp, sim, t + dt)
     combine!(sim.R, T(1 - IMEX_ALPHA), sim.R, T(IMEX_ALPHA), rw.Rtmp,
-             T(IMEX_AEX_32) * dt, rw.dR, g, nradvars(sim.radiation))
-    combine_gas!(sim.U, T(IMEX_ALPHA), rw.Utmp, g; bfield=sim.B)
-    d.floors_presolve += floor_rad_energy!(sim.R, sim.U, rw.chat, phys, g, fl; bfield=sim.B)
+             T(IMEX_AEX_32) * dt, rw.dR, g, nradvars(sim.radiation); backend)
+    combine_gas!(sim.U, T(IMEX_ALPHA), rw.Utmp, g; bfield=sim.B, backend)
+    d.floors_presolve += floor_rad_energy!(sim.R, sim.U, rw.chat, phys, g, fl; bfield=sim.B,
+                                           backend)
     s2 = radiation_source_step!(sim.U, sim.R, rw.chat, sim.eos, phys, g,
                                 T(IMEX_AIM_33) * dt,
                                 sim.source, t + dt, fl; update_momentum=upd, bfield=sim.B,
-                                rhoA=_rad_inertia(sim))
-    d.repairs_postsolve += amend_rad_state!(sim.R, phys, g, fl)
+                                rhoA=_rad_inertia(sim), backend)
+    d.repairs_postsolve += amend_rad_state!(sim.R, phys, g, fl; backend)
     return s1 + s2
 end
 
@@ -1421,7 +1445,8 @@ total, so one call covers all of them.
 """
 function advance_radiation!(sim::Simulation{T}, dt::T) where {T}
     if sim.chemistry !== nothing && sim.hydro_enabled
-        sim.diag.floors_scalar += enforce_scalar_floors!(sim.U, sim.grid, sim.nscalars, true)
+        sim.diag.floors_scalar += enforce_scalar_floors!(sim.U, sim.grid, sim.nscalars, true;
+                                                         backend=sim.hw.backend)
     end
     dtr = _rad_dt(sim)
     nsub = max(1, ceil(Int, dt / dtr))
@@ -1436,7 +1461,7 @@ function advance_radiation!(sim::Simulation{T}, dt::T) where {T}
             # band's energy and flux, so the state is repaired once more afterwards.
             _record!(sim.diag, chemistry_step!(sim, dts, tt))
             sim.diag.repairs_postsolve += amend_rad_state!(sim.R, sim.radiation, sim.grid,
-                                                           sim.floors)
+                                                           sim.floors; backend=sim.hw.backend)
         end
         tt += dts
     end
@@ -1461,7 +1486,7 @@ function _rad_dt(sim::Simulation, lim::StabilityBound)
     dt = radiation_timestep(sim.radiation, sim.grid, sim.cfl_radiation)
     lim.energy_step || return dt
     dtE = energy_exchange_dt(sim.U, sim.R, sim.eos, sim.radiation, sim.grid, lim.xi,
-                             sim.floors; bfield=sim.B)
+                             sim.floors; bfield=sim.B, backend=sim.hw.backend)
     # Never below the step of the unreduced scheme: there `phi = 1` is stable in
     # every cell, so a shorter step would cost more than not reducing at all --
     # which a strongly radiation-dominated cell would otherwise ask for.
@@ -1725,7 +1750,7 @@ function enforce_state!(sim::Simulation)
         n += m
     end
     if has_radiation(sim)
-        m = amend_rad_state!(sim.R, sim.radiation, sim.grid, sim.floors)
+        m = amend_rad_state!(sim.R, sim.radiation, sim.grid, sim.floors; backend=sim.hw.backend)
         sim.diag.floors_rad += m
         n += m
     end
@@ -1735,7 +1760,7 @@ end
 """
     on_backend(sim, backend) -> Simulation
 
-A copy of `sim` whose hydrodynamic state and scratch live where `backend` runs:
+A copy of `sim` whose state and scratch live where `backend` runs:
 `on_backend(sim, KABackend(ROCBackend()))` puts them on an AMD GPU as
 `ROCArray`s (with `using AMDGPU, KernelAbstractions`), and
 `on_backend(sim, CPUThreads())` brings them back to host `Array`s, to index the
@@ -1760,47 +1785,28 @@ The output ([`run!`](@ref) with `outdir`, [`write_vtk`](@ref), [`save_checkpoint
 ([`field`](@ref), [`primitives`](@ref), [`conserved_totals`](@ref), ...) take a simulation
 on a device as they take one on the host: they copy what they need, and return host arrays.
 
-A step on the device runs every pass of the hydrodynamic step as a cell kernel
-through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
-conversion, the sweeps, the stage update and the time step, with no copy to the
-host but the floor count, the time step and the cooling's work counts; with
-self-gravity the host also reads whether the density changed (once per kick) and the
-residual norm after every V-cycle, and solves the multigrid's bottom level itself,
-its right-hand side copied over and the answer back (the FFT solver has neither: it reads
-norms of the source and its mean, once per solve). Without cooling, self-gravity
-or a [`DualEnergy`](@ref) the state is that of a CPU run with `flush_subnormals = false` to
-the bit. The entropy of a `DualEnergy` takes the device's own `^`, so to round-off. With
-cooling the device's `log1p` and `^` are its own and differ from Julia's in the last
-bit: [`ExactCooling`](@ref) turns that into round-off, while
-[`HeunEulerCooling`](@ref) can take another substep sequence, a difference of its
-own error tolerance. It covers the
-hydrodynamics (PCM, or PLM or PPM with or without shock flattening; HLLC or LLF;
-`DualEnergy`; `Periodic`, `Outflow`, `Reflecting`, [`Fixed`](@ref) or [`FunctionBC`](@ref)
-boundaries; mass scalars; a user source given as a [`CellSource`](@ref)), ideal MHD
-with constrained transport (`HLLD`, `LLFMHD` or `HLLMHD`; the field's ghost faces,
-the EMFs, the induction update and `divergence_b` included), self-gravity (the
-multigrid solver, James's method for isolated boundaries, the FFT solver with the
-device's own transforms, and the kicks, its norms
-and mean the device's own reductions, so that the potential agrees with the CPU's
-to the solver's tolerance rather than to the bit) and a uniform `external_gravity`,
-gravitating particles (`Gravitating`: their vectors move to the device, and the
-drift, kicks, boundaries, time step and cloud-in-cell deposit run there, the deposit
-by atomic adds, so to round-off rather than to the bit; the copy's particles are its
-own, not `sim`'s) and sinks (`Sink`: accretion as kernels over the cells of each
-sink's zone, the requests of overlapping zones added atomically and the sums over a
-zone the device's reductions, so to round-off rather than to the bit, and the
-formation scan as a cell kernel), with `IdealGas` or [`TabulatedEOS`](@ref), whose table moves with
-the state, with radiative [`Cooling`](@ref) (`cooling_step!` a cell kernel, the table
-of a [`ResampledCooling`](@ref) moved with the state), and with any of the Boris
-corrections (`GlobalBoris`, `AdaptiveBoris`, `RempelBoris`: the inertia of the step,
-the two-inertia solvers and the step's bound), and with supernova feedback
-([`MassiveStar`](@ref): a kernel gathers each exploding star's block of cells, the
-host computes the deposit from it, and a kernel over the touched cells applies it, so
-the deposit is the CPU's to the bit), and refuses a simulation with anything else:
-radiation, chemistry, a reconstruction
-without a cell kernel, a user source given as a function of the simulation, a
-boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
-a `FunctionBC` whose function a kernel cannot take ([`FunctionBC`](@ref) says which can).
+A step on the device runs every pass as a kernel through [`launch!`](@ref) and
+[`launch_reduce`](@ref), and copies to the host only what the step decides on (the time
+step, the counts of [`Diagnostics`](@ref), a residual norm). Every module runs there: the
+hydrodynamics with or without a [`DualEnergy`](@ref), ideal MHD and its Boris corrections,
+M1 radiation (grey or multigroup, with dust), photochemistry, radiative cooling,
+self-gravity and an external field, turbulence driving, gravitating particles, sinks and
+supernova feedback. A table (of a [`TabulatedEOS`](@ref), a [`ResampledCooling`](@ref), an
+opacity or a boundary) moves with the state.
+
+The kernels are the CPU's. A hydrodynamic or MHD state is that of a CPU run with
+`flush_subnormals = false` to the bit. It agrees to round-off where the device's own `exp`,
+`log` or `^`, reductions or atomic adds enter (`DualEnergy`, cooling, radiation, particles,
+sinks), and to the solver's tolerance where round-off decides when an iteration stops or how long a
+substep is (self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)). The FFT solver of
+self-gravity takes the device's own transforms.
+
+What a kernel cannot run is refused, by name: a user source given as a function of the
+simulation (pass a [`CellSource`](@ref)), a boundary condition of the user's own without a
+kernel, a function that is not `isbits` ([`FunctionBC`](@ref) says which are),
+[`AdaptiveCoupling`](@ref) and the other coupling options that call a library's solver, and
+[`OrdinaryDiffEqChem`](@ref).
+
 On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
@@ -1818,16 +1824,21 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     # the particles move with the gas, their mesh with self-gravity's
     particles = map(ps -> _particle_set_to(backend, ps), sim.particles)
     mv(A) = to_backend(backend, A)
+    # the radiation's state and scratch; the chemistry's workspaces are one per row of cells
+    # on the CPU, and none on a device, whose kernels hold their own
+    rw = sim.rw === nothing ? nothing : _workspace_to(backend, sim.rw)
+    cw = host && sim.chemistry !== nothing ?
+         chem_row_workspaces(sim.chemistry, T, g.n[2] * g.n[3]) : nothing
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
                          hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid),
                          _dual_to(backend, hw.dual))
-    return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
+    return Simulation(g, _tables_to(backend, sim.eos), _tables_to(backend, sim.radiation), sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
-                      _tables_to(backend, sim.boundaries), sim.radiation_boundaries, sim.source, sim.strang_sources,
+                      _tables_to(backend, sim.boundaries), _tables_to(backend, sim.radiation_boundaries), sim.source, sim.strang_sources,
                       _tables_to(backend, sim.cooling), _turbulence_to(backend, sim.turbulence, g), sim.chemistry, sim.dual_energy, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
-                      sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
+                      mv(sim.R), B, nhw, rw, cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
                       sim.flush_subnormals, deepcopy(sim.run), sim.t, sim.dt, sim.step)
@@ -1835,15 +1846,15 @@ end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling, turbulence driving and supernova feedback alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), radiation, photochemistry, gravity, gravitating particles, sinks, radiative cooling, turbulence driving and supernova feedback; " *
                                    "this simulation has $what"))
-    has_radiation(sim) && no("radiation")
+    has_radiation(sim) && _check_radiation_device(no, sim)
     for ps in values(sim.particles), m in _physics(ps)
         _runs_on_device(m) ||
             no("particles :$(ps.name) of $(nameof(typeof(ps.type))), whose $(_device_name(m)) " *
                "runs on the CPU only")
     end
-    sim.chemistry === nothing || no("chemistry")
+    sim.chemistry === nothing || _check_chemistry_device(no, sim.chemistry)
     # a user source runs in a cell kernel only as a `CellSource`
     src = sim.strang_sources
     src === nothing || src isa CellSource ||
@@ -1862,9 +1873,15 @@ function _check_device(sim::Simulation)
            "it is not isbits once its tables are moved (`_map_tables`, `_kernel_form`)")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
+    _check_device_boundaries(no, sim, sim.boundaries, nhydrovars(sim))
+    return nothing
+end
+
+# The boundary conditions of a state of `nrows` rows, the gas or the radiation.
+function _check_device_boundaries(no, sim::Simulation, boundaries::Boundaries, nrows::Int)
     for d in 1:3, side in 1:2
         sim.grid.active[d] || continue
-        bc = facebc(sim.boundaries, d, side)
+        bc = facebc(boundaries, d, side)
         bc isa Union{Periodic,Outflow,Reflecting,Fixed,FunctionBC} ||
             no("a $(nameof(typeof(bc))) boundary, which has no cell kernel (a FunctionBC does)")
         bc isa FunctionBC || continue
@@ -1877,11 +1894,56 @@ function _check_device(sim::Simulation)
         isbits(bc) && continue
         g = sim.grid
         cell = ntuple(e -> e != d ? 1 : side == 1 ? g.lo[d] - g.ng[d] : g.hi[d] + 1, 3)
-        _check_rows(_tables_to(CPUThreads(), bc), nhydrovars(sim), g, cell, sim.t)
+        _check_rows(_tables_to(CPUThreads(), bc), nrows, g, cell, sim.t)
     end
     return nothing
 end
 
+# The group vectors (`SVec`) of the coupling are built from their entries as arguments, and
+# past 32 of those Julia collects them in an array, which a kernel cannot.
+const _MAX_DEVICE_GROUPS = 32
+
+# What the radiation module reads in a kernel: its physics, its source and its boundaries.
+function _check_radiation_device(no, sim::Simulation)
+    phys = sim.radiation
+    ngroups(phys) <= _MAX_DEVICE_GROUPS ||
+        no("$(ngroups(phys)) radiation groups; a device kernel takes at most $_MAX_DEVICE_GROUPS")
+    # the coupling solver of a multigroup or a dusty run; the grey driver has its own
+    if !(ngroups(phys) == 1 && phys.dust isa NoDust)
+        c = phys.coupling
+        _runs_on_device(c) ||
+            no("the matter-radiation coupling $(nameof(typeof(c)))$(_coupling_detail(c)), which " *
+               "runs on the CPU only; a device takes BracketedCoupling with its default " *
+               "root-finder, Brent(), or QuokkaCoupling with ArrowheadSolve()")
+    end
+    _device_ready(phys) ||
+        no("the opacity $(nameof(typeof(phys.opacity))) or another part of its radiation physics " *
+           "that a device kernel cannot take: it is not isbits once its tables are moved " *
+           "(`_map_tables`, `_kernel_form`)")
+    isbits(sim.source) ||
+        no("a radiation source (`source`) whose function is not isbits, which a device kernel " *
+           "cannot take")
+    has_tiled_method(sim.radiation_reconstruction) ||
+        no("the radiation reconstruction $(nameof(typeof(sim.radiation_reconstruction))), which " *
+           "has no cell kernel")
+    _check_device_boundaries(no, sim, sim.radiation_boundaries, nradvars(phys))
+    return nothing
+end
+_coupling_detail(c::BracketedCoupling) = " with the root-finder $(nameof(typeof(c.root_finder)))"
+_coupling_detail(c::QuokkaCoupling) = " with $(nameof(typeof(c.linsolve)))"
+_coupling_detail(::AbstractCoupling) = ""
+
+function _check_chemistry_device(no, ch::Photochemistry)
+    _runs_on_device(ch.solver) ||
+        no("the chemistry solver $(nameof(typeof(ch.solver))), which runs on the CPU only; a device " *
+           "takes RosenbrockChem, the default, or BackwardEulerChem")
+    isbits(ch.network) ||
+        no("the network $(nameof(typeof(ch.network))), which is not isbits: a device kernel cannot take it")
+    isbits(ch.emission) ||
+        no("a photon source (`emission`) whose function is not isbits, which a device kernel " *
+           "cannot take")
+    return nothing
+end
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
          outdir = nothing, basename = "data", output_precision = eltype(sim),
@@ -2102,16 +2164,30 @@ function conserved_totals(sim::Simulation{T}) where {T}
      energy_total=(egas + erad) * dV, scalars=scalars .* dV)
 end
 
-# The same as one reduction on the device, where there is no radiation (`_check_device`).
+# The same as one reduction on the device for the gas, and one for the radiation.
 function _conserved_totals_device(sim::Simulation{T}) where {T}
     N = nhydrovars(sim)
-    s = launch_reduce(_tadd, ntuple(_ -> zero(T), N), sim.hw.backend, interior_box(sim.grid),
-                      _state_rows, sim.U, Val(N)) .* cellvolume(sim.grid)
+    dV = cellvolume(sim.grid)
+    box = interior_box(sim.grid)
+    s = launch_reduce(_tadd, ntuple(_ -> zero(T), N), sim.hw.backend, box, _state_rows, sim.U,
+                      Val(N)) .* dV
+    erad = has_radiation(sim) ?
+           launch_reduce(+, zero(T), sim.hw.backend, box, _erad_cell, sim.R,
+                         Val(ngroups(sim.radiation))) * dV : zero(T)
     return (mass=s[IRHO], momentum=(s[IMX], s[IMY], s[IMZ]), energy_gas=s[IEGAS],
-            energy_rad=zero(T), energy_total=s[IEGAS],
+            energy_rad=erad, energy_total=s[IEGAS] + erad,
             scalars=T[s[scalar_index(q)] for q in 1:sim.nscalars])
 end
 @inline _state_rows(i, j, k, U, nv) = _load_rows(U, nv, i, j, k)
+
+# The radiation energy density of a cell, summed over its groups.
+@inline function _erad_cell(i, j, k, R::AbstractArray{T}, ::Val{NG}) where {T,NG}
+    er = zero(T)
+    @inbounds for gr in 1:NG
+        er += R[gbase(gr)+IERAD, i, j, k]
+    end
+    return er
+end
 
 """
     primitives(sim)
@@ -2143,25 +2219,22 @@ is wrong in partially ionized gas; otherwise it is the equation of state's.
 function gas_temperature(sim::Simulation{T}) where {T}
     g = sim.grid
     ch = sim.chemistry
+    dst = similar(sim.U, T, g.n...)
     if ch === nothing
-        dst = similar(sim.U, T, g.n...)
         launch!(sim.hw.backend, interior_box(g), _temperature_cell!, dst, sim.U, sim.eos, sim.B, g.ng)
-        return _host_array(dst)
+    else
+        launch!(sim.hw.backend, interior_box(g), _network_temperature_cell!, dst, sim.U, ch.network,
+                sim.B, g.ng)
     end
-    # the network's temperature: with chemistry, which runs on the CPU only
-    out = Array{T,3}(undef, g.n...)
-    net = ch.network
-    n = Vector{T}(undef, nspecies(net))
-    @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-        ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
-        u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
-        for s in 1:nspecies(net)
-            n[s] = sim.U[scalar_index(s), ii, jj, kk] / species_mass(net, s)
-        end
-        out[i, j, k] = network_temperature(net, n,
-                                           internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
-    end
-    out
+    return _host_array(dst)
+end
+
+@inline function _network_temperature_cell!(i, j, k, out, U, net, B, ng)
+    u = getstate(U, Val(NHYDRO), i, j, k)
+    n = ntuple(s -> @inbounds(U[scalar_index(s), i, j, k]) / species_mass(net, s), Val(nspecies(net)))
+    @inbounds out[i-ng[1], j-ng[2], k-ng[3]] =
+        network_temperature(net, n, internal_energy(u) - magnetic_energy(B, i, j, k))
+    return nothing
 end
 
 @inline function _temperature_cell!(i, j, k, out, U, eos, B, ng)
@@ -2174,22 +2247,23 @@ end
 """
     radiation_temperature(sim)
 
-A fresh `(nx, ny, nz)` array of radiation temperatures `(E_rad / a_rad)^(1/4)`.
+A fresh `(nx, ny, nz)` array of radiation temperatures `(E_rad / a_rad)^(1/4)`, with
+`E_rad` the sum over the frequency groups.
 """
 function radiation_temperature(sim::Simulation{T}) where {T}
     has_radiation(sim) || throw(ArgumentError("radiation is not enabled"))
     g = sim.grid
-    arad = sim.radiation.a_rad
-    out = Array{T,3}(undef, g.n...)
-    @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-        # The radiation temperature is set by the *total* energy density: the
-        # Planck fractions sum to one, so a_rad T^4 is the sum over groups.
-        # Reading group 1 alone would report the temperature of one bin.
-        er = zero(T)
-        for gr in 1:ngroups(sim.radiation)
-            er += sim.R[gbase(gr)+IERAD, i+g.ng[1], j+g.ng[2], k+g.ng[3]]
-        end
-        out[i, j, k] = sqrt(sqrt(max(er, zero(T)) / arad))
-    end
-    out
+    dst = similar(sim.R, T, g.n...)
+    launch!(sim.hw.backend, interior_box(g), _rad_temperature_cell!, dst, sim.R, sim.radiation.a_rad,
+            g.ng, Val(ngroups(sim.radiation)))
+    return _host_array(dst)
+end
+
+# The radiation temperature is set by the *total* energy density: the Planck fractions sum
+# to one, so a_rad T^4 is the sum over groups. Reading group 1 alone would report the
+# temperature of one bin.
+@inline function _rad_temperature_cell!(i, j, k, out, R::AbstractArray{T}, arad, ng, nv::Val) where {T}
+    er = _erad_cell(i, j, k, R, nv)
+    @inbounds out[i-ng[1], j-ng[2], k-ng[3]] = sqrt(sqrt(max(er, zero(T)) / arad))
+    return nothing
 end

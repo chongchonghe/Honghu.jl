@@ -3,6 +3,7 @@ paths:
   - "src/source_terms.jl"
   - "src/coupling*.jl"
   - "src/newton.jl"
+  - "src/brent.jl"
   - "src/dust.jl"
   - "src/opacity.jl"
   - "src/planck.jl"
@@ -29,6 +30,8 @@ paths:
 - `J11 = -big`, not `-Inf`, when `tau <= 0`: `Inf` in the 2×2 solve gives `NaN`.
 - Floors move energy between `Eint` and `Erad`, so the total is conserved.
 
+Every loop of the module is a cell kernel launched on `backend`, for the CPU and a device alike; `test/test_portable_radiation.jl` and `test/amdgpu/radiation_gpu.jl` compare them. A solver that a device takes says so in `_runs_on_device`.
+
 Any change here must keep two tests passing: `matter_coupling` at `kappa = 1e9` (a step 1e8 coupling times long) and `radhydro_shock`, the Lowrie & Edwards Mach 3 radiative shock, the sensitive one: its Zel'dovich spike appears only if the velocity-dependent coupling, the implicit solve and the shock capturing are all right together.
 
 ## The multigroup coupling solvers
@@ -36,7 +39,7 @@ Any change here must keep two tests passing: `matter_coupling` at `kappa = 1e9` 
 `NG >= 2` packs each cell into a `CouplingState` and hands it to an `AbstractCoupling` (`coupling.jl`, `coupling_solvers.jl`, `coupling_ode.jl`, whose headers and docstrings hold the reasoning; `docs/radiation.md` the method). These solvers carry `dkappa/dT`, so their Jacobians are exact.
 
 - **`coupling_coefficients` is the single source of truth**: the per-group emission rate `rho kappa_P B` and absorption coefficient `rho kappa_E` (with `coupling_coefficients_dT`). `coupling_rhs` / `coupling_jacobian` (for `AdaptiveCoupling`) and `group_energies` / `energy_balance` (for the one-step solvers) are built from it. It is that pair, not a rate, because eliminating the group block needs the form `emission - absorption * E_g`.
-- **`BracketedCoupling` is the default**: `E_gas` is its only unknown, the group block is solved in closed form, and `energy_balance` goes to BracketingNonlinearSolve's `Brent` (`root_finder`; `ModAB()`, `Bisection()` plug in). Zero bytes per cell. It marches the bracket outward from the old gas energy (several roots are possible), converts the tolerance by `dG/dE_gas` (the library stops on bracket width, the promise is on `G`), and counts `iterations` itself; each has a test.
+- **`BracketedCoupling` is the default**: `E_gas` is its only unknown, the group block is solved in closed form, and `energy_balance` goes to `_bracketed_root` (`brent.jl`): for `Brent()`, the default `root_finder`, a loop that is BracketingNonlinearSolve's to the bit and runs in a device kernel; `ModAB()`, `Bisection()` go to the library, on the CPU only. Zero bytes per cell. It marches the bracket outward from the old gas energy (several roots are possible), converts the tolerance by `dG/dE_gas` (the library stops on bracket width, the promise is on `G`), and counts `iterations` itself; each has a test.
 - **Why it is the default:** the unreduced `1 + NG` Newton's *direction* goes wrong with a steeply temperature-dependent opacity; over 240 cells `BracketedCoupling` fails none and `QuokkaCoupling` 75. Its convergence test on `G` is also unconditional.
 - **`QuokkaCoupling` is a separate formulation** (unknown `R_g`, a different discretisation), hand-derived, kept as an independent cross-check of `BracketedCoupling` and to reproduce Quokka's runs; it is not the default, because it is less robust. It alone takes a `linsolve`.
 - **The opacity law travels on the state**, so `coupling_rhs` sees `kappa(T)` at the temperature it is called with; otherwise the Jacobian's `dkappa/dT` term would be the derivative of something the residual cannot see. `dkappa_dT` / `group_opacity_dT` default to zero, which costs iterations (25–40% in the intermediate regime, `coupling.jl`), not correctness.

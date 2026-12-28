@@ -20,7 +20,8 @@
 #   - the files of `run!` with `outdir`;
 #   - the measures of the built-in problems that read the state themselves.
 # The cases are a gas with a table (`TabulatedEOS`), an MHD box with everything a file can
-# hold (a Boris correction, scalars, gravity, particles, driving), the Bonnor-Ebert sphere,
+# hold (a Boris correction, scalars, gravity, particles, driving), three groups of
+# radiation, the D-type front with its chemistry, the Bonnor-Ebert sphere,
 # whose boundary reads a table on the device, and a single cell. The last two are stepped
 # too. There is no throughput run: no case here measures the speed of a step.
 
@@ -52,10 +53,23 @@ function table_gas()
     return sim
 end
 
+# Three groups of radiation, for every field and file they add; and the D-type front, whose
+# temperature goes through its chemical network.
+init_groups(x, y, z) = (rho=1 + 0.3sinpi(2x), vx=0.2, p=1 + 0.2sinpi(2y), Erad=1 + 0.5sinpi(2z), Fx=0.3)
+function groups()
+    rad = RadiationPhysics(; c=20.0, chat=5.0, a_rad=1.0, groups=RadiationGroups(0.1, 20.0, 3),
+                           opacity=ConstantOpacity(3.0), chat_limiter=StabilityBound(), beta_order=1)
+    sim = Simulation(; n=(16, 12, 8), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                     boundaries=Boundaries(Periodic()), flush_subnormals=false)
+    set_initial_conditions!(init_groups, sim)
+    return sim
+end
+dtype() = P.dtype_front(; n=8, flush_subnormals=false)[1]
+
 # --- the reads ---------------------------------------------------------------
 flat(x) = Float64.(vec(collect(Iterators.flatten(x))))
 # a momentum that is round-off has no scale of its own: the totals share the largest one
-totals(s) = (c = conserved_totals(s); vcat(c.mass, flat(c.momentum), c.energy_gas, flat(c.scalars)))
+totals(s) = (c = conserved_totals(s); vcat(c.mass, flat(c.momentum), c.energy_gas, c.energy_rad, flat(c.scalars)))
 
 function files(sim, dir)
     write_vtk(sim, joinpath(dir, "s"))
@@ -117,7 +131,7 @@ function sets(name, mk, init)
     h = host_sim(dev)
     w1, same1 = state_diff(h, a)
     w1 = max(w1, particle_diff(h, a))
-    h.turbulence.step == a.turbulence.step || (w1 = Inf)
+    a.turbulence === nothing || h.turbulence.step == a.turbulence.step || (w1 = Inf)
     # the initial state again, over the loaded one
     set_initial_conditions!(init, dev)
     w2, same2 = state_diff(host_sim(dev), b)
@@ -215,7 +229,9 @@ function measures()
                      (wave, s -> P.linear_wave_errors(s, U0, B0)),
                      # at t = 0 the exact temperature would not depend on the density read
                      (cool, s -> P.power_law_cooling_exact(s, tcool / 2)),
-                     (P.binary_orbit(; n=16, kw...)[1], P.binary_state))
+                     (P.binary_orbit(; n=16, kw...)[1], P.binary_state),
+                     (dtype(), P.ionized_radius), (groups(), radiation_temperature),
+                     (P.radhydro_pulse_dyn(; n=32, kw...)[1], P.total_erad))
         step!(sim)
         w = max(w, reldiff(flat(f(Honghu.on_backend(sim, DEVICE))), flat(f(sim))))
     end
@@ -244,7 +260,10 @@ sphere() = P.bonnor_ebert(; n=16, gravity=SelfGravity(G=1.0, reltol=1e-12, absto
 
 agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
               reads("16^3 everything", everything),
+              reads("16x12x8 3 groups", groups),
+              reads("8^3 D-type front", dtype),
               sets("16^3 everything", everything, init_all),
+              sets("16x12x8 3 groups", groups, init_groups),
               quokka(),
               run_output(),
               measures(),

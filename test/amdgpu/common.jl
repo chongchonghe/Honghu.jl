@@ -129,7 +129,7 @@ end
 host_sim(sim) = Honghu.on_backend(sim, Honghu.CPUThreads())
 
 # The largest `reldiff` of any variable of the host copy `host` of a device simulation from
-# `cpu`'s (and with MHD of any face-field component,
+# `cpu`'s (with radiation of any variable of `R`, with MHD of any face-field component,
 # with `DualEnergy` of the entropy), and whether the two are identical.
 function state_diff(host, cpu)
     a, b = host.U, cpu.U
@@ -140,6 +140,10 @@ function state_diff(host, cpu)
             w = max(w, reldiff(host.B[d], cpu.B[d]))
             same &= host.B[d] == cpu.B[d]
         end
+    end
+    if Honghu.has_radiation(cpu)
+        w = max(w, maximum(reldiff(view(host.R, v, :, :, :), view(cpu.R, v, :, :, :)) for v in axes(cpu.R, 1)))
+        same &= host.R == cpu.R
     end
     if Honghu.has_dual_energy(cpu)      # the entropy, which most cells do not show in `U`
         a, b = (view(s.hw.dual.K, 1, Honghu.interior_box(s.grid)...) for s in (host, cpu))
@@ -216,7 +220,8 @@ end
 # Whether the state (and with MHD the field) is finite, reduced where it lives: no copy to
 # the host.
 finite_state(dev) = isfinite(dev.t) && all(isfinite, dev.U) &&
-                    (!Honghu.has_mhd(dev) || all(d -> all(isfinite, dev.B[d]), 1:3))
+                    (!Honghu.has_mhd(dev) || all(d -> all(isfinite, dev.B[d]), 1:3)) &&
+                    (!Honghu.has_radiation(dev) || all(isfinite, dev.R))
 
 # `mk()` builds the simulation (with BUILD_KW); it is moved to the GPU, or stays on the
 # CPU, stepped twice to warm up and then `nsteps` times, timed. Returns whether the state

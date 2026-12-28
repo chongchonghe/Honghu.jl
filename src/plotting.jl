@@ -140,7 +140,7 @@ function field(sim::Simulation{T}, name::Symbol) where {T}
             ng = ngroups(sim.radiation)
             1 <= gr <= ng ||
                 throw(ArgumentError("field $name asks for group $gr of $ng"))
-            return sim.R[gbase(gr)+comp, ir, jr, kr], "group $gr $label"
+            return _host_array(sim.R[gbase(gr)+comp, ir, jr, kr]), "group $gr $label"
         end
     end
 

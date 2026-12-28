@@ -54,10 +54,11 @@ end
     @test Honghu.nunknowns(net) == 4
     @test Honghu.ienergy(net) == 4
 
-    for (rtol, bound) in ((1e-2, 2e-2), (1e-6, 1e-5))
-        s = RosenbrockChem(reltol=rtol, abstol=1e-12)
+    for (rtol, bound) in ((1e-2, 2e-2), (1e-6, 1e-5)), S in (RosenbrockChem, OrdinaryDiffEqChem)
+        s = S(reltol=rtol, abstol=1e-12)
         w = Honghu.chem_workspace(s, net, Float64)
-        @test w.integ.opts.abstol === w.abstol       # per-cell abstol is mutated in place
+        # per-cell abstol is mutated in place
+        s isa OrdinaryDiffEqChem && @test w.integ.opts.abstol === w.abstol
         u = copy(u0)
         st = Honghu.solve_chemistry!(w, s, net, cell(1.0), u)
         @test st.converged && st.steps > 0
@@ -69,11 +70,10 @@ end
         @test v == u
     end
 
-    # A step far longer than the placeholder time span the integrator is built on. Its
+    # A step far longer than the placeholder time span the library's integrator is built on. Its
     # `dtmax` defaulted to that span, one time unit, so a step of 1e6 took a million
     # internal steps and a step of 1e10 s, an ordinary hydrodynamic one, never finished.
-    for dt in (1e3, 1e6)
-        s = RosenbrockChem()
+    for dt in (1e3, 1e6), s in (RosenbrockChem(), OrdinaryDiffEqChem())
         w = Honghu.chem_workspace(s, net, Float64)
         u = copy(u0)
         st = Honghu.solve_chemistry!(w, s, net, cell(dt), u)
@@ -145,21 +145,22 @@ Honghu.chem_scales!(s, u, ::BlowNet, cell) = (fill!(s, 1.0); nothing)
     net = BlowNet()
     cell(dt) = Honghu.ChemCell(1.0, 1.0, 1.0, dt)
 
-    s = RosenbrockChem()
-    w = Honghu.chem_workspace(s, net, Float64)
-    # The failure is in the result and nowhere else: OrdinaryDiffEq's own warning, one
-    # long line per failing cell, is switched off, so a threaded grid run does not
-    # print one for every cell the driver is going to count anyway.
-    @test_logs min_level = Base.CoreLogging.Warn begin
-        @test !Honghu.solve_chemistry!(w, s, net, cell(2.0), [1.0, 0.0]).converged
+    for s in (RosenbrockChem(), OrdinaryDiffEqChem())
+        w = Honghu.chem_workspace(s, net, Float64)
+        # The failure is in the result and nowhere else: OrdinaryDiffEq's own warning, one
+        # long line per failing cell, is switched off, so a threaded grid run does not
+        # print one for every cell the driver is going to count anyway.
+        @test_logs min_level = Base.CoreLogging.Warn begin
+            @test !Honghu.solve_chemistry!(w, s, net, cell(2.0), [1.0, 0.0]).converged
+        end
+        # The failure leaves the workspace usable: the next cell gets the answer a fresh
+        # workspace gives. The grid driver counts the failure and carries on with it.
+        u = [1.0, 0.0]
+        @test Honghu.solve_chemistry!(w, s, net, cell(0.5), u).converged
+        v = [1.0, 0.0]
+        Honghu.solve_chemistry!(Honghu.chem_workspace(s, net, Float64), s, net, cell(0.5), v)
+        @test u == v
     end
-    # The failure leaves the workspace usable: the next cell gets the answer a fresh
-    # workspace gives. The grid driver counts the failure and carries on with it.
-    u = [1.0, 0.0]
-    @test Honghu.solve_chemistry!(w, s, net, cell(0.5), u).converged
-    v = [1.0, 0.0]
-    Honghu.solve_chemistry!(Honghu.chem_workspace(s, net, Float64), s, net, cell(0.5), v)
-    @test u == v
 
     b = BackwardEulerChem()
     wb = Honghu.chem_workspace(b, net, Float64)
@@ -171,7 +172,12 @@ Honghu.chem_scales!(s, u, ::BlowNet, cell) = (fill!(s, 1.0); nothing)
 end
 
 @testset "chemistry: the linear solve" begin
-    solve(A, b) = (x = copy(b); ok = Honghu._gauss_solve!(copy(A), x); (ok, x))
+    function solve(A, b)
+        F, x, piv = copy(A), copy(b), zeros(Int, length(b))
+        ok = Honghu._lu_factor!(F, piv)
+        ok && Honghu._lu_solve!(F, piv, x)
+        return ok, x
+    end
     # A zero and a tiny leading pivot both need the row swap; `\` is the reference.
     for A in ([0.0 2.0 1.0; 1.0 1.0 1.0; 3.0 0.0 1.0],
               [1e-17 1.0 0.0; 1.0 1.0 2.0; 0.0 3.0 1.0],
@@ -200,22 +206,64 @@ Honghu.chem_scales!(s, u, ::ScaledChain, cell) = (fill!(s, cell.rho); nothing)
 
 @testset "chemistry: per-cell scales reach the error control" begin
     net = ScaledChain(ChainNet(1.0, 10.0))
-    s = RosenbrockChem(reltol=1e-9, abstol=1e-3)         # abstol * scale sets the tolerance
-    cell(scale) = Honghu.ChemCell(scale, 1.0, 1.0, 1.0)  # the scale is the cell's density
-    function run(w, scale)
-        u = [1.0, 0.0, 0.0, 0.0]
-        st = Honghu.solve_chemistry!(w, s, net, cell(scale), u)
-        (st.steps, u)
-    end
-    fresh(scale) = run(Honghu.chem_workspace(s, net, Float64), scale)
-    loose, tight = fresh(1e3), fresh(1e-6)
-    @test tight[1] > 5 * loose[1]                        # the tolerance really differs
-    w = Honghu.chem_workspace(s, net, Float64)
-    for scale in (1e3, 1e-6, 1e-6, 1e3, 1e-6)            # alternating, through one workspace
-        @test run(w, scale) == fresh(scale)
+    for s in (RosenbrockChem(reltol=1e-9, abstol=1e-3),  # abstol * scale sets the tolerance
+              OrdinaryDiffEqChem(reltol=1e-9, abstol=1e-3))
+        cell(scale) = Honghu.ChemCell(scale, 1.0, 1.0, 1.0)  # the scale is the cell's density
+        function run(w, scale)
+            u = [1.0, 0.0, 0.0, 0.0]
+            st = Honghu.solve_chemistry!(w, s, net, cell(scale), u)
+            (st.steps, u)
+        end
+        fresh(scale) = run(Honghu.chem_workspace(s, net, Float64), scale)
+        loose, tight = fresh(1e3), fresh(1e-6)
+        @test tight[1] > 5 * loose[1]                        # the tolerance really differs
+        w = Honghu.chem_workspace(s, net, Float64)
+        for scale in (1e3, 1e-6, 1e-6, 1e3, 1e-6)            # alternating, through one workspace
+            @test run(w, scale) == fresh(scale)
+        end
     end
 end
 
+# `RosenbrockChem` is OrdinaryDiffEq's `Rosenbrock23` and its controller written out as a loop,
+# which a device can hold. Same steps, and the same state but for the controller's powers,
+# which the library takes from an approximation.
+@testset "chemistry: RosenbrockChem is the library's method" begin
+    solve1(s, net, cell, u0) = (u = copy(u0); st = Honghu.solve_chemistry!(Honghu.chem_workspace(s, net, Float64), s, net, cell, u); (st, u))
+    for (k1, k2, dt) in ((1.0, 10.0, 1.0), (1.0, 1e6, 3.0), (1e-3, 1.0, 100.0)), reltol in (1e-2, 1e-4, 1e-7)
+        net = ChainNet(k1, k2)
+        cell = Honghu.ChemCell(1.0, 1.0, 1.0, dt)
+        u0 = [1.0, 0.0, 0.0, 0.0]
+        a, ua = solve1(OrdinaryDiffEqChem(; reltol, abstol=1e-10), net, cell, u0)
+        b, ub = solve1(RosenbrockChem(; reltol, abstol=1e-10), net, cell, u0)
+        @test a.converged && b.converged
+        @test abs(a.steps - b.steps) <= 1 + a.steps ÷ 50
+        @test maximum(abs, ua .- ub) < 0.1reltol
+    end
+    # second order: the error falls with the number of steps squared
+    net, cell = ChainNet(1.0, 10.0), Honghu.ChemCell(1.0, 1.0, 1.0, 1.0)
+    err(tol) = (r = solve1(RosenbrockChem(reltol=tol, abstol=tol), net, cell, [1.0, 0.0, 0.0, 0.0]);
+                (r[1].steps, abs(r[2][1] - exp(-1.0))))
+    (n1, e1), (n2, e2) = err(1e-5), err(1e-8)
+    @test 1.7 < log(e1 / e2) / log(n2 / n1) < 2.5
+    # a right-hand side that is not a number fails, and says so, rather than going on
+    @test !solve1(RosenbrockChem(), ChainNet(NaN, 1.0), cell, [1.0, 0.0, 0.0, 0.0])[1].converged
+    # it allocates nothing, with the vectors of a row or with those of a kernel
+    s = RosenbrockChem()
+    function burn(s, net, cell)
+        u = Honghu._kernel_vector(Val(4), Float64)
+        fill!(u, 0.0)
+        u[1] = 1.0
+        Honghu.solve_chemistry!(Honghu._kernel_workspace(s, Val(4), Float64), s, net, cell, u)
+        return (u[1], u[2], u[3], u[4])
+    end
+    @test burn(s, net, cell) == Tuple(solve1(s, net, cell, [1.0, 0.0, 0.0, 0.0])[2])
+    @test burn(BackwardEulerChem(), net, cell) == Tuple(solve1(BackwardEulerChem(), net, cell, [1.0, 0.0, 0.0, 0.0])[2])
+    bytes(s, net, cell) = @allocated burn(s, net, cell)   # in a function, so the result is not boxed
+    for m in (s, BackwardEulerChem())
+        bytes(m, net, cell)
+        @test bytes(m, net, cell) == 0
+    end
+end
 
 # --- the networks generated by JAFF ----------------------------------------------
 
@@ -373,7 +421,7 @@ invariants(u) = (u[1] + u[2], u[2] + u[5], u[3] - u[2], u[4] - 6.4 * CGS.eV * u[
 
     # photoionization alone conserves four linear invariants exactly
     pure = HydrogenPhotoOnly(photon_energy=20 * CGS.eV)
-    for s in (RosenbrockChem(), BackwardEulerChem())
+    for s in (RosenbrockChem(), OrdinaryDiffEqChem(), BackwardEulerChem())
         w = Honghu.chem_workspace(s, pure, Float64)
         u = hstate(1e-3, 0.01, 100.0, 1e-4); I0 = invariants(u)
         @test Honghu.solve_chemistry!(w, s, pure, Honghu.ChemCell(1.0, c, 1e-3c, 1e13), u).converged
@@ -385,7 +433,7 @@ invariants(u) = (u[1] + u[2], u[2] + u[5], u[3] - u[2], u[4] - 6.4 * CGS.eV * u[
     end
 
     # a dark, fully neutral, cold cell does not move
-    for s in (RosenbrockChem(), BackwardEulerChem())
+    for s in (RosenbrockChem(), OrdinaryDiffEqChem(), BackwardEulerChem())
         w = Honghu.chem_workspace(s, net, Float64)
         u = hstate(1e-3, 0.0, 100.0, 0.0, 0.0); u0 = copy(u)
         @test Honghu.solve_chemistry!(w, s, net, cell, u).converged
@@ -394,7 +442,7 @@ invariants(u) = (u[1] + u[2], u[2] + u[5], u[3] - u[2], u[4] - 6.4 * CGS.eV * u[
     end
 
     # a photon density at the radiation floor stays non-negative
-    for s in (RosenbrockChem(), BackwardEulerChem())
+    for s in (RosenbrockChem(), OrdinaryDiffEqChem(), BackwardEulerChem())
         w = Honghu.chem_workspace(s, net, Float64)
         u = hstate(1e-3, 1e-6, 100.0, 1e-40)
         Honghu.solve_chemistry!(w, s, net, cell, u)
@@ -490,7 +538,7 @@ end
     Honghu.chem_rhs!(du, u, net, dark); Honghu.chem_jacobian!(J, u, net, dark)
     Honghu.chem_scales!(sc, u, net, dark)
     @test all(==(0), du) && all(==(0), J) && all(>(0), sc)
-    for s in (RosenbrockChem(), BackwardEulerChem())
+    for s in (RosenbrockChem(), OrdinaryDiffEqChem(), BackwardEulerChem())
         v = copy(u0)
         @test Honghu.solve_chemistry!(Honghu.chem_workspace(s, net, Float64), s, net, dark, v).converged
         @test v == u0

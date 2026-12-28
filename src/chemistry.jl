@@ -60,9 +60,10 @@ included), the internal energy density, and per band the photon number density d
 by `phi = chat / c` and the factor by which the band's flux has been attenuated.
 [`nunknowns`](@ref), [`ienergy`](@ref), [`iband`](@ref) and [`iflux`](@ref) give the layout.
 
-The integrators in `chemistry_solvers.jl` are [`RosenbrockChem`](@ref) and
-[`BackwardEulerChem`](@ref); both read the right-hand side and the Jacobian from
-the network and nothing else, so they integrate the same problem.
+The integrators in `chemistry_solvers.jl` are [`RosenbrockChem`](@ref),
+[`BackwardEulerChem`](@ref) and [`OrdinaryDiffEqChem`](@ref); they read the right-hand side
+and the Jacobian from the network and nothing else, so they integrate the same problem. To
+run in a device kernel a network is `isbits` and its functions allocate nothing.
 """
 abstract type AbstractNetwork end
 
@@ -86,9 +87,16 @@ The keywords of every generated network's constructor are these.
 struct NetworkOptions{NB,T<:AbstractFloat}
     groups::NTuple{NB,Int}
     photon_energy::NTuple{NB,T}
-    isothermal::Union{Nothing,T}
+    # The fixed temperature, NaN for none: a `Union{Nothing,T}` field would make the
+    # network not isbits, which a device kernel cannot take. Read it as `isothermal`.
+    fixed_temperature::T
     Tmin::T
 end
+
+@inline Base.getproperty(o::NetworkOptions, name::Symbol) =
+    name === :isothermal ? _isothermal(getfield(o, :fixed_temperature)) : getfield(o, name)
+Base.propertynames(::NetworkOptions) = (:groups, :photon_energy, :isothermal, :Tmin)
+@inline _isothermal(T) = isnan(T) ? nothing : T
 
 _ntuple_of(x::Number, ::Val{NB}) where {NB} = ntuple(_ -> x, Val(NB))
 _ntuple_of(x, ::Val{NB}) where {NB} = (length(x) == NB ||
@@ -101,8 +109,10 @@ function NetworkOptions{NB}(; photon_energy=(), groups=ntuple(identity, Val(NB))
     eps = _ntuple_of(photon_energy, Val(NB))
     T = float(promote_type(typeof(Tmin), map(typeof, eps)...,
                            isothermal === nothing ? typeof(Tmin) : typeof(isothermal)))
+    isothermal === nothing || isfinite(isothermal) ||
+        throw(ArgumentError("`isothermal` must be a finite temperature (K), got $isothermal"))
     return NetworkOptions{NB,T}(map(Int, _ntuple_of(groups, Val(NB))), map(T, eps),
-                                isothermal === nothing ? nothing : T(isothermal), T(Tmin))
+                                isothermal === nothing ? T(NaN) : T(isothermal), T(Tmin))
 end
 
 """
@@ -276,10 +286,11 @@ It computes the temperature, with the network's `isothermal` and `Tmin`
 [`chem_jacobian!`](@ref) are the single source of truth for the network's physics: every
 integrator's residual and linearisation come from them.
 """
-function chem_rhs!(du, u, net::AbstractNetwork, cell)
+@inline function chem_rhs!(du, u, net::AbstractNetwork, cell)
     nden, photden, rflux = _chem_unpack(net, u)
     T, _ = _chem_temperature(net, nden, u[ienergy(net)])
-    jaff_rhs!(du, net, nden, photden, rflux, T, cell.chat)
+    # inlined here, since a generated file does not say so: a device kernel needs it (`MVec`)
+    @inline jaff_rhs!(du, net, nden, photden, rflux, T, cell.chat)
     net.options.isothermal === nothing || (du[ienergy(net)] = zero(eltype(du)))
     return nothing
 end
@@ -300,14 +311,14 @@ turns it into the Jacobian at constant temperature: with `T = E / (c_v sum_s n_s
 column of `E`, and the column of `E` vanishes. The row of `E` vanishes in isothermal mode,
 and the column of a number density or photon density clamped at zero vanishes.
 """
-function chem_jacobian!(J, u, net::AbstractNetwork, cell)
+@inline function chem_jacobian!(J, u, net::AbstractNetwork, cell)
     z = zero(eltype(J))
     fill!(J, z)
     nden, photden, rflux = _chem_unpack(net, u)
     ie = ienergy(net)
     sum(nden) > 0 || return nothing       # no particles: no rate can act
     T, active = _chem_temperature(net, nden, u[ie])
-    jaff_jacobian!(J, net, nden, photden, rflux, T, cell.chat)
+    @inline jaff_jacobian!(J, net, nden, photden, rflux, T, cell.chat)
     n = size(J, 1)
     if !active
         cvT = _CV_PARTICLE * T
@@ -329,7 +340,7 @@ end
 
 # `max(a, 0)` has slope one for a >= 0 and zero below it, so the column of a clamped
 # number density or photon density is zero, through the temperature as well.
-function _zero_clamped_columns!(J, u, net::AbstractNetwork)
+@inline function _zero_clamped_columns!(J, u, net::AbstractNetwork)
     z = zero(eltype(J))
     for s in 1:nspecies(net)
         u[s] < 0 && @inbounds for i in axes(J, 1)
@@ -361,7 +372,7 @@ so a photon density counts as large when it would ionize the cell; the energy ag
 itself or the energy of the cell at `Tmin`, whichever is larger; the flux factors
 against 1. Compare the energy scale of [`AdaptiveCoupling`](@ref).
 """
-function chem_scales!(scale, u, net::AbstractNetwork, cell)
+@inline function chem_scales!(scale, u, net::AbstractNetwork, cell)
     nden, _, _ = _chem_unpack(net, u)
     ntot = max(sum(nden), _CHEM_NFLOOR)
     for s in 1:nspecies(net)
@@ -377,7 +388,7 @@ function chem_scales!(scale, u, net::AbstractNetwork, cell)
 end
 
 """
-    network_temperature(net, n::AbstractVector, eint)
+    network_temperature(net, n, eint)
 
 The gas temperature of a cell with species number densities `n[1:nspecies(net)]` and
 internal energy density `eint`: a monatomic ideal gas of all the species, electrons
@@ -389,7 +400,7 @@ which is the temperature the network's rates see (before the `Tmin` floor) and t
 JAFF writes the Jacobian with. It is what `gas_temperature` reports in place of the
 constant-`mu` equation of state, which is wrong in partially ionized gas.
 """
-function network_temperature(net::AbstractNetwork, n::AbstractVector, eint)
+@inline function network_temperature(net::AbstractNetwork, n, eint)
     ntot = zero(eltype(n))
     for s in 1:nspecies(net)
         ntot += n[s]
@@ -405,7 +416,7 @@ The internal energy density of a cell with species number densities
 `set_initial_conditions!` uses it to turn a `T` key into an energy when a network is
 present.
 """
-function network_eint(net::AbstractNetwork, n::AbstractVector, T)
+@inline function network_eint(net::AbstractNetwork, n::AbstractVector, T)
     ntot = zero(eltype(n))
     for s in 1:nspecies(net)
         ntot += n[s]
@@ -420,7 +431,7 @@ The internal energy density to write back to the grid from the unknown vector `u
 `u[ienergy(net)]`, or in isothermal mode the energy that follows from the number
 densities and the fixed temperature.
 """
-function chem_internal_energy(net::AbstractNetwork, u::AbstractVector)
+@inline function chem_internal_energy(net::AbstractNetwork, u::AbstractVector)
     iso = net.options.isothermal
     return iso === nothing ? u[ienergy(net)] : network_eint(net, u, iso)
 end
@@ -462,9 +473,10 @@ Supertype for chemistry integrators. A subtype implements
     solve_chemistry!(work, solver, net, cell, u) -> ChemStats
 
 so that a new integrator is a new subtype and two methods, not an edit to the
-grid driver. Two are provided: [`RosenbrockChem`](@ref), an adaptive stiff
-integrator from OrdinaryDiffEq and the default, and [`BackwardEulerChem`](@ref),
-one backward-Euler step with a Newton iteration, which is the comparison.
+grid driver. Three are provided: [`RosenbrockChem`](@ref), an adaptive stiff
+integrator and the default; [`BackwardEulerChem`](@ref), one backward-Euler step with a
+Newton iteration; and [`OrdinaryDiffEqChem`](@ref), the integrators of OrdinaryDiffEq, on
+the CPU only, for comparison.
 """
 abstract type AbstractChemSolver end
 

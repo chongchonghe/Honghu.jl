@@ -396,7 +396,6 @@ end
     end
     ka = Honghu.KABackend(KernelAbstractions.CPU())
     for (what, mk) in [
-        "radiation" => () -> P.marshak_wave(; n=16)[1],
         "an EOS holding a host array" => () -> Simulation(; n=8, eos=_HostOnlyEOS([5 / 3])),
         "a cooling law with a host array" =>
             () -> Simulation(; n=8, cooling=Cooling(_HostOnlyCooling([1e-22]))),

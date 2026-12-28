@@ -55,8 +55,7 @@ nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_steps()
 sink_steps(mhd) = agreement_steps(100; fast=mhd ? 50 : FAST_STEPS)
 const TOL = 1e-10
 
-function collapse(n; mhd=false, sink=Sink(), tight=true, bc=Reflecting(), kw...)
-    gravity = tight ? SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid) : SelfGravity(G=1.0)
+function collapse(n; mhd=false, sink=Sink(), gravity=SelfGravity(G=1.0), bc=Reflecting(), kw...)
     sim = Simulation(; n=(n, n, n), xlo=(-0.6, -0.6, -0.6), xhi=(0.6, 0.6, 0.6), mhd,
                      riemann=mhd ? HLLD() : HLLC(), reconstruction=PLM(),
                      eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(bc), gravity,
@@ -89,10 +88,12 @@ schemeof(sim) = join((nameof(typeof(x)) for x in (sim.reconstruction, sim.rieman
 const COMPS = (:x, :y, :z, :vx, :vy, :vz, :mass, :mdot, :Lx, :Ly, :Lz)
 agrees = true
 # --- agreement ---------------------------------------------------------------
-for (name, mhd, bc, sink) in (("hydro", false, Reflecting(), Sink()),
-                              ("mhd", true, Outflow(), Sink(kernel=:uniform, max_alfven_speed=3.0)))
+# the default solver, an FFT every step with sinks, and the multigrid
+for (name, mhd, bc, sink, gravity) in (("hydro", false, Reflecting(), Sink(), SelfGravity(G=1.0)),
+                                       ("mhd", true, Outflow(), Sink(kernel=:uniform, max_alfven_speed=3.0),
+                                        SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid)))
     nst = sink_steps(mhd)
-    cpu, dev, tc, tg = run_pair(() -> collapse(32; mhd, bc, sink, flush_subnormals=false); nsteps=nst)
+    cpu, dev, tc, tg = run_pair(() -> collapse(32; mhd, bc, sink, gravity, flush_subnormals=false); nsteps=nst)
     host = host_sim(dev)
     worst, gas_same = state_diff(host, cpu)
     pa, pb = host.particles.sink, cpu.particles.sink
@@ -115,7 +116,7 @@ n = throughput_grid(gpu=128, cpu=64)
 finite = true
 for np in (0, 1000)
     dev = device_sim() do
-        sim = collapse(n; tight=false, BUILD_KW...)
+        sim = collapse(n; BUILD_KW...)
         np > 0 && add_sinks!(sim, np)
         return sim
     end

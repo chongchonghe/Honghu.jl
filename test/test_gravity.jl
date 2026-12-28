@@ -637,6 +637,9 @@ end
 @testset "gravity: solver = :auto solves when the old potential fails the tolerance" begin
     @test SelfGravity(G=1.0).solver === :auto
     @test_throws ArgumentError SelfGravity(G=1.0, solver=:cg)
+    # the FFT has the ghost cells of one order, so another is refused, not ignored
+    @test_throws r"maxorder = 2" SelfGravity(G=1.0, maxorder=3)
+    @test (SelfGravity(G=1.0).maxorder, SelfGravity(G=1.0, solver=:multigrid).maxorder) == (2, 3)
     # 4 pi G rho on a periodic box, less its mean, has norm F; a change of the density by
     # d leaves a residual of 4 pi G d
     mk(; kw...) = _lumpy(; gravity=SelfGravity(; G=1.0, reltol=1e-3, abstol=0.0, kw...))
@@ -660,8 +663,12 @@ end
 end
 
 @testset "gravity: restart from a checkpoint" begin
-    for (warm, solver) in ((false, :multigrid), (true, :multigrid), (false, :fft), (false, :auto))
-        mk() = _lumpy(gravity=SelfGravity(; G=1.0, warm_start=warm, solver))
+    # `:auto` warm, the default of a gas run, at a tolerance at which it keeps a potential
+    # over a step; the restart, which has none, solves (measured 1.6e-4, where gravity itself
+    # changes the state by 0.019)
+    for (warm, solver, reltol, tol) in ((false, :multigrid, 1e-5, 0), (true, :multigrid, 1e-5, 1e-7), (false, :fft, 1e-5, 0),
+                                        (false, :auto, 1e-5, 0), (true, :auto, 0.1, 5e-4))
+        mk() = _lumpy(gravity=SelfGravity(; G=1.0, warm_start=warm, solver, reltol, abstol=min(reltol, 1e-5)))
         a = mk()
         for _ in 1:3
             step!(a, 0.01)
@@ -679,7 +686,7 @@ end
         if warm
             # the restart solves from zero, the run from its last potential: equal to
             # the tolerance, not to the bit
-            @test b.U ≈ a.U rtol = 1e-7
+            @test b.U ≈ a.U rtol = tol
             @test b.U != a.U
         else
             @test b.U == a.U

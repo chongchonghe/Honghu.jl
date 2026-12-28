@@ -64,20 +64,20 @@ using LinearAlgebra: lu!, ldiv!, mul!
 # one name ambiguous for anyone with both in scope -- `step!(sim)` would have to
 # be spelled `Honghu.step!`. Naming what is used keeps `step!` this package's.
 #
-# `AdaptiveCoupling` in `coupling_ode.jl` and `RosenbrockChem` in
+# `AdaptiveCoupling` in `coupling_ode.jl` and `OrdinaryDiffEqChem` in
 # `chemistry_solvers.jl` are the only things that need them: `Rosenbrock23` is
 # the default algorithm of both and the rest state the problem and read the
 # answer. `init`, `solve!` and `reinit!` are for the chemistry integrator that is
 # created once per workspace and re-aimed at each cell rather than built anew.
 # `SciMLLogging` is the module holding OrdinaryDiffEq's verbosity presets, and the
-# last name: `RosenbrockChem` passes `SciMLLogging.None()` so that a failing cell
+# last name: `OrdinaryDiffEqChem` passes `SciMLLogging.None()` so that a failing cell
 # is reported through its `ChemStats` and not by a warning per cell. All nine come
 # from the meta-package; the two sub-package dependencies this file used to name
 # went with `ImplicitEulerStepper`.
 using OrdinaryDiffEq: ODEProblem, ODEFunction, solve, successful_retcode, Rosenbrock23,
                       init, solve!, reinit!, SciMLLogging
 
-# `RosenbrockChem` solves the 4x4 linear systems of its integrator with LinearSolve's
+# `OrdinaryDiffEqChem` solves the 4x4 linear systems of its integrator with LinearSolve's
 # `SimpleLUFactorization`, a dense LU written in Julia, and nothing else is used from
 # the package. The default factorisation and its solve call OpenBLAS, whose
 # `blas_memory_alloc` takes a global lock on every call: with four threads the
@@ -87,7 +87,8 @@ using OrdinaryDiffEq: ODEProblem, ODEFunction, solve, successful_retcode, Rosenb
 using LinearSolve: SimpleLUFactorization
 
 # `BracketedCoupling` hands its one scalar equation to a bracketing root-finder
-# through SciMLBase's interface, and `Brent` is the default one. `solve` is
+# through SciMLBase's interface. `Brent`, the default one, names the method: `brent.jl` runs
+# it as a loop that a device kernel can hold, and only the others go to `solve`. That is
 # `CommonSolve.solve`, the same function the line above imports, so it is not
 # imported twice.
 using SciMLBase: IntervalNonlinearProblem
@@ -108,6 +109,7 @@ include("opacity.jl")
 include("dust.jl")            # the dust-gas thermal coupling model
 include("rsla.jl")             # the variable reduced speed of light, pointwise
 include("coupling.jl")            # per-cell matter-radiation coupling interface
+include("brent.jl")               # ... the root-finder of the default one, for a kernel
 include("coupling_solvers.jl")    # ... and the two in-tree solvers
 include("coupling_ode.jl")        # ... and the error-controlled reference solve
 include("grid.jl")
@@ -182,7 +184,7 @@ export radial_momentum, sn_momentum_fraction, particle_defaults
 export RadiationGroups, ngroups, planck_integral, planck_fractions
 export AbstractCoupling, BracketedCoupling, QuokkaCoupling, AdaptiveCoupling
 export AbstractDustModel, NoDust, BateKetoDust
-export AbstractNetwork, AbstractChemSolver, RosenbrockChem, BackwardEulerChem
+export AbstractNetwork, AbstractChemSolver, RosenbrockChem, BackwardEulerChem, OrdinaryDiffEqChem
 export NetworkOptions, HydrogenIliev1, HydrogenIliev2, HydrogenDType
 export nspecies, nbands, species_names, species_masses, network_reactions, band_edges
 export Photochemistry
