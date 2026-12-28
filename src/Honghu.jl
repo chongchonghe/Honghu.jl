@@ -130,6 +130,7 @@ include("riemann/hlld_boris.jl")
 include("riemann_radiation.jl")
 include("hydro_system.jl")
 include("tiling.jl")             # the cache-blocked hydro sweep, on the kernels above
+include("dual_energy.jl")        # the entropy beside the total energy, for cold supersonic gas
 include("mhd_system.jl")         # constrained transport: the MHD sweep, the EMFs, the induction
 include("radiation_system.jl")
 include("source_terms.jl")
@@ -196,6 +197,7 @@ export AbstractJacobianSolve, DenseSolve, ArrowheadSolve
 export PCM, PLM, PPM
 export HLLC, LLF, HydroState, AbstractRiemannSolver, riemann_flux
 export LLFMHD, HLLMHD, HLLD, AbstractMHDRiemannSolver, MagneticField
+export DualEnergy
 export AbstractBorisCorrection, GlobalBoris, AdaptiveBoris, RempelBoris
 export MinMod, MonotonizedCentral, VanLeer, Sweby
 export ForwardEuler, SSPRK2, SSPRK3

@@ -447,9 +447,9 @@ load_checkpoint!(sim, file)
 ```
 
 `nghost` must be the simulation's `sim.grid.ng[1]`: 3 for the default PPM, 2 for
-PLM, 4 with `flattening = true`. The file holds neither particles nor turbulence
-driving, and `load_checkpoint!` refuses it for a simulation with either: use
-[`load_quokka!`](@ref) for those.
+PLM, 4 with `flattening = true`. The file holds no particles, turbulence driving or
+entropy of a [`DualEnergy`](@ref), and `load_checkpoint!` refuses it for a simulation
+with any of them: use [`load_quokka!`](@ref) for those.
 
 The file has a run ID of its own ([`run_id`](@ref)). As with [`save_checkpoint`](@ref),
 a file that is already at `out` is renamed, not replaced, so converting again and again
@@ -464,7 +464,7 @@ function quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost:
     fill_ghosts!(U, Boundaries(Outflow()), g, T(s.t); momentum_blocks=1)
     now = RunPoint((_new_run_id(), 0, s.step))      # no snapshot written: `run!` starts at 0
     fn = _save_checkpoint_file(out, now) do f
-        _write_checkpoint_head(f, g, s.t, s.dt, s.step, size(U, 1), 0, false, false)
+        _write_checkpoint_head(f, g, s.t, s.dt, s.step, size(U, 1), 0, false, false, false)
         _write_turbulence(f, nothing)
         write(f, U)
         write(f, Int64(0))      # no particle sets

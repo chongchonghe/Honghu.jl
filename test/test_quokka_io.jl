@@ -147,6 +147,19 @@ end
     step!(turb)
     @test turb.turbulence.step >= 0 && all(isfinite, turb.U)
     @test_throws "already begun" load_quokka!(turb, s)
+    # a snapshot has no entropy: a simulation with `DualEnergy` takes that of the energy loaded,
+    # whatever it held before. Round-off: an entropy that agrees with the energy to that is kept.
+    dual() = make(boundaries=Boundaries(Periodic()), dual_energy=DualEnergy())
+    fresh, used = load_quokka!(dual(), s), load_quokka!(dual(), s)
+    foreach(_ -> step!(used), 1:3)
+    load_quokka!(used, s)
+    @test used.U[:, used.grid.lo[1]:used.grid.hi[1], used.grid.lo[2]:used.grid.hi[2], used.grid.lo[3]:used.grid.hi[3]] == s.U
+    foreach(x -> (step!(x); step!(x)), (fresh, used))
+    @test primitives(used) ≈ primitives(fresh) rtol = 1e-12
+    mktempdir() do dir
+        file, _ = quokka_to_checkpoint(joinpath(BLAST, "plt0000004"), joinpath(dir, "c"))
+        @test_throws "holds no entropy" load_checkpoint!(dual(), file)
+    end
     # Float32 rounds the box and the state, and the box still matches
     f32 = load_quokka!(make(T=Float32), joinpath(BLAST, "plt0000004"))
     @test field(f32, :density)[1] == Float32.(s.U[1, :, :, :])

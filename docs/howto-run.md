@@ -54,7 +54,7 @@ load_checkpoint!(sim2, "kh/restart.honghu")
 run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1)   # goes on with kh/data_00006.vti
 ```
 
-`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities or the boundary conditions: set those up as in the first run.
+`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, the entropy of `DualEnergy`, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities, the boundary conditions or the threshold of `DualEnergy`: set those up as in the first run.
 
 ### Run a script again
 
@@ -102,8 +102,8 @@ from 1 (AMReX's index plus 1); floats are coordinates: the size is
 rounded to whole cells and the corner to the nearest cell face, and `s.xlo` and
 `s.xhi` give the box that was read. Without them the whole domain is read. Not read are derived plotfile
 fields, AMR levels above 0 and particles; radiation, dust and magnetic fields are refused.
-The checkpoint loads only into a simulation without particles and turbulence
-driving; `load_quokka!` also takes one that has them. Either way the snapshots of
+The checkpoint loads only into a simulation without particles, turbulence driving
+and `DualEnergy`; `load_quokka!` also takes one that has them. Either way the snapshots of
 `run!` start at `data_00000.vti`.
 
 ## Plot and animate

@@ -128,7 +128,8 @@ end
 host_sim(sim) = Honghu.on_backend(sim, Honghu.CPUThreads())
 
 # The largest `reldiff` of any variable of the host copy `host` of a device simulation from
-# `cpu`'s (and with MHD of any face-field component), and whether the two are identical.
+# `cpu`'s (and with MHD of any face-field component,
+# with `DualEnergy` of the entropy), and whether the two are identical.
 function state_diff(host, cpu)
     a, b = host.U, cpu.U
     w = maximum(reldiff(view(a, v, :, :, :), view(b, v, :, :, :)) for v in axes(b, 1))
@@ -138,6 +139,11 @@ function state_diff(host, cpu)
             w = max(w, reldiff(host.B[d], cpu.B[d]))
             same &= host.B[d] == cpu.B[d]
         end
+    end
+    if Honghu.has_dual_energy(cpu)      # the entropy, which most cells do not show in `U`
+        a, b = (view(s.hw.dual.K, 1, Honghu.interior_box(s.grid)...) for s in (host, cpu))
+        w = max(w, reldiff(a, b))
+        same &= a == b
     end
     return w, same
 end

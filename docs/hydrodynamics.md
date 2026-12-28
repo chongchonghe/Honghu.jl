@@ -49,7 +49,7 @@ The stages are strong-stability-preserving Runge-Kutta updates in the Shu-Osher 
 
 $$U^{(k)} = a_k U^n + b_k U^{(k-1)} + c_k\,\Delta t\,L(U^{(k-1)}),$$
 
-with forward Euler (first order), SSPRK2 (Heun's method, second order, the default) or SSPRK3 (Shu & Osher 1988, third order). SSPRK2 is the default, as in Quokka, because the operator splitting with radiation and sources limits the order of the whole step. The time step is
+with forward Euler (first order), SSPRK2 (Heun's method, second order, the default) or SSPRK3 (Shu & Osher 1988, third order). SSPRK2 is the default, as in Quokka, because the operator splitting with radiation and sources limits the order of the whole step. No stage copies the state: $U^n$ stays in its array while the stages before the last are written to a spare one, and the last reads both and writes $U^{n+1}$ over $U^n$. The time step is
 
 $$\Delta t = C \Big/ \max_\mathrm{cells} \sum_d \frac{|v_d| + c_s}{\Delta x_d},$$
 
@@ -74,6 +74,32 @@ After every stage the state is projected onto the admissible set. A cell whose d
 ### 2.6 Boundaries
 
 Ghost cells around the grid hold the boundary conditions: periodic, outflow (a copy of the adjacent interior cell), reflecting (the normal momentum reversed), a fixed state, or a user function.
+
+### 2.7 Dual energy
+
+In cold gas in fast bulk motion, or in a strong field, the internal energy $E - \rho v^2/2 - b^2/2$ is a small difference of large numbers. The truncation error of $E$ then appears as heat, or as a negative pressure that a floor has to repair. [`DualEnergy`](reference/hydro.qmd#DualEnergy), off by default, evolves a second thermal variable beside $E$, the modified entropy density of Ryu et al. (1993),
+
+$$S = \frac{P}{\rho^{\gamma - 1}}, \qquad \frac{\partial S}{\partial t} + \nabla\cdot(S\mathbf v) = 0 \quad\text{away from shocks.}$$
+
+Its flux is the mass flux times the upwind $K = S/\rho = P/\rho^{\gamma}$, reconstructed as the gas is (without shock flattening), so gas of one entropy keeps it to round-off. In every Runge-Kutta stage each cell takes its internal energy $e$ from one of the two:
+
+- from $E$, if $e_E = E - \rho v^2/2 - b^2/2 > \eta\,\max E$, the maximum over the cell and its face neighbours at the start of the stage, whose fluxes the stage took; $S$ is then reset from $e_E$, so that shocks heat the entropy;
+- from $S$ otherwise, and $E$ is rewritten as $S\rho^{\gamma-1}/(\gamma-1) + \rho v^2/2 + b^2/2$.
+
+A source, a floor or a boundary changes $E$ alone. Before $S$ is advected again it is reset from $E$ in every cell where the two internal energies differ by more than the round-off of $E$.
+
+Two choices differ from Quokka's method, which advects $e$ with the source $-P\,\nabla\cdot\mathbf v$ and compares $e_E$ with $10^{-3}$ of the cell's own $E$ (after Li et al. 2008). The entropy needs no source term, so compression is exact. The neighbours in the test are those of Enzo (Bryan et al. 2014): the error a cell receives through a face scales with the energy across it, so a cold cell beside an energetic one takes that error for heat if only its own energy is asked. In [cold gas that runs into itself](tests-hydrodynamics.md#cold-compression) at Mach 1000 Quokka's method, run on Honghu's fluxes and reconstruction, leaves 4 to 8 cells more than 10% wrong, one by a factor of 2300, and `DualEnergy` none. $\eta = 0.01$ is the default because $3\times10^{-3}$ still leaves wrong cells at 64 and 128 cells.
+
+What it costs:
+
+- Energy is not conserved exactly: a rewritten cell drops the error it would have held as heat, and with it the first of the heating at a strong shock that runs into cold gas. A [Sedov blast](tests-hydrodynamics.md#cold-compression) loses 1.1% of its energy at $32^3$, 2.0% at $64^3$ and 3.5% at $128^3$: the loss grows with the resolution, because every shell the shock crosses takes a part of what is left, so refine the grid with a smaller $\eta$ if the energy matters. With $\eta = 3\times10^{-3}$ it is 0.13% at $128^3$. Mass, momentum and magnetic flux are conserved as before.
+- Heat that stays below $\eta$ of the total energy is dropped: that of a weak shock in gas in fast bulk motion and, with MHD at a plasma $\beta$ below about $2\eta/3 = 0.007$ ($\gamma = 5/3$), that of reconnection and any other numerical dissipation of the field.
+- Sources that change the internal energy by less than the round-off of $E$ (eight units of it) in a step are dropped too. At Mach $M$ that is about $10^{-15}M^2$ of the internal energy in double precision, or 0.1% at Mach $10^6$, and $5\times10^{-7}M^2$ in single, or 1% at Mach 130: slow cooling or heating of cold gas needs double precision.
+- $E$ is still what the state holds, so an internal energy below the round-off of $E$, a Mach number above about $10^7$ in double precision and $10^3$ in single, is out of reach.
+
+$\eta = 0.01$ covers part of the range. In the same test at Mach 300 and above every cell is right; at Mach 100 4 to 10 cells are more than 10% wrong, by up to a factor of 17, where the total energy alone gets most cells wrong and needs floors; at Mach 30 and below it changes little ([table](tests-hydrodynamics.md#cold-compression)). There the error that a slow cell receives from its neighbours is above 1% of their energy. $\eta = 0.1$ removes it at Mach 100, but takes 70% of the energy of a $32^3$ Sedov blast and 91% at $64^3$, so it suits flows without strong shocks only.
+
+A Runge-Kutta stage can take more entropy out of a cell beside a shock than it holds. The cell then gets the entropy per unit mass it had at the start of the step. A negative density is not repaired here: the floors do that, and count it.
 
 ## 3. Turbulence driving
 
@@ -116,7 +142,7 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 ## 4. Limitations
 
 - Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
-- No dual energy: the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it is known only to the round-off of the kinetic energy.
+- Without [`DualEnergy`](#dual-energy), the default, the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it holds the truncation error of the kinetic energy.
 - No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
 - Turbulence driving far above Mach 2 is not robust, whatever the time step. In a $32^3$ box driven from rest with the natural mix at $\gamma = 1.001$, starting with `amplitude = 1` and run for up to two turnover times, the default scheme needs no floor repair at Mach 2 with the default Courant number of 0.9, nor at Mach 3 with `cfl = 0.4` (9 repairs at 0.9). At Mach 5 to 50 every run, with PPM or PLM and at 0.4 or 0.9, needed 100 floor repairs or more or became non-finite. Check `nrepaired(sim)`.
 - A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
@@ -125,13 +151,16 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 
 - Alvelius, K. 1999, Phys. Fluids, 11, 1880.
 - Batten, P., Clarke, N., Lambert, C. & Causon, D. M. 1997, SIAM J. Sci. Comput., 18, 1553.
+- Bryan, G. L., Norman, M. L., O'Shea, B. W., et al. 2014, ApJS, 211, 19.
 - Colella, P. & Woodward, P. R. 1984, J. Comput. Phys., 54, 174.
 - Federrath, C., Klessen, R. S., Iapichino, L. & Beattie, J. R. 2022, TurbGen: Turbulence generator, Astrophysics Source Code Library, ascl:2204.001.
 - Federrath, C., Roman-Duval, J., Klessen, R. S., Schmidt, W. & Mac Low, M.-M. 2010, A&A, 512, A81.
+- Li, S., Li, H. & Cen, R. 2008, ApJS, 174, 1.
 - Mignone, A. 2014, J. Comput. Phys., 270, 784.
 - Miller, G. H. & Colella, P. 2002, J. Comput. Phys., 183, 26.
 - Minoshima, T. & Miyoshi, T. 2021, J. Comput. Phys., 446, 110639.
 - Rider, W. J. 1999, Comput. Fluids, 28, 741.
+- Ryu, D., Ostriker, J. P., Kang, H. & Cen, R. 1993, ApJ, 414, 1.
 - Shu, C.-W. & Osher, S. 1988, J. Comput. Phys., 77, 439.
 - Toro, E. F. 2009, Riemann Solvers and Numerical Methods for Fluid Dynamics (Springer).
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430.

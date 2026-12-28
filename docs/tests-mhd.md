@@ -340,7 +340,30 @@ The error is the largest $\lvert u - u_{\rm ref}\rvert/u_0$ over the steps; the 
 - photoionization chemistry with the correction: $c_{B0} = \infty$ equal to the run with no Boris to the bit, and a box with $\gamma_A$ from 85 to 124 that burns with no repair;
 - the refusal of a correction without MHD or with $c_{B0} \le 0$.
 
-## 7. What the unit tests check
+## 7. Cold compression in a strong field
+
+The [cold compression](tests-hydrodynamics.md#cold-compression) with MHD: gas at a plasma $\beta$ of $10^{-7}$, whose internal energy is lost in the magnetic energy, with the [dual energy formalism](hydrodynamics.md#dual-energy) and without.
+
+| Setup | |
+|:---|:---|
+| Physics | MHD, HLLD, PPM, SSP-RK2, $\gamma = 5/3$, with and without `DualEnergy` and an adaptive Boris correction with $c_{B0} = 5$ |
+| Domain | $[0, 1]$, 64 cells |
+| Initial condition | $\rho = 1$, $u = \sin 2\pi x$, $p = 6\times10^{-7}$, $\mathbf b = (3, 3, 0)/\sqrt2$ |
+| Boundary conditions | periodic |
+| Evolution | $t = 0$ to 0.1; Courant number 0.3, and 0.9 with the Boris correction |
+| Reference | $K = p/\rho^\gamma$ stays at its initial value $K_0$ in every cell: there is no shock |
+| Run | [`cold_compression`](reference/problems.qmd#cold_compression)`(n = 64, field = 3, dual_energy = DualEnergy())` |
+
+| method | Boris | range of $K/K_0$ | floor repairs | energy change |
+|:---|:---|---:|---:|---:|
+| total energy only | no Boris | $10^{-9}$ to 1260 | 1984 | $5.5\times10^{-5}$ |
+| total energy only | adaptive Boris correction | 757 to 3320 | 732 | $7.2\times10^{-3}$ |
+| `DualEnergy()` | no Boris | $1 \pm 1.3\times10^{-9}$ | 0 | $-3.4\times10^{-5}$ |
+| `DualEnergy()` | adaptive Boris correction | $1 \pm 6.2\times10^{-10}$ | 0 | $6.9\times10^{-3}$ |
+
+The energy change with the Boris correction is the correction's own, which does not conserve the physical energy ([Boris correction](boris.md)).
+
+## 8. What the unit tests check
 
 The unit tests check:
 
@@ -352,6 +375,7 @@ The unit tests check:
 - HLLD's flux exact at a stationary contact and a rotational discontinuity, a contact that stays sharp with HLLD and smears with HLL and LLF, HLL equal to HLLD with its blending weight at zero, and LD04 equal to the HLL flux of $b_t$ in 1D;
 - radiation and chemistry steps in a magnetised cell that give the internal energy of the same run without a field;
 - a checkpoint, which holds the face-centred field as well as the cells, from which a run continues to the bit;
+- the cold compression of section 7 with HLLD and LLF, `reconstruct_eint`, flattening and both Boris corrections: with `DualEnergy` $K$ within $10^{-6}$ of $K_0$ and no floor repair;
 - the comparisons with Quokka and the convergence of sections 1 to 4 (section 4 from $n = 16$ to 32 with the default scheme at a Courant number of 0.4, and its error at the default 0.9), and a 2D comparison: Quokka's `OrszagTang` with PCM for 40 steps, which this code reproduces to $2\times10^{-15}$ (with PPM they differ by $2\times10^{-3}$; the PPM kernels are the same, and Quokka's flattening, whose shock detector can fire at pressure extrema at this resolution, is the likely cause; `flattening = true` has not been compared with Quokka in 2D).
 
 ## References

@@ -429,10 +429,10 @@ script that does so leaves one checkpoint: delete those you do not need.
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
-| 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
+| 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, and 1 for MHD plus 2 for a [`DualEnergy`](@ref) |
 | 24, 24 | the edges of the box, `xlo` and `xhi`, three `Float64` each |
 | 8, ... | turbulence driving (`Int64` flag), and with it the parameters of the pattern (eleven `Float64`), the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
-| ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
+| ... | `U`, then the entropy `p / rho^gamma` with a `DualEnergy`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
 | ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left; before them the line `converted` in a file of [`quokka_to_checkpoint`](@ref) |
@@ -441,9 +441,10 @@ script that does so leaves one checkpoint: delete those you do not need.
 function save_checkpoint(sim::Simulation, path::AbstractString)
     return _save_checkpoint_file(path, _run_point!(sim)) do f
         _write_checkpoint_head(f, sim.grid, sim.t, sim.dt, sim.step, size(sim.U, 1), size(sim.R, 1),
-                               has_radiation(sim), has_mhd(sim))
+                               has_radiation(sim), has_mhd(sim), has_dual_energy(sim))
         _write_turbulence(f, sim.turbulence)
         write(f, _host_array(sim.U))
+        has_dual_energy(sim) && write(f, _host_array(sim.hw.dual.K))
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
             for d in 1:3
@@ -491,7 +492,8 @@ function _save_checkpoint_file(writer::F, path::AbstractString, now) where {F}
 end
 
 # A checkpoint from its first byte to the edges of the box, for `nu` rows of `U` and `nr` of `R`.
-function _write_checkpoint_head(f, g::CartesianGrid{T}, t, dt, step, nu, nr, hasrad, hasmhd) where {T}
+function _write_checkpoint_head(f, g::CartesianGrid{T}, t, dt, step, nu, nr, hasrad, hasmhd,
+                                hasdual) where {T}
     write(f, _CHECKPOINT_MAGIC)
     write(f, Int64(sizeof(T)))
     for d in 1:3
@@ -503,7 +505,8 @@ function _write_checkpoint_head(f, g::CartesianGrid{T}, t, dt, step, nu, nr, has
     write(f, Float64(t), Float64(dt), Int64(step))
     write(f, Int64(hasrad ? 1 : 0))
     write(f, Int64(nu), Int64(nr))
-    write(f, Int64(hasmhd ? 1 : 0))
+    # bit 0: a magnetic field; bit 1: the entropy of `DualEnergy`
+    write(f, Int64(hasmhd + 2 * hasdual))
     for x in (g.xlo..., g.xhi...)
         write(f, Float64(x))
     end
@@ -676,9 +679,10 @@ end
 
 Restore a simulation from a checkpoint written by [`save_checkpoint`](@ref).
 The grid (its cell counts, ghost widths and, to round-off, the edges of its box),
-floating-point precision, presence of radiation and of a magnetic field, and the number
-of gas and radiation variables (hence of mass scalars) must match those of `sim`, or it
-throws before touching `sim.t`, `sim.dt`, `sim.step` or the state.
+floating-point precision, presence of radiation, of a magnetic field and of a
+[`DualEnergy`](@ref), and the number of gas and radiation variables (hence of mass scalars) must
+match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step` or the
+state. The threshold of the `DualEnergy` is not in the file.
 
 The simulation becomes a new run, with an ID of its own ([`run_id`](@ref)), that descends from
 the one that wrote the file: [`run!`](@ref) goes on after the snapshots of that run up to the
@@ -727,11 +731,15 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         hasrad == has_radiation(sim) ||
             error("checkpoint radiation setting does not match the simulation")
         nu, nr = read(f, Int64), read(f, Int64)
+        flags = read(f, Int64)
+        hasmhd, hasdual = isodd(flags), flags & 2 != 0
+        hasdual == has_dual_energy(sim) ||
+            error(hasdual ? "checkpoint holds the entropy of a DualEnergy, the simulation has none" :
+                  "checkpoint holds no entropy, the simulation has a DualEnergy")
         nu == size(sim.U, 1) ||
             error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
         nr == size(sim.R, 1) ||
             error("checkpoint has $nr radiation variables, the simulation has $(size(sim.R, 1))")
-        hasmhd = read(f, Int64) == 1
         hasmhd == has_mhd(sim) ||
             error(hasmhd ? "checkpoint holds a magnetic field, the simulation has mhd = false" :
                   "checkpoint holds no magnetic field, the simulation has mhd = true")
@@ -743,11 +751,12 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         set_turbulence! = _read_turbulence(f, sim)
         # The particle header follows the grid data: check it before reading anything.
         start = position(f)
-        skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
+        skip(f, sizeof(sim.U) + (hasdual ? sizeof(sim.hw.dual.K) : 0) + (hasrad ? sizeof(sim.R) : 0) +
                 (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
         counts = _read_particle_header(f, sim)
         seek(f, start)
         _read_array!(f, sim.U)
+        hasdual && _read_array!(f, sim.hw.dual.K)
         hasrad && read!(f, sim.R)
         if hasmhd
             for d in 1:3
