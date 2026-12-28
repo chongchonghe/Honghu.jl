@@ -1209,6 +1209,27 @@ function table_gravity_solvers(nsteps=20)
             @printf("    %3d^3 %-17s phi %.3e  g %.3e  residual %.1e\n", n, lbl, ep, eg, res)
         end
     end
+    println("  the lattice's Green's function: largest relative error, against half the step")
+    for (n, dx) in (((256, 2, 2), (1.0, 1.0, 1.0)), ((2048, 2, 2), (1.0, 1.0, 1.0)), ((256, 256, 1), (1.0, 1.0, 1.0)),
+                    ((256, 2, 2), (1.0, 1.0, 0.01)), ((64, 64, 64), (1.0, 1.0, 0.01)), ((256, 256, 1), (1.0, 0.01, 1.0)))
+        G, ref = Honghu._lattice_green(n, dx), Honghu._lattice_green(n, dx; h=0.0075)
+        # relative to the largest near the source in 2D, where G ~ ln r passes through zero
+        scale = n[3] == 1 ? max.(abs.(ref), abs(ref[1])) : abs.(ref)
+        println("    ", n, " cells of ", dx, ": ", @sprintf("%.1e", maximum(abs.(G .- ref) ./ scale)))
+    end
+    println("  James's method against the FFT, a smooth clump, reltol 1e-12: largest difference over the largest phi")
+    for n in ((64, 1, 1), (32, 32, 1), (64, 64, 1), (16, 16, 16), (32, 32, 32), (64, 64, 64))
+        dx = ntuple(d -> n[d] > 1 ? 1 / n[d] : 1.0, 3)
+        ob = Honghu.OpenBoundaryPoisson(n, dx)
+        fp = Honghu.FFTPoisson(n, dx; periodic=(false, false, false))
+        r = Honghu.interior_ranges(fp)
+        x(d, i) = n[d] > 1 ? (i - 0.5) * dx[d] - (0.42, 0.5, 0.55)[d] : 0.0
+        for s in (ob, fp)
+            Honghu.poisson_rhs(s)[r...] .= [exp(-(x(1, i)^2 + x(2, j)^2 + x(3, k)^2) / 0.1^2) for i in 1:n[1], j in 1:n[2], k in 1:n[3]]
+            Honghu.poisson_solve!(s; reltol=1e-12)
+        end
+        println("    ", n, ": ", @sprintf("%.1e", maximum(abs, ob.phi .- fp.phi) / maximum(abs, fp.phi)))
+    end
     println("  gravity per step, 64^3, $(Threads.nthreads()) threads")
     grav(G, s) = s === nothing ? nothing : SelfGravity(; G, solver=s)
     for (lbl, mk) in (("Jeans wave, periodic", s -> P.jeans_wave(n=(64, 64, 64), kJ_over_k=0.5, amplitude=1e-2, gravity=grav(3pi / 4, s))[1]),

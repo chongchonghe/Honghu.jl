@@ -228,15 +228,21 @@ The three choices of [`SelfGravity`](reference/gravity.qmd#SelfGravity)`(solver 
 
 All three converge at second order. With the lattice's Green's function the FFT has the errors of the multigrid, and satisfies the difference equations to round-off. The continuum's gives 2.5 to 2.9 times the error in $\phi$ and 1.6 to 1.7 times that in $\mathbf g$ on this problem, and a potential that is not a solution of $L\phi = f$ ($f = 1$ in the sphere), so a run would depend on the solver chosen.
 
+What is left between James's method and the FFT, both converged, is the approximation in James's boundary values. For a Gaussian clump of width 0.1 off the centre of the unit box, with `reltol = 1e-12`, the largest difference over the largest potential:
+
+| 1D, 64 | 2D, $32^2$ | 2D, $64^2$ | 3D, $16^3$ | 3D, $32^3$ | 3D, $64^3$ |
+|---:|---:|---:|---:|---:|---:|
+| $1.2\times10^{-13}$ | $1.2\times10^{-5}$ | $7.3\times10^{-6}$ | $7.1\times10^{-6}$ | $6.3\times10^{-6}$ | $4.8\times10^{-6}$ |
+
 What gravity adds to a step, over 20 steps at $64^3$ on 8 threads (AMD EPYC 7413), FFTW on 8 threads too:
 
 | | step without gravity | multigrid | FFT | auto | solves per step, auto |
 |:---|---:|---:|---:|---:|---:|
-| Jeans wave, periodic | 22.7 ms | 31.8 ms | 4.1 ms | 4.0 ms | 1 |
-| spherical collapse, isolated | 28.6 ms | 10.0 ms | 9.7 ms | 0.7 ms | 0.05 |
-| Sedov blast, isolated | 18.2 ms | 76.9 ms | 12.8 ms | 14.0 ms | 1 |
+| Jeans wave, periodic | 22.4 ms | 19.7 ms | 4.2 ms | 4.4 ms | 1 |
+| spherical collapse, isolated | 27.5 ms | 9.4 ms | 5.8 ms | below the noise, 1.5 ms | 0.05 |
+| Sedov blast, isolated | 17.7 ms | 70.3 ms | 11.9 ms | 11.7 ms | 1 |
 
-`:auto` is the cheapest or within the noise of it on each: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes both tables.
+`:auto` is the cheapest or within the noise of it on each: it skips the solves that the multigrid finds already converged, without computing a residual, and takes the FFT where the density has changed. The times are for this machine; [On a GPU](performance.md#on-a-gpu) has those of an MI210. `docs/make_figures.jl gravity_solvers` makes these tables, and prints the error of the lattice's Green's function against half the integration step, at most $7\times10^{-14}$ on six grids up to 2048 cells long and 100 times flatter along one direction.
 
 ## 8. What the unit tests check
 

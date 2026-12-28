@@ -48,8 +48,9 @@ the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
     density, and the FFT when it does not.
 
 The FFT solves the multigrid's difference equations, so on a periodic box the three agree
-to the tolerance. With isolated boundaries they differ by what James's method approximates
-in its boundary values as well, about 1e-5 of the potential however tight the tolerance;
+to the tolerance. With isolated boundaries in 2D and 3D they differ by what James's method
+approximates in its boundary values as well, about 1e-5 of the potential for a smooth
+clump on 16 to 64 cells a side, however tight the tolerance (in 1D it is exact);
 and on the faces with `phi = 0` of a box periodic along some directions only, the FFT has
 the ghost cells of `maxorder = 2` whatever `maxorder` says. It needs a
 package that supplies the transforms: on a GPU the device's own, which is loaded already;

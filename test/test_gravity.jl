@@ -421,12 +421,13 @@ end
         end
         @test worst < 1e-10                       # 1e-13 at equal cell sizes
     end
-    # far from the source, where L G hardly shows an error: against half the step
-    for (n, dx, tol) in (((256, 2, 2), (1.0, 1.0, 1.0), 1e-12), ((200, 3, 1), (1.0, 1.0, 1.0), 1e-12),
-                         ((24, 24, 24), (1.0, 1.0, 0.01), 1e-9))
-        G = _H._lattice_green(n, dx)
-        far = ntuple(d -> n[d] > 1 ? (n[d]÷2+1:n[d]+1) : (1:1), 3)
-        @test isapprox(G[far...], _H._lattice_green(n, dx; h=0.015)[far...]; rtol=tol)
+    # Far from the source, where L G hardly shows an error: each value against half the step.
+    # Round-off alone, measured at most 3e-14 here; 1e-12 leaves room for another CPU's, and
+    # twice the step fails it on the flat cells, by 5e-9.
+    for (n, dx) in (((1024, 2, 2), (1.0, 1.0, 1.0)), ((256, 2, 2), (1.0, 1.0, 0.01)))
+        G, ref = _H._lattice_green(n, dx), _H._lattice_green(n, dx; h=0.0075)
+        @test maximum(abs.(G .- ref) ./ abs.(ref)) < 1e-12
+        n[1] == 256 && @test maximum(abs.(_H._lattice_green(n, dx; h=0.03) .- ref) ./ abs.(ref)) > 1e-10
     end
     # Watson's integral, and on the square lattice G(1, 1) - G(0, 0) = 1 / pi in units of -L
     @test _H._lattice_green((8, 8, 8), (1.0, 1.0, 1.0))[1] ≈ -0.252731009858663 rtol = 1e-12

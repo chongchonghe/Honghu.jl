@@ -280,7 +280,7 @@ end
 # --- the free-space Green's function of the lattice ----------------------------------
 
 """
-    _lattice_green(n, dx; h = 0.03) -> Array{Float64,3}
+    _lattice_green(n, dx; h = 0.015) -> Array{Float64,3}
 
 The free-space Green's function of the (2D+1)-point Laplacian over the active directions,
 `L G = 1` in one cell and 0 elsewhere, at separations of `0:n[d]` cells (one entry along an
@@ -299,11 +299,12 @@ heat kernel, which is a product over the directions,
 in the same sense (`V` the cell area), is taken off and its value added. The substitution
 `t = s exp(pi/2 sinh u)`, `s = min(dx)^2`, makes the trapezoidal rule converge
 exponentially in its step `h`. The error is largest far from the source, where the step in
-`ln t` is long: at `h = 0.03`, relative to `G` at the same separation, it is below 1e-12 for
-cubic cells up to 2048 of them, and 2e-10 for cells 100 times flatter along one direction.
-(`L G`, a second difference, hardly shows it.)
+`ln t` is long, and `L G`, a second difference, hardly shows it there. At `h = 0.015` it is
+below 1e-13 of `G` for 2048 cubic cells and for 256 cells 100 times flatter along one
+direction (`docs/make_figures.jl gravity_solvers`); at twice that step the flat cells lose
+six digits.
 """
-function _lattice_green(n::NTuple{3,Int}, dx::NTuple{3,Float64}; h::Float64=0.03)
+function _lattice_green(n::NTuple{3,Int}, dx::NTuple{3,Float64}; h::Float64=0.015)
     active = ntuple(d -> n[d] > 1, 3)
     D = count(active)
     m = ntuple(d -> active[d] ? n[d] : 0, 3)
