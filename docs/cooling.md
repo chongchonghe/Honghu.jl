@@ -32,6 +32,14 @@ keys(table.outputs)        # and sound_speed, pressure, entropy, which the CSV l
 
 The reader of HDF5 tables is a package extension, so a run that reads no HDF5 file never loads the HDF5 library.
 
+Tables for other gas are made by a script, `data/cooling/resample_grackle_table.jl`, Quokka's `extern/cooling/resample_grackle_cooling_tables.py` in Julia. It downloads Grackle's Cloudy table at redshift 0, with or without self-shielding of the ultraviolet background, and evaluates on the grid in $\rho$ and $e$
+
+$$
+\rho^2 \Lambda = n_{\rm H}^2 \left[ \mathcal{H}_{\rm p} - \mathcal{C}_{\rm p} + Z\, (\mathcal{H}_{\rm m} - \mathcal{C}_{\rm m}) \right] + Z\, \Gamma_{\rm pe} - \mathcal{C}_{\rm CMB} ,
+$$
+
+with the primordial (p) and metal (m) rates of the Cloudy table, the metallicity $Z$ in Solar units, the photoelectric heating by dust $\Gamma_{\rm pe}$ (Wolfire et al. 2003, eqs. 19 and 20, with $G_0 = 1.7$ and $\phi_{\rm PAH} = 0.5$), which can be left out, and the Compton exchange with the cosmic microwave background $\mathcal{C}_{\rm CMB}$. The temperature is the root of $e = k_B T / [(\gamma - 1)\, \mu(n_{\rm H}, T)\, m_{\rm H}]$, with the Cloudy table's mean molecular weight $\mu$. [How to make one](howto-setup.md#make-a-cooling-table) has the command. As in Quokka, $\mu$ and the electron density do not change with $Z$.
+
 [PowerLawCooling](reference/cooling.qmd#PowerLawCooling) cools at $\mathcal{R} = -n_{\rm H}^2 \Lambda_0 (T/T_0)^{\alpha}$. It is a model, not a fit to any gas. With an ideal gas the isochoric cooling has the closed form
 
 $$
@@ -116,7 +124,7 @@ A solver is a subtype of [AbstractCoolingSolver](reference/cooling.qmd#AbstractC
 
 ## 3. Limitations
 
-- The table is for one composition and one radiation field: gas of Solar metallicity in the Haardt & Madau (2012) background, in the ionization state Grackle assumes. The species of the [photochemistry](photochemistry.md) do not enter it, and a simulation refuses cooling with chemistry, whose network carries its own heating and cooling.
+- A table is for one composition and one radiation field, the same in every cell: the default is for gas of Solar metallicity in the Haardt & Madau (2012) background at redshift 0, in the ionization state Grackle assumes. The script of §1.2 makes one for another metallicity, with self-shielding or without photoelectric heating. The species of the [photochemistry](photochemistry.md) do not enter it, and a simulation refuses cooling with chemistry, whose network carries its own heating and cooling.
 - Outside the table the rates and temperatures are those of its edge: there is no extrapolation.
 - The cooling does not limit the time step, so where the cooling time is short against the step, the splitting error of §2.1, not the solver, sets the accuracy.
 - The heating $\Gamma$ is uniform in space and time.
@@ -129,3 +137,4 @@ A solver is a subtype of [AbstractCoolingSolver](reference/cooling.qmd#AbstractC
 - Smith, B. D., Bryan, G. L., Glover, S. C. O., et al. 2017, MNRAS, 466, 2217
 - Townsend, R. H. D. 2009, ApJS, 181, 391
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430
+- Wolfire, M. G., McKee, C. F., Hollenbach, D. & Tielens, A. G. G. M. 2003, ApJ, 587, 278
