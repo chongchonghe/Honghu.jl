@@ -155,8 +155,10 @@ What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` 
 | 12 | ideal MHD | none | 6.5 | 2.1 | 154.5 |
 | 13 | 12 + grey radiation | 1 | 11.7 | 3.9 | 85.7 |
 | 14 | 12 + 4 radiation groups | 3 | 207.3 | 68.6 | 4.8 |
+| 15 | 1 + self-gravity, periodic | none | 3.9 | 1.3 | 254.9 |
+| 16 | 1 + self-gravity, isolated (outflow faces) | none | 6.4 | 2.1 | 157.5 |
 
-A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it).
+A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it). Self-gravity with the default solver costs 0.9 ns in a periodic box and 3.3 ns with isolated boundaries, one FFT solve and two kicks in every step here.
 
 What self-gravity costs on a device, from the throughput runs of `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with each `solver` of `SelfGravity` and with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a loop of `step!`, the device synchronised at its ends only, and what gravity adds is the difference from the run without it, in ns of the device's time per cell and step. The times below come from runs during which no other process used the GPU, checked every 50 steps. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 
