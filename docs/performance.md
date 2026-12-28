@@ -250,7 +250,7 @@ The GPU scripts make 54 comparisons with the CPU, most of them over 500 steps an
 | `tabulated_eos` | 4 | 4 | 0 |
 | `cooling` | 4 | 2 | $1.3\times10^{-12}$ |
 | `gravity` | 10 | 3 | $3.1\times10^{-12}$ |
-| `particles` | 2 | 0 | $5.5\times10^{-15}$ |
+| `particles` | 2 | 0 | $2.4\times10^{-13}$ |
 | `sinks` | 2 | 0 | $5.6\times10^{-12}$ |
 | `sn_gravity` | 1 | 0 | $3.1\times10^{-14}$ |
 | `dual_energy` | 4 | 0 | $1.8\times10^{-13}$ |
