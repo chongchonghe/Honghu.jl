@@ -479,12 +479,14 @@ end
 # AthenaK's 3D linear wave (Problems.linear_wave), hydrodynamics (left sound wave) and MHD
 # (left fast wave), after one period: the RMS of the L1 errors over the amplitude, with
 # PLM with the van Leer limiter, LLF and SSPRK2 at AthenaK's step, and with
-# Honghu's default (PPM, HLLC or HLLD, SSPRK2, Courant number 0.4). Amplitude 1e-6, so that
+# Honghu's default (PPM, HLLC or HLLD, SSPRK2, Courant number 0.9), and with that at 0.4,
+# where the time error is small. Amplitude 1e-6, so that
 # the nonlinear distortion stays below the truncation error at n = 128.
 function figure_linear_wave(ns=(16, 32, 64, 128); amplitude=1e-6)
     schemes = (("PLM (van Leer), LLF", mhd -> (reconstruction=PLM(VanLeer()),
                                                          riemann=mhd ? LLFMHD() : LLF(), cfl=0.9)),
-               ("default: PPM, HLLC / HLLD", mhd -> (;)))
+               ("default: PPM, HLLC / HLLD, cfl = 0.9", mhd -> (;)),
+               ("PPM, HLLC / HLLD, cfl = 0.4", mhd -> (; cfl=0.4)))
     panels = map((false, true)) do mhd
         pl = plot(xscale=:log10, yscale=:log10, xlabel="n (the grid is 2n x n x n)",
                   ylabel="RMS L1 error / amplitude", legend=:bottomleft,
@@ -506,6 +508,22 @@ function figure_linear_wave(ns=(16, 32, 64, 128); amplitude=1e-6)
     end
     save(plot(panels...; layout=(1, 2), size=(1000, 400), left_margin=4Plots.mm,
               bottom_margin=4Plots.mm), "linear_wave.png")
+end
+
+# The Courant number of the default (docs/hydrodynamics.md): the error of a sound wave along x
+# after one period, where one direction carries the whole Courant number.
+function table_courant(ns=(32, 64, 128); amplitude=1e-6)
+    for (lbl, kw) in (("PPM, SSPRK2", (;)), ("PLM, SSPRK2", (; reconstruction=PLM())),
+                      ("PPM, SSPRK3", (; integrator=SSPRK3()))), cfl in (0.3, 0.6, 0.9)
+        e = map(ns) do n
+            sim, tmax = P.linear_wave(; nx=n, ny=1, nz=1, amplitude, cfl, kw...)
+            U0 = copy(sim.U)
+            run!(sim; tmax, verbose=false)
+            P.linear_wave_errors(sim, U0).rms / amplitude
+        end
+        println("  1D sound wave, ", lbl, ", cfl ", cfl, ": ",
+                join((@sprintf("n=%d %.3e", n, x) for (n, x) in zip(ns, e)), ", "))
+    end
 end
 
 function figure_mhd_orszag_tang(n=256)
@@ -648,7 +666,7 @@ end
 # puts it there, the growth rate acosh(A/A0)/t then; for k_J/k = 2, the growth rate at
 # gamma t = 2 of the relation.
 function bsrc_jeans(kJ, boris; old_kick=false)
-    twin, _ = P.jeans_wave(; n=64, kJ_over_k=kJ, mhd=true, boris)
+    twin, _ = P.jeans_wave(; n=64, kJ_over_k=kJ, mhd=true, boris, cfl=boris === nothing ? 0.4 : nothing)
     sim = old_kick ? Simulation(n=(64, 1, 1), eos=IdealGas(gamma=5 / 3), boundaries=Boundaries(Periodic()),
                                 mhd=true, boris=boris) : twin
     set_initial_conditions!(sim) do x, y, z
@@ -1100,7 +1118,8 @@ function table_gravity_reltol(tols=(1e-4, 1e-5, 1e-6))
             m, l = P.jeans_amplitude(sim; kJ_over_k=0.5)
             return m, l, sim.diag.gravity_cycles / sim.diag.gravity_solves
         end
-        mref, l, _ = run(1e-9)
+        # not tighter: the mode passes through zero, where a relative 1e-9 is below round-off
+        mref, l, _ = run(1e-8)
         row = map(tols) do tol
             m, _, cps = run(tol)
             @sprintf("%.1f%% (%.1f)", 100abs(m - mref) / abs(mref - l), cps)
@@ -1133,7 +1152,7 @@ function table_gravity_warm_start(nsteps=40)
         end
     end
     G = (2 * 2pi * sqrt(3))^2 / (4pi)
-    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, gravity=SelfGravity(; G, warm_start=w)))),
+    for (lbl, mk) in (("Jeans wave 64^3, periodic", w -> first(P.jeans_wave(n=(64, 64, 64), kJ_over_k=2.0, cfl=0.4, gravity=SelfGravity(; G, warm_start=w)))),
                       ("collapse 64^3, isolated", w -> first(P.spherical_collapse(n=64, gravity=SelfGravity(G=1.0, warm_start=w)))))
         (wc, wt), (cc, ct) = measure(mk)
         @printf("  %-26s warm %.1f cycles %.1f ms, cold %.1f cycles %.1f ms per solve (%d threads)\n",
@@ -1631,6 +1650,81 @@ function table_cooling_power_law()
     end
 end
 
+# --- Turbulence driving: the driven box, the mean flow, the cost of the cached pattern --------
+
+# A driven box run to `tmax`, recording the volume-weighted dispersion and the gas's mean
+# velocity (its momentum over its mass) after every step.
+function _turb_run(; n=32, kw...)
+    sim, _ = P.turbulent_box(; n, kw...)
+    tmax = 4 * sim.turbulence.t_turb
+    ts, vs, ms = Float64[], Float64[], Float64[]
+    box = Honghu.interior_box(sim.grid)
+    run!(sim; tmax, verbose=false, callback=s -> begin
+        push!(ts, s.t / s.turbulence.t_turb)
+        push!(vs, sqrt(sum(abs2, velocity_dispersion(s))))
+        M = sum(@view s.U[Honghu.IRHO, box...])
+        push!(ms, sqrt(sum(abs2, sum(@view s.U[d, box...]) / M for d in (Honghu.IMX, Honghu.IMY, Honghu.IMZ))))
+        true
+    end)
+    return sim, ts, vs, ms
+end
+
+function figure_turbulence()
+    # Quokka's test (inputs/Turbulence.toml) at 32^3: Mach 0.2, the natural mix
+    sim, ts, vs, _ = _turb_run()
+    # Quokka's `Turbulence` test, with the same seed and parameters, from rest at t = 0
+    rows = filter(l -> !startswith(l, '#'), readlines(joinpath(QUOKKA_DATA, "turbulence_vdisp.txt")))
+    tq = [0.0; [parse(Float64, split(l)[1]) for l in rows] ./ sim.turbulence.t_turb]
+    vq = [0.0; [parse(Float64, split(l)[2]) for l in rows]]
+    diff = map(ts, vs) do t, v
+        i = clamp(searchsortedlast(tq, t), 1, length(tq) - 1)
+        w = clamp((t - tq[i]) / (tq[i+1] - tq[i]), 0.0, 1.0)
+        v / ((1 - w) * vq[i] + w * vq[i+1]) - 1
+    end
+    p1 = plot(ts, vs; label="Honghu, 32^3", ylabel="velocity dispersion",
+              title="Driven turbulence, target 0.2", lw=3, alpha=0.6, legend=:bottomright)
+    plot!(p1, tq, vq; label="Quokka, 32^3", lw=1.5, ls=:dash, color=:red)
+    hline!(p1, [0.2]; ls=:dot, color=:black, label="target")
+    hspan!(p1, [0.2 * 0.925, 0.2 * 1.075]; color=:gray, alpha=0.15, label="Quokka's tolerance, 7.5%")
+    p2 = plot(ts, 100 .* diff; label="", xlabel="t / t_turb", ylabel="Honghu / Quokka - 1 (%)", lw=1.5)
+    hline!(p2, [0.0]; ls=:dot, color=:black, label="")
+    p = plot(p1, p2; layout=grid(2, 1; heights=[0.68, 0.32]), size=(700, 640), link=:x,
+             left_margin=4Plots.mm)
+    for (lo, hi) in ((0.0, 0.095), (0.095, 0.5), (0.5, 1.0), (1.0, 4.0))
+        @printf("  Honghu against Quokka, t / t_turb in (%.3g, %.3g]: largest difference %.2f%%\n", lo, hi,
+                100 * maximum(abs, diff[lo .< ts .<= hi]))
+    end
+    @printf("  Quokka: dispersion %.4f at t = 4 t_turb, largest %.4f; Honghu's largest %.4f\n",
+            vq[end], maximum(vq), maximum(vs))
+    save(p, "turbulence_vdisp.png")
+    @printf("  Mach 0.2, 32^3: dispersion %.4f at t = 4 t_turb (%.1f%% from the target), %d steps, %d repairs\n",
+            vs[end], 100 * abs(vs[end] / 0.2 - 1), sim.step, nrepaired(sim))
+    # the mean flow the density-weighted forcing injects, removed or not, in weakly and
+    # strongly compressible turbulence
+    println("  | driving | remove_mean_flow | dispersion at 4 t_turb | mean gas velocity / dispersion | repairs |")
+    for (label, kw) in (("Mach 0.2, natural mix", (;)),
+                        ("Mach 2, compressive", (velocity_dispersion=2.0, solenoidal_weight=0.0)))
+        for rm in (false, true)
+            s, _, v, m = _turb_run(; remove_mean_flow=rm, kw...)
+            @printf("  | %s | %s | %.3f | %.1e | %d |\n", label, rm, v[end], m[end] / v[end], nrepaired(s))
+        end
+    end
+    # the cost of a source call: the cached pattern against the mode sum evaluated every
+    # call, as Quokka does, and a whole step
+    s, _ = P.turbulent_box(n=64)
+    step!(s)
+    d = s.turbulence
+    cached() = turbulence_step!(s, s.t, 1e-6)
+    fresh() = (d.valid = false; turbulence_step!(s, s.t, 1e-6))
+    whole() = step!(s, 1e-6)
+    t = map((cached, fresh, whole)) do f
+        f()
+        minimum(@elapsed(f()) for _ in 1:5)
+    end
+    @printf("  64^3, %d modes, %d threads: a source call %.2f ms with the cached pattern, %.1f ms evaluating it (Quokka's way); a step %.1f ms\n",
+            length(d.modes), Threads.nthreads(), 1e3t[1], 1e3t[2], 1e3t[3])
+end
+
 want(name) = isempty(ARGS) || name in ARGS
 
 println("writing figures to $OUT")
@@ -1643,6 +1737,7 @@ want("shadow") && figure_shadow()
 want("kh") && figure_kh()
 want("sedov") && figure_sedov()
 want("linear_wave") && figure_linear_wave()
+want("courant") && table_courant()
 for t in (1, 2)          # `stromgren` makes both, `stromgren1` or `stromgren2` one
     (want("stromgren") || "stromgren$t" in ARGS) && figure_stromgren(t)
 end
@@ -1686,4 +1781,5 @@ cwant("isochoric") && figure_cooling_isochoric()
 cwant("solvers") && table_cooling_solvers()
 cwant("power_law") && table_cooling_power_law()
 want("sn_remnant") && figure_sn_remnant()
+want("turbulence") && figure_turbulence()
 println("done")

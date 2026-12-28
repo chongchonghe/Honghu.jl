@@ -35,6 +35,7 @@ julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t 4 test/runtests.jl mhd boris   # only test_mhd.jl and test_boris.jl
 test/ci.sh -j --bounds                              # the suite as CI runs it: Julia 1.10, 1.13, and 1.13 with bounds checking
 test/pre-pr.sh [--docs-only | --no-docs]            # optional: every check of CI, on this machine
+test/ci-gpu.sh [name ...]                           # every test/amdgpu script, on a machine with an AMD GPU
 julia --project=. docs/make.jl                      # build and check the docs site (needs quarto)
 julia --project=. -t auto docs/make_figures.jl [name ...]  # figures and numbers of docs/tests-*.md, ~20 min for all
 julia --project=. -e 'include("src/Honghu.jl")'     # syntax check without precompiling
@@ -44,6 +45,7 @@ Run the suite this way, not with `Pkg.test`, whose bounds checking changes what 
 
 ## Making a change
 
+- **Go to the end without asking.** A change you are asked to make runs through the routine in `CONTRIBUTING.md`, "The routine": code, draft pull request, checks, reviews, fixes, READY. Read it before the first commit. Its next step is never a question for the maintainer, so do not end a turn by offering one, in the text or in the app's buttons; the four reasons to stop are listed there. A question, or a request to look into something, is answered and not turned into a change.
 - **Work on a branch in its own worktree,** and leave the main checkout on `main`: `git worktree add .claude/worktrees/<name> -b feat/<name>`.
 - **A change to physics or an algorithm changes its documentation in the same commit:** `docs/<module>.md`, its test problems in `docs/tests-<area>.md` (with a row in `docs/verification.md`), and its section of `docs/howto-setup.md`.
 - **A change to results, defaults or the interface** gets an entry in `next-release.md`, with how to get the old behaviour back.

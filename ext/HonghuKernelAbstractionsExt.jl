@@ -24,8 +24,9 @@ Adapt.adapt_structure(to, B::Honghu.MagneticField) =
 
 # An equation of state or a cooling law goes to the device in its kernel form, with the
 # arrays of its tables as device arrays (`_kernel_form`, `_map_tables`, `src/tables.jl`);
-# one with no table is itself.
-Adapt.adapt_structure(to, x::Union{Honghu.AbstractEOS,Honghu.AbstractCoolingFunction,Honghu.Cooling}) =
+# one with no table is itself. So does a boundary whose function reads a table.
+Adapt.adapt_structure(to, x::Union{Honghu.AbstractEOS,Honghu.AbstractCoolingFunction,Honghu.Cooling,
+                                   Honghu.FunctionBC}) =
     Honghu._map_tables(A -> Adapt.adapt(to, A), Honghu._kernel_form(x))
 
 # The work-item `I` of an `ndrange` the size of the box is the cell

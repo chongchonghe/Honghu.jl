@@ -41,7 +41,7 @@ A small adiabatic wave in a uniform self-gravitating gas, which oscillates or gr
 | Domain | the unit box, 32 or 128 cells in 1D, $64^2$ in 2D with the wave along the diagonal |
 | Initial condition | $\rho = 1 + 10^{-4}\cos\mathbf k\cdot\mathbf x$, $p = \rho^\gamma/\gamma$, at rest; $\mathbf k = 2\pi(1, 1)$ in 2D and $2\pi$ in 1D, one wavelength across the box; $\rho_0 = c_s = 1$ |
 | Boundary conditions | periodic |
-| Evolution | $k_J/k = 1/2$: half a period, $t = \pi/\omega$; $k_J/k = 2$: to $\gamma t = 2$; Courant number 0.4 |
+| Evolution | $k_J/k = 1/2$: half a period, $t = \pi/\omega$; $k_J/k = 2$: to $\gamma t = 2$; Courant number 0.3 in 1D and 0.6 in 2D |
 | Reference | linear theory, $\cos\omega t$ or $\cosh\gamma t$ |
 | Run | [`jeans_wave`](reference/problems.qmd#jeans_wave)`(n = 128, kJ_over_k = 2.0)`; `n = (64, 64, 1)` for 2D |
 
@@ -55,10 +55,10 @@ with $k_J^2 = 4\pi G\rho_0/c_s^2$. The initial pressure $p = \rho^\gamma/\gamma$
 
 | relative error of the amplitude at the end | 1D, 32 | 1D, 128 | 2D, $64^2$ |
 |:---|---:|---:|---:|
-| $k_J/k = 1/2$, half a period | $1.4\times10^{-4}$ | $5.4\times10^{-6}$ | $1.2\times10^{-5}$ |
-| $k_J/k = 2$, $\gamma t = 2$ | $5.4\times10^{-3}$ | $3.5\times10^{-4}$ | $1.2\times10^{-3}$ |
+| $k_J/k = 1/2$, half a period | $5.1\times10^{-5}$ | $7.3\times10^{-6}$ | $3.4\times10^{-5}$ |
+| $k_J/k = 2$, $\gamma t = 2$ | $4.6\times10^{-3}$ | $3.0\times10^{-4}$ | $1.5\times10^{-3}$ |
 
-The growing wave converges at second order; the oscillating one is within $1.4\times10^{-4}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
+The growing wave converges at second order; the oscillating one is within $5.1\times10^{-5}$ at every resolution. The tests also check that the time integration is second order on a fixed grid.
 
 ## 3. Spherical collapse
 
@@ -125,7 +125,7 @@ An isothermal atmosphere at rest in a uniform external field, stratified along a
 | Initial condition | $\rho = \rho_0 e^{-h/H}$, $p = \rho g H$, at rest, with $\rho_0 = g = H = 1$; the height is $h = x$ along an axis (or $y$, $z$) and $h = (x + y)/\sqrt2$ in 2D |
 | Boundary conditions | every face: the ghost cells hold the initial state at their centres ([`FunctionBC`](reference/simulation.qmd#FunctionBC)) |
 | Source | the uniform field $\mathbf g = -g\,\hat{\mathbf h}$, `external_gravity`: $(-1, 0, 0)$ in 1D along $x$, $-(1, 1, 0)/\sqrt2$ in 2D |
-| Evolution | to $t = 3L_h/\sqrt{\gamma gH}$, three crossings of the box height $L_h$ ($4$ in 1D, $4\sqrt2$ in 2D) at the adiabatic sound speed, $t = 9.30$ and $13.1$; Courant number 0.4 |
+| Evolution | to $t = 3L_h/\sqrt{\gamma gH}$, three crossings of the box height $L_h$ ($4$ in 1D, $4\sqrt2$ in 2D) at the adiabatic sound speed, $t = 9.30$ and $13.1$; Courant number 0.3 in 1D and 0.6 in 2D |
 | Reference | the initial state |
 | Run | [`isothermal_atmosphere`](reference/problems.qmd#isothermal_atmosphere)`(n = 128)`; `n = (1, 128, 1)` along $y$; `n = (64, 64, 1)` in 2D |
 
@@ -137,17 +137,17 @@ An outflow boundary copies the last cell, which removes the pressure gradient ac
 
 | cells | 1D PLM: largest mean Mach | density $L_1$ | 1D PPM, SSP-RK3: largest mean Mach | density $L_1$ | 1D PPM, SSP-RK2: largest mean Mach | density $L_1$ | 2D oblique PLM: largest mean Mach | density $L_1$ |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 32 | $2.07\times10^{-3}$ | $1.13\times10^{-3}$ | $1.95\times10^{-3}$ | $1.08\times10^{-3}$ | $5.13\times10^{-3}$ | $1.51\times10^{-3}$ | $1.06\times10^{-3}$ | $6.67\times10^{-4}$ |
-| 64 | $5.28\times10^{-4}$ | $2.38\times10^{-4}$ | $4.96\times10^{-4}$ | $2.27\times10^{-4}$ | $6.65\times10^{-3}$ | $5.73\times10^{-3}$ | $2.60\times10^{-4}$ | $1.67\times10^{-4}$ |
-| 128 | $1.36\times10^{-4}$ | $5.31\times10^{-5}$ | $1.26\times10^{-4}$ | $5.05\times10^{-5}$ | $4.41\times10^{-3}$ | $3.07\times10^{-3}$ | $6.85\times10^{-5}$ | $4.23\times10^{-5}$ |
-| 256 | $3.44\times10^{-5}$ | $1.21\times10^{-5}$ | $3.24\times10^{-5}$ | $1.17\times10^{-5}$ | $3.13\times10^{-3}$ | $1.91\times10^{-3}$ | | |
-| order | 1.98 | 2.13 | 1.96 | 2.11 | | | 1.92 | 1.98 |
+| 32 | $2.05\times10^{-3}$ | $1.01\times10^{-3}$ | $1.97\times10^{-3}$ | $1.03\times10^{-3}$ | $2.56\times10^{-3}$ | $8.57\times10^{-4}$ | $1.06\times10^{-3}$ | $6.56\times10^{-4}$ |
+| 64 | $5.28\times10^{-4}$ | $1.99\times10^{-4}$ | $5.03\times10^{-4}$ | $2.10\times10^{-4}$ | $1.56\times10^{-3}$ | $5.56\times10^{-4}$ | $2.59\times10^{-4}$ | $1.66\times10^{-4}$ |
+| 128 | $1.34\times10^{-4}$ | $4.30\times10^{-5}$ | $1.28\times10^{-4}$ | $4.53\times10^{-5}$ | $1.88\times10^{-3}$ | $1.28\times10^{-3}$ | $6.73\times10^{-5}$ | $4.30\times10^{-5}$ |
+| 256 | $3.39\times10^{-5}$ | $9.88\times10^{-6}$ | $3.28\times10^{-5}$ | $1.02\times10^{-5}$ | $1.40\times10^{-3}$ | $1.25\times10^{-3}$ | | |
+| order | 1.99 | 2.12 | 1.97 | 2.15 | | | 1.95 | 1.95 |
 
 The mean Mach number is the average over the cells, taken at 30 times during the run, and the table gives the largest; the density error is $\sum\lvert\rho - \rho_{\rm eq}\rvert/\sum\rho_{\rm eq}$ at the end ([`atmosphere_errors`](reference/problems.qmd#atmosphere_errors)). No cell is floored.
 
-With PLM, or with PPM and SSP-RK3, the flow and the density error converge at second order, along an axis and obliquely. The flow is an acoustic mode set off by the initial truncation error, and its mean Mach number rises and falls (right panel); the largest value over the run is the measure, because the value at one time depends on the phase. In 1D the largest Mach number in any cell, at the boundaries, converges at order 1.8 from 128 to 256 cells, $6.5\times10^{-4}$ to $1.8\times10^{-4}$. Along $x$, $y$ and $z$ the profiles are the same to the bit.
+With PLM, or with PPM and SSP-RK3, the flow and the density error converge at second order, along an axis and obliquely. The flow is an acoustic mode set off by the initial truncation error, and its mean Mach number rises and falls (right panel); the largest value over the run is the measure, because the value at one time depends on the phase. In 1D the largest Mach number in any cell, at the boundaries, converges at order 1.9 from 128 to 256 cells, $6.1\times10^{-4}$ to $1.6\times10^{-4}$. Along $x$, $y$ and $z$ the profiles are the same to the bit.
 
-With PPM, HLLC and SSP-RK2 together, the default scheme of [`Simulation`](reference/simulation.qmd#Simulation), the flow instead grows over the first two crossing times, to a mean Mach number of a few times $10^{-3}$ and to 0.03 in a cell, and does not converge. Each of SSP-RK3, the LLF solver or a Courant number of 0.1 removes the growth; shock flattening does not; a uniform gas does not show it. The problem therefore uses PLM unless told otherwise.
+With PPM, HLLC and SSP-RK2 together, the default scheme of [`Simulation`](reference/simulation.qmd#Simulation), the flow instead grows over the whole run, to a mean Mach number of 1 to 3 times $10^{-3}$ and to 0.01 in a cell, and does not converge. Each of SSP-RK3, the LLF solver or a Courant number of 0.1 removes the growth; shock flattening does not; a uniform gas does not show it. The problem therefore uses PLM unless told otherwise.
 
 ## 5. Bonnor-Ebert sphere
 
@@ -159,7 +159,7 @@ A stable Bonnor-Ebert sphere: an isothermal gas held up by its pressure against 
 | Domain | $[-1.25R, 1.25R]^3 = [-1.763, 1.763]^3$ with $16^3$, $32^3$ and $64^3$ cells |
 | Initial condition | $\rho_c = c_s = 1$; inside $R$, $\rho = \rho_c e^{-\psi(\xi)}$ and $p = \rho c_s^2$, $\psi$ the solution of the isothermal Lane-Emden equation below with $\xi_{\max} = 5$, so $R = 1.411$ and $\rho_c/\rho(R) = 7.72$; outside, the medium below, $\kappa = 10$ times hotter, $p = \kappa\rho c_s^2$; at rest |
 | Boundary conditions | every face: the ghost cells hold the initial state at their centres ([`FunctionBC`](reference/simulation.qmd#FunctionBC)); isolated for gravity |
-| Evolution | two sound-crossing times, $t = 2R/c_s = 2.82$; Courant number 0.4 |
+| Evolution | two sound-crossing times, $t = 2R/c_s = 2.82$; Courant number 0.9 |
 | Reference | the initial state |
 | Run | [`bonnor_ebert`](reference/problems.qmd#bonnor_ebert)`(n = 64)` |
 
@@ -181,10 +181,10 @@ Its own mass is part of the potential: the Lane-Emden equation is integrated on 
 
 | cells | central density | radius | largest Mach in the sphere | mean Mach in the sphere |
 |---:|---:|---:|---:|---:|
-| $16^3$ | $-2.95\times10^{-1}$ | $+8.8\times10^{-2}$ | $1.31\times10^{-1}$ | $6.96\times10^{-2}$ |
-| $32^3$ | $-1.41\times10^{-1}$ | $+4.2\times10^{-2}$ | $7.02\times10^{-2}$ | $3.16\times10^{-2}$ |
-| $64^3$ | $-3.36\times10^{-2}$ | $+1.7\times10^{-2}$ | $5.49\times10^{-2}$ | $1.30\times10^{-2}$ |
-| order | 2.07 | 1.31 | 0.35 | 1.28 |
+| $16^3$ | $-2.97\times10^{-1}$ | $+8.8\times10^{-2}$ | $1.30\times10^{-1}$ | $6.89\times10^{-2}$ |
+| $32^3$ | $-1.42\times10^{-1}$ | $+4.2\times10^{-2}$ | $7.01\times10^{-2}$ | $3.12\times10^{-2}$ |
+| $64^3$ | $-3.42\times10^{-2}$ | $+1.7\times10^{-2}$ | $5.50\times10^{-2}$ | $1.28\times10^{-2}$ |
+| order | 2.05 | 1.31 | 0.35 | 1.29 |
 
 Relative changes after two sound-crossing times ([`bonnor_ebert_measures`](reference/problems.qmd#bonnor_ebert_measures)). The central density is the largest in the box; the radius is that of the sphere with the volume of the cells denser than the geometric mean of the two densities at the edge; the Mach numbers are over the cells inside the initial radius. No cell is floored.
 
@@ -196,12 +196,12 @@ The same sequence of 40 densities from a run, solved starting from the previous 
 
 | | warm: V-cycles | ms per solve | cold: V-cycles | ms per solve |
 |:---|---:|---:|---:|---:|
-| Jeans wave, periodic | 4.4 | 16.6 | 6.0 | 30.0 |
+| Jeans wave, periodic, Courant number 0.4 | 4.4 | 16.6 | 6.0 | 30.0 |
 | spherical collapse, isolated | 0.2 | 12.0 | 15.0 | 99.3 |
 
-A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
+At the default Courant number, 0.9, the Jeans wave's warm solves take 4.9 cycles. A warm start helps most when the density changes little per step: in the collapse the step is set by the hot ambient gas (sound speed 129), and the previous potential usually already meets the tolerance, so most solves take no cycle at all.
 
-What the tolerance buys: the solver's share of the error, the $L_1$ norm of the difference between the answer of a solve to `reltol` and that of one to $10^{-10}$ ($10^{-9}$ in 1D, near round-off), as a percentage of the truncation error, the error of that converged answer against the exact one; V-cycles in brackets, `abstol = 0`. The isolated uniform sphere of [§1](#analytic-potentials), solved from zero, under the stopping rule Honghu uses, relative to the source, and under AMReX's, relative to the larger of the source and the initial residual; and the Jeans wave of [§2](#jeans-wave) in 1D ($k_J/k = 1/2$, half a period, warm):
+What the tolerance buys: the solver's share of the error, the $L_1$ norm of the difference between the answer of a solve to `reltol` and that of one to $10^{-10}$ ($10^{-8}$ in 1D, near round-off), as a percentage of the truncation error, the error of that converged answer against the exact one; V-cycles in brackets, `abstol = 0`. The isolated uniform sphere of [§1](#analytic-potentials), solved from zero, under the stopping rule Honghu uses, relative to the source, and under AMReX's, relative to the larger of the source and the initial residual; and the Jeans wave of [§2](#jeans-wave) in 1D ($k_J/k = 1/2$, half a period, warm):
 
 | | rule | `reltol = 1e-4` | `1e-5` (default) | `1e-6` |
 |:---|:---|---:|---:|---:|
@@ -211,8 +211,8 @@ What the tolerance buys: the solver's share of the error, the $L_1$ norm of the 
 | | source-relative | 1.2% (12) | 0.2% (14) | 0.0% (16) |
 | sphere $128^3$ | AMReX | 726.5% (9) | 158.1% (11) | 5.9% (14) |
 | | source-relative | 1.1% (13) | 0.2% (15) | 0.0% (17) |
-| Jeans wave, $n = 32$ | source-relative | 1.9% (5.0) | 0.4% (6.4) | 0.0% (7.9) |
-| Jeans wave, $n = 128$ | source-relative | 68.4% (4.9) | 9.0% (6.6) | 0.8% (8.4) |
+| Jeans wave, $n = 32$ | source-relative | 7.0% (4.8) | 1.1% (6.2) | 0.0% (7.7) |
+| Jeans wave, $n = 128$ | source-relative | 61.6% (4.7) | 6.7% (6.4) | 0.5% (8.2) |
 
 Under AMReX's rule the sphere's solver error grows with the resolution: the second solve of James's method has boundary values, and a cold start's residual carries them over $\Delta x^2$, 52, 274 and 1313 times the source at $32^3$, $64^3$ and $128^3$, so the target loosens as the grid is refined. Relative to the source it is at most 0.2% of the truncation error at `reltol = 1e-5`, for two to four more V-cycles. A periodic box has no boundary values, and a warm start a residual below the source, so there the two rules are the same. The default `reltol = 1e-5` is the loosest of these that keeps the solver's share at or below 10% of the truncation error on both problems at both resolutions.
 

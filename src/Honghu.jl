@@ -51,7 +51,7 @@ run!(sim; tmax, outdir = "kh", dtout = 0.2)
 module Honghu
 
 using Printf: @printf, @sprintf
-using Dates: Dates   # provenance timestamps only (`compare.jl`); a stdlib, not a package
+using Dates: Dates   # timestamps only (`compare.jl`, run IDs); a stdlib, not a package
 # Two names, not the package: `DenseSolve` factorises the coupling's Newton
 # matrix with them (see `newton.jl`). Imported selectively because LinearAlgebra
 # exports `dot` and `norm`, which `staticvec.jl` defines for `SVec` as its own --
@@ -148,6 +148,7 @@ include("gravity.jl")             # self-gravity: the potential of the gas and i
 include("particle_mesh.jl")       # ... and of the particles: CIC deposit and kick
 include("sinks.jl")              # sink particles: accretion and formation
 include("supernova.jl")          # supernova feedback from massive star particles
+include("turbulence.jl")         # turbulence driving: OU-driven Fourier modes (TurbGen)
 include("simulation.jl")
 include("output.jl")
 include("quokka_io.jl")       # Quokka checkpoints and plotfiles, read into a state or a checkpoint
@@ -187,6 +188,7 @@ export FastLogTable, read_table, read_cooling_table, fast_lg, fast_pow2
 export Cooling, AbstractCoolingFunction, ResampledCooling, PowerLawCooling
 export net_heating_rate, hydrogen_mass_fraction
 export AbstractCoolingSolver, ExactCooling, HeunEulerCooling, cooling_step!
+export TurbulentDriving, TurbulenceDriver, turbulence_step!, velocity_dispersion
 export AbstractChatLimiter, ConstantChat, StabilityBound, OpticalDepthFit, per_group, flux_form
 export AbstractJacobianSolve, DenseSolve, ArrowheadSolve
 
@@ -202,7 +204,7 @@ export ForwardEuler, SSPRK2, SSPRK3
 export Boundaries, Periodic, Outflow, Reflecting, Fixed, FunctionBC
 
 # output
-export write_vtk, write_line, write_particles, save_checkpoint, load_checkpoint!
+export write_vtk, write_line, write_particles, save_checkpoint, load_checkpoint!, run_id
 export QuokkaSnapshot, read_quokka, load_quokka!, quokka_to_checkpoint
 
 # metrics and comparison

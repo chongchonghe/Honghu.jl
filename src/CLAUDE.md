@@ -45,7 +45,7 @@ Each file's header says what it holds and why: `head -n 20 src/*.jl src/riemann/
 
 ## Sources and the order of a step
 
-The step is a palindrome: gravity, cooling, user sources, advance, user sources, cooling, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
+The step is a palindrome: gravity, cooling, turbulence driving, user sources, advance, user sources, turbulence driving, cooling, gravity. Moving the kick inside the user's sources breaks second order when they do not commute.
 
 - **`source` is a radiation energy source,** consumed inside `radiation_source_step!`, so a stiff emission term is implicit with the coupling.
 - **`strang_sources`, `f(sim, t, dt, order)`, is the general operator-split hook,** applied at `dt/2` either side of the advance: the trapezoid rule, exact for a linear `a(t)`, where one full-step kick would be first order (`test_hydro.jl`).
@@ -58,7 +58,7 @@ Inner loops are allocation-free and threaded loops race-free. Three traps have b
 
 1. **A closure inside the cell loop boxes what it captures.** A closure (an `ntuple(Val(3)) do a … end`) over a variable assigned in several places makes every assignment heap-allocate (406 MB per source step at 32³ in `source_terms.jl`). Write such kernels out component by component.
 2. **A threaded reduction keys its partial results by loop index,** as `reduce_max_jk` does, not by `threadid()`, which is not stable across a chunk under dynamic scheduling.
-3. **A spawn loop must not assign a name the function also assigns elsewhere:** the local is shared, boxed, and the tasks race. Pass the chunk number and let the task fetch what it owns (`_sweep_chunk!`). Kernels run by `launch!` take every argument explicitly, which rules this out. Only the bit-identity tests of `test/test_parallel.jl` see this trap.
+3. **A spawn loop must not assign a name the function also assigns elsewhere:** the local is shared, boxed, and the tasks race. Pass the chunk number and let the task fetch what it owns (`_sweep_chunk!`). Kernels run by `launch!` take every argument explicitly, which rules this out. The bit-identity tests of `test/test_parallel.jl` see the race, and "no closure boxes a variable" in `test/test_quality.jl` sees the box of this trap and of trap 1.
 
 **Write a kernel for one cell and launch it:** an `@inline` `f(i, j, k, args...)` (`_reconstruct_cell!`, `_hydro_flux_cell!`, `_divergence_cell!`) run through `launch!`, so the whole-grid, tiled and GPU paths share the code. It writes only its own cell, takes every array as an argument, and has loop-invariant flags lifted to types (`Val(overwrite)`). Directional kernels take `Val(D)`, called from an explicit `grid.active[1] && sweep!(…, Val(1))` chain, so that `D` is a compile-time constant.
 
@@ -73,5 +73,7 @@ Inner loops are allocation-free and threaded loops race-free. Three traps have b
 **Performance and portability come before bit-identity.** A device may sum in another order (device reductions, atomics) where that is faster or the portable way; the CPU keeps its order and its bits. `test/test_portable.jl` compares `KABackend(KernelAbstractions.CPU())` with `CPUThreads`: `==` where the arithmetic is the same, `isapprox` with a stated `rtol` and its reason where it is not. `test/amdgpu/CLAUDE.md` holds the tolerance of a real GPU run.
 
 **Every device is a target, CUDA included.** `src/` and `ext/` use KernelAbstractions (its `@atomic` for atomics) and generic array operations (`mapreduce`, broadcasting, `copyto!`), and read a device array by a kernel or a whole-array copy. Vendor packages stay in `test/amdgpu/` and `test/gpu/`.
+
+**A diagnostic, an output or a setter takes a simulation on a device:** it runs a kernel on `sim.hw.backend` or copies whole arrays with `_host_array`, and returns host `Array`s. KernelAbstractions' CPU backend keeps host arrays, so only `test/amdgpu/diagnostics_gpu.jl` catches an element read of a device array: add a new accessor there.
 
 **A module runs on a device** once `on_backend` moves its state and `_check_device` (`simulation.jl`) stops refusing it.

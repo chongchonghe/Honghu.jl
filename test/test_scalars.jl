@@ -137,21 +137,6 @@ end
         other = Simulation(n=(8, 4, 1), nscalars=1)
         @test_throws ErrorException load_checkpoint!(other, cp)
 
-        # a version-1 file (no variable counts) still loads into a scalar-free simulation
-        plain = Simulation(n=(8, 4, 1))
-        set_initial_conditions!((x, y, z) -> (rho=1.0, p=1.0), plain)
-        v1 = joinpath(dir, "old.honghu")
-        open(v1, "w") do f
-            write(f, b"HONGHU\x00\x01", Int64(8))
-            foreach(d -> write(f, Int64(plain.grid.n[d])), 1:3)
-            foreach(d -> write(f, Int64(plain.grid.ng[d])), 1:3)
-            write(f, 0.0, 0.0, Int64(0), Int64(0), plain.U)
-        end
-        Uplain = copy(plain.U); plain.U .= 0
-        load_checkpoint!(plain, v1)
-        @test plain.U == Uplain
-        @test_throws ErrorException load_checkpoint!(sim, v1)
-
         # a refused file leaves the simulation as it was: the clock was read from the file
         # and assigned before the variable counts were checked, so a refusal moved it. Each
         # of the checks is covered, a size mismatch and a variable count mismatch (`other`

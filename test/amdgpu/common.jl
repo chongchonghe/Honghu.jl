@@ -15,13 +15,20 @@
 #   path. Its records are named `<name>_cpu`, so that a collector keying on `test`,
 #   `grid` and `scheme` never compares them with the GPU's.
 #
+# `--fast` makes any script a smoke test for use while developing: 10 steps, and
+# throughput grids of at most 128^3. It misses what needs steps to show, a slow drift or a
+# branch rarely taken, so the full run is the one for a pull request. Each script takes its
+# defaults from `agreement_steps`, `throughput_steps` and `throughput_grid` below, which
+# know about it, so without the flag nothing changes. Its records are named `<name>_fast`
+# (`<name>_cpu_fast`), so that they are never compared with the full run's.
+#
 # Either agreement passes when the largest difference over each variable's scale is within
 # the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
 
 using Honghu, KernelAbstractions, Printf
 
 # --- arguments ---------------------------------------------------------------
-# `--json=PATH` and `--backend=NAME` anywhere among the arguments; the rest, in order,
+# `--json=PATH`, `--backend=NAME` and `--fast` anywhere among the arguments; the rest, in order,
 # are the script's own (`ARGS_POS`, flags such as `--mhd` included).
 function _option(prefix, default)
     i = findlast(startswith(prefix), ARGS)
@@ -31,7 +38,9 @@ const JSONPATH = _option("--json=", nothing)
 const BACKEND_NAME = _option("--backend=", "auto")
 BACKEND_NAME in ("auto", "cpu", "amdgpu") ||
     error("--backend=$BACKEND_NAME: the backends are auto, cpu and amdgpu")
-const ARGS_POS = [a for a in ARGS if !startswith(a, "--json=") && !startswith(a, "--backend=")]
+const FAST = "--fast" in ARGS
+const ARGS_POS = [a for a in ARGS
+                  if !startswith(a, "--json=") && !startswith(a, "--backend=") && a != "--fast"]
 
 # --- backend -----------------------------------------------------------------
 # `auto` is decided by the machine and the job, not by whether AMDGPU.jl works: the GPU
@@ -68,15 +77,26 @@ const BUILD_KW = ON_GPU ? (; tile=nothing) : (;)
 # Steps of the agreement check: on the GPU long enough that a difference in a branch
 # rarely taken shows, or that round-off grows past round-off; on the CPU, where the two
 # run the same arithmetic, any difference shows at once, and the device path through
-# KernelAbstractions' CPU backend is slow. A script with a costly case takes fewer.
-const NAGREE = ON_GPU ? 500 : 100
+# KernelAbstractions' CPU backend is slow. A script with a costly case takes fewer. A
+# script whose case needs a number of its own takes it through `agreement_steps`, and one
+# with an event at some step places it by the number of steps, so that `--fast` keeps it.
+const FAST_STEPS = 10
+agreement_steps(full; fast=FAST_STEPS) = FAST ? fast : full
+const NAGREE = agreement_steps(ON_GPU ? 500 : 100)
+# The defaults of the throughput runs: the steps, and the cells along each side.
+throughput_steps() = FAST ? FAST_STEPS : ON_GPU ? 500 : 100
+function throughput_grid(; gpu, cpu)
+    n = ON_GPU ? gpu : cpu
+    return FAST ? min(n, 128) : n
+end
 
-testname(name) = ON_GPU ? name : name * "_cpu"
+testname(name) = name * (ON_GPU ? "" : "_cpu") * (FAST ? "_fast" : "")
 synchronize() = ON_GPU ? KernelAbstractions.synchronize(DEVICE.backend) : nothing
 
 println(ON_GPU ? "device: $(Main.AMDGPU.device())" : "device: CPU",
         "   threads: ", Threads.nthreads(), "   backend: ", ON_GPU ? "amdgpu" : "cpu",
-        ON_GPU ? "   ROCm: " * get(ENV, "ROCM_VERSION", "?") : "")
+        ON_GPU ? "   HIP: $(Main.AMDGPU.HIP.runtime_version())" : "")
+FAST && println("fast mode: a smoke test of $FAST_STEPS steps, not the check for a pull request")
 
 # --- JSON records ------------------------------------------------------------
 # Each result also goes to JSONPATH as a JSON array of records, rewritten after each
@@ -87,7 +107,7 @@ jsonval(x::Bool) = string(x)
 jsonval(x::Integer) = string(x)
 jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
 jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-# `test` is the script's name; on the CPU it becomes `<name>_cpu`.
+# `test` is the script's name; `testname` marks the CPU's records and those of `--fast`.
 function record!(; test, kw...)
     kw = (; test=testname(test), kw..., backend=ON_GPU ? "amdgpu" : "cpu")
     push!(RECORDS, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in pairs(kw)), ", ") * "}")

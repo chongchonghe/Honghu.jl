@@ -306,8 +306,10 @@ file, which holds them. A plotfile carries its own, which these override.
 
 What is not read:
 
-  - the auxiliary internal energy of Quokka's dual-energy scheme, since Honghu has
-    none: the total energy is kept, which keeps the snapshot conservative;
+  - the auxiliary internal energy of Quokka's dual-energy scheme. Nothing is lost:
+    after every stage Quokka writes it into the total energy of the cells that
+    use it (`SyncDualEnergy`), so the total less the kinetic energy is the
+    internal energy in cold, fast gas too;
   - derived plotfile fields (`temperature`, `gpot`, ...);
   - levels above 0 of an AMR run, with a warning: AMReX averages the fine levels
     down onto level 0, so level 0 is the whole state at its resolution;
@@ -370,40 +372,47 @@ end
 Set the gas state, the time, the time step and the step number of `sim` from a
 Quokka checkpoint or plotfile, read by [`read_quokka`](@ref) with `kwargs`
 (`corner`, `center`, `box_size`, `xlo`, `xhi`, `inputs`), so that `run!(sim; ...)`
-continues the Quokka run in Honghu. Build `sim` with the snapshot's grid,
+continues the Quokka run in Honghu. Build `sim` with the snapshot's grid and scalars,
 `Simulation(n = s.n, xlo = s.xlo, xhi = s.xhi, nscalars = s.nscalars, ...)`, and
-the physics of the Quokka run; its extent must match the cuboid's to a millionth
-of a cell. The ghost cells are filled from `sim`'s boundary conditions. Like
-[`load_checkpoint!`](@ref) it does not floor the state.
+the physics of the Quokka run; `sim` may be on a GPU. Its particles are left as they
+are, and turbulence driving starts a random sequence of its own.
+
+Like [`set_initial_conditions!`](@ref) it fills the ghost cells from the boundary
+conditions of `sim` and applies its floors. Like [`load_checkpoint!`](@ref) it makes
+`sim` a new run ([`run_id`](@ref)), whose snapshots [`run!`](@ref) numbers from 0.
 
 To restart from a file instead, see [`quokka_to_checkpoint`](@ref).
 """
-function load_quokka!(sim::Simulation{T}, path::AbstractString; kwargs...) where {T}
-    return load_quokka!(sim, read_quokka(path; T, kwargs...))
-end
+load_quokka!(sim::Simulation{T}, path::AbstractString; kwargs...) where {T} =
+    load_quokka!(sim, read_quokka(path; T, kwargs...))
 
 function load_quokka!(sim::Simulation{T}, s::QuokkaSnapshot) where {T}
     g = sim.grid
     g.n == s.n || throw(ArgumentError("the snapshot has $(s.n) cells, the simulation $(g.n)"))
-    # The extent is read from 17-digit text, so a real mismatch is a cell, not a digit.
-    for d in 1:3
-        (abs(g.xlo[d] - s.xlo[d]) <= 1e-6 * g.dx[d] && abs(g.xhi[d] - s.xhi[d]) <= 1e-6 * g.dx[d]) ||
-            throw(ArgumentError("the snapshot spans $(s.xlo) to $(s.xhi), the simulation " *
-                                "$(g.xlo) to $(g.xhi)"))
-    end
-    size(sim.U, 1) == size(s.U, 1) || throw(ArgumentError(
+    _same_box(g, s.xlo, s.xhi) || throw(ArgumentError(
+        "the snapshot spans $(s.xlo) to $(s.xhi), the simulation $(g.xlo) to $(g.xhi)"))
+    sim.nscalars == s.nscalars || throw(ArgumentError(
         "the snapshot has $(s.nscalars) scalars, the simulation $(sim.nscalars)"))
     has_radiation(sim) && throw(ArgumentError("a Quokka snapshot holds no radiation, the simulation has it"))
     has_mhd(sim) && throw(ArgumentError("a Quokka snapshot holds no magnetic field, the simulation has mhd = true"))
-    sim.U[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .= s.U
+    U = _host_array(sim.U)
+    _set_interior!(U, g, s.U)
+    U === sim.U || copyto!(sim.U, U)
     sim.t, sim.dt, sim.step = T(s.t), T(s.dt), s.step
+    # another run, as in `load_checkpoint!`; no Honghu run comes before it
+    sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
+    empty!(sim.run.history)
+    # ghosts first: `enforce_state!` sweeps the whole array
     _fill_gas_ghosts!(sim, sim.U, sim.t)
+    enforce_state!(sim)
     return sim
 end
 
+_set_interior!(U, g::CartesianGrid, src) =
+    (U[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .= src; U)
+
 """
-    quokka_to_checkpoint(path, out; nghost = 3, boundaries = Boundaries(Outflow()),
-                         T = Float64, kwargs...) -> (file, snapshot)
+    quokka_to_checkpoint(path, out; nghost = 3, T = Float64, kwargs...) -> (file, snapshot)
 
 Convert a Quokka checkpoint or plotfile, or a cuboid of it, into a Honghu
 checkpoint `out` (`.honghu` is added) that [`load_checkpoint!`](@ref) restores,
@@ -411,9 +420,9 @@ with Quokka's time and step. `kwargs` are those of [`read_quokka`](@ref):
 `corner`, `center`, `box_size`, and for a checkpoint `xlo` and `xhi` or `inputs`.
 
 It writes the file without building a `Simulation`, so converting a whole box
-costs one copy of the state in memory, not a run's worth. The simulation that
-loads it must match the file's cells, scalars, precision and ghost width: build
-it from the snapshot returned,
+takes the memory of two copies of the state, not a run's. The simulation that loads
+it must match the file's box, cells, scalars, precision and ghost width: build it
+from the snapshot returned,
 
 ```julia
 using Honghu
@@ -425,24 +434,28 @@ load_checkpoint!(sim, file)
 ```
 
 `nghost` must be the simulation's `sim.grid.ng[1]`: 3 for the default PPM, 2 for
-PLM, 4 with `flattening = true`; `load_checkpoint!` refuses a file of another
-width. The ghost cells are filled by `boundaries`; the
-simulation refills them from its own conditions before it reads them.
+PLM, 4 with `flattening = true`. The file holds neither particles nor turbulence
+driving, and `load_checkpoint!` refuses it for a simulation with either: use
+[`load_quokka!`](@ref) for those.
+
+The file has a run ID of its own ([`run_id`](@ref)). As with [`save_checkpoint`](@ref),
+a file that is already at `out` is renamed, not replaced, so converting again and again
+to one name leaves a file each time.
 """
 function quokka_to_checkpoint(path::AbstractString, out::AbstractString; nghost::Integer=3,
-                              boundaries::Boundaries=Boundaries(Outflow()),
                               T::Type{<:AbstractFloat}=Float64, kwargs...)
     s = read_quokka(path; T, kwargs...)
     g = CartesianGrid(; n=s.n, xlo=s.xlo, xhi=s.xhi, nghost, T)
-    U = allocate(g, size(s.U, 1))
-    fill!(U, zero(T))
-    U[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]] .= s.U
-    fill_ghosts!(U, boundaries, g, T(s.t); momentum_blocks=1)
-    fn = _checkpoint_name(out)
-    open(fn, "w") do f
-        _write_checkpoint_head(f, g, s.t, s.dt, s.step, U, Array{T,4}(undef, 0, 0, 0, 0),
-                               false, false)
+    U = _set_interior!(allocate(g, size(s.U, 1)), g, s.U)
+    # any valid state will do: a step fills the ghost cells from its own boundary conditions first
+    fill_ghosts!(U, Boundaries(Outflow()), g, T(s.t); momentum_blocks=1)
+    now = RunPoint((_new_run_id(), 0, s.step))      # no snapshot written: `run!` starts at 0
+    fn = _save_checkpoint_file(out, now) do f
+        _write_checkpoint_head(f, g, s.t, s.dt, s.step, size(U, 1), 0, false, false)
+        _write_turbulence(f, nothing)
+        write(f, U)
         write(f, Int64(0))      # no particle sets
+        _write_runs(f, [now])
     end
     return fn, s
 end

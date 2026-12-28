@@ -88,6 +88,48 @@ Base.@kwdef mutable struct Diagnostics
     sn_energy_lost::Float64 = 0.0
 end
 
+# A run and a point in it: how many snapshots `run!` had written, and the step. Both, since a
+# state edited between two calls of `run!` is written again at the same step, and a file that
+# the user writes with `write_vtk` does not count.
+const RunPoint = @NamedTuple{id::String, count::Int, step::Int}
+
+# The run a simulation belongs to: its ID, how many snapshots `run!` has written for it, the
+# highest step at which it wrote a file, since a user may set `sim.step` back, and the runs it descends from through checkpoints, each at the point where it was left. They say
+# which files of a folder hold its past.
+mutable struct RunRecord
+    id::String
+    written::Int
+    step::Int
+    history::Vector{RunPoint}
+end
+RunRecord() = RunRecord(_new_run_id(), 0, 0, RunPoint[])
+
+const _RUN_COUNT = Threads.Atomic{Int}(0)
+
+# The time in UTC, so that IDs sort by it and mean the same on every machine, and a hash that
+# separates runs that start in the same second, as the jobs of an array do. It takes nothing
+# from the random generator, which would change a user's seeded initial conditions. All
+# characters may stand in a file name.
+_new_run_id() = string(Dates.format(Dates.now(Dates.UTC), "yyyymmdd\\THHMMSS\\Z"), "-", _new_hash())
+function _new_hash()
+    h = hash((gethostname(), getpid(), time_ns(), Threads.atomic_add!(_RUN_COUNT, 1)))
+    return uppercase(string(h % UInt32; base=16, pad=8))
+end
+
+"""
+    run_id(sim) -> String
+
+The unique ID of the run that `sim` belongs to, such as `20261227T031522Z-3F9A1C07`: the time
+in UTC at which the simulation was built, and a suffix that separates runs started in the same
+second. [`load_checkpoint!`](@ref) starts another run, with an ID of its own. A copy of a
+simulation, by `deepcopy` or `on_backend`, keeps the ID.
+
+Every snapshot, particle table and checkpoint holds the ID of its run, and [`run!`](@ref) and
+[`save_checkpoint`](@ref) put it in the names of the files that they set aside. Use it to name
+your own output, or to find which run a file came from.
+"""
+run_id(sim) = sim.run.id
+
 """
     reset_diagnostics!(sim) -> Diagnostics
 
@@ -169,6 +211,23 @@ pair second order. A single source term can ignore it.
 Quokka's `enum class SourceOrder { forward, reverse }`.
 """
 @enum SourceOrder SourceForward SourceReverse
+
+"""
+    SourceForward
+
+The [`SourceOrder`](@ref) of the source half-step before the advance: a `strang_sources`
+function that applies several terms applies them in their order.
+"""
+SourceForward
+
+"""
+    SourceReverse
+
+The [`SourceOrder`](@ref) of the source half-step after the advance: a `strang_sources`
+function that applies several terms applies them in the reverse of their order, which
+keeps the pair of half-steps second order in time.
+"""
+SourceReverse
 
 """
     CellSource(f)
@@ -356,9 +415,10 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     no floor raises (the gas floors act only with `hydro = true`).
   - `source = nothing` : callable `source(x, y, z, t)` returning a *radiation*
     energy source density (energy per volume per time), applied inside the
-    implicit coupling. For anything else -- driving, a non-uniform
-    external field -- use `strang_sources`; the gas's own gravity is `gravity`, a
-    uniform field `external_gravity`, and radiative cooling `cooling`.
+    implicit coupling. For anything else -- a non-uniform external field --
+    use `strang_sources`; the gas's own gravity is `gravity`, a uniform field
+    `external_gravity`, radiative cooling `cooling`, and turbulence driving
+    `turbulence`.
   - `strang_sources = nothing` : callable `f(sim, t, dt, order)` applied at
     `dt/2` before the advance and `dt/2` after it, mutating `sim.U` and `sim.R`
     in place. See [`SourceOrder`](@ref). Or a [`CellSource`](@ref), a function of
@@ -369,6 +429,12 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     (before them on the way out, after them on the way back). Needs `hydro = true`
     and `T = Float64`, and is refused with `chemistry`, whose network carries its own
     heating and cooling.
+  - `turbulence = nothing` : a [`TurbulentDriving`](@ref) to stir the gas with a
+    stochastic acceleration field towards a velocity dispersion, for half a step
+    before the advance and half after it, after the `cooling` on the way out and
+    before it on the way back (Quokka's order). Needs `hydro = true`, and the active
+    directions to be the leading ones. Its state is `sim.turbulence`, a
+    [`TurbulenceDriver`](@ref).
   - `gravity = nothing` : a [`SelfGravity`](@ref) to add the gas's own gravity:
     the potential of `lap phi = 4 pi G rho`, solved on this grid with boundaries
     chosen from `boundaries`, and half-step kicks of `-rho grad phi` before and
@@ -443,9 +509,17 @@ A three-dimensional (radiation-)hydrodynamics simulation.
     with `mhd = true` an MHD solver, [`HLLD`](@ref) (the default), [`HLLMHD`](@ref) or [`LLFMHD`](@ref).
   - `integrator = SSPRK2()`  : explicit integrator for the hydro subsystem.
   - `boundaries = Boundaries(Outflow())`, `radiation_boundaries = boundaries`.
-  - `cfl = 0.4`, `cfl_radiation = 0.3`, `cfl_particles = 0.5` (Quokka's
-    `particle_cfl`: no moving particle crosses more than that fraction of the
-    smallest cell in a step). With a Boris correction `cfl` defaults to `0.9/D`, `D` the
+  - `cfl = 0.3D` on cubic cells, `D` the number of active directions (0.9 in 3D, 0.6 in 2D,
+    0.3 in 1D), and `0.3 sum(1/dx_d) / max(1/dx_d)` on others,
+    `cfl_radiation = 0.3`, `cfl_particles = 0.5` (Quokka's `particle_cfl`: no moving
+    particle crosses more than that fraction of the smallest cell in a step). `cfl` bounds
+    the sum over directions of `(|v_d| + c_s) dt / dx_d` ([`Honghu.hydro_timestep`](@ref)),
+    so the default is 0.3 in the direction of the smallest cells for slow gas; PPM with
+    SSP-RK2 is unstable in gas at rest where one direction carries 0.9. The step is chosen
+    before the first half-kick of `gravity`, `external_gravity` or `strang_sources`, which
+    can raise the speeds: where a kick in one step is not small against the signal speed,
+    pass a smaller `cfl`.
+    With a Boris correction `cfl` defaults to `0.9/D`, `D` the
     number of active directions: its step is the scalar bound `C h / max S`, whose directional
     Courant sum reaches `D C`, and HLLD with SSP-RK2 grows a grid checkerboard above a sum of 1.
   - `max_radiation_substeps = 10` : if the hydro step would need more radiation
@@ -487,7 +561,7 @@ run!(sim, tmax = 0.5)
 """
 mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
                           RR<:AbstractReconstruction,RS<:AbstractRiemannSolver,
-                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CO,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,SW,
+                          IN<:AbstractIntegrator,BH,BR,SRC,SS,CO,TU,CH,RW,CW,MB,MW,BO,GW,GE,PS<:NamedTuple,SW,
                           A<:AbstractArray{T,4},HW<:HydroWorkspace{T,A}}
     const grid::CartesianGrid{T}
     const eos::E
@@ -501,6 +575,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const source::SRC
     const strang_sources::SS
     const cooling::CO
+    const turbulence::TU
     const chemistry::CH
     const floors::Floors{T}
     const cfl::T
@@ -523,6 +598,7 @@ mutable struct Simulation{T,E<:AbstractEOS,RP,RC<:AbstractReconstruction,
     const sw::SW
     const diag::Diagnostics
     const flush_subnormals::Bool
+    const run::RunRecord
     t::T
     dt::T
     step::Int
@@ -535,6 +611,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     source=nothing,
                     strang_sources=nothing,
                     cooling=nothing,
+                    turbulence=nothing,
                     floors::Floors=Floors(),
                     reconstruction::AbstractReconstruction=PPM(),
                     radiation_reconstruction::AbstractReconstruction=reconstruction,
@@ -568,6 +645,10 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     nscalars >= 0 || throw(ArgumentError("nscalars must be non-negative, got $nscalars"))
     chemistry === nothing || _check_chemistry(chemistry, radiation, eos, nscalars, T)
     cooling === nothing || _check_cooling(cooling, hydro, chemistry, T)
+    turbulence === nothing || turbulence isa TurbulentDriving ||
+        throw(ArgumentError("`turbulence` must be a TurbulentDriving, got $(typeof(turbulence))"))
+    turbulence === nothing || hydro ||
+        throw(ArgumentError("turbulence driving acts on the gas: it needs hydro = true"))
     radiation === nothing || has_constant_heat_capacity(eos) ||
         throw(ArgumentError("$(nameof(typeof(eos))) does not run with radiation: the matter-radiation " *
                             "coupling assumes a heat capacity independent of the temperature " *
@@ -619,7 +700,14 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
     # loop in `chemistry_step!` has one to itself.
     cw = chemistry === nothing ? nothing :
          chem_row_workspaces(chemistry, T, grid.n[2] * grid.n[3])
-    cfl === nothing && (cfl = boris === nothing ? 0.4 : 0.9 / count(grid.active))
+    # The ideal step sums the signal speeds over the directions (`hydro_timestep`). The default
+    # gives 0.3 to the direction of the smallest cells in gas at rest, which on cubic cells is
+    # a sum of 0.3D: PPM with SSP-RK2 is unstable where one direction carries 0.9. The Boris
+    # step takes one speed (`boris_timestep`), so a directional sum of 0.9 is 0.9/D.
+    if cfl === nothing
+        inv_dx = map((a, dx) -> a ? 1 / dx : zero(1 / dx), grid.active, grid.dx)
+        cfl = boris === nothing ? 0.3 * sum(inv_dx) / maximum(inv_dx) : 0.9 / count(grid.active)
+    end
     B = mhd ? MagneticField(grid) : nothing
     mw = mhd ? MHDWorkspace(grid, B, boris; eint=reconstruct_eint) : nothing
     # the MHD sweep is untiled: its faces reach into the ghost rows across it
@@ -637,9 +725,10 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                           particles=any(_deposits, values(psets)))
     Simulation(grid, eos, radiation, reconstruction, radiation_reconstruction,
                riemann, integrator, boundaries,
-               radiation_boundaries, source, strang_sources, cooling, chemistry, fl, T(cfl),
+               radiation_boundaries, source, strang_sources, cooling,
+               turbulence === nothing ? nothing : TurbulenceDriver(turbulence, grid), chemistry, fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, zero(T), zero(T), 0)
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, RunRecord(), zero(T), zero(T), 0)
 end
 
 # A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
@@ -852,7 +941,8 @@ field key or a `vector_potential` given to a simulation without MHD is an
 `ArgumentError`.
 
 Ghost cells are filled from the boundary conditions afterwards, so `f` is only
-called on interior cells.
+called on interior cells. `f` runs on the host, also for a simulation on a device
+([`on_backend`](@ref)), whose state is then copied there.
 
 The radiation keys are *totals*, whatever the group structure: `Erad` and the
 fluxes are split over the frequency groups by the Planck spectrum at the
@@ -888,13 +978,16 @@ end
 function set_initial_conditions!(f::F, sim::Simulation{T};
                                  vector_potential=nothing) where {F,T}
     g = sim.grid
-    eos = sim.eos
-    U = sim.U
+    # `f` is the user's and runs on the host: for a simulation on a device the state is
+    # set in host arrays, which are then copied there.
+    eos = _map_tables(_host_array, sim.eos)
+    U = _host_array(sim.U)
+    B = _host_field(sim.B)
     z0 = zero(T)
     ch = sim.chemistry
     if has_mhd(sim)
         # the faces first: the energy of each cell includes the field's
-        _set_face_field!(f, sim.B, vector_potential, g, sim.boundaries)
+        _set_face_field!(f, B, vector_potential, g, sim.boundaries)
     elseif vector_potential !== nothing
         throw(ArgumentError("a vector_potential needs a simulation with mhd = true"))
     end
@@ -927,7 +1020,7 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
         w = SVec(rho, T(_field(s, Val(:vx), z0)), T(_field(s, Val(:vy), z0)),
                  T(_field(s, Val(:vz), z0)), p)
         setstate!(U, prim2cons(eos, w), i, j, k)
-        has_mhd(sim) && (U[IEGAS, i, j, k] += magnetic_energy(sim.B, i, j, k))
+        has_mhd(sim) && (U[IEGAS, i, j, k] += magnetic_energy(B, i, j, k))
 
         if has_radiation(sim)
             phys = sim.radiation
@@ -958,9 +1051,13 @@ function set_initial_conditions!(f::F, sim::Simulation{T};
             end
         end
     end
+    if U !== sim.U
+        copyto!(sim.U, U)
+        has_mhd(sim) && foreach(copyto!, sim.B.b, B.b)
+    end
     # Ghosts first: `enforce_state!` sweeps the whole array, and until the
     # boundary conditions have run the ghost cells hold uninitialised memory.
-    _fill_gas_ghosts!(sim, U, sim.t)
+    _fill_gas_ghosts!(sim, sim.U, sim.t)
     has_radiation(sim) && fill_ghosts!(sim.R, sim.radiation_boundaries, g, sim.t)
     enforce_state!(sim)
     return sim
@@ -1044,9 +1141,8 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     dlast = findlast(g.active)
     upd = update === nothing ? nothing : (update[1], update[2], update[3], U, update[4])
     if dfirst === nothing                                 # a single cell: no sweep at all
-        threaded_fill!(dU, zero(T))
-        upd === nothing ||
-            combine!(U, upd[1], upd[2], upd[3], U, upd[5], dU, g, nhydrovars(sim))
+        fill!(dU, zero(T))                                # no ghosts: the arrays are the cell
+        upd === nothing || (U .= upd[1] .* upd[2] .+ upd[3] .* U .+ upd[5] .* dU)
     end
     if dfirst !== nothing && _fuses_rhs(sim)
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
@@ -1310,7 +1406,8 @@ end
 """
     timestep(sim)
 
-The step size allowed by the CFL conditions of the enabled physics.
+The step size allowed by the CFL conditions of the enabled physics. With turbulence
+driving, the hydro condition counts the speed the driving adds within the step.
 
 With radiation enabled the hydro step is additionally capped so that it needs no
 more than `sim.max_radiation_substeps` radiation substeps.
@@ -1327,6 +1424,7 @@ function timestep(sim::Simulation{T}) where {T}
         else
             dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
         end
+        dt = _turbulence_timestep(sim.turbulence, sim, dt)
     end
     if has_radiation(sim)
         dtr = _rad_dt(sim)
@@ -1445,8 +1543,9 @@ Simulation(n = (64, 64, 1), strang_sources = gravity!)
 
 The built-in operator-split sources run in the same two calls, around the user's:
 before them with `SourceForward` and after them with `SourceReverse`, as Quokka's
-`addStrangSplitSourcesWithBuiltin` orders them. The only one is the `cooling`
-([`cooling_step!`](@ref)). Self-gravity ([`SelfGravity`](@ref)) and a uniform
+`addStrangSplitSourcesWithBuiltin` orders them: the `cooling`
+([`cooling_step!`](@ref)) and then the `turbulence` ([`turbulence_step!`](@ref)),
+reversed on the way back. Self-gravity ([`SelfGravity`](@ref)) and a uniform
 `external_gravity` are not among them: their kicks come before the forward call and
 after the reverse one.
 
@@ -1459,7 +1558,7 @@ kept.
 @inline function apply_strang_sources!(sim::Simulation{T}, t::T, dt::T,
                                        order::SourceOrder) where {T}
     f = sim.strang_sources
-    order === SourceForward && _builtin_sources!(sim, dt, order)
+    order === SourceForward && _builtin_sources!(sim, t, dt, order)
     if f !== nothing
         rhoA = _kick_inertia(sim)
         backend = sim.hw.backend
@@ -1468,7 +1567,7 @@ kept.
         rhoA === nothing ||
             launch!(backend, interior_box(sim.grid), _boris_source_cell!, sim.U, sim.hw.U0, rhoA)
     end
-    order === SourceReverse && _builtin_sources!(sim, dt, order)
+    order === SourceReverse && _builtin_sources!(sim, t, dt, order)
     # A source can push a cell out of the admissible set, and the radiation coupling
     # reads `U` before any right-hand side would floor it.
     (f !== nothing || _has_builtin_sources(sim)) && enforce_state!(sim)
@@ -1480,10 +1579,20 @@ end
 # out, after them on the way back. A new built-in source is a field of `Simulation`, a
 # method of `_builtin_source!` for its type (and one for `nothing`), and a call here, in
 # reverse order for `SourceReverse` so that the step stays a palindrome.
-@inline _builtin_source!(::Nothing, sim, dt) = nothing
-@inline _builtin_source!(::Cooling, sim, dt) = (cooling_step!(sim, dt); nothing)
-@inline _builtin_sources!(sim, dt, ::SourceOrder) = _builtin_source!(sim.cooling, sim, dt)
-@inline _has_builtin_sources(sim) = sim.cooling !== nothing
+@inline _builtin_source!(::Nothing, sim, t, dt) = nothing
+@inline _builtin_source!(::Cooling, sim, t, dt) = (cooling_step!(sim, dt); nothing)
+@inline _builtin_source!(::TurbulenceDriver, sim, t, dt) = (turbulence_step!(sim, t, dt); nothing)
+@inline function _builtin_sources!(sim, t, dt, order::SourceOrder)
+    if order === SourceForward
+        _builtin_source!(sim.cooling, sim, t, dt)
+        _builtin_source!(sim.turbulence, sim, t, dt)
+    else
+        _builtin_source!(sim.turbulence, sim, t, dt)
+        _builtin_source!(sim.cooling, sim, t, dt)
+    end
+    return nothing
+end
+@inline _has_builtin_sources(sim) = sim.cooling !== nothing || sim.turbulence !== nothing
 
 # A user's source with a Boris correction: the source acted on the physical state, as on
 # ideal MHD; its momentum change is an impulse, and it goes to m_B = (rho + rho_A) u as a
@@ -1563,8 +1672,8 @@ end
 A copy of `sim` whose hydrodynamic state and scratch live where `backend` runs:
 `on_backend(sim, KABackend(ROCBackend()))` puts them on an AMD GPU as
 `ROCArray`s (with `using AMDGPU, KernelAbstractions`), and
-`on_backend(sim, CPUThreads())` brings them back to host `Array`s, for output,
-plots or any diagnostic. Everything else is shared with `sim`, and the copy
+`on_backend(sim, CPUThreads())` brings them back to host `Array`s, to index the
+state itself. Everything else is shared with `sim`, and the copy
 continues it: the same time, step count and (copied) diagnostics.
 
 Build a simulation and set its initial conditions on the CPU, then move it:
@@ -1576,8 +1685,14 @@ gpu = Honghu.on_backend(sim, Honghu.KABackend(ROCBackend()))
 while gpu.t < tend
     step!(gpu)
 end
-sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to look at the result
+write_vtk(gpu, "blast")                             # output and diagnostics take either
+sim = Honghu.on_backend(gpu, Honghu.CPUThreads())   # to index the state, sim.U
 ```
+
+The output ([`run!`](@ref) with `outdir`, [`write_vtk`](@ref), [`save_checkpoint`](@ref),
+...), [`load_checkpoint!`](@ref), [`set_initial_conditions!`](@ref) and the diagnostics
+([`field`](@ref), [`primitives`](@ref), [`conserved_totals`](@ref), ...) take a simulation
+on a device as they take one on the host: they copy what they need, and return host arrays.
 
 A step on the device runs every pass of the hydrodynamic step as a cell kernel
 through [`launch!`](@ref) and [`launch_reduce`](@ref): ghost cells, floors,
@@ -1615,8 +1730,9 @@ host computes the deposit from it, and a kernel over the touched cells applies i
 the deposit is the CPU's to the bit), and refuses a simulation with anything else:
 radiation, chemistry, a reconstruction
 without a cell kernel, a user source given as a function of the simulation, a
-boundary condition of the user's own, or a `FunctionBC` or `CellSource` whose
-function is not `isbits`. On the CPU, the tile of `tile = :auto` is chosen again.
+boundary condition of the user's own, a `CellSource` whose function is not `isbits`, or
+a `FunctionBC` whose function a kernel cannot take ([`FunctionBC`](@ref) says which can).
+On the CPU, the tile of `tile = :auto` is chosen again.
 """
 function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     backend isa CPUThreads || _check_device(sim)
@@ -1638,18 +1754,18 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                          hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid))
     return Simulation(g, _tables_to(backend, sim.eos), sim.radiation, sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
-                      sim.boundaries, sim.radiation_boundaries, sim.source, sim.strang_sources,
-                      _tables_to(backend, sim.cooling), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
+                      _tables_to(backend, sim.boundaries), sim.radiation_boundaries, sim.source, sim.strang_sources,
+                      _tables_to(backend, sim.cooling), _turbulence_to(backend, sim.turbulence, g), sim.chemistry, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
                       sim.max_radiation_substeps, sim.hydro_enabled, sim.nscalars, mv(sim.U),
                       sim.R, B, nhw, sim.rw, sim.cw, mw, sim.boris, gw,
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
-                      sim.flush_subnormals, sim.t, sim.dt, sim.step)
+                      sim.flush_subnormals, deepcopy(sim.run), sim.t, sim.dt, sim.step)
 end
 
 # What a device step does not run, refused by name.
 function _check_device(sim::Simulation)
-    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling and supernova feedback alone; " *
+    no(what) = throw(ArgumentError("on_backend: a device runs hydrodynamics, MHD (with or without a Boris correction), gravity, gravitating particles, radiative cooling, turbulence driving and supernova feedback alone; " *
                                    "this simulation has $what"))
     has_radiation(sim) && no("radiation")
     for ps in values(sim.particles), m in _physics(ps)
@@ -1673,7 +1789,7 @@ function _check_device(sim::Simulation)
     # a kernel argument must be isbits on a device; `TabulatedEOS` moves its table there
     _device_ready(sim.eos) ||
         no("the equation of state $(nameof(typeof(sim.eos))), which a device kernel cannot take: " *
-           "it is not isbits once its tables are moved (`_map_tables`)")
+           "it is not isbits once its tables are moved (`_map_tables`, `_kernel_form`)")
     has_tiled_method(sim.reconstruction) ||
         no("the reconstruction $(nameof(typeof(sim.reconstruction))), which has no cell kernel")
     for d in 1:3, side in 1:2
@@ -1681,46 +1797,90 @@ function _check_device(sim::Simulation)
         bc = facebc(sim.boundaries, d, side)
         bc isa Union{Periodic,Outflow,Reflecting,Fixed,FunctionBC} ||
             no("a $(nameof(typeof(bc))) boundary, which has no cell kernel (a FunctionBC does)")
-        bc isa FunctionBC && !isbits(bc) &&
-            no("a FunctionBC whose function is not isbits, which a device kernel cannot take")
+        bc isa FunctionBC || continue
+        _device_ready(bc) ||
+            no("a FunctionBC whose function a device kernel cannot take: it is not isbits " *
+               "once its tables are moved (`_map_tables`, `_kernel_form`)")
+        # A fill checks the function's rows by calling it on the host, which it cannot once
+        # the table is on the device: check here, at the cell of this face the fill would take.
+        # A function may be defined at its own face only.
+        isbits(bc) && continue
+        g = sim.grid
+        cell = ntuple(e -> e != d ? 1 : side == 1 ? g.lo[d] - g.ng[d] : g.hi[d] + 1, 3)
+        _check_rows(_tables_to(CPUThreads(), bc), nhydrovars(sim), g, cell, sim.t)
     end
     return nothing
 end
 
 """
     run!(sim; tmax, dtout = nothing, maxsteps = typemax(Int),
-         outdir = nothing, basename = "data", start_index = 0, verbose = true,
-         callback = nothing)
+         outdir = nothing, basename = "data", output_precision = eltype(sim),
+         verbose = true, callback = nothing)
 
 Integrate to `tmax`.
 
+  - `maxsteps` : stop once the simulation has taken this many steps in all (`sim.step`), those
+    of earlier calls and of the run before a checkpoint included.
   - `dtout`    : if given (together with `outdir`), write a snapshot every
     `dtout` of simulation time; the step size is trimmed to land exactly on the
     output times.
   - `outdir`   : directory for VTK output (and the particle tables of
-    [`write_particles`](@ref)); created if needed.
-  - `start_index` : the number of the first snapshot, `data_00000` by default. A
-    run restarted into the same `outdir` overwrites the snapshots from this
-    number on, so give it the next free number to keep the earlier ones.
+    [`write_particles`](@ref)); created if needed. The files are
+    `<basename>_00000.vti`, `<basename>_00001.vti`, ... and go on after the snapshots that
+    are part of this run: its own, and for a simulation restored by
+    [`load_checkpoint!`](@ref) those up to the checkpoint. The opening state is written only
+    if the last of them does not hold it already.
+    No file of another run is replaced, such as those of an earlier execution of the same
+    script, or of a copy of `sim` that went further: they are renamed with the ID of their
+    run ([`run_id`](@ref)) to `<basename>_old<run ID>_00000.vti`, ..., so that `*_old*`
+    matches all of them.
+  - `output_precision` : `Float32` writes the VTK snapshots in single
+    precision (see [`write_vtk`](@ref)); the state itself is unaffected.
   - `callback` : called as `callback(sim)` after each step. Return `false` to
     stop early.
 
 Returns `sim`.
 """
 function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax(Int),
-              outdir=nothing, basename::AbstractString="data", start_index::Integer=0,
+              outdir=nothing, basename::AbstractString="data",
+              output_precision::Type{<:Union{Float32,Float64}}=T,
               verbose::Bool=true, callback=nothing) where {T}
     tend = T(tmax)
     sim.t < tend || throw(ArgumentError("tmax = $tmax is not after the current time $(sim.t)"))
+    # `dtout` must move the clock at either end, or the loop would never end
+    dtout === nothing || (sim.t + T(dtout) > sim.t && tend - T(dtout) < tend) ||
+        throw(ArgumentError("dtout must be positive and above the round-off of the time, got $dtout"))
     writing = outdir !== nothing && dtout !== nothing
-    start_index >= 0 || throw(ArgumentError("start_index must be non-negative, got $start_index"))
-    nout = Int(start_index)
+    step0 = sim.step
+    nout = 0
     if outdir !== nothing
         mkpath(outdir)
-        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
-        nout += 1
+        opening, aside = _open_series(sim, joinpath(outdir, basename))
+        verbose && aside > 0 &&
+            println("kept $aside file(s) of earlier runs in $outdir as $(basename)_old*")
+        path(n) = joinpath(outdir, @sprintf("%s_%05d", basename, n))
+        files = _write_snapshot(sim, path(opening), output_precision)
+        # A continued run opens on the state its last snapshot holds: drop the second copy.
+        # The files are compared, not their time and step, which a state edited in between
+        # and a file cut off while it was written share with it.
+        repeated = opening > 0 && all(files) do f
+            _same_snapshot(f, path(opening - 1) * chopprefix(f, path(opening)))
+        end
+        repeated && foreach(rm, files)
+        nout = repeated ? opening : opening + 1
     end
-    tout = writing ? sim.t + T(dtout) : tend
+    # The output times are a running sum of `dtout`, in double precision so that a long series in
+    # single precision does not drift. The one that should be `tend`, number `nlast`, is set to
+    # it: otherwise a step of the round-off follows the last snapshot, or that snapshot is
+    # missing. The tolerance on the number of intervals is the round-off of the two ends.
+    kout, nlast, tsum = 1, 0.0, Float64(sim.t)
+    if writing
+        intervals = (Float64(tend) - tsum) / Float64(dtout)
+        tol = max(sqrt(eps(T)), 4 * eps(tend) / Float64(dtout))
+        abs(intervals - round(intervals)) <= tol && (nlast = round(intervals))
+        tsum += Float64(dtout)
+    end
+    tout = !writing || kout == nlast ? tend : T(tsum)
 
     verbose && _print_header(sim, tend)
     t0 = time()
@@ -1729,42 +1889,51 @@ function run!(sim::Simulation{T}; tmax, dtout=nothing, maxsteps::Integer=typemax
         dt = min(dt, tend - sim.t)
         writing && (dt = min(dt, tout - sim.t))
         step!(sim, dt)
+        # t + (tend - t) can round to an ulp off tend
+        abs(tend - sim.t) <= 8 * eps(tend) && (sim.t = tend)
 
         if verbose && (sim.step % 10 == 0 || sim.t >= tend)
             @printf("  step %6d   t = %-12.6g dt = %-12.6g\n", sim.step, sim.t, sim.dt)
         end
         if writing && sim.t >= tout - 8 * eps(tout)
-            _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+            _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
             nout += 1
-            tout += T(dtout)
+            kout += 1
+            tsum += Float64(dtout)
+            tout = kout == nlast ? tend : T(tsum)
         end
         if callback !== nothing && callback(sim) === false
             verbose && println("  stopped by callback")
             break
         end
     end
-    if outdir !== nothing && !writing
-        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)))
+    if outdir !== nothing && !writing && sim.step > step0      # else the opening state is the last
+        _write_snapshot(sim, joinpath(outdir, @sprintf("%s_%05d", basename, nout)), output_precision)
     end
-    verbose && _print_summary(sim, time() - t0)
+    verbose && _print_summary(sim, sim.step - step0, time() - t0)
     return sim
 end
 
-# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables.
-function _write_snapshot(sim::Simulation, path)
-    write_vtk(sim, path)
-    has_particles(sim) && write_particles(sim, path)
-    return nothing
+# A snapshot of `run!`: the grid as VTK, and the particles, if any, as text tables. Returns
+# the paths written.
+function _write_snapshot(sim::Simulation, path, precision)
+    sim.run.written += 1
+    files = [write_vtk(sim, path; precision)]
+    has_particles(sim) && append!(files, write_particles(sim, path))
+    return files
 end
 
-function _print_summary(sim::Simulation, elapsed)
+# The summary of a call of `run!` that took `nsteps` steps in `elapsed` seconds. The counts of
+# `sim.diag` below the first line are those of the simulation, earlier calls included.
+function _print_summary(sim::Simulation, nsteps::Integer, elapsed)
     d = sim.diag
     ncell = prod(sim.grid.n)
     # The grid loops are threaded over (j, k) rows, so a run uses at most one
     # thread per row: a 1D run is serial whatever `julia -t` asked for.
     nthr = min(Threads.nthreads(), sim.grid.n[2] * sim.grid.n[3])
-    @printf("done: %d steps, t = %.6g, %.2f s (%.3g cell-updates/s) on %d thread%s\n",
-            sim.step, sim.t, elapsed, elapsed > 0 ? ncell * sim.step / elapsed : 0.0,
+    total = nsteps == sim.step ? "" : " ($(sim.step) in total)"
+    @printf("done: %d steps%s, t = %.6g, %.2f s (%.3g cell-updates/s) on %d thread%s\n",
+            nsteps, total, sim.t, elapsed, elapsed > 0 ? ncell * nsteps / elapsed : 0.0,
             nthr, nthr == 1 ? "" : "s")
     # A handful of floor hits is normal wherever the solution genuinely reaches
     # vacuum (deep shadows, the interior of a blast). A count comparable to the
@@ -1826,9 +1995,11 @@ Volume integrals of the conserved quantities over the interior, returned as a
 and is empty without scalars. With MHD, `energy_gas` is the cells' total energy,
 which then includes the magnetic energy. Useful as a conservation check; note that the
 total energy is only conserved exactly when every boundary is periodic or
-reflecting and there are no sources.
+reflecting and there are no sources. On a device ([`on_backend`](@ref)) the sums are
+its own reductions, equal to the host's to round-off.
 """
 function conserved_totals(sim::Simulation{T}) where {T}
+    sim.U isa Array || return _conserved_totals_device(sim)
     g = sim.grid
     dV = cellvolume(g)
     mass = zero(T)
@@ -1858,13 +2029,25 @@ function conserved_totals(sim::Simulation{T}) where {T}
      energy_total=(egas + erad) * dV, scalars=scalars .* dV)
 end
 
+# The same as one reduction on the device, where there is no radiation (`_check_device`).
+function _conserved_totals_device(sim::Simulation{T}) where {T}
+    N = nhydrovars(sim)
+    s = launch_reduce(_tadd, ntuple(_ -> zero(T), N), sim.hw.backend, interior_box(sim.grid),
+                      _state_rows, sim.U, Val(N)) .* cellvolume(sim.grid)
+    return (mass=s[IRHO], momentum=(s[IMX], s[IMY], s[IMZ]), energy_gas=s[IEGAS],
+            energy_rad=zero(T), energy_total=s[IEGAS],
+            scalars=T[s[scalar_index(q)] for q in 1:sim.nscalars])
+end
+@inline _state_rows(i, j, k, U, nv) = _load_rows(U, nv, i, j, k)
+
 """
     primitives(sim)
 
 A fresh `(nhydrovars(sim), nx, ny, nz)` array of interior primitive variables
 `(rho, vx, vy, vz, p)`, followed by one row per mass scalar. Those rows hold the
 conserved density `rho X_s`, not the mass fraction `X_s`, exactly as the
-reconstruction sees them. Convenience for analysis and plotting.
+reconstruction sees them. Convenience for analysis and plotting. A host `Array`,
+also for a simulation on a device.
 
 Does not modify `sim`. This is load-bearing, not incidental: it used to apply
 the positivity floors to `sim.U` as a side effect, so a run that was plotted
@@ -1872,8 +2055,8 @@ every ten steps and one that was not could quietly disagree.
 """
 function primitives(sim::Simulation{T}) where {T}
     g = sim.grid
-    cons2prim!(sim.hw.prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B)
-    sim.hw.prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]]
+    cons2prim!(sim.hw.prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B, backend=sim.hw.backend)
+    _host_array(sim.hw.prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
 end
 
 """
@@ -1886,29 +2069,33 @@ is wrong in partially ionized gas; otherwise it is the equation of state's.
 """
 function gas_temperature(sim::Simulation{T}) where {T}
     g = sim.grid
-    out = Array{T,3}(undef, g.n...)
     ch = sim.chemistry
     if ch === nothing
-        @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-            ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
-            u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
-            out[i, j, k] = temperature(sim.eos, u[IRHO],
-                                       internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
+        dst = similar(sim.U, T, g.n...)
+        launch!(sim.hw.backend, interior_box(g), _temperature_cell!, dst, sim.U, sim.eos, sim.B, g.ng)
+        return _host_array(dst)
+    end
+    # the network's temperature: with chemistry, which runs on the CPU only
+    out = Array{T,3}(undef, g.n...)
+    net = ch.network
+    n = Vector{T}(undef, nspecies(net))
+    @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
+        ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
+        u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
+        for s in 1:nspecies(net)
+            n[s] = sim.U[scalar_index(s), ii, jj, kk] / species_mass(net, s)
         end
-    else
-        net = ch.network
-        n = Vector{T}(undef, nspecies(net))
-        @inbounds for k in 1:g.n[3], j in 1:g.n[2], i in 1:g.n[1]
-            ii, jj, kk = i + g.ng[1], j + g.ng[2], k + g.ng[3]
-            u = getstate(sim.U, Val(NHYDRO), ii, jj, kk)
-            for s in 1:nspecies(net)
-                n[s] = sim.U[scalar_index(s), ii, jj, kk] / species_mass(net, s)
-            end
-            out[i, j, k] = network_temperature(net, n,
-                                               internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
-        end
+        out[i, j, k] = network_temperature(net, n,
+                                           internal_energy(u) - magnetic_energy(sim.B, ii, jj, kk))
     end
     out
+end
+
+@inline function _temperature_cell!(i, j, k, out, U, eos, B, ng)
+    u = getstate(U, Val(NHYDRO), i, j, k)
+    @inbounds out[i-ng[1], j-ng[2], k-ng[3]] =
+        temperature(eos, u[IRHO], internal_energy(u) - magnetic_energy(B, i, j, k))
+    return nothing
 end
 
 """

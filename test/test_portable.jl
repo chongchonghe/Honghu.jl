@@ -503,7 +503,24 @@ end
     backends = [Honghu.KABackend(KernelAbstractions.CPU()),
                 Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2),
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
+    # `ExactCooling` calls `log1p` and `expm1`, which are POCL's on KernelAbstractions' CPU
+    # backend and differ from Julia's in the last bit for some arguments. At some time steps a
+    # cell meets one: the energy of two cells differs in its last bit after a closing half
+    # step of the cooling, and the next step carries that to the other variables and the
+    # field (1.8e-16 of the energy's scale after three steps). So the two cases with cooling
+    # are compared to 1e-12 of each variable's scale, the others to the bit.
+    near(x, y) = all(v -> maximum(abs, view(x, v, :, :, :) .- view(y, v, :, :, :)) <=
+                          1e-12 * maximum(abs, view(y, v, :, :, :)), axes(y, 1))
+    nearb(x, y) = maximum(abs, x .- y) <= 1e-12 * maximum(abs, y)
     for (name, mk) in makers
+        exact = !startswith(name, "cooling")
+        same(x, y) = exact ? x.U == y.U && all(d -> x.B[d] == y.B[d], 1:3) :
+                     near(x.U, y.U) && all(d -> nearb(x.B[d], y.B[d]), 1:3)
+        # in units of the largest |b| over a cell: the cooling cases are in CGS, where the
+        # divergence itself is of order 1e-24
+        same_div(x, y) = exact ? Honghu.divergence_b(x) == Honghu.divergence_b(y) :
+                         maximum(abs, Honghu.divergence_b(x) .- Honghu.divergence_b(y)) * minimum(x.grid.dx) <=
+                         1e-12 * maximum(b -> maximum(abs, b), x.B.b)
         # the backend swapped on the host arrays: the three-pass sweeps of the CPU
         # path become fused ones off it, so this checks `FaceStates` in the MHD sweep
         a, b = mk(), mk()
@@ -513,33 +530,33 @@ end
             step!(a, dt)
             step!(b, dt)
         end
-        ok = a.U == b.U && all(d -> a.B[d] == b.B[d], 1:3)
+        ok = same(b, a)
         ok || @info "MHD: KernelAbstractions and CPUThreads differ" name maximum(abs, a.U .- b.U)
         @test ok
-        @test Honghu.divergence_b(b) == Honghu.divergence_b(a)
+        @test same_div(b, a)
         for be in backends
             a = mk()
             b = Honghu.on_backend(mk(), be)
             for _ in 1:3
                 dt = Honghu.timestep(a)
-                @test Honghu.timestep(b) == dt
+                @test exact ? Honghu.timestep(b) == dt : isapprox(Honghu.timestep(b), dt; rtol=1e-12)
                 step!(a, dt)
                 step!(b, dt)
             end
             c = Honghu.on_backend(b, Honghu.CPUThreads())
             # flattening acted, and the device kept its fused right-hand side
-            c.hw.chi === nothing || @test c.hw.chi == a.hw.chi && minimum(a.hw.chi) < 1 &&
+            c.hw.chi === nothing || @test (exact ? c.hw.chi == a.hw.chi : c.hw.chi ≈ a.hw.chi) && minimum(a.hw.chi) < 1 &&
                                         Honghu._fuses_mhd_faces(b) && (b.nscalars > 0 || Honghu._fuses_mhd_rhs(b))
-            ok = c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            ok = same(c, a)
             ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
             @test ok
             @test nrepaired(b) == nrepaired(a)
-            @test Honghu.divergence_b(b) == Honghu.divergence_b(a)
+            @test same_div(b, a)
             @test maximum(abs, Honghu.divergence_b(b)) < 1e-12
             # and back: the host copy continues the run as the CPU one does
             step!(a)
             step!(c)
-            @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3)
+            @test same(c, a)
         end
     end
 end
@@ -688,9 +705,10 @@ _close(a, b; rtol=1e-10) = all(v -> maximum(abs, view(a, v, :, :, :) .- view(b, 
                                  sweep_workgroupsize=((8, 2, 1), (2, 4, 2), (2, 2, 4)))]
     makers = [
         "periodic 3D" => () -> _gravity_blast(),
-        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened
+        # G as `jeans_wave` sets it for kJ/k = 1/2 in 3D, the tolerance tightened, to 1e-10:
+        # its small amplitude puts 1e-11 at the round-off floor of the residual
         "jeans wave 3D" => () -> P.jeans_wave(; n=(16, 16, 16), kJ_over_k=0.5, amplitude=1e-2,
-                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-11, abstol=0.0))[1],
+                                              gravity=SelfGravity(G=3pi / 4, reltol=1e-10, abstol=0.0))[1],
         "mixed (periodic x)" => () -> _gravity_blast(; bc=(Periodic(), Reflecting(), Reflecting())),
         "isolated 3D" => () -> _gravity_blast(; n=(16, 8, 8), bc=Reflecting()),
         "collapse" => () -> P.spherical_collapse(; n=16, gravity=tight)[1],
@@ -1018,6 +1036,63 @@ end
                    rtol=1e-12)
 end
 
+# A driven box for the device-path test: Quokka's at 8^3, or a 2D one with the
+# amplitude adjusted from the mass-weighted dispersion.
+function _turb_box(case)
+    if case === :twod
+        s = Simulation(n=(16, 16, 1), boundaries=Boundaries(Periodic()),
+                       turbulence=TurbulentDriving(velocity_dispersion=0.2, updates_per_turnover=100,
+                                                   dispersion_weighting=:mass))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.3sinpi(2x), p=1.0), s)
+        return s
+    elseif case === :boris
+        # a field strong enough for an inertia in every cell, so that the kick and the
+        # sums it takes the mean from use `rhoA`
+        s = Simulation(n=(8, 8, 8), eos=IdealGas(gamma=1.001), boundaries=Boundaries(Periodic()),
+                       mhd=true, boris=AdaptiveBoris(0.5),
+                       turbulence=TurbulentDriving(velocity_dispersion=0.2, wavenumbers=(2, 3),
+                                                   amplitude=0.2, updates_per_turnover=100))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.5sinpi(2x), p=1 / 1.001, bx=2.0), s)
+        return s
+    end
+    return Honghu.Problems.turbulent_box(n=8, updates_per_turnover=100)[1]
+end
+
+@testset "turbulence driving on the device path" begin
+    backends = [Honghu.KABackend(KernelAbstractions.CPU()),
+                Honghu.KABackend(KernelAbstractions.CPU(); workgroupsize=(4, 2, 2))]
+    # 100 patterns per turnover, so that 30 steps see several, the last ones adjusted
+    for case in (:hydro, :boris, :twod), be in backends
+        a = _turb_box(case)
+        b = Honghu.on_backend(_turb_box(case), be)
+        for _ in 1:30
+            dt = Honghu.timestep(a)
+            step!(a, dt)
+            step!(b, dt)
+        end
+        @test a.turbulence.step == b.turbulence.step > 3
+        # the pattern is the same arithmetic per cell, but the dispersion and the mean the
+        # kick removes are sums in the device's order: the state agrees to round-off
+        # compounded over 30 steps (measured 5e-13 of the momentum's scale)
+        @test _close(a.U, b.U; rtol=1e-11)
+        @test all(isapprox.(a.turbulence.amplitude, b.turbulence.amplitude; rtol=1e-12))
+        @test isapprox(Honghu.timestep(a), Honghu.timestep(b); rtol=1e-11)
+        case === :boris && @test all(>(0), a.mw.rhoA[1, Honghu.interior_box(a.grid)...])
+        # one kick on the device gives the gas no momentum (the mean is the device's sum)
+        box = Honghu.interior_box(b.grid)
+        mom() = [sum(b.U[v, box...]) for v in (Honghu.IMX, Honghu.IMY, Honghu.IMZ)]
+        p0, scale = mom(), sum(abs, b.U[Honghu.IMX, box...])
+        U0 = copy(b.U)
+        turbulence_step!(b, b.t, 0.01)
+        @test b.U != U0
+        @test maximum(abs, mom() .- p0) <= 1e-12 * scale
+        # and back to the host, which continues the run
+        c = Honghu.on_backend(b, Honghu.CPUThreads())
+        step!(c, Honghu.timestep(c))
+        @test c.turbulence.step >= b.turbulence.step
+    end
+end
+
 _cell_dependent_length(u, x, y, z, t, dt, order) = x > 0.5 ? u : (u[1], u[2], u[3], u[4])
 _throws_on_ones(u, x, y, z, t, dt, order) =
     u[5] > u[1] ? Tuple(collect(u)) : throw(DomainError(u[5], "no internal energy"))
@@ -1196,4 +1271,105 @@ end
         end
         @test all(iszero, b.sw.rate) && all(iszero, b.sw.count) && !any(b.sw.flag)
     end
+end
+
+# What reads or sets the state besides a step, on a simulation moved to the device path.
+# KernelAbstractions' CPU backend keeps host arrays, so this holds the kernels and the
+# round trips; `test/amdgpu/diagnostics_gpu.jl` runs the same on a GPU, where an element
+# read of a device array throws.
+@testset "diagnostics, output and initial conditions on the device path" begin
+    be = Honghu.KABackend(KernelAbstractions.CPU())
+    init(x, y, z) = (rho=1 + 0.3x, vx=0.2, p=1 + y, bx=1.0, by=0.3, X=(x, 1 - x))
+    function mk()
+        sim = Simulation(; n=(8, 8, 8), mhd=true, nscalars=2, boundaries=Boundaries(Periodic()),
+                         gravity=SelfGravity(G=1.0), particles=(Gravitating(),))
+        set_initial_conditions!(init, sim)
+        add_particles!(sim, :gravitating; x=[0.3, 0.7], y=0.4, z=0.5, mass=0.1, vx=0.1)
+        return sim
+    end
+    a = mk()
+    step!(a)
+    b = Honghu.on_backend(a, be)
+    for v in available_fields(a)
+        @test field(b, v)[1] == field(a, v)[1]
+    end
+    @test primitives(b) == primitives(a)
+    # the device's reduction, which `conserved_totals` takes for a state off the host: the
+    # same sums in another order
+    ta, tb = conserved_totals(a), Honghu._conserved_totals_device(b)
+    @test keys(ta) == keys(tb)
+    @test all(k -> all(isapprox.(ta[k], tb[k]; rtol=1e-13, atol=1e-15)), keys(ta))
+    mktempdir() do dir
+        fa, fb = save_checkpoint(a, joinpath(dir, "a")), save_checkpoint(b, joinpath(dir, "b"))
+        @test read(fa) == read(fb)
+        @test read(write_vtk(a, joinpath(dir, "a"))) == read(write_vtk(b, joinpath(dir, "b")))
+        c = Honghu.on_backend(mk(), be)
+        load_checkpoint!(c, fa)
+        @test c.U == a.U && all(d -> c.B[d] == a.B[d], 1:3) && c.t == a.t
+        @test c.particles.gravitating.x == a.particles.gravitating.x
+        set_initial_conditions!(init, c)
+        @test c.U == mk().U
+    end
+end
+
+# A single cell has no sweep: the stage is the combination of the two states alone,
+# checked here on states that differ. That no host-only loop is left in the step shows only
+# on a device array, in `test/amdgpu/diagnostics_gpu.jl`.
+@testset "a single cell on the device path" begin
+    heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
+    for kw in ((; strang_sources=heat), (; mhd=true))
+        mk() = (s = Simulation(; n=(1, 1, 1), boundaries=Boundaries(Periodic()), kw...);
+                set_initial_conditions!((x, y, z) -> (rho=1.0, vx=0.3, p=1.0, (haskey(kw, :mhd) ? (bx=0.1, by=0.2, bz=0.3) : (;))...), s))
+        a, b = mk(), Honghu.on_backend(mk(), Honghu.KABackend(KernelAbstractions.CPU()))
+        U0 = copy(a.U)
+        foreach(_ -> (step!(a, 0.1); step!(b, 0.1)), 1:3)
+        @test a.U == b.U
+        # nothing flows: only the source changes the cell, by 0.1 t to round-off
+        @test a.U[1:4, 1, 1, 1] == U0[1:4, 1, 1, 1]
+        @test isapprox(a.U[5, 1, 1, 1] - U0[5, 1, 1, 1], haskey(kw, :mhd) ? 0.0 : 0.03; atol=1e-14)
+        for s in (a, b)
+            U = copy(s.U)
+            B = haskey(kw, :mhd) ? map(copy, s.B.b) : ()
+            foreach((B0, b) -> B0 .= 2 .* b, haskey(kw, :mhd) ? s.mw.B0 : (), B)
+            Honghu.hydro_rhs!(fill(NaN, size(U)), U, s; update=(0.25, 2 .* s.U, 0.75, 0.1))
+            @test U == 0.25 .* (2 .* s.U) .+ 0.75 .* s.U
+            @test all(d -> s.B.b[d] == 0.25 .* (2 .* B[d]) .+ 0.75 .* B[d], eachindex(B))
+        end
+    end
+end
+
+# A state from a table, defined at the high x face only: `sqrt` throws at the low one. The
+# name is for the host, so a kernel receives the struct without it.
+struct _HighFace{V,S}
+    state::V
+    name::S
+end
+(s::_HighFace)(x, y, z, t) = (sqrt(x); Tuple(s.state))
+Honghu._map_tables(f, s::_HighFace) = _HighFace(f(s.state), s.name)
+Honghu._kernel_form(s::_HighFace) = _HighFace(s.state, nothing)
+
+# A boundary whose function reads a table: the table moves with the simulation.
+@testset "a boundary with a table on the device path" begin
+    mk() = Honghu.Problems.bonnor_ebert(; n=8, gravity=SelfGravity(G=1.0, reltol=1e-12, abstol=0.0))[1]
+    a, b = mk(), Honghu.on_backend(mk(), Honghu.KABackend(KernelAbstractions.CPU()))
+    @test b.boundaries.x[1].f.psi !== a.boundaries.x[1].f.psi
+    @test b.boundaries.x[1].f.psi == a.boundaries.x[1].f.psi
+    for _ in 1:3
+        dt = Honghu.timestep(a)
+        step!(a, dt)
+        step!(b, dt)
+    end
+    # `exp` is POCL's on KernelAbstractions' CPU backend, and the potential is the solver's
+    # to its tolerance (reltol 1e-12)
+    @test _close(a.U, b.U; rtol=1e-10)
+    # A function with a table is called on the host once, to count its rows, and only at its
+    # own face: `_HighFace` is defined at the high x face alone.
+    move(state) = Honghu.on_backend(
+        Simulation(; n=8, boundaries=Boundaries(x=(Outflow(), FunctionBC(_HighFace(state, "inflow"))),
+                                                y=(Outflow(), Outflow()))),
+        Honghu.KABackend(KernelAbstractions.CPU()))
+    @test move([1.0, 0.0, 0.0, 0.0, 1.0]).boundaries.x[2].f.name == "inflow"
+    kernel_bc = KernelAbstractions.Adapt.adapt(_ViewAdaptor(), FunctionBC(_HighFace([1.0], "inflow")))
+    @test kernel_bc.f.name === nothing && kernel_bc.f.state isa SubArray
+    @test_throws DimensionMismatch move([1.0, 0.0])
 end

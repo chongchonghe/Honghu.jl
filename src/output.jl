@@ -2,8 +2,9 @@
 # plotting and regression checks, and raw checkpoints for restarts.
 #
 # The VTK writer emits a self-contained `.vti` file with raw appended binary,
-# which ParaView, VisIt and yt all read directly. It is written by hand so that
-# the package keeps no dependencies.
+# which ParaView and VisIt read directly. yt does not: its VTK frontend reads only
+# Athena 4.x legacy `.vtk` files. It is written by hand so that the package keeps
+# no dependencies.
 
 const _VTK_ENDIAN = Base.ENDIAN_BOM == 0x04030201 ? "LittleEndian" : "BigEndian"
 
@@ -45,7 +46,7 @@ mass fraction `X_s`, not the conserved density `rho X_s`. A run with MHD adds
 `radiation_energy` and `radiation_flux` are summed over the frequency groups.
 A multigroup run adds `radiation_energy_1`, `radiation_flux_1`, ... per group
 after them; a grey run does not, since those would be exact duplicates of the
-totals, and a grey file is byte for byte what it has always been.
+totals.
 """
 function output_fields(sim::Simulation{T}) where {T}
     g = sim.grid
@@ -79,16 +80,32 @@ function output_fields(sim::Simulation{T}) where {T}
 end
 
 """
-    write_vtk(sim, path) -> String
+    write_vtk(sim, path; precision = eltype(sim)) -> String
 
-Write the interior state as a VTK image-data file (cell data). `path` may be
-given with or without the `.vti` extension; the file name actually written is
-returned.
+Write the interior state as a VTK image-data file (cell data), the fields of
+[`output_fields`](@ref), for ParaView and VisIt. `path` may be given with or
+without the `.vti` extension; the file name actually written is returned.
 
-A numbered series such as `data_00000.vti`, `data_00001.vti`, ... is recognised
-by ParaView as a time series.
+`precision = Float32` writes the fields in single precision, half the size of a
+`Float64` file; the default writes them in the simulation's own precision, with
+no further rounding. Single precision rounds each value once, to a relative error
+of 6e-8, within its normal range, 1.2e-38 to 3.4e38 in magnitude; outside it (an
+energy density in cgs units can be) a value loses digits down to 1.4e-45 and
+becomes 0 below that, or `Inf` above 3.4e38. In either precision these are derived
+fields, not the state itself, which [`save_checkpoint`](@ref) writes.
+
+The file carries the simulation time and step as field data: `TimeValue`, which
+ParaView reads as the time of the file, and `TIME` and `CYCLE`, which VisIt
+reads. It also carries `RunID`, the ID of the run that wrote it ([`run_id`](@ref)), and
+`RunSnapshot`, how many snapshots [`run!`](@ref) had written in that run. A
+numbered series such as `data_00000.vti`, `data_00001.vti`, ... is
+then a time series in simulation time, not in file number. ParaView may show only
+one of the files of a series that have the same time, so give files that are not a
+time series, such as the end states of a parameter study, names that do not differ
+by a number alone.
 """
-function write_vtk(sim::Simulation{T}, path::AbstractString) where {T}
+function write_vtk(sim::Simulation{T}, path::AbstractString;
+                   precision::Type{P}=T) where {T,P<:Union{Float32,Float64}}
     g = sim.grid
     fn = endswith(path, ".vti") ? String(path) : path * ".vti"
     nx, ny, nz = g.n
@@ -110,13 +127,27 @@ function write_vtk(sim::Simulation{T}, path::AbstractString) where {T}
             "\" header_type=\"UInt64\">")
     @printf(io, "  <ImageData WholeExtent=\"0 %d 0 %d 0 %d\" Origin=\"%.17g %.17g %.17g\" Spacing=\"%.17g %.17g %.17g\">\n",
             nx, ny, nz, g.xlo[1], g.xlo[2], g.xlo[3], g.dx[1], g.dx[2], g.dx[3])
+    # The time is written in full precision whatever `precision` is, so that a series in
+    # single precision still has distinct, exact times.
+    println(io, "    <FieldData>")
+    for name in ("TimeValue", "TIME")
+        @printf(io, "      <DataArray type=\"Float64\" Name=\"%s\" NumberOfTuples=\"1\" format=\"ascii\">%.17g</DataArray>\n",
+                name, Float64(sim.t))
+    end
+    @printf(io, "      <DataArray type=\"Int64\" Name=\"CYCLE\" NumberOfTuples=\"1\" format=\"ascii\">%d</DataArray>\n",
+            sim.step)
+    println(io, "      <DataArray type=\"String\" Name=\"RunID\" NumberOfTuples=\"1\" format=\"ascii\">",
+            _vtk_string(_run_point!(sim).id), "</DataArray>")
+    @printf(io, "      <DataArray type=\"Int64\" Name=\"RunSnapshot\" NumberOfTuples=\"1\" format=\"ascii\">%d</DataArray>\n",
+            sim.run.written)
+    println(io, "    </FieldData>")
     @printf(io, "    <Piece Extent=\"0 %d 0 %d 0 %d\">\n", nx, ny, nz)
     println(io, "      <CellData Scalars=\"", scalars, "\" Vectors=\"", vectors, "\">")
     offset = 0
     for (name, nc, data) in fields
-        println(io, "        <DataArray type=\"", _vtk_type(T), "\" Name=\"", name,
+        println(io, "        <DataArray type=\"", _vtk_type(P), "\" Name=\"", name,
                 "\" NumberOfComponents=\"", nc, "\" format=\"appended\" offset=\"", offset, "\"/>")
-        offset += 8 + length(data) * sizeof(T)
+        offset += 8 + length(data) * sizeof(P)
     end
     println(io, "      </CellData>")
     println(io, "    </Piece>")
@@ -128,12 +159,139 @@ function write_vtk(sim::Simulation{T}, path::AbstractString) where {T}
     open(fn, "w") do f
         write(f, header)
         for (_, _, data) in fields
-            write(f, UInt64(length(data) * sizeof(T)))
-            write(f, vec(data))
+            write(f, UInt64(length(data) * sizeof(P)))
+            write(f, P === T ? vec(data) : P.(vec(data)))
         end
         write(f, "\n  </AppendedData>\n</VTKFile>\n")
     end
     return fn
+end
+
+# --- the run a file belongs to -----------------------------------------------
+
+const _RUN_ID = r"^\d{8}T\d{6}Z-[0-9A-F]{8}$"
+const _NO_RUN = (id="", count=nothing, step=nothing)
+
+# A string in an ascii array of VTK is the codes of its characters and a zero.
+_vtk_string(s) = join(Int.(codeunits(s)), ' ') * " 0"
+
+# What the first lines of a snapshot or a particle table say of the run that wrote it: its ID,
+# the number of the snapshot in that run, and the step. The ID is empty if there is none, and
+# if it does not have the form of one: it becomes part of a file name.
+function _file_run(path::AbstractString)
+    isfile(path) || return _NO_RUN
+    head = String(open(io -> read(io, 4096), path))     # all are written before the data
+    number(r) = (q = match(r, head); q === nothing ? nothing : tryparse(Int, q[1]))
+    if endswith(path, ".vti")
+        m = match(r"Name=\"RunID\"[^>]*>([\d ]+) 0<", head)
+        codes = m === nothing ? Int[] : something.(tryparse.(Int, split(m[1])), 0)
+        id = String(Char.(filter(c -> 0 < c < 128, codes)))
+        count, step = number(r"Name=\"RunSnapshot\"[^>]*>(\d+)<"), number(r"Name=\"CYCLE\"[^>]*>(\d+)<")
+    else
+        m = match(r"^# run = (\S+), snapshot = \d+, step = \d+,"m, head)
+        m === nothing && return _NO_RUN
+        id, count, step = String(m[1]), number(r"^# run = \S+ snapshot = (\d+)"m), number(r"^# run = .* step = (\d+)"m)
+    end
+    return (; id=occursin(_RUN_ID, id) ? id : "", count, step)
+end
+
+# Whether a file is part of the past of `sim`: written by its own run, or by one it descends
+# from before it left that run. A copy has the ID of the original but not what that wrote
+# later. A checkpoint of before there were IDs leaves an empty one in the history, with its
+# step, which the files of that time also have.
+function _is_past(sim::Simulation, run)
+    isempty(run.id) && run.step === nothing && return false
+    count, step = something(run.count, 0), something(run.step, 0)
+    before(p) = p.id == run.id && count <= p.count && step <= p.step
+    return before(_run_point!(sim)) || any(before, sim.run.history)
+end
+
+# Where the run of `sim` is now. Whatever writes a file calls it, so that the step in the file
+# is never above the one recorded, also after `sim.step` is set back.
+function _run_point!(sim::Simulation)
+    sim.run.step = max(sim.run.step, sim.step)
+    return RunPoint((sim.run.id, sim.run.written, sim.run.step))
+end
+
+# Rename a file of another run to `<stem>_old<run ID><tail>`, never over an existing one.
+function _set_aside(path, stem, id, tail)
+    target, q = string(stem, "_old", id, tail), 1
+    while ispath(target)
+        q += 1
+        target = string(stem, "_old", id, "-", q, tail)
+    end
+    return mv(path, target)
+end
+
+# Make way for the snapshots of `run!` in the series `prefix_NNNNN.vti`: the files of other runs
+# are set aside, and the number after the last snapshot of this run is returned,
+# with how many files were moved. The files say themselves which run they are of, so neither
+# their numbers nor the clock is taken for it. A text file is a particle table if it has the
+# name of a type of `sim` or the ID of a run: others are the user's. One without an ID goes
+# with the `.vti` of its number. Another number further on, `_NNNNN_`, is that of a table in a
+# series of another name, which starts with this one and a number, unless a type of `sim` has
+# such a name.
+function _open_series(sim::Simulation, prefix::AbstractString)
+    dir, stem = dirname(prefix), Base.basename(prefix) * "_"
+    tables = ["_$(ps.name).txt" for ps in values(sim.particles)]
+    next, others = 0, Tuple{String,String,String}[]
+    for f in readdir(isempty(dir) ? "." : dir)
+        startswith(f, stem) || continue
+        m = match(r"^(\d{5,})(\.vti|_.+\.txt)$", chopprefix(f, stem))
+        m === nothing && continue
+        ours = m[2] == ".vti" || m[2] in tables
+        !ours && occursin(r"^_(?:.*_)?\d{5,}_", m[2]) && continue
+        path = joinpath(dir, f)
+        run = _file_run(path)
+        if m[2] != ".vti" && isempty(run.id)
+            ours || continue
+            run = _file_run(string(prefix, "_", m[1], ".vti"))
+        end
+        if _is_past(sim, run)
+            n = tryparse(Int, m[1])
+            n === nothing || (next = max(next, n + 1))
+        else
+            push!(others, (path, run.id, string("_", m[1], m[2])))
+        end
+    end
+    # After the loop, which reads the `.vti` files that would be gone. The files without an ID
+    # share a hash, so that they stay a series.
+    noid = _new_hash()
+    foreach(((path, id, tail),) -> _set_aside(path, prefix, isempty(id) ? noid : id, tail), others)
+    return next, length(others)
+end
+
+# The bytes of a snapshot or a particle table that say which run wrote it, as a range; empty,
+# at 1, if there are none.
+function _run_lines(path::AbstractString)
+    head = open(io -> read(io, 4096), path)
+    from, upto = endswith(path, ".vti") ?
+        (b"      <DataArray type=\"String\" Name=\"RunID\"", b"    </FieldData>") : (b"# run = ", b"\n")
+    a = findfirst(from, head)
+    a === nothing && return 1:0
+    z = findnext(upto, head, last(a))
+    z === nothing && return 1:0
+    return first(a):(endswith(path, ".vti") ? first(z) - 1 : last(z))
+end
+
+# Whether two snapshots, or two particle tables, hold the same but for the lines on their run;
+# false if either is missing.
+function _same_snapshot(a::AbstractString, b::AbstractString)
+    isfile(a) && isfile(b) || return false
+    la, lb = _run_lines(a), _run_lines(b)
+    filesize(a) - length(la) == filesize(b) - length(lb) || return false
+    before = max(first(la), first(lb)) - 1          # in a file without them they take no bytes
+    return open(a) do fa
+        open(b) do fb
+            read(fa, before) == read(fb, before) || return false
+            skip(fa, length(la))
+            skip(fb, length(lb))
+            while !eof(fa)
+                read(fa, 1 << 20) == read(fb, 1 << 20) || return false
+            end
+            return true
+        end
+    end
 end
 
 """
@@ -188,13 +346,14 @@ end
 
 Write each particle type of `sim` as a whitespace-separated text table,
 `<path>_<name>.txt`: a header line of component names (`# x y z mass ...`, a
-component with one value per radiation group expanded as `name_1 ... name_NG`),
-then one row per particle. Returns the paths written. [`run!`](@ref) calls it
+component with one value per radiation group expanded as `name_1 ... name_NG`), a
+second comment line with the ID of the run ([`run_id`](@ref)), the number of snapshots
+[`run!`](@ref) had written in it, the step and the time, then one row per particle. Returns the paths written. [`run!`](@ref) calls it
 next to every VTK snapshot when the simulation has particles.
 """
 function write_particles(sim::Simulation, path::AbstractString)
     paths = String[]
-    for ps in values(sim.particles)
+    for ps in map(_host_set, values(sim.particles))
         fn = string(path, "_", ps.name, ".txt")
         open(fn, "w") do f
             print(f, "#")
@@ -209,6 +368,8 @@ function write_particles(sim::Simulation, path::AbstractString)
                 end
             end
             println(f)
+            @printf(f, "# run = %s, snapshot = %d, step = %d, time = %.17g\n", _run_point!(sim).id,
+                    sim.run.written, sim.step, sim.t)
             for p in 1:length(ps)
                 lead = ""
                 for c in components(ps)
@@ -229,25 +390,16 @@ end
 
 # --- checkpoints -------------------------------------------------------------
 
-# Format 4 appends the particles: the number of sets, and per set its name, its type, its
-# particle count and its components (name, kind, values per particle) followed by
-# their values. Formats 1 to 3 hold no particles.
-const _CHECKPOINT_MAGIC = b"HONGHU\x00\x04"
-# Format 3 adds a flag for the magnetic field after the row counts, and after `R`
-# the three face-centred arrays of `sim.B`, ghost faces included, so that an MHD
-# run restarts with its field and a file with a field is not read into a
-# simulation without one (or the reverse).
-const _CHECKPOINT_MAGIC_V3 = b"HONGHU\x00\x03"
-# Format 2: the row counts of `U` and `R` after the radiation flag, so that a
-# file written with mass scalars cannot be read into a simulation without them
-# (or the reverse) and come out as shifted garbage. No magnetic field.
-const _CHECKPOINT_MAGIC_V2 = b"HONGHU\x00\x02"
-# Format 1: the same layout without the counts, so it can only hold a
-# simulation with no mass scalars.
-const _CHECKPOINT_MAGIC_V1 = b"HONGHU\x00\x01"
-# What the package wrote under its old name, Hydro3D, as `.h3d` files. Same
-# length and the same layout as format 1, so those files still load.
-const _CHECKPOINT_MAGIC_HYDRO3D = b"HYDRO3D\x01"
+# The first bytes of a checkpoint: a name, and the number of the layout that `save_checkpoint`
+# documents. Only this layout is read; a change to it takes the next number.
+const _CHECKPOINT_MAGIC = b"HONGHU\x00\x06"
+# The last bytes of a checkpoint that says which run wrote it (`_write_runs`).
+const _RUNS_MAGIC = b"HONGHURN"
+# The parameters of the driving's pattern in a file, in order (`_turb_pattern_params`).
+const _TURB_PATTERN_KEYS = ("velocity_dispersion", "driving_wavenumber", "t_turb",
+                            "updates_per_turnover", "k_min", "k_max", "solenoidal_weight",
+                            "spectrum (1 band, 2 paraboloid, 3 power law)", "power_law_exponent",
+                            "angles_exponent", "seed")
 
 """
     save_checkpoint(sim, path) -> String
@@ -258,32 +410,45 @@ the state is the cell-centred `U` and the face-centred field `sim.B`, ghost
 faces included. The file extension `.honghu` is added unless the path already
 ends in `.honghu`, or in `.h3d`, the extension from the package's old name: a
 script that saves to and loads from a fixed `.h3d` path keeps working. The file
-is written in the current format either way, format 4:
+is written in the same format either way, format 6.
+
+A checkpoint that another run left at `path` is kept: it is renamed with the ID of that run
+([`run_id`](@ref)), `restart.honghu` to `restart_old<run ID>.honghu`, or with a random hash if it holds no ID. One of the same run is
+replaced once the new one is complete (it is written as `restart.honghu.part`), so a run that
+saves to one name again and again keeps the last. The exception is one that is later than
+`sim`, which a copy of the simulation that went further has saved: it is set aside too, with
+the ID that both have. Each execution of a
+script that does so leaves one checkpoint: delete those you do not need.
 
 | bytes | content |
 |:---|:---|
-| 8 | the magic `HONGHU\x00\x04` |
+| 8 | the magic `HONGHU\x00\x06` |
 | 8 | `sizeof(T)`, the precision |
 | 24, 24 | the interior cell counts and the ghost widths, three `Int64` each |
 | 24 | `t`, `dt` (`Float64`) and `step` (`Int64`) |
 | 8, 16, 8 | flags and counts (`Int64`): radiation, the rows of `U` and `R`, MHD |
+| 24, 24 | the edges of the box, `xlo` and `xhi`, three `Float64` each |
+| 8, ... | turbulence driving (`Int64` flag), and with it the parameters of the pattern (eleven `Float64`), the number of OU phases, the pattern number and the seed (`Int64`), the amplitude factor and the bias (three `Float64` each) and the phases (`Float64`) |
 | ... | `U`, then `R` with radiation, then `B[1]`, `B[2]`, `B[3]` with MHD, each in native byte order |
 | 8 | the number of particle types (`Int64`) |
 | per set | its name and its type's name (each an `Int64` length, then the bytes), particle count and component count (`Int64`), then per component its name, kind (0 real, 1 integer, 2 per group) and values per particle, then each component's values |
+| ... | a line of text per run, `<run ID> <snapshots> <step>`: the run that wrote the file, then those it descends from, each with the number of snapshots that `run!` had written and the step when it was left |
+| 8, 8 | the length of that text (`Int64`) and `HONGHURN`; a file written before there were run IDs ends before the text |
 """
-function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
-    fn = _checkpoint_name(path)
-    open(fn, "w") do f
-        _write_checkpoint_head(f, sim.grid, sim.t, sim.dt, sim.step, sim.U, sim.R,
+function save_checkpoint(sim::Simulation, path::AbstractString)
+    return _save_checkpoint_file(path, _run_point!(sim)) do f
+        _write_checkpoint_head(f, sim.grid, sim.t, sim.dt, sim.step, size(sim.U, 1), size(sim.R, 1),
                                has_radiation(sim), has_mhd(sim))
+        _write_turbulence(f, sim.turbulence)
+        write(f, _host_array(sim.U))
         has_radiation(sim) && write(f, sim.R)
         if has_mhd(sim)
             for d in 1:3
-                write(f, sim.B.b[d])
+                write(f, _host_array(sim.B.b[d]))
             end
         end
         write(f, Int64(length(sim.particles)))
-        for ps in values(sim.particles)
+        for ps in map(_host_set, values(sim.particles))
             _write_name(f, ps.name)
             _write_name(f, nameof(typeof(ps.type)))
             write(f, Int64(length(ps)), Int64(length(components(ps))))
@@ -295,17 +460,35 @@ function save_checkpoint(sim::Simulation{T}, path::AbstractString) where {T}
                 write(f, getproperty(ps, c))
             end
         end
+        _write_runs(f, vcat(_run_point!(sim), sim.run.history))
     end
+end
+
+# Write a checkpoint with `writer(io)` for the run that is at `now`, and return its path. The
+# way of every checkpoint to the disk, `quokka_to_checkpoint`'s included: a file of another run
+# is set aside, and one of the same run replaced only by a complete one.
+function _save_checkpoint_file(writer::F, path::AbstractString, now) where {F}
+    fn = endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
+    target = _link_target(fn)
+    # `mv` would remove the folder
+    isdir(target) && throw(ArgumentError("cannot save a checkpoint to $fn: it is a folder"))
+    # Written under another name first: a run that is killed as it saves over its last checkpoint
+    # must not lose that one too.
+    part = target * ".part"
+    open(writer, part, "w")
+    if isfile(target)
+        runs = _checkpoint_runs(target)
+        p = isempty(runs) ? RunPoint(("", 0, 0)) : first(runs)
+        stem, ext = splitext(target)
+        p.id == now.id && p.count <= now.count && p.step <= now.step ||
+            _set_aside(target, stem, isempty(p.id) ? _new_hash() : p.id, ext)
+    end
+    mv(part, target; force=true)
     return fn
 end
 
-_checkpoint_name(path) =
-    endswith(path, ".honghu") || endswith(path, ".h3d") ? String(path) : path * ".honghu"
-
-# Everything of a format-4 file up to the end of `U`: the one place the header is
-# written, shared with `quokka_to_checkpoint`, which writes a file without a `Simulation`.
-function _write_checkpoint_head(f, g::CartesianGrid, t, dt, step, U::Array{T,4}, R::Array{T,4},
-                                hasrad::Bool, hasmhd::Bool) where {T}
+# A checkpoint from its first byte to the edges of the box, for `nu` rows of `U` and `nr` of `R`.
+function _write_checkpoint_head(f, g::CartesianGrid{T}, t, dt, step, nu, nr, hasrad, hasmhd) where {T}
     write(f, _CHECKPOINT_MAGIC)
     write(f, Int64(sizeof(T)))
     for d in 1:3
@@ -316,19 +499,118 @@ function _write_checkpoint_head(f, g::CartesianGrid, t, dt, step, U::Array{T,4},
     end
     write(f, Float64(t), Float64(dt), Int64(step))
     write(f, Int64(hasrad ? 1 : 0))
-    write(f, Int64(size(U, 1)), Int64(size(R, 1)))
+    write(f, Int64(nu), Int64(nr))
     write(f, Int64(hasmhd ? 1 : 0))
-    write(f, U)
+    for x in (g.xlo..., g.xhi...)
+        write(f, Float64(x))
+    end
     return nothing
+end
+
+# The file a path stands for, through links, whose target need not exist yet: a new file goes
+# where the link points, as does the one written before it takes its place.
+function _link_target(path::AbstractString)
+    for _ in 1:40                                   # the limit of Linux, against a loop of links
+        islink(path) || return path
+        path = joinpath(dirname(path), readlink(path))
+    end
+    throw(ArgumentError("$path: too many levels of symbolic links"))
+end
+
+# The runs behind a checkpoint, at its end: a reader of the format before finds what it knows
+# where it was, and `_checkpoint_runs` finds them without reading the state.
+function _write_runs(f, runs)
+    text = join(string(p.id, " ", p.count, " ", p.step, "\n") for p in runs)
+    write(f, text, Int64(sizeof(text)), _RUNS_MAGIC)
+end
+
+function _checkpoint_runs(path::AbstractString)
+    runs = RunPoint[]
+    open(path) do f
+        size = filesize(f)
+        size >= 16 || return
+        seek(f, size - 16)
+        n = read(f, Int64)
+        read(f, 8) == _RUNS_MAGIC && 0 <= n <= size - 16 || return
+        seek(f, size - 16 - n)
+        for line in split(String(read(f, n)), '\n'; keepempty=false)
+            m = match(r"^(\S*) (\d+) (\d+)$", line)
+            m !== nothing && (isempty(m[1]) || occursin(_RUN_ID, m[1])) || continue
+            push!(runs, RunPoint((m[1], something(tryparse(Int, m[2]), 0), something(tryparse(Int, m[3]), 0))))
+        end
+    end
+    return runs
+end
+
+# What fixes the modes, the pattern's interval and the OU variance. The state in a file
+# means nothing with others: `step` counts intervals of the file's length, so with a
+# longer one no pattern would be due until the run had caught up. The seed matters to the
+# modes of a power law alone; the sequence itself goes on from the file.
+function _turb_pattern_params(d::TurbulenceDriver)
+    p = d.params
+    pl = p.spectrum === :power_law
+    return (p.velocity_dispersion, p.driving_wavenumber, d.t_turb, Float64(p.updates_per_turnover),
+            p.wavenumbers..., p.solenoidal_weight,
+            Float64(findfirst(==(p.spectrum), (:band, :paraboloid, :power_law))),
+            pl ? p.power_law_exponent : 0.0, pl ? p.angles_exponent : 0.0, pl ? Float64(p.seed) : 0.0)
+end
+
+_write_turbulence(f, ::Nothing) = write(f, Int64(0))
+function _write_turbulence(f, d::TurbulenceDriver)
+    write(f, Int64(1), collect(_turb_pattern_params(d)))
+    write(f, Int64(length(d.ou)), Int64(d.step), Int64(d.seed))
+    write(f, collect(d.amplitude), collect(d.bias), d.ou)
+    return nothing
+end
+
+# The driver's state from a checkpoint, as a function that sets it, so that it is
+# set only once every check has passed.
+function _read_turbulence(f, sim)
+    has = read(f, Int64) == 1
+    d = sim.turbulence
+    has == (d !== nothing) ||
+        error(has ? "checkpoint holds turbulence driving, the simulation has none" :
+              "checkpoint holds no turbulence driving, the simulation has it")
+    has || return () -> nothing
+    old, new = read!(f, zeros(length(_TURB_PATTERN_KEYS))), _turb_pattern_params(d)
+    for (key, o, n) in zip(_TURB_PATTERN_KEYS, old, new)
+        o == n || error("checkpoint turbulence driving has $key = $o, the simulation's is $n: " *
+                        "a restart continues the pattern of the file")
+    end
+    nou, step, seed = Int(read(f, Int64)), Int(read(f, Int64)), Int(read(f, Int64))
+    nou == length(d.ou) ||
+        error("checkpoint turbulence driving has $nou OU phases, the simulation's $(length(d.ou))")
+    amp, bias, ou = read!(f, zeros(3)), read!(f, zeros(3)), read!(f, zeros(nou))
+    return function ()
+        copyto!(d.ou, ou)
+        d.step, d.seed = step, seed
+        d.amplitude, d.bias = Tuple(amp), Tuple(bias)
+        _decompose!(d)
+        d.valid = false   # the pattern is evaluated again, to the bit, at the next call
+        return nothing
+    end
 end
 
 _write_name(f, s::Symbol) = (b = codeunits(String(s)); write(f, Int64(length(b))); write(f, b))
 _read_name(f) = Symbol(String(read(f, Int(read(f, Int64)))))
 _kind_code(c::Symbol) = (k = PARTICLE_COMPONENTS[c][1]; k === :real ? 0 : k === :int ? 1 : 2)
-_values_per_particle(::Vector{T}) where {T} = 1
-_values_per_particle(::Vector{SVec{N,T}}) where {N,T} = N
+_values_per_particle(::AbstractVector{T}) where {T} = 1
+_values_per_particle(::AbstractVector{SVec{N,T}}) where {N,T} = N
 
-# The particle header of a format-4 file, checked against the simulation's types,
+# `read!(f, A)`, through the host for an array on a device.
+_read_array!(f, A::Array) = read!(f, A)
+_read_array!(f, A::AbstractArray) = copyto!(A, read!(f, Array{eltype(A)}(undef, size(A))))
+
+# Whether `lo` and `hi`, read from a checkpoint, are the edges of the grid's box, to the
+# round-off of the edges themselves: a setup may compute them in another order.
+function _same_box(g::CartesianGrid{T}, lo, hi) where {T}
+    return all(1:3) do d
+        tol = 8 * eps(max(abs(g.xlo[d]), abs(g.xhi[d])))
+        abs(T(lo[d]) - g.xlo[d]) <= tol && abs(T(hi[d]) - g.xhi[d]) <= tol
+    end
+end
+
+# The particle header of a checkpoint, checked against the simulation's types,
 # skipping the values: returns the particle count of each type, or throws.
 function _read_particle_header(f, sim)
     nt = Int(read(f, Int64))
@@ -359,7 +641,7 @@ function _read_particle_header(f, sim)
     return counts
 end
 
-# Read the particles of a format-4 file, whose header `_read_particle_header` has
+# Read the particles of a checkpoint, whose header `_read_particle_header` has
 # already checked: each component resized to its count and read.
 function _read_particles!(f, sim, counts)
     read(f, Int64)
@@ -372,10 +654,12 @@ function _read_particles!(f, sim, counts)
             read(f, Int64)
             read(f, Int64)
         end
-        for c in components(ps)
-            v = getproperty(ps, c)
-            resize!(v, np)
-            read!(f, v)
+        _edit_on_host!(ps) do hps
+            for c in components(hps)
+                v = getproperty(hps, c)
+                resize!(v, np)
+                read!(f, v)
+            end
         end
     end
 end
@@ -384,25 +668,39 @@ end
     load_checkpoint!(sim, path) -> sim
 
 Restore a simulation from a checkpoint written by [`save_checkpoint`](@ref).
-The grid, floating-point precision, presence of radiation and of a magnetic
-field, and the number of gas and radiation variables (hence of mass scalars) must
-match those of `sim`, or it throws before touching `sim.t`, `sim.dt`, `sim.step`
-or the state. A checkpoint of format 2 holds no magnetic field, so it loads only
-into a simulation without MHD; one of format 1 and a `.h3d` checkpoint, written
-when the package was called Hydro3D, carry no variable counts either, so they
-load only into a simulation without MHD and with `nscalars == 0`. With a Boris correction the
-extra inertia is not stored, so `field(sim, :gamma_A)` is NaN until the next step. With particles
-the types must match by name and by components, in order; a checkpoint of format
-1 to 3 holds no particles, so it loads only into a simulation without particle
-types.
+The grid (its cell counts, ghost widths and, to round-off, the edges of its box),
+floating-point precision, presence of radiation and of a magnetic field, and the number
+of gas and radiation variables (hence of mass scalars) must match those of `sim`, or it
+throws before touching `sim.t`, `sim.dt`, `sim.step` or the state.
+
+The simulation becomes a new run, with an ID of its own ([`run_id`](@ref)), that descends from
+the one that wrote the file: [`run!`](@ref) goes on after the snapshots of that run up to the
+checkpoint, and sets later ones aside.
+
+Only the current format, 6, is read: a file written by an earlier Honghu is refused, and
+can be continued only with the version that wrote it.
+
+With a Boris correction the extra inertia is not stored, so `field(sim, :gamma_A)` is NaN
+until the next step. With particles the types must match by name and by components, in
+order. With turbulence driving the driver's state is restored (its random sequence,
+pattern number, amplitude and bias), so the restarted run repeats an uninterrupted one
+to the bit. The parameters that fix the pattern (the target dispersion, the wavenumbers, the
+spectrum, the solenoidal weight, `updates_per_turnover`, the box length) must be the
+file's; `auto_amplitude`, `dispersion_weighting`, `remove_mean_flow` and `stop_time` may
+change. A file with driving does not load into a simulation without it, or the reverse.
 """
 function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     g = sim.grid
     open(path, "r") do f
         magic = read(f, length(_CHECKPOINT_MAGIC))
-        magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2,
-                  _CHECKPOINT_MAGIC_V1, _CHECKPOINT_MAGIC_HYDRO3D) ||
+        if magic != _CHECKPOINT_MAGIC
+            # an earlier format, or one from when the package was called Hydro3D
+            length(magic) == 8 && magic[1:7] in (b"HONGHU\x00", b"HYDRO3D") &&
+                error("$path is a checkpoint of another format than the one this version of " *
+                      "Honghu reads, format $(Int(_CHECKPOINT_MAGIC[end])): load it with the " *
+                      "version that wrote it")
             error("$path is not a Honghu checkpoint")
+        end
         read(f, Int64) == sizeof(T) || error("checkpoint precision does not match the simulation")
         for d in 1:3
             read(f, Int64) == g.n[d] || error("checkpoint grid size does not match the simulation")
@@ -418,42 +716,42 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         hasrad = read(f, Int64) == 1
         hasrad == has_radiation(sim) ||
             error("checkpoint radiation setting does not match the simulation")
-        if magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3, _CHECKPOINT_MAGIC_V2)
-            nu, nr = read(f, Int64), read(f, Int64)
-            nu == size(sim.U, 1) ||
-                error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
-            nr == size(sim.R, 1) ||
-                error("checkpoint has $nr radiation variables, the simulation has $(size(sim.R, 1))")
-        else
-            sim.nscalars == 0 ||
-                error("checkpoint has no variable counts (format 1), so it cannot be read into a simulation with $(sim.nscalars) mass scalars")
-        end
-        hasmhd = magic in (_CHECKPOINT_MAGIC, _CHECKPOINT_MAGIC_V3) && read(f, Int64) == 1
+        nu, nr = read(f, Int64), read(f, Int64)
+        nu == size(sim.U, 1) ||
+            error("checkpoint has $nu hydro variables, the simulation has $(size(sim.U, 1))")
+        nr == size(sim.R, 1) ||
+            error("checkpoint has $nr radiation variables, the simulation has $(size(sim.R, 1))")
+        hasmhd = read(f, Int64) == 1
         hasmhd == has_mhd(sim) ||
             error(hasmhd ? "checkpoint holds a magnetic field, the simulation has mhd = false" :
                   "checkpoint holds no magnetic field, the simulation has mhd = true")
+        lo = ntuple(_ -> read(f, Float64), 3)
+        hi = ntuple(_ -> read(f, Float64), 3)
+        _same_box(g, lo, hi) ||
+            error("checkpoint domain, $lo to $hi, does not match the simulation's, " *
+                  "$(g.xlo) to $(g.xhi)")
+        set_turbulence! = _read_turbulence(f, sim)
         # The particle header follows the grid data: check it before reading anything.
-        counts = Int[]
-        if magic == _CHECKPOINT_MAGIC
-            start = position(f)
-            skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
-                    (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
-            counts = _read_particle_header(f, sim)
-            seek(f, start)
-        elseif has_particles(sim)
-            error("checkpoint of format $(Int(magic[end])) holds no particles, and the " *
-                  "simulation has particle types $(keys(sim.particles))")
-        end
-        read!(f, sim.U)
+        start = position(f)
+        skip(f, sizeof(sim.U) + (hasrad ? sizeof(sim.R) : 0) +
+                (hasmhd ? sum(d -> sizeof(sim.B.b[d]), 1:3) : 0))
+        counts = _read_particle_header(f, sim)
+        seek(f, start)
+        _read_array!(f, sim.U)
         hasrad && read!(f, sim.R)
         if hasmhd
             for d in 1:3
-                read!(f, sim.B.b[d])
+                _read_array!(f, sim.B.b[d])
             end
         end
-        magic == _CHECKPOINT_MAGIC && _read_particles!(f, sim, counts)
+        _read_particles!(f, sim, counts)
+        set_turbulence!()
         sim.t, sim.dt, sim.step = t, dt, step
     end
+    # Another run, even if `sim` has run before: what it wrote since is not the past of this state.
+    runs = _checkpoint_runs(path)
+    sim.run.id, sim.run.written, sim.run.step = _new_run_id(), 0, 0
+    sim.run.history = isempty(runs) ? [RunPoint(("", typemax(Int), sim.step))] : runs
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so
     has_boris(sim) && fill!(sim.mw.rhoA, T(NaN))

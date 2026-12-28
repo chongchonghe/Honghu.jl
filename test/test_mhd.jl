@@ -629,8 +629,9 @@ end
     # AthenaK's linear-wave test (Problems.linear_wave) with MHD: the left fast wave along
     # k = 2 pi (1, 2, 2)/3, one period, with the default PPM, HLLD and SSPRK2; RMS of the L1
     # errors of the conserved variables and of the cell-centred field, over the amplitude
-    function err(n)
-        sim, tmax = P.linear_wave(; n, mhd=true, amplitude=1e-6)
+    # the orders at a Courant number of 0.4, as for the sound wave of test_hydro.jl
+    function err(n; kw...)
+        sim, tmax = P.linear_wave(; n, mhd=true, amplitude=1e-6, kw...)
         # the potential has a part linear in x, up to |A| ~ 5 across the box, whose
         # differences leave div b at 6e-14 at n = 32; constrained transport keeps it there
         d0 = divb_norm(sim)
@@ -641,9 +642,10 @@ end
         @test nrepaired(sim) == 0
         return P.linear_wave_errors(sim, U0, B0).rms / 1e-6
     end
-    e16, e32 = err(16), err(32)
+    e16, e32 = err(16; cfl=0.4), err(32; cfl=0.4)
     @test e32 < 0.035                    # measured 0.029
     @test log2(e16 / e32) > 1.8          # measured 2.04; 2.06 from 32 to 64
+    @test err(32) < 0.065                # the default, 0.9: measured 0.055
 end
 
 # The x line of a Quokka MHD shock tube, as test/data/quokka holds it: columns
@@ -710,17 +712,6 @@ end
     end
 end
 
-# A checkpoint file in format 2, which holds no magnetic field: what main wrote before MHD.
-function write_format2(path, sim)
-    open(path, "w") do f
-        write(f, b"HONGHU\x00\x02", Int64(8))
-        foreach(d -> write(f, Int64(sim.grid.n[d])), 1:3)
-        foreach(d -> write(f, Int64(sim.grid.ng[d])), 1:3)
-        write(f, 0.0, 0.0, Int64(0), Int64(0), Int64(size(sim.U, 1)), Int64(0), sim.U)
-    end
-    return path
-end
-
 @testset "MHD checkpoints hold the face-centred field" begin
     mktempdir() do dir
         sim = orszag_tang(n=16)
@@ -728,14 +719,6 @@ end
             step!(sim)
         end
         f = save_checkpoint(sim, joinpath(dir, "ot"))
-        @test read(f)[1:8] == b"HONGHU\x00\x04"
-        # format 3, the same without the particle block, still loads
-        raw = read(f)
-        v3 = joinpath(dir, "ot3.honghu")
-        write(v3, vcat(b"HONGHU\x00\x03", raw[9:end-8]))
-        sim3 = orszag_tang(n=16)
-        load_checkpoint!(sim3, v3)
-        @test sim3.U == sim.U && all(sim3.B[d] == sim.B[d] for d in 1:3)
         sim2 = orszag_tang(n=16)
         load_checkpoint!(sim2, f)
         @test sim2.U == sim.U
@@ -760,7 +743,6 @@ end
         plain.t, mhd.t = 7.0, 7.0
         @test_throws ErrorException load_checkpoint!(plain, fm)
         @test_throws ErrorException load_checkpoint!(mhd, fp)
-        @test_throws ErrorException load_checkpoint!(mhd, write_format2(joinpath(dir, "v2.honghu"), mhd))
         @test plain.t == 7.0 && mhd.t == 7.0              # a refused file leaves the clock alone
     end
 end

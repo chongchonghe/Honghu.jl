@@ -7,7 +7,6 @@ Honghu is a radiation-magnetohydrodynamics code. A passing test suite does not s
 They become the squash commit on `main`. Check against the code at the head commit:
 
 - the methods, functions, files, defaults and tests they name, and the decisions they state;
-- each checklist item marked `[x]` or `[N/A]`;
 - a change to results, defaults or the interface is stated, and has an entry in `next-release.md`.
 
 A number, a test count or a hash of the branch's own commits in the body goes stale at the next push. Suggest removing it, as a minor note, without checking its value.

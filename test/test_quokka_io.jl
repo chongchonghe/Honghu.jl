@@ -72,6 +72,33 @@ end
     @test_throws ArgumentError read_quokka(@__DIR__)
 end
 
+@testset "Quokka: finer levels and particles are left out with a warning" begin
+    plt = joinpath(BLAST, "plt0000004")
+    mktempdir() do dir
+        amr = cp(plt, joinpath(dir, "plt"))
+        lines = readlines(joinpath(amr, "Header"))
+        lines[2 + parse(Int, lines[2]) + 3] = "1"            # the finest level
+        write(joinpath(amr, "Header"), join(lines, "\n"))
+        mkdir(joinpath(amr, "Star_particles"))
+        s = @test_logs (:warn, r"2 levels") (:warn, r"Star_particles") read_quokka(amr)
+        @test s.U == read_quokka(plt).U && s.step == 4
+    end
+end
+
+@testset "Quokka: load_quokka! applies the simulation's floors and starts a new run" begin
+    s = read_quokka(joinpath(BLAST, "plt0000004"))
+    make(; kw...) = Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi, kw...)
+    rho = sum(extrema(s.U[1, :, :, :])) / 2                  # above some cells, below others
+    sim = make(floors=Floors(rho=rho))
+    old = run_id(sim)
+    load_quokka!(sim, s)
+    @test minimum(field(sim, :density)[1]) >= rho && nrepaired(sim) > 0
+    @test run_id(sim) != old
+    # Float32 rounds the box and the state, and the box still matches
+    f32 = load_quokka!(make(T=Float32), joinpath(BLAST, "plt0000004"))
+    @test field(f32, :density)[1] == Float32.(s.U[1, :, :, :])
+end
+
 @testset "Quokka: restart from a converted checkpoint" begin
     chk = joinpath(PSCALAR, "chk0000004")
     inputs = joinpath(PSCALAR, "inputs.toml")
@@ -91,20 +118,18 @@ end
         # and the run goes on from Quokka's time and step
         step!(sim2)
         @test sim2.step == 5 && sim2.t > s.t && all(isfinite, sim2.U)
+        # neither has a Honghu run before it: snapshots start at 0, whatever Quokka's step
+        for x in (sim, sim2)
+            out = mktempdir(dir)
+            run!(x; tmax=x.t + x.dt, outdir=out, verbose=false)
+            @test sort(readdir(out)) == ["data_00000.vti", "data_00001.vti"]
+        end
+        # converting again keeps the first file, which is of another run
+        again, _ = quokka_to_checkpoint(chk, joinpath(dir, "restart"); inputs)
+        @test again == file && count(startswith("restart"), readdir(dir)) == 2
         # a simulation of another extent, or without the scalar, is refused
         @test_throws ArgumentError load_quokka!(Simulation(; n=s.n, nscalars=1), s)
         @test_throws ArgumentError load_quokka!(Simulation(; n=s.n, xlo=s.xlo, xhi=s.xhi), s)
         @test_throws ArgumentError load_quokka!(Simulation(; n=(4, 4, 4), nscalars=1), s)
-    end
-end
-
-@testset "run! numbers its snapshots from start_index" begin
-    mktempdir() do dir
-        sim, _ = P.sod_shock_tube(nx=16)
-        run!(sim; tmax=sim.t + 0.01, outdir=dir, start_index=7, verbose=false)
-        files = filter(f -> endswith(f, ".vti"), readdir(dir))
-        @test first(files) == "data_00007.vti" && !("data_00000.vti" in files)
-        @test_throws ArgumentError run!(sim; tmax=sim.t + 0.01, outdir=dir, start_index=-1,
-                                        verbose=false)
     end
 end

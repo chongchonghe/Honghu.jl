@@ -38,7 +38,7 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
                  riemann = HLLC(),                  # HLLC() (the default) or LLF()
                  integrator = SSPRK2(),             # ForwardEuler(), SSPRK2() (the default) or SSPRK3()
                  flattening = false,                # true: Quokka's shock flattening (PLM and PPM)
-                 cfl = 0.4)
+                 cfl = 0.6)                         # the default in 2D (0.3 per active direction)
 ```
 
 `flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka. It runs on a GPU too (`Honghu.on_backend`), where the Riemann kernel flattens the interface states as it reads them.
@@ -75,7 +75,7 @@ run!(sim; tmax = 0.2)
 
 The radiation has its own conditions, `radiation_boundaries`, which default to `boundaries`.
 
-On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. `on_backend` refuses one that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit.
+On a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) every built-in condition runs as a cell kernel. A `FunctionBC` is then called inside the kernel, once per ghost cell, so its function must be one a device can compile and take as an argument: it allocates nothing and holds only numbers and tuples (`isbits`), not an array. A callable struct that reads a table can run too: see [`FunctionBC`](reference/simulation.qmd#FunctionBC). `on_backend` refuses any other function that holds an array, and a condition of your own (a `BoundaryCondition` with a `fill_face!` method), which fills whole slabs on the host; write it as a `FunctionBC`. A transcendental function (`exp`, `sin`) is the device's own there and may differ from the CPU's in the last bit.
 
 ### Units
 
@@ -337,7 +337,8 @@ table = read_cooling_table()
 L = 128 * CGS.parsec
 sim = Simulation(n = 16, xlo = (-L/2, -L/2, -L/2), xhi = (L/2, L/2, L/2),
                  eos = TabulatedEOS(table), cooling = Cooling(ResampledCooling(table)),
-                 boundaries = Boundaries(Periodic()), flattening = true, cfl = 0.3,
+                 boundaries = Boundaries(Periodic()), flattening = true,
+                 cfl = 0.3,                # so that the first step ends before `tmax`
                  particles = (MassiveStar(scheme = SNThermalOrThermalMomentum()),))
 rho = 1.0 * CGS.m_u / 0.716                                  # n_H = 1 with X_H = 0.716
 set_initial_conditions!((x, y, z) -> (rho = rho, T = 1e3), sim)
@@ -348,7 +349,7 @@ sim.particles.star.stage, sim.diag.supernovae                # ([2], 1): SN_REMN
 radial_momentum(sim, (4, 4, 4) .* CGS.parsec) / (CGS.M_sun * 1e5)   # M_sun km/s
 ```
 
-New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. `sim.diag` counts the supernovae, and the ejecta and the energy lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
+New stars start as `SN_PROGENITOR`; a star whose `death_time` has passed explodes at the end of the next step, and the step before it is not shortened to end there. In quiet gas the default step can be longer than the time to the explosion, or the whole run: take a smaller `cfl`, or pass `step!` its step. `sim.diag` counts the supernovae, and the ejecta and the energy lost across a non-periodic face. [`sn_remnant`](reference/problems.qmd#sn_remnant) builds the remnant test of the [particle test problems](tests-particles.md#supernova-remnants-in-a-uniform-medium), with the star exploding at $t = 0$.
 
 ## Add photoionization chemistry
 
@@ -431,6 +432,22 @@ maximum(gas_temperature(sim))                            # K
 `Cooling(law; solver, temperature_floor, heating_rate)` sets the floor, which must be positive (2.7 K by default), and a uniform extra heating per H nucleus in erg s$^{-1}$, such as photoelectric heating for a table without it. The solver is [`ExactCooling`](reference/cooling.qmd#ExactCooling) for a table and [`HeunEulerCooling`](reference/cooling.qmd#HeunEulerCooling), Quokka's adaptive integrator, for any other law; `solver = HeunEulerCooling()` reproduces Quokka's runs with the table. The cooling does not shorten the step; `sim.diag` counts the solver's work and the cells where it failed ([`Diagnostics`](reference/simulation.qmd#Diagnostics)).
 
 [`PowerLawCooling`](reference/cooling.qmd#PowerLawCooling) is an analytic law, and a law of your own is a type with two methods ([Radiative cooling](cooling.md#a-cooling-law-of-your-own)). Another of Quokka's resampled tables (`extern/cooling/*_resampled*.h5`) is read as it is, after `using HDF5`: `read_cooling_table(path)`, with `group` for a group other than `tab1`.
+
+## Drive turbulence
+
+`turbulence = TurbulentDriving(velocity_dispersion = sigma)` stirs the gas with a stochastic acceleration field, Fourier modes between `wavenumbers = (k_min, k_max)` (in units of $2\pi/L$) whose amplitudes follow an Ornstein-Uhlenbeck process with the turnover time $L/(2\sigma)$, and adjusts its amplitude until the volume-weighted velocity dispersion reaches `sigma` ([Hydrodynamics](hydrodynamics.md#turbulence-driving)). Use it in a periodic box. A box at Mach 2 with compressive driving, run for three turnover times:
+
+```julia
+using Honghu
+drive = TurbulentDriving(velocity_dispersion = 2.0, wavenumbers = (1, 3), solenoidal_weight = 0.0)
+sim = Simulation(n = (32, 32, 32), eos = IdealGas(gamma = 1.001), turbulence = drive,
+                 boundaries = Boundaries(Periodic()))
+set_initial_conditions!((x, y, z) -> (rho = 1.0, p = 1 / 1.001), sim)   # sound speed 1
+run!(sim; tmax = 3 * sim.turbulence.t_turb)
+sqrt(sum(abs2, velocity_dispersion(sim)))      # near 2
+```
+
+`solenoidal_weight` is 1 for divergence-free driving, 0 for curl-free and 0.5, the default, for the natural mix; the first two hold exactly with `auto_amplitude = false`, since the automatic adjustment gives each direction its own amplitude. `spectrum` is `:paraboloid` (the default), `:band` or `:power_law`; `updates_per_turnover` sets how often the pattern changes; `stop_time` ends the driving; `dispersion_weighting = :mass` adjusts the amplitude to the mass-weighted dispersion instead. To drive with a fixed amplitude, pass `auto_amplitude = false` and set `amplitude`; the field scales as `amplitude^1.5`, TurbGen's convention. With the same `seed` and parameters the forcing pattern is the one Quokka's TurbGen makes (except that TurbGen drops some of the modes with $|k|$ exactly `k_min` or `k_max` at some box lengths, by round-off), so `seed`, `wavenumbers`, `driving_wavenumber`, `solenoidal_weight`, `spectrum` and `updates_per_turnover` translate Quokka's `turbulence.random_seed`, `k_min`/`k_max`, `k_driv`, `sol_weight`, `spect_form` and `nsteps_per_t_turb`; Quokka's `remove_mean_flow` is off by default and Honghu's on. The driving runs on a GPU too, and its state is in checkpoints, so a restart continues the same random sequence. `Honghu.Problems.turbulent_box` is Quokka's test box. Above Mach 2 pass `cfl = 0.4` and check `nrepaired(sim)`; from Mach 5 the solver is not robust ([limitations](hydrodynamics.md#limitations)).
 
 ## Add a source term
 

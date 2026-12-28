@@ -220,6 +220,24 @@ end
                          per) < LIMIT
 end
 
+@testset "the initial conditions of the linear wave do not allocate per cell" begin
+    # `f` and `vector_potential` are called for every cell, face and edge. Those of
+    # `linear_wave` once captured variables assigned in several places, which boxed them:
+    # 12 kB per cell with MHD. The build is compared with the construction of the same
+    # `Simulation`, whose arrays are per cell.
+    P = Honghu.Problems
+    n = (48, 24, 24)
+    for mhd in (false, true)
+        wave() = P.linear_wave(; nx=n[1], ny=n[2], nz=n[3], mhd)
+        empty_sim() = Simulation(; n, mhd, xhi=(3.0, 1.5, 1.5), eos=IdealGas(; gamma=5 / 3),
+                                 boundaries=Boundaries(Periodic()))
+        wave()
+        empty_sim()                             # compile
+        setup = minimum(@allocated(wave()) for _ in 1:3) - minimum(@allocated(empty_sim()) for _ in 1:3)
+        @test setup / prod(n) < 8.0
+    end
+end
+
 @testset "radiation kernels do not allocate per cell" begin
     LIMIT = 8.0
 
@@ -340,6 +358,29 @@ end
     end
     s, _ = P.power_law_cooling(n=(16, 16, 16))
     @test bytes_per_cell(() -> Honghu.cooling_step!(s, 1e10), s) < 8.0
+end
+
+@testset "turbulence driving does not allocate per cell" begin
+    # the kick and its sums, and a pattern update: the OU process, the dispersion and the
+    # mode sum into the cached field (`_evaluate_pattern!`)
+    # mode sum into the cached field (`_evaluate_pattern!`). A pattern update allocates
+    # per call (about 50 kB, measured at 16^3 and 32^3, serial or threaded), the
+    # same at every grid, so it is checked not to grow with the grid.
+    per_pattern = map((16, 32)) do n
+        s, _ = P.turbulent_box(n=n)
+        step!(s)
+        @test bytes_per_cell(() -> Honghu.turbulence_step!(s, s.t, 1e-3), s) < 8.0
+        t = Ref(s.t)
+        f = () -> Honghu.turbulence_step!(s, (t[] += s.turbulence.dt_pattern), 1e-3)
+        f(); f()
+        @allocated f()
+    end
+    @test per_pattern[2] <= per_pattern[1] + 1024
+    # the time step's limit: a maximum over the cached field, once per pattern
+    s, _ = P.turbulent_box(n=16)
+    step!(s)
+    @test bytes_per_cell(() -> (s.turbulence.amax = NaN; Honghu.timestep(s)), s) < 8.0
+    @test per_pattern[2] / 32^3 < 8.0
 end
 
 @testset "multigrid Poisson solve does not allocate per cell" begin

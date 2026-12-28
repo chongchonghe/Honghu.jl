@@ -35,25 +35,46 @@ sim, tmax = Honghu.Problems.kelvin_helmholtz(n = 128)
 run!(sim; tmax = 0.5, outdir = "kh", dtout = 0.1)   # kh/data_00000.vti ... data_00005.vti
 ```
 
-ParaView, VisIt and yt open the `.vti` files directly, and read a numbered series as a time series. The particles of a simulation, if it has any, are written as a text table next to each snapshot. Single files are written with:
+ParaView and VisIt open the `.vti` files directly, and read a numbered series as a time series in simulation time: each file carries its time and step as field data, `TimeValue` for ParaView and `TIME` and `CYCLE` for VisIt. yt has no reader for `.vti` files (its VTK frontend reads only Athena 4.x's legacy `.vtk`); in Python, read them with the `vtk` package or PyVista, and pass the arrays to `yt.load_uniform_grid` if you want yt's analysis. `run!(...; output_precision = Float32)` writes the snapshots in single precision, at half the size; the default keeps the simulation's precision. The files hold derived fields such as velocity and pressure; for the exact state, save a checkpoint. The particles of a simulation, if it has any, are written as a text table next to each snapshot. Single files are written with:
 
 ```julia
 write_vtk(sim, "kh/final")                       # one VTK file, kh/final.vti
+write_vtk(sim, "kh/final32"; precision = Float32) # the same in single precision
 write_line(sim, "kh/cut_x.txt"; dir = 1)         # a text table along x through the middle
 save_checkpoint(sim, "kh/restart")               # kh/restart.honghu, the whole state
 ```
+
+All of these, `run!` with `outdir`, `load_checkpoint!` below and `field` take a simulation on a GPU ([`on_backend`](reference/simulation.qmd#on_backend)) as they take one on the CPU. They copy what they need to the host, so each costs a transfer of the state.
 
 A checkpoint restores a simulation built with the same grid and physics, and the run continues to the bit:
 
 ```julia
 sim2, _ = Honghu.Problems.kelvin_helmholtz(n = 128)
 load_checkpoint!(sim2, "kh/restart.honghu")
-run!(sim2; tmax = 1.0)
+run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1)   # goes on with kh/data_00006.vti
 ```
 
-The restarted run numbers its snapshots from `data_00000` again, overwriting the
-first run's if it writes to the same `outdir`; `start_index` picks the first
-number: `run!(sim2; tmax = 1.0, outdir = "kh", dtout = 0.1, start_index = 6)`.
+`load_checkpoint!` refuses a file whose cell counts, box or stored variables (radiation, magnetic field, mass scalars, particles, turbulence driving) do not match the simulation's, and a file written in the checkpoint format of an earlier Honghu. It cannot check what the file does not hold, such as the equation of state, the opacities or the boundary conditions: set those up as in the first run.
+
+### Run a script again
+
+Every simulation has a unique run ID, `run_id(sim)`: the time in UTC at which it was built and a suffix, such as `20261227T031522Z-3F9A1C07`. Its snapshots, particle tables and checkpoints all hold it, so a file says which run wrote it: `RunID` in the field data of a `.vti`, the second line of a table, the last lines of a checkpoint.
+
+A script can be executed again in the same folder, and nothing of the earlier run is lost. `run!` and `save_checkpoint` first rename its files, to `_old` and its ID:
+
+```
+kh/data_00000.vti ...                                   the run you started last
+kh/data_old20261227T031522Z-3F9A1C07_00000.vti ...      the run before, a series of its own in ParaView
+kh/restart_old20261227T031522Z-3F9A1C07.honghu          its checkpoint
+```
+
+- **A new simulation** starts at `data_00000.vti` and sets every older snapshot of that `basename` aside.
+- **The same simulation, run on,** goes on after its last snapshot in the folder.
+- **A simulation restored from a checkpoint** is a new run that descends from the one that saved it. It goes on after the snapshots up to the checkpoint, and sets the later ones aside. `load_checkpoint!` gives it its new ID.
+
+A run that saves to one checkpoint name again and again keeps only its last. A copy of a simulation, by `deepcopy` or `on_backend`, has the run ID of the original: if both write, give each a `basename` or a folder. Files later than the simulation that writes, by snapshot number or step, are set aside even if they have its ID. Files without an ID, from an earlier version or cut off as they were written, are renamed with a random hash in place of the ID, such as `data_old5D20E1B4_00000.vti`.
+
+Old runs take disk space until you delete them: `rm kh/*_old*` removes all of them, and `rm kh/*_old20261227T031522Z-3F9A1C07*` one. Two simulations that run at the same time need a `basename` or a folder each.
 
 ### Start from a Quokka run
 
@@ -78,9 +99,11 @@ load_checkpoint!(sim, file)
 
 The cuboid is `corner` or `center`, and `box_size`. Integers are cells, counted
 from 1 (AMReX's index plus 1); floats are coordinates, rounded to the nearest
-cell faces. Both default to the whole domain. Not read are Quokka's auxiliary
-internal energy (the total energy is kept), derived plotfile fields, AMR levels
-above 0 and particles; radiation and magnetic fields are refused.
+cell faces. Without them the whole domain is read. Not read are derived plotfile
+fields, AMR levels above 0 and particles; radiation and magnetic fields are refused.
+The checkpoint loads only into a simulation without particles and turbulence
+driving; `load_quokka!` also takes one that has them. Either way the snapshots of
+`run!` start at `data_00000.vti`.
 
 ## Plot and animate
 
@@ -125,15 +148,15 @@ The REPL shows the returned table, which ends:
 
 ```
   variant        size       cells       steps      wall_s  l1_density
-  HLLC             64          64          69    0.001562     0.01003
-  HLLC            128         128         139    0.001239    0.004786
+  HLLC             64          64          92    0.003026    0.009971
+  HLLC            128         128         186     0.00323    0.004772
   ...
-  LLF             512         512         563     0.01424    0.001765
+  LLF             512         512         751      0.0304    0.001756
   (zero for every run: floors, newton_mean, newton_max, newton_failures)
   convergence rate, -dlog(metric)/dlog(size):
   variant  l1_density
-  HLLC           0.94
-  LLF            0.98
+  HLLC           0.95
+  LLF            0.97
 ```
 
 Each row also holds the steps, the wall time, the floor repairs and the Newton iterations, so a lower error can be traced to a smaller step or to the floors. The first run of each variant is a warm-up and is not timed. When a variant changes several keywords, give a `NamedTuple` per variant:

@@ -334,6 +334,11 @@ to_backend(b::KABackend, A::AbstractArray) =
 _copyto!(::CPUThreads, dst::Array, src::Array) = threaded_copyto!(dst, src)
 _copyto!(::AbstractBackend, dst::AbstractArray, src::AbstractArray) = copyto!(dst, src)
 
+# `A` as a host `Array`: itself on the host, a copy from a device. What a diagnostic or
+# the output reads, which must not index a device array element by element.
+_host_array(A::Array) = A
+_host_array(A::AbstractArray) = Array(A)
+
 # --- particle kernels ------------------------------------------------------------
 
 """

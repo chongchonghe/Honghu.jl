@@ -30,8 +30,8 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 64)
-nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=64)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 const TOL = 1e-10    # the largest relative difference the agreement check accepts
 const CB0 = 0.3      # the reduced speed, below v_A = 1 and the fast speed of the blast
 

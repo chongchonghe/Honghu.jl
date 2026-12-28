@@ -103,16 +103,11 @@ function linear_wave(; n::Integer=16, nx::Integer=2n, ny::Integer=n, nz::Integer
     0 <= wave_flag < nfam ||
         throw(ArgumentError("wave_flag must be in 0:$(nfam - 1) for $(mhd ? "MHD" : "hydrodynamics"), got $wave_flag"))
     ny == 1 && nz > 1 && throw(ArgumentError("a 2D box is x-y: give nz = 1, not ny = 1"))
-    # the direction of k, as AthenaK: along x in 1D, the diagonal of the box otherwise
-    ca3, sa3, ca2, sa2 = 1.0, 0.0, 1.0, 0.0
-    if ny > 1
-        a3 = atan(Lx / Ly)
-        sa3, ca3 = sincos(a3)
-    end
-    if nz > 1
-        a2 = atan(0.5 * (Lx * ca3 + Ly * sa3) / Lz)
-        sa2, ca2 = sincos(a2)
-    end
+    # the direction of k, as AthenaK: along x in 1D, the diagonal of the box otherwise. Each
+    # is assigned once: the closures below capture them, and a captured variable that is
+    # assigned again is boxed, which makes every call of the closure allocate.
+    sa3, ca3 = ny > 1 ? sincos(atan(Lx / Ly)) : (0.0, 1.0)
+    sa2, ca2 = nz > 1 ? sincos(atan(0.5 * (Lx * ca3 + Ly * sa3) / Lz)) : (0.0, 1.0)
     lam = Inf
     ca2 * ca3 > 0 && (lam = min(lam, Lx * ca2 * ca3))
     ca2 * sa3 > 0 && (lam = min(lam, Ly * ca2 * sa3))
@@ -177,11 +172,13 @@ function linear_wave_errors(sim, U0, B0=nothing)
     g = sim.grid
     rr = (g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3])
     ncell = prod(length, rr)
-    l1(q) = sum(abs(sim.U[q, i, j, k] - U0[q, i, j, k]) for k in rr[3], j in rr[2], i in rr[1]) / ncell
+    U, V = Honghu._host_array(sim.U), Honghu._host_array(U0)     # either may be on a device
+    l1(q) = sum(abs(U[q, i, j, k] - V[q, i, j, k]) for k in rr[3], j in rr[2], i in rr[1]) / ncell
     e = (rho=l1(Honghu.IRHO), m1=l1(Honghu.IMX), m2=l1(Honghu.IMY), m3=l1(Honghu.IMZ), E=l1(Honghu.IEGAS))
     if B0 !== nothing
         cc = Honghu.cell_centred_field
-        lb(d) = sum(abs(cc(sim.B, d, i, j, k) - cc(B0, d, i, j, k))
+        b, b0 = Honghu._host_field(sim.B), Honghu._host_field(B0)
+        lb(d) = sum(abs(cc(b, d, i, j, k) - cc(b0, d, i, j, k))
                     for k in rr[3], j in rr[2], i in rr[1]) / ncell
         e = merge(e, (b1=lb(1), b2=lb(2), b3=lb(3)))
     end

@@ -46,7 +46,7 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 500 : 100)
+nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_steps()
 const TOL = 1e-10
 P = Honghu.Problems
 tight = SelfGravity(G=1.0, reltol=1e-10, abstol=0.0)
@@ -123,11 +123,13 @@ end
 
 g_or_not(sg, w) = w ? sg : nothing
 cases = (("jeans", (n, w) -> P.jeans_wave(; n=(n, n, n), kJ_over_k=0.5, amplitude=1e-2,
-                                          gravity=g_or_not(SelfGravity(G=3pi / 4), w))[1], ON_GPU ? 256 : 64),
+                                          gravity=g_or_not(SelfGravity(G=3pi / 4), w))[1],
+          throughput_grid(gpu=256, cpu=64)),
          ("collapse", (n, w) -> P.spherical_collapse(; n, gravity=g_or_not(SelfGravity(G=1.0), w))[1],
-          ON_GPU ? 128 : 64),
+          throughput_grid(gpu=128, cpu=64)),
          ("sedov", (n, w) -> P.sedov_blast(; n, reconstruction=PLM(), BUILD_KW...,
-                                           gravity=g_or_not(SelfGravity(G=1.0), w))[1], ON_GPU ? 256 : 64))
+                                           gravity=g_or_not(SelfGravity(G=1.0), w))[1],
+          throughput_grid(gpu=256, cpu=64)))
 summary = []
 for (name, mk, n) in cases
     t0, _ = gravity_throughput(name, mk, n, false)

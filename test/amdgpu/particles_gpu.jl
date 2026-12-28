@@ -53,7 +53,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 using Random
 
-nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 500 : 100)
+nsteps = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_steps()
 const TOL = 1e-10
 P = Honghu.Problems
 
@@ -110,8 +110,10 @@ function edit_halfway(nst)
         end
     end
 end
+# the fast particles of `outflow` cross 0.001 in about 20 steps; the 10 of `--fast` start
+# them ten times closer, so that they still leave
 for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59),
-                           ("outflow", Outflow(), 100, 0.599))
+                           ("outflow", Outflow(), agreement_steps(100), FAST ? 0.5999 : 0.599))
     mk = () -> cluster_at(32, bc, e; flush_subnormals=false)
     if ON_GPU
         dev = Honghu.on_backend(mk(), DEVICE)
@@ -138,12 +140,16 @@ for (name, bc, nst, e) in (("periodic", Periodic(), NAGREE, 0.59),
     same_solves = dev.diag.gravity_solves == cpu.diag.gravity_solves
     same_solves || println("POISSON SOLVES DIFFER: DEVICE $(dev.diag.gravity_solves), CPU $(cpu.diag.gravity_solves)")
     global ok &= same_solves
+    if name == "outflow" &&cpu.diag.particles_lost != 8
+        println("THE FAST PARTICLES DID NOT LEAVE: the case tests nothing")
+        global ok = false
+    end
     global ok &= record_agreement!("particles", "32^3", "$name 1000 particles " * schemeof(cpu), nst, bit,
                                    max(worst, pworst), TOL)
 end
 
 # --- throughput --------------------------------------------------------------
-n = ON_GPU ? 128 : 64
+n = throughput_grid(gpu=128, cpu=64)
 for np in (0, 1000, 100_000)
     dev = device_sim(() -> cluster(n, Periodic(); np, tight=false))
     scheme = "periodic $np particles " * schemeof(dev)

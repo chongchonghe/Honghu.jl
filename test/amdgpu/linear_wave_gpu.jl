@@ -30,9 +30,9 @@ const TOL = 1e-12   # the agreement tolerance: the same kernels, so only fused m
 
 const MHD = "--mhd" in ARGS_POS
 args = filter(!=("--mhd"), ARGS_POS)
-nsteps = length(args) >= 1 ? parse(Int, args[1]) : (ON_GPU ? 500 : 100)
+nsteps = length(args) >= 1 ? parse(Int, args[1]) : throughput_steps()
 grids = length(args) >= 2 ? [Tuple(parse.(Int, split(a, ","))) for a in args[2:end]] :
-        ON_GPU ? [(128, 128, 128), (512, 256, 256)] : [(128, 128, 128)]
+        ON_GPU && !FAST ? [(128, 128, 128), (512, 256, 256)] : [(128, 128, 128)]
 P = Honghu.Problems
 const SCHEME = MHD ? "PLM(VanLeer) LLFMHD SSPRK2" : "PLM(VanLeer) LLF SSPRK2"
 # The `test` of the JSON records: the name of the script that runs each case

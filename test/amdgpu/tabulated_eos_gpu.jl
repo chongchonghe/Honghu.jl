@@ -32,8 +32,8 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : (ON_GPU ? 256 : 128)
-nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : (ON_GPU ? 500 : 100)
+n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=128)
+nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 # The agreement asked of the device, the default of `test/amdgpu/CLAUDE.md`. The kernels are
 # the CPU's, and the CPU keeps subnormals as the GPU does, so the steps have agreed to the
 # bit; a difference could only come from the device's compilation of the arithmetic

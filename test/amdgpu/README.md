@@ -2,7 +2,8 @@
 
 Each `*_gpu.jl` script here runs whole steps on a device against the CPU, which it must
 agree with to within its tolerance (`1e-10` of each variable's scale unless the script
-states a reason for another, see `CLAUDE.md` here), then measures the throughput. None is
+states a reason for another, see `CLAUDE.md` here), then measures the throughput (but for
+`diagnostics_gpu.jl`, whose cases say nothing about speed). None is
 part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
 device path through KernelAbstractions' CPU backend.
 
@@ -32,6 +33,34 @@ julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
 julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu] [--json=PATH]
 julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # on the CPU
 ```
+
+To run them all on the GPU, one after the other, in a fresh copy of the working tree and with
+one line per record and an exit status for the whole:
+
+```bash
+test/ci-gpu.sh                  # every script
+test/ci-gpu.sh sedov gravity    # some of them; --help lists the options
+```
+
+While developing, `--fast` makes this a smoke test, mostly compilation:
+
+```bash
+test/ci-gpu.sh --fast           # every script, or the ones named
+```
+
+Each script then takes 10 steps (50 in the MHD case of `sinks_gpu.jl`, which says why), in
+the agreement check and in the throughput, on throughput grids of at most 128^3 (so not the
+512x256x256 linear wave), against the same tolerances. It misses a slow drift and the
+branches rarely taken, and its sinks form but hardly grow, so the full run is the one for a
+pull request. Its records are named `<name>_fast`, so that they are never compared with the
+full run's. `--fast` works on one script too, on either backend:
+`sedov_gpu.jl --fast --backend=cpu`.
+
+The results for a pull request are in `comment.md`, whose path the last line prints: a table of
+the scripts, those without a result, and the report. Paste it as it is.
+
+It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
+itself.
 
 `sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
 each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
@@ -129,10 +158,10 @@ julia --project=test/amdgpu -t 8 test/amdgpu/cooling_gpu.jl [n] [steps]
 
 `sinks_gpu.jl` runs sinks in a self-gravitating collapse: Quokka's spherical collapse at
 32^3, the sphere perturbed by six random plane waves at a pressure that puts its densest
-clumps just below the Jeans density, so that sinks form as it contracts and accrete (17
-by step 100 with HLLC and reflecting walls, 11 with HLLD, a uniform field and outflow
-faces), each 100 steps against the CPU; then the throughput of the collapse at 128^3 with
-no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
+clumps just below the Jeans density, so that nearly all the sinks form in the first few
+steps and accrete from then on (17 by step 100 with HLLC and reflecting walls, 11 with
+HLLD, a uniform field and outflow faces), each 100 steps against the CPU on either backend; then the throughput of the
+collapse at 128^3 (64^3 on the CPU) with no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
 requests atomically and sums over their zones by its own reductions, so the runs agree
 to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
 sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their
@@ -170,6 +199,44 @@ momenta agree to `1e-10`:
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps]
 julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal
+```
+
+`turbulence_gpu.jl` runs turbulence driving: Quokka's driven box (`turbulent_box`) at
+32^3, compressive driving at Mach 2 with the mass-weighted dispersion at 32^3 (at a Courant
+number of 0.4, the script says why), and a
+driven MHD box with the adaptive Boris correction at 32x24x16, 500 steps each (100 on the
+CPU) with 100 patterns per turnover, against `CPUThreads`, to `1e-10` of each variable's scale (the
+dispersion and the mean the kick removes are device reductions); the same patterns and
+amplitudes are reported. Then the throughput of the box at `n^3` (default 256, 64 on the CPU) with and
+without driving, and a source call and a pattern evaluation timed alone. On one MI250X
+GCD (ROCm 6.4.1) the three cases agree to 2.4e-14, 5.3e-13 and 6.0e-15; at 256^3 the box
+runs at 273.0 million cell updates per second, 354.7 without driving, a source call
+taking 6 ms and a pattern 18 ms:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu]
+```
+
+`diagnostics_gpu.jl` checks what reads or sets the state besides a step, with the state on
+the device: every `field`, `primitives`, `conserved_totals`, the files of `write_vtk`,
+`write_line`, `write_particles`, `save_checkpoint` and `run!` with `outdir` (byte for byte
+those of the host), `load_checkpoint!` and `set_initial_conditions!`. It also steps two
+cases that no other script does: a single cell, and the Bonnor-Ebert sphere, whose boundary
+reads a table. It has no throughput run:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/diagnostics_gpu.jl [--backend=auto|cpu|amdgpu]
+```
+
+`sn_remnant_quokka.jl` is Honghu's side of the benchmark against Quokka in
+`docs/performance.md` ("A supernova remnant against Quokka"): `sn_remnant` at 64^3 to
+five shell-formation times, and the throughput at 64^3, 128^3 and 256^3. It compares with
+another code, not with the CPU, so it is not named `*_gpu.jl` and the collector skips it.
+`quokka_SNRemnant/` holds Quokka's side, the same problem as a Quokka problem, and its
+README says how to build and run it:
+
+```bash
+julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl [steps] [n ...]
 ```
 
 ## ROCm

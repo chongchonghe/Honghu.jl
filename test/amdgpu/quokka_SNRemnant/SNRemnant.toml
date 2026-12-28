@@ -1,0 +1,35 @@
+# One supernova in uniform gas with cooling: Honghu's sn_remnant (He et al. 2026, Sec. 4.4).
+# [-128, 128]^3 pc, periodic; 64^3 cells gives 4 pc.
+geometry.prob_lo = [-3.949667304e+20, -3.949667304e+20, -3.949667304e+20]
+geometry.prob_hi = [3.949667304e+20, 3.949667304e+20, 3.949667304e+20]
+quokka.bc = ["periodic", "periodic", "periodic"]
+
+amr.v = 0
+amr.n_cell = [64, 64, 64]
+amr.max_level = 0
+amr.blocking_factor = 32
+amr.max_grid_size = 64      # one box per GPU
+
+do_reflux = 0
+do_subcycle = 0
+
+cfl = 0.3
+hydro.artificial_viscosity_coefficient = 0.1
+cooling.hdf5_data_file = "../extern/cooling/CloudyData_UVB=HM2012_resampled.h5"
+particles.SN_scheme = "SN_thermal_or_thermal_momentum"
+particles.verbose = 0
+
+problem.n_amb = 1.0
+# five shell-formation times at n_H = 1: 5 x 4.4e4 yr
+stop_time = 6.94267e12
+max_timesteps = 1000000
+# The star explodes in the first step, which ends at initial_dt (317 yr, 0.14% of the run);
+# Quokka then lets the step grow by at most 1.1 per step. Honghu's sn_remnant explodes it
+# in the setup instead. 1e9 s gives 93 steps and a p_r,max 0.1% lower; 1e3 s, 238 steps.
+initial_dt = 1.0e10
+
+plotfile_interval = -1
+checkpoint_interval = -1
+density_floor = 1e-30
+suppress_output = 1
+tiny_profiler.enabled = 1
