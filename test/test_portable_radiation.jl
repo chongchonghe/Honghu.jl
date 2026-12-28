@@ -50,6 +50,9 @@ const _RAD_KA = Honghu.KABackend(KernelAbstractions.CPU())
         "multigroup, QuokkaCoupling" => () -> _rad_flow(; ng=3, coupling=QuokkaCoupling()),
         "multigroup, dust" => () -> _rad_flow(; ng=3, dust=BateKetoDust(coefficient=1e2)),
         "multigroup, MHD, Boris" => () -> _rad_flow(; ng=3, mhd=true, boris=GlobalBoris(3.0)),
+        # a large `eta`, so that some cells do take their energy from the entropy
+        "grey, dual energy" => () -> _rad_flow(; dual_energy=DualEnergy(eta=0.5)),
+        "multigroup, MHD, dual energy" => () -> _rad_flow(; ng=3, mhd=true, dual_energy=DualEnergy(eta=0.5)),
         "a user's opacity" => () -> _rad_flow(; opacity=UserOpacity((rho, T) -> 10.0 / (1 + T))),
         "held faces, 2D" => () -> P.radiation_shadow(; n=20)[1],
         "Marshak wall" => () -> P.marshak_wave(; n=32)[1],
@@ -70,6 +73,10 @@ const _RAD_KA = Honghu.KABackend(KernelAbstractions.CPU())
             @test _rowdiff(_interior(a, b.U), _interior(a, a.U)) < 1e-10
             @test _rowdiff(_interior(a, b.R), _interior(a, a.R)) < 1e-10
             @test b.diag.newton_cells == a.diag.newton_cells
+            if Honghu.has_dual_energy(a)
+                @test b.diag.dual_energy_cells == a.diag.dual_energy_cells > 0
+                @test _rowdiff(_interior(a, b.hw.dual.K), _interior(a, a.hw.dual.K)) < 1e-10
+            end
             @test b.diag.newton_iterations ≈ a.diag.newton_iterations rtol = 1e-3
             @test b.diag.newton_failures == a.diag.newton_failures == 0
             # In a free stream the flux sits on its limit `|F| = c E`, and round-off decides
