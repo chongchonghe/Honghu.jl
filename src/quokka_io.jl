@@ -251,7 +251,8 @@ function _quokka_components(h, ncomp, dir, nscalars)
         return [0:4; 6:5+ns], ns
     end
     names = h.names
-    bad = filter(contains(r"^rad|RadFlux|BField|^dust|DustMomentum"), names)
+    # Quokka's own names (`defineComponentNames`): a derived field may be a `radial_velocity`
+    bad = filter(contains(r"^(radEnergy|[xyz]-RadFlux|dustDensity|dustNumberDensity|[xyz]-DustMomentum)-Group\d+$|^[xyz]-BField$"), names)
     isempty(bad) || throw(ArgumentError(
         "$dir has radiation, dust or a magnetic field ($(join(bad, ", "))), which are not read"))
     ns = count(contains(r"^scalar_\d+$"), names)

@@ -89,6 +89,9 @@ end
         @test_throws "not read" edited(d -> sub(d, "Header", "gasInternalEnergy" => name), "plt0000004")
     end
     @test_throws "no field gasEnergy" edited(d -> sub(d, "Header", "gasEnergy" => "E"), "plt0000004")
+    # derived fields whose names begin alike are not those
+    s = @test_logs (:warn, r"not read: radial_velocity") edited(d -> sub(d, "Header", "gasInternalEnergy" => "radial_velocity"), "plt0000004")
+    @test s.U == read_quokka(joinpath(BLAST, "plt0000004")).U
     # a scalar that the problem has named cannot be told from a derived field
     s = @test_logs (:warn, r"not read: metals") edited(d -> sub(d, "Header", "gasInternalEnergy" => "metals"), "plt0000004")
     @test s.nscalars == 0
