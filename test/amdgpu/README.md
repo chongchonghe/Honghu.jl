@@ -114,8 +114,8 @@ ones near the faces, in a periodic box (multigrid, 500 steps) and with outflow f
 and every tenth removed halfway, against the CPU; then the throughput of the periodic collapse at 128^3 with 0, 1000 and
 100000 particles. The device deposits the particles' mass by atomic adds, in an order of
 its own, so the agreement runs solve to `reltol = 1e-10` and must agree, gas and
-particles, to `1e-10`, with the same number of Poisson solves. On one MI250X GCD (ROCm
-6.4.1) the gas agrees to between 2e-15 and 3e-13 of its scale and the particles to 2e-15
+particles, to `1e-10`, with the same number of Poisson solves. On an MI210 (ROCm
+10.2) the gas agrees to between 2e-15 and 3e-13 of its scale and the particles to 2e-15
 (the last bits change from run to run with the order of the atomic adds), with the same
 number of solves.
 
@@ -163,9 +163,9 @@ steps and accrete from then on (17 by step 100 with HLLC and reflecting walls, 1
 HLLD, a uniform field and outflow faces), each 100 steps against the CPU on either backend; then the throughput of the
 collapse at 128^3 (64^3 on the CPU) with no sinks and with 1000, with its Poisson solves and V-cycles. The device adds the sinks'
 requests atomically and sums over their zones by its own reductions, so the runs agree
-to round-off, not to the bit. On one MI250X GCD (ROCm 6.4.1) the device forms the same
+to round-off, not to the bit. On an MI210 (ROCm 10.2) the device forms the same
 sinks, the gas agrees to 5e-15 (6e-12 with MHD) and the sinks to 1e-12 (4e-12) of their
-scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 48 ms step, most of which
+scales, and the sinks' step with 1000 sinks takes 0.6 ms of a 54 ms step, most of which
 is gravity (13 V-cycles per solve: with particles the solver starts cold). Run it
 with 8 CPUs (`srun -c8`), which the CPU reference uses.
 
@@ -217,10 +217,10 @@ driven MHD box with the adaptive Boris correction at 32x24x16, 500 steps each (1
 CPU) with 100 patterns per turnover, against `CPUThreads`, to `1e-10` of each variable's scale (the
 dispersion and the mean the kick removes are device reductions); the same patterns and
 amplitudes are reported. Then the throughput of the box at `n^3` (default 256, 64 on the CPU) with and
-without driving, and a source call and a pattern evaluation timed alone. On one MI250X
-GCD (ROCm 6.4.1) the three cases agree to 2.4e-14, 5.3e-13 and 6.0e-15; at 256^3 the box
-runs at 273.0 million cell updates per second, 354.7 without driving, a source call
-taking 6 ms and a pattern 18 ms:
+without driving, and a source call and a pattern evaluation timed alone. On an MI210
+(ROCm 10.2) the three cases agree to 7.2e-14, 5.3e-13 and 6.0e-15; at 256^3 the box
+runs at 274.7 million cell updates per second, 356.1 without driving, a source call
+taking 6 ms and a pattern 16 ms:
 
 ```bash
 julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu]
@@ -284,5 +284,5 @@ memory, which holds the CPU simulation `on_backend` copies from up to about 256^
 `Honghu.MI250X_WORKGROUPS` are the workgroup boxes measured best on an MI250X:
 `(32, 2, 4)` cells for every kernel, and `(64, 4, 1)`, `(16, 8, 2)`, `(16, 2, 8)` for
 the Riemann kernels of the sweeps along x, y and z. KernelAbstractions' own choice, a
-row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5); `notes/amdgpu-performance.md` has
-the scans.
+row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5), and as much slower on an MI210 (51.6 ms against
+38.8). `notes/amdgpu-performance.md` has the scans, made on the MI250X.
