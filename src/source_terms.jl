@@ -613,8 +613,9 @@ end
                 force = force_scale(absorp, cdt)
                 missed = dkin - dot(force, kinetic)
                 Eint -= missed
-                settled = abs(missed) <= T(1e-8) * abs(dkin) ||
-                          abs(missed) <= T(1e-10) * Eint0 + 4 * eps(Ekin0)
+                # small beside the kinetic energy is not enough in gas with little heat
+                settled = abs(missed) <= T(1e-10) * Eint0 + 4 * eps(Ekin0) ||
+                          abs(missed) <= min(T(1e-8) * abs(dkin), T(1e-6) * abs(Eint))
                 Tstart = Tnew
                 # both terms again per unit of `force`, at the new momentum
                 um = (mom0 + mom1) / (2 * rho)
@@ -645,7 +646,7 @@ end
         end
 
         # Out of iterations, with a part of the gas's heat gone that a user should hear of.
-        abs(missed) <= T(1e-3) * abs(Eint) + 4 * eps(Ekin0) || (fails += 1)
+        dust isa NoDust || abs(missed) <= T(1e-3) * abs(Eint) + 4 * eps(Ekin0) || (fails += 1)
 
         # --- store --------------------------------------------------------
         # `solve_coupling` left the pair admissible, but the kinetic-energy

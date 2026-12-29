@@ -197,7 +197,8 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         # Thick, fast and with a steep opacity: the dust stays hot and drags the radiation
         # along. With the opacity of the drag held at the last temperature, the solve fell
         # to cold, transparent dust, and the force vanished without a failure. The energy
-        # is that of the same run with 100 steps in place of 10.
+        # is that of the same run with 100 steps in place of 10: measured 1.07110 for both,
+        # against 1.00000 when the force is lost.
         function dragged(nstep)
             rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
                                    opacity=PowerLawOpacity(; kappa0=1e5, n=4.0))
@@ -210,15 +211,38 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         end
         @test dragged(10) ≈ dragged(100) rtol = 1e-3
         @test dragged(10) > 1.05
-        # What the last pass leaves to the gas is counted when it matters: gas with next to
-        # no heat beside the kinetic energy it is given.
-        rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
-                               opacity=ConstantOpacity(1.0))
-        sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
-                         boundaries=Boundaries(Periodic()))
-        set_initial_conditions!((x, y, z) -> (rho=1.0, vx=1.0, p=1e-12, Erad=1.0, Fx=500.0), sim)
-        step!(sim, 7e-5)
-        @test sim.diag.newton_failures > 0
+        # What the last pass leaves to the gas is counted when it matters: cold gas in fast
+        # motion, which needs more than the default five passes (measured: 26% of its heat
+        # with five and 3e-5 with twenty).
+        function cold(max_outer_iterations)
+            rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust=BateKetoDust(coefficient=0.0),
+                                   opacity=ConstantOpacity(1.0), max_outer_iterations)
+            sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                             boundaries=Boundaries(Periodic()))
+            set_initial_conditions!((x, y, z) -> (rho=1.0, vx=300.0, p=1e-6, Erad=1.0, Fx=500.0),
+                                    sim)
+            step!(sim, 7e-5)
+            return sim
+        end
+        @test cold(5).diag.newton_failures > 0
+        @test cold(20).diag.newton_failures == 0
+        @test temp(cold(20)) ≈ 1e-6 rtol = 1e-3
+        # One pass alone would leave the gas to pay: a run with dust makes two at least.
+        @test temp(beam(; coefficient=0.0, max_outer_iterations=1)) ==
+              temp(beam(; coefficient=0.0, max_outer_iterations=2))
+        # The drag of each group is its own: in a thick cell in motion, dust locked to the gas
+        # gives every group the energy of the dust-free solve.
+        function spectrum(dust)
+            rad = RadiationPhysics(; c=1e3, a_rad=1.0, dust, groups=RadiationGroups(0.1, 20.0, 4),
+                                   opacity=ConstantOpacity(1e3))
+            sim = Simulation(n=(4, 1, 1), radiation=rad, eos=IdealGas(gamma=5 / 3, cv=1.5),
+                             boundaries=Boundaries(Periodic()))
+            set_initial_conditions!((x, y, z) -> (rho=1.0, vx=200.0, p=1.0, Erad=1.0), sim)
+            foreach(_ -> step!(sim, 1e-5), 1:10)
+            return [first(field(sim, Symbol(:Erad_, g)))[1] for g in 1:4]
+        end
+        locked, plain = spectrum(BateKetoDust(coefficient=1e10)), spectrum(Honghu.NoDust())
+        @test maximum(abs, locked ./ plain .- 1) < 1e-7       # measured 6.4e-10
     end
 
     @testset "RadDust against the error-controlled solve" begin
