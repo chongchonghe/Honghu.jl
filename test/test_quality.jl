@@ -17,10 +17,8 @@ using HDF5: HDF5
 
 @testset "Aqua" begin
     # `persistent_tasks` precompiles the package again in a subprocess, which is
-    # slow, and Honghu starts no task when it loads. On Julia 1.10, `unbound_args`
-    # reports the constructor Julia writes for `SVec`, `SVec(data::NTuple{N,T})`,
-    # whose `T` is unbound only for `N = 0`; later versions do not report it.
-    Aqua.test_all(Honghu; persistent_tasks=false, unbound_args=VERSION >= v"1.11")
+    # slow, and Honghu starts no task when it loads.
+    Aqua.test_all(Honghu; persistent_tasks=false)
 end
 
 @testset "ExplicitImports" begin
@@ -64,16 +62,12 @@ end
 # A local that a closure captures and that is assigned more than once lives in a heap
 # `Core.Box`: it allocates and loses its type, and in a spawn loop the tasks share it and
 # race (traps 1 and 3 of "Performance rules" in src/CLAUDE.md). Give the closure a name of
-# its own, or move the assignments into a function that returns the value. Lowering makes
-# the boxes, the same way on every version, so the newest one is enough: the single method
-# table this walks, `Core.methodtable`, does not exist on Julia 1.10.
-if VERSION >= v"1.13"
-    @testset "no closure boxes a variable" begin
-        control = filter(contains("test_quality.jl"), boxing_methods(Base.moduleroot(BoxControl)))
-        @test length(control) == 1 && startswith(only(control), "boxes ")
-        exts = (Base.get_extension(Honghu, :HonghuKernelAbstractionsExt),
-                Base.get_extension(Honghu, :HonghuHDF5Ext))
-        @test !any(isnothing, exts)
-        @test boxing_methods(Honghu, exts...) == String[]
-    end
+# its own, or move the assignments into a function that returns the value.
+@testset "no closure boxes a variable" begin
+    control = filter(contains("test_quality.jl"), boxing_methods(Base.moduleroot(BoxControl)))
+    @test length(control) == 1 && startswith(only(control), "boxes ")
+    exts = (Base.get_extension(Honghu, :HonghuKernelAbstractionsExt),
+            Base.get_extension(Honghu, :HonghuHDF5Ext))
+    @test !any(isnothing, exts)
+    @test boxing_methods(Honghu, exts...) == String[]
 end

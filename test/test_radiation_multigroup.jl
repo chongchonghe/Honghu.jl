@@ -469,10 +469,10 @@ end
         # it does; above, so a regression that doubles it is caught rather than
         # shrugged at -- and it is far more than the one path here that forms a
         # matrix at all.
-        # The bound depends on the Julia version, because OrdinaryDiffEq's
-        # allocation does: at NG = 8 it is 13.0 kB on 1.12 and 20.8 kB on 1.10.
+        # At NG = 8 it was 13.0 kB on Julia 1.12, and OrdinaryDiffEq's allocation
+        # depends on the version.
         ad = coupling_bytes(AdaptiveCoupling(), s)
-        @test 4_000 < ad < (VERSION < v"1.11" ? 32_000 : 20_000)
+        @test 4_000 < ad < 20_000
         @test ad > 4 * qd
     end
 end
