@@ -4,7 +4,7 @@
 #
 #   1. the lint of .github/workflows/lint.yml: zizmor, actionlint, ShellCheck (seconds)
 #   2. test/ci.sh -j --bounds --docs, at the same time where they can be:
-#        the suite on every Julia version of the CI matrix (1.10, 1.13),
+#        the suite on every Julia version of the CI matrix (1.13),
 #        the suite with bounds checking on and deprecations as errors (newest version),
 #        then the documentation build, as docs.yml does it
 #

@@ -41,7 +41,7 @@ A shell that is not interactive may not have these variables: then take the path
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # once, and when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
 julia --project=. -t 4 test/runtests.jl mhd boris   # only test_mhd.jl and test_boris.jl
-test/ci.sh -j --bounds                              # the suite as CI runs it: Julia 1.10, 1.13, and 1.13 with bounds checking
+test/ci.sh -j --bounds                              # the suite as CI runs it: Julia 1.13, and again with bounds checking
 test/pre-pr.sh [--docs-only | --no-docs]            # optional: every check of CI, on this machine
 test/pr.py next                                     # what the branch's pull request still needs; run it after every step
 test/ci-gpu.sh [name ...]                           # every test/amdgpu script, on a machine with an AMD GPU

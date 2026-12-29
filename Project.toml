@@ -116,9 +116,9 @@ Printf = "1"
 # 3 is what `BracketedCoupling` is written against: `IntervalNonlinearProblem`.
 SciMLBase = "3"
 Test = "1"
-# The long-term-support release; CI runs the suite on it as well as on the
-# release development uses. OrdinaryDiffEq 7 and SciMLBase 3 need 1.10 anyway.
-julia = "1.10"
+# The current Julia release, the one development uses and CI tests (CONTRIBUTING.md,
+# "What CI checks").
+julia = "1.13"
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"

@@ -17,7 +17,7 @@
 # installs at a time.
 #
 #   test/ci.sh                    # the suite on every CI version, one after the other
-#   test/ci.sh -v 1.10            # one version
+#   test/ci.sh -v 1.13            # one version
 #   test/ci.sh -j                 # all versions at the same time (a log file each)
 #   test/ci.sh -v 1.13 mhd boris  # some test files (see `TESTFILES` in runtests.jl)
 #   test/ci.sh --bounds           # and the suite with bounds checks, deprecations as errors
@@ -95,8 +95,9 @@ group() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::group::$*"; else echo "=
 endgroup() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::endgroup::"; fi; }
 
 # One install into a depot at a time: the depots are shared between the checkouts, and
-# Julia 1.10 does not lock a package's folder as it unpacks it. `depotlock` is set by the
-# local run; CI has a depot of its own. A Mac has no `flock`, and goes without.
+# not every Julia version locks a package's folder as it unpacks it (1.10 did not).
+# `depotlock` is set by the local run; CI has a depot of its own. A Mac has no `flock`, and
+# goes without.
 depotlock=
 lock_depot() {
     [[ -n $depotlock ]] && command -v flock >/dev/null || return 0

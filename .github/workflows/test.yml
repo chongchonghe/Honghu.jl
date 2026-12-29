@@ -7,7 +7,7 @@
 # on, which disables every `@inbounds` and so changes what test_performance.jl
 # measures. GitHub's ubuntu runners have four cores.
 #
-# A third job, "Julia 1.13 bounds-checked", runs the suite on the newest version with every
+# A second job, "Julia 1.13 bounds-checked", runs the suite on the newest version with every
 # `@inbounds` off and deprecations as errors (`test/ci.sh --bounds-only`), without
 # test_performance.jl. It takes about 1.5 times as long as the suite, and runs beside it.
 #
@@ -18,7 +18,7 @@
 # LICENSE, and the parts of .github/ that only GitHub reads. A change to a docstring or
 # a comment in a source file still runs it, since no file list can tell it from code.
 # The matrix jobs then skip their steps, not themselves: a job skipped by a job-level
-# `if` reports under its unexpanded name, so a required check such as "Julia 1.10" would
+# `if` reports under its unexpanded name, so a required check such as "Julia 1.13" would
 # never report.
 #
 # The Julia depot (registry, packages, artifacts, compiled package images) is cached
@@ -108,26 +108,25 @@ jobs:
     name: Julia ${{ matrix.julia }}${{ matrix.bounds && ' bounds-checked' || '' }}
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.bounds && 75 || 45 }}
+    # The suite takes twice as long on the slowest runner model as on the fastest, and up to
+    # 10 minutes more after a package release. A job that is cut off saves no depot, so the
+    # next one compiles the packages again.
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: write # to delete the cache a new one replaces
     strategy:
       fail-fast: false
       matrix:
-        # 1.10 is the lowest version Project.toml allows (the long-term-support
-        # release), 1.13 the one development uses. test/ci.sh reads this line.
-        julia: ['1.10', '1.13']
-        # Bounds checking on, on the newest version only. An axis with an `exclude`, not an
-        # `include`, which would add the flag to the ordinary 1.13 job instead of a new one.
+        # Every version Project.toml allows, the newest last. test/ci.sh reads this line.
+        julia: ['1.13']
+        # Bounds checking on, on the newest version only: with a second version, `exclude` it
+        # here. An `include` would add the flag to the ordinary job instead of a new one.
         bounds: [false, true]
-        exclude:
-          - julia: '1.10'
-            bounds: true
     env:
       SUITE: ${{ needs.changes.outputs.suite }}
-      # Package images for any x86-64 CPU with AVX2 (see the head of this file). Julia 1.10
-      # does not know the name x86-64-v3; haswell is that level.
+      # Package images for any x86-64 CPU with AVX2 (see the head of this file):
+      # haswell is that level, x86-64-v3.
       JULIA_CPU_TARGET: haswell
       # What the cache holds, the same list for the restore and the save.
       DEPOT: |

@@ -84,7 +84,7 @@ For over a decade, [pyro](https://github.com/python-hydro/pyro2) ([Zingale 2014]
 - Honghu runs current methods of production radiation-MHD codes, including the stiffly accurate IMEX integrator for radiation hydrodynamics ([He, Wibking & Krumholz 2024a](https://scixplorer.org/abs/2024MNRAS.531.1228H/abstract)), second order and accurate in the diffusion limit even in cells many mean free paths thick; mixed-frame multigroup radiation transport ([He, Wibking & Krumholz 2024b](https://scixplorer.org/abs/2024MNRAS.535.3059H/abstract)); the constrained transport of [Kriel et al. (2026)](https://scixplorer.org/abs/2026arXiv260910816K/abstract), whose EMF scheme matches the accuracy of existing schemes, is more stable in reconnection-dominated flows, runs 25 to 60% faster on GPUs, and keeps $\nabla\cdot\mathbf{B}$ at round-off; and HLLC and HLLD with the low-dissipation and carbuncle corrections of [Minoshima & Miyoshi (2021)](https://scixplorer.org/abs/2021JCoPh.44610639M/abstract).
 - Every hot kernel is multithreaded and allocation-free, guarded by allocation tests in the suite.
 - Adding an equation of state, opacity law, Riemann solver, reconstruction scheme, coupling solver, or speed-of-light limiter takes a type and a few methods. Julia's multiple dispatch compiles user types into the core kernels; see [How to add your own physics](docs/howto-setup.md#add-your-own-physics).
-- Honghu depends on three standard libraries and four SciML packages; plotting is a package extension that loads only when you load Plots. It is tested on Julia 1.10 (LTS) and newer in CI, and every page of the [documentation site](https://chongchonghe.github.io/Honghu.jl/) is published as both HTML and Markdown (bundled in `honghu-docs.md` and indexed by `llms.txt`).
+- Honghu depends on three standard libraries and four SciML packages; plotting is a package extension that loads only when you load Plots. It is tested on the current Julia release, 1.13, in CI, and every page of the [documentation site](https://chongchonghe.github.io/Honghu.jl/) is published as both HTML and Markdown (bundled in `honghu-docs.md` and indexed by `llms.txt`).
 
 | Kelvin-Helmholtz instability | Sedov blast |
 |:---:|:---:|
@@ -96,7 +96,7 @@ For over a decade, [pyro](https://github.com/python-hydro/pyro2) ([Zingale 2014]
 
 ## Install
 
-Honghu requires Julia 1.10 or newer. In the Julia REPL, in the environment of your own project:
+Honghu requires Julia 1.13 or newer. In the Julia REPL, in the environment of your own project:
 
 ```julia
 using Pkg; Pkg.develop(url = "https://github.com/chongchonghe/Honghu.jl")
