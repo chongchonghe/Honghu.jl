@@ -146,7 +146,7 @@ What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` 
 | 3 | 1 + grey radiation | 3 | 18.0 | 6.0 | 55.5 |
 | 4 | 1 + 4 radiation groups | 1 | 69.3 | 22.9 | 14.4 |
 | 5 | 1 + 4 radiation groups | 3 | 202.2 | 66.9 | 4.9 |
-| 6 | 4 + dust | 1 | 73.1 | 24.2 | 13.7 |
+| 6 | 4 + dust | 1 | 78.9 | 26.2 | 12.7 |
 | 7 | 1 + 3 species and an ionizing band, no chemistry | 1 | 12.1 | 4.0 | 82.6 |
 | 8 | 7 + hydrogen photoionization, `RosenbrockChem` | 1 | 36.8 | 12.2 | 27.2 |
 | 9 | 7 + hydrogen photoionization, `RosenbrockChem` | 3 | 95.5 | 31.6 | 10.5 |
