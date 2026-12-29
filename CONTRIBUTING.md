@@ -159,7 +159,7 @@ It is a first round over again, not a later one: it covers the whole change, rep
 
 **Leave other drafts alone.** A draft is its author's unfinished work: an agent does not review, comment on or change a draft other than its own, nor raise overlaps or conflicts with one, unless the maintainer asks.
 
-**The maintainer merges** a pull request that is READY, by enabling auto-merge: GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved.
+**The maintainer merges** a pull request that is READY, by enabling auto-merge: GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. The maintainer may also merge past CI on a local pass ("What CI checks").
 
 **When a bug reaches `main`,** it is fixed in a pull request of its own. If it changes results or loses data, that one merges first; otherwise the others need not wait. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
 
@@ -182,7 +182,9 @@ test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the
 test/pre-pr.sh --no-docs     # all but the docs build, on a machine without Quarto
 ```
 
-It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). A local pass does not replace CI, whose CPU and operating system may differ from yours. Julia compiles the kernels for the CPU it runs on, so their vectorised loops differ from one CPU to another. GitHub's runners are not all the same model, and only some have AVX-512: the "Runner CPU" step of a test job says which it had. An ARM machine also skips a code path that x86 takes (`StaticRows`).
+It needs [juliaup](https://github.com/JuliaLang/juliaup), [uv](https://docs.astral.sh/uv/) and [Quarto](https://quarto.org/). When it passes on a clean checkout, it records that on the pull request, on the commit it tested, with the Julia version, the number of tests and whether the branch has the latest `main`: as the commit status `local/pre-pr.sh`, listed beside the checks of CI, and as the line "Local pass" of the status comment. If the commit is not pushed yet, it prints the command that records it after the push.
+
+The maintainer may merge on that record without waiting for CI when it is on the head of the pull request, says neither `NO SUITE` (enough for a change to documentation alone), `NO DOCS BUILD` nor `behind main`, and `readiness` is green, which such a merge skips too. For a change to a kernel of `src/` or `ext/`, wait for CI: a local pass does not replace it, since its CPU and operating system may differ from yours. Julia compiles the kernels for the CPU it runs on, so their vectorised loops differ from one CPU to another. GitHub's runners are not all the same model, and only some have AVX-512: the "Runner CPU" step of a test job says which it had. An ARM machine also skips a code path that x86 takes (`StaticRows`).
 
 ## Running the tests
 
