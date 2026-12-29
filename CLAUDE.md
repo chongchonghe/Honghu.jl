@@ -54,7 +54,7 @@ Run the suite this way, not with `Pkg.test`, whose bounds checking changes what 
 
 ## Making a change
 
-- **Go to the end without asking.** A change you are asked to make runs through the routine in `CONTRIBUTING.md`, "The routine": code, draft pull request, checks, reviews, fixes, READY. Read it before the first commit. Its next step is never a question for the maintainer, so do not end a turn by offering one, in the text or in the app's buttons; the four reasons to stop are listed there. A question, or a request to look into something, is answered and not turned into a change.
+- **Go to the end without asking.** A change you are asked to make runs through the routine in `CONTRIBUTING.md`, "The routine": code, its own tests, a pull request open for the maintainer at once, then reviews, checks and fixes beside CI, READY. Read it before the first commit. Its next step is never a question for the maintainer, so do not end a turn by offering one, in the text or in the app's buttons; the four reasons to stop are listed there. A question, or a request to look into something, is answered and not turned into a change.
 - **Work on a branch in its own worktree,** and leave the main checkout on `main`: `git worktree add .claude/worktrees/<name> -b feat/<name>`.
 - **A change to physics or an algorithm changes its documentation in the same commit:** `docs/<module>.md`, its test problems in `docs/tests-<area>.md` (with a row in `docs/verification.md`), and its section of `docs/howto-setup.md`.
 - **A change to results, defaults or the interface** gets an entry in `next-release.md`, with how to get the old behaviour back.

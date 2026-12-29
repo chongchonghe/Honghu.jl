@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What does this pull request still need before it is READY?
+"""What does this pull request still need before it may merge?
 
 The rules are those of CONTRIBUTING.md, "Pull requests". This script keeps the count for the
 session that works on one, from what GitHub holds and not from what the session remembers:
@@ -10,13 +10,15 @@ session that works on one, from what GitHub holds and not from what the session 
   test/pr.py reviewed 1a2b3c4 high -b 0 --closing   ... the closing review of the High tier
   test/pr.py skip "reason"             the commits up to the head need no review of their own
                                        (rules 2 and 3 of "Rounds of review")
-  test/pr.py ready                     set the status to READY and leave draft, if nothing is due
+  test/pr.py ready                     leave draft, for the maintainer to look at it: as soon as the
+                                       code is complete, whatever is still due
   test/pr.py passed 1a2b3c4 "what ran" record a local pass of every check on a commit; test/pre-pr.sh
                                        runs it, and it changes neither the draft nor the labels
 
 `next` also does what needs no judgement: it raises the tier label to what the changed files
 ask for, sets the label `review: n` or `review: done`, keeps the heading and the table of reviews of the status
-comment, and puts a pull request that is no longer ready back to draft. With a number
+comment. It never puts a pull request back to draft, which would turn off the maintainer's
+auto-merge: the check `readiness` holds the merge while something is due. With a number
 (`next 111`) it only reads, for a pull request that is not this checkout's.
 
 A review is recorded as a commit status, `review/1`, `review/2`, ..., on the commit it read.
@@ -33,7 +35,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 from urllib.parse import quote
 
 MAINTAINER = "chongchonghe"
@@ -189,6 +190,9 @@ def comment_step(tier, body):
 
 
 CONFLICT = "Merge `origin/main`: the branch conflicts with it."
+OPEN = ("Open it for the maintainer now: `test/pr.py ready`, once the code is complete, the tests of what it changes "
+        "pass here and the title and the body say what it does. Do not wait for a review, CI or a full local run. "
+        "Keep it a draft only if you were told to, or a question to the maintainer is open.")
 
 
 def review_due(facts):
@@ -493,28 +497,19 @@ def cmd_next(args):
             print("note: the checkout has changes that are not committed")
         pull.sync_labels(facts)
         before = steps(facts)[0]
-        # READY is said by `ready` alone; `next` keeps it while nothing is due
         pull.sync_comment(facts["tier"], not pull.draft and not before)
         c = pull.status_comment()
         facts["comment"] = c and c["body"]
-        if before and not pull.draft:
-            gh("pr", "merge", str(pull.number), "-R", pull.repo, "--disable-auto", ok=(0, 1))
-            gh("pr", "ready", str(pull.number), "-R", pull.repo, "--undo")
-            pull.draft = True
-            print("back to draft: it is no longer ready")
     gate, rest = steps(facts)
     print(f"pull request {pull.number} at {pull.head[:7]}, tier {facts['tier']}, "
           f"{sum(r['kind'] == 'review' for r in pull.records)} review(s), {'draft' if pull.draft else 'not a draft'}")
-    todo = gate + rest
+    todo = ([OPEN] if pull.draft else []) + gate + rest
     if facts["conflicts"]:      # before a review, which the merge would outdate
         todo.insert(0, CONFLICT)
     if todo:
         print(f"NEXT: {todo[0]}")
         for s in todo[1:]:
             print(f"then: {s}")
-    elif pull.draft:
-        print("NEXT: Check that the title and the body agree with the code and that every check by hand still "
-              "stands on this head. Then `test/pr.py ready`, unless you were told to keep it a draft.")
     elif not ci_finished(pull.checks):
         print(f"READY. NEXT: wait for CI in the background, `gh pr checks {pull.number} --watch`, then run this again.")
     else:
@@ -552,8 +547,8 @@ def cmd_skip(args):
 
 
 def cmd_passed(args):
-    """Only the record and its line: a run that ends in the background must not put a pull
-    request back to draft, or turn off its auto-merge, as `next` may."""
+    """Only the record and its line: a run that ends in the background must leave the rest of the
+    pull request as it is."""
     pull = own_pull(at_head=False)      # a later commit may be there already
     pull.load()
     sha = git("rev-parse", "--verify", "--quiet", args.commit + "^{commit}")
@@ -585,20 +580,14 @@ def again(args, pull):
 def cmd_ready(args):
     pull = own_pull()
     facts = pull.facts()
-    gate, rest = steps(facts)
     if facts["conflicts"]:
-        rest.insert(0, CONFLICT)
-    if gate or rest:
-        print("NOT READY")
-        for s in gate + rest:
-            print(f"due: {s}")
-        sys.exit(1)
+        raise SystemExit(f"still a draft. {CONFLICT}")
     pull.sync_labels(facts)
-    pull.sync_comment(facts["tier"], True)
+    pull.sync_comment(facts["tier"], not steps(facts)[0])
     if pull.draft:
         gh("pr", "ready", str(pull.number), "-R", pull.repo)
-    print(f"READY at {pull.head[:7]}. NEXT: wait for CI in the background, `gh pr checks {pull.number} --watch`, "
-          "then `test/pr.py next`.")
+    print(f"pull request {pull.number} is open for the maintainer. The check `readiness` holds its merge while something is "
+          "due. NEXT: `test/pr.py next`.")
 
 
 def ci_verdict(author, facts):
@@ -667,7 +656,7 @@ def main():
     s.add_argument("commit")
     s.add_argument("what", help="what ran, in a few words")
     s.set_defaults(run=cmd_passed)
-    sub.add_parser("ready", help="leave draft, if nothing is due").set_defaults(run=cmd_ready)
+    sub.add_parser("ready", help="leave draft, for the maintainer to look at it").set_defaults(run=cmd_ready)
     sub.add_parser("ci", help="for the workflow").set_defaults(run=cmd_ci)
     args = p.parse_args()
     if getattr(args, "blocking", 0) < 0:

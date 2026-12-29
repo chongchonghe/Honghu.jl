@@ -40,19 +40,22 @@ This section is the one place for these rules; the template, `REVIEW.md` and `CL
 
 ### The routine
 
-An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, the draft, the reviews, the fixes, the checks and leaving draft; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" ends it before `test/pr.py ready`.
+An agent that is given a change to make takes it from the first commit to READY in one go. The task includes the commits, the pushes, opening the pull request for review, the reviews, the fixes and the checks; it does not include the merge. The maintainer's words in the task come before this list: "keep it a draft" leaves out `test/pr.py ready`.
 
 1. **Write it** on a branch in its own worktree, with what "What a change is expected to include" asks for.
-2. **Push and open the pull request** as a draft.
-3. **Run `test/pr.py next`, do what it says, and run it again,** until it says to report to the maintainer. It reads the state of the pull request from GitHub, so it also tells a new session where the last one stopped. Beside it, run the checks by hand that the tier asks for.
+2. **Test what you changed:** run the test files that cover it (`test/runtests.jl mhd boris`), and the lint for a script or a workflow. Leave the full suite, `test/pre-pr.sh` and the docs build to CI.
+3. **Push and open the pull request for the maintainer at once:** create it as a draft, run `test/pr.py next`, which writes the labels and the status comment, then `test/pr.py ready`. The maintainer reviews it and enables auto-merge while you go on. Nothing below comes before this step: no review, no CI, no long run.
+4. **Run `test/pr.py next`, do what it says, and run it again,** until it says to report to the maintainer. It reads the state of the pull request from GitHub, so it also tells a new session where the last one stopped. Beside it, run the checks by hand that the tier asks for.
 
-The script knows the rules of this section that can be counted: which reviews and rounds are due, on which commits, the closing review, open review comments, failed CI. It keeps the labels, the heading and the table of reviews of the status comment, and puts a pull request that is no longer ready back to draft. What it needs from the session:
+**With auto-merge on, GitHub merges the moment the required checks pass and every thread is resolved,** without another look by anyone. The check `readiness` is what holds it until your work is done, so keep it true: a check by hand that is not finished, a finding that is not settled or anything else that has to come first stays in the status comment as `TO FILL IN: <what>`, which holds the merge. Bring the title, the body and the status comment up to date before you record the last review. When a later commit changes what the maintainer was shown (a result, a default, the interface), put the pull request back to draft with `gh pr ready --undo`, which turns auto-merge off, say why under "For the maintainer", and open it again.
+
+The script knows the rules of this section that can be counted: which reviews and rounds are due, on which commits, the closing review, open review comments, failed CI. It keeps the labels, the heading and the table of reviews of the status comment. It does not put a pull request back to draft. What it needs from the session:
 
 | When | Run |
 |:---|:---|
 | a review is finished and its findings are judged | `test/pr.py reviewed <commit> <level> -b <findings that block>`, with the head commit that the review read, not that of the fixes; `--closing` for the closing review |
 | commits need no review of their own (rules 2 and 3 of "Rounds of review") | `test/pr.py skip "<reason>"` |
-| nothing is due, the title and the body agree with the code, and the checks by hand stand on this head | `test/pr.py ready` |
+| the code is complete and the tests of what it changes pass | `test/pr.py ready`, whatever is still due |
 
 A review is recorded on the commit it read, so later code asks for another. The label `review: n` gives the number of the last review while something is still due from the reviews; `review: done` takes its place when nothing is, and goes again when a push needs a review. On GitHub the same script sets the check `readiness`, whose text says what is due and without which nothing merges; a session cannot set that itself. (The check `Readiness / run test/pr.py` only says that the script ran.) The check does not judge: a review recorded but not made, a finding wrongly dismissed or a missing check by hand passes it.
 
@@ -67,7 +70,7 @@ When CI has finished with no failure of the change's making and every comment is
 - **a check that the tier asks for cannot run** on any machine you can reach. Name the command.
 - **the next step would destroy something** that the change did not make, or needs a permission you do not have.
 
-Finish every step that does not depend on the answer first. Then ask once: what is open, the options, and the one you would take. The pull request stays a draft, with the question under "For the maintainer".
+Finish every step that does not depend on the answer first. Then ask once: what is open, the options, and the one you would take. The pull request is a draft while the question is open, with the question under "For the maintainer".
 
 ### The tier of a change
 
@@ -121,7 +124,7 @@ Time `main` and the branch one after the other on an idle machine. The scripts o
 - the change includes what "What a change is expected to include", above, asks of it, and the title and the body agree with the code;
 - no CI run has failed because of the change. CI may still be running.
 
-An edit sends no notification, so draft carries the status: the pull request leaves draft when it becomes READY (`test/pr.py ready`), and goes back when it no longer is (`test/pr.py next`, which turns auto-merge off too).
+The status is not the draft state: a pull request leaves draft before it is READY, as soon as its code is complete ("The routine"), and stays out of it while the reviews go on. A draft is code that is not complete, or that waits for an answer from the maintainer.
 
 ### Rounds of review
 
@@ -151,7 +154,7 @@ It is a first round over again, not a later one: it covers the whole change, rep
 
 **Design changes are proposed, not written.** When a review or a comment calls for a new method, default, interface or result, give the options and their evidence first, and write the code once the maintainer has chosen.
 
-**CI runs the suite.** Every push runs it, so an agent runs locally only the test that proves its own fix. A failure the change caused is fixed when it shows up, without asking; one it did not cause (the runner, the network, a test that also fails on `main`) goes to the maintainer in the status comment.
+**CI runs the suite.** Every push runs it, so an agent runs locally only the test that proves its own fix, and never holds a push or a pull request for a full local run. The exceptions are the checks that CI cannot make: the GPU scripts, the figures and the benchmarks that the tier asks for. They run while the pull request is open. A failure the change caused is fixed when it shows up, without asking; one it did not cause (the runner, the network, a test that also fails on `main`) goes to the maintainer in the status comment.
 
 **Keep pushed history.** Bring in this repository's `main` with a merge (`git merge origin/main` in a direct clone), and fetch and merge the remote branch before each push, since others may push to it; never rebase or force-push. When `main` changed a function's signature, search the branch for its callers: a merge without conflicts can still be wrong.
 
@@ -159,7 +162,7 @@ It is a first round over again, not a later one: it covers the whole change, rep
 
 **Leave other drafts alone.** A draft is its author's unfinished work: an agent does not review, comment on or change a draft other than its own, nor raise overlaps or conflicts with one, unless the maintainer asks.
 
-**The maintainer merges** a pull request that is READY, by enabling auto-merge: GitHub merges once CI, the docs build included, has passed on the head and every thread is resolved. The maintainer may also merge past CI on a local pass ("What CI checks").
+**The maintainer merges,** by enabling auto-merge as soon as they agree with the change: GitHub merges once CI, the docs build and `readiness` included, has passed on the head and every thread is resolved. The maintainer may also merge past CI on a local pass ("What CI checks").
 
 **When a bug reaches `main`,** it is fixed in a pull request of its own. If it changes results or loses data, that one merges first; otherwise the others need not wait. Its body names the check that should have caught the bug, and the pull request adds it: a test, or a line in `REVIEW.md` or the module's rule file.
 
