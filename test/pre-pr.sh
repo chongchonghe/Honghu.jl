@@ -12,6 +12,11 @@
 # kernels for the CPU it runs on, so this machine may run other vectorised loops than CI,
 # and an ARM one skips `StaticRows`.
 #
+# A pass on a clean checkout is recorded on the pull request of the branch, on the commit it
+# tested (`test/pr.py passed`): the maintainer may merge on it without waiting for CI
+# (CONTRIBUTING.md, "What CI checks"). Before the commit is pushed, the script prints the
+# command to run after the push.
+#
 #   test/pre-pr.sh               # everything, about as long as the slowest suite plus the docs
 #   test/pre-pr.sh --docs-only   # a change to documentation alone: the lint and the docs build
 #   test/pre-pr.sh --no-docs     # all but the docs build, on a machine without Quarto
@@ -50,6 +55,11 @@ fi
 
 cd "$root"
 start=$SECONDS
+commit=$(git rev-parse HEAD)
+# What the run tests is the commit only if nothing is uncommitted or untracked, now and at the
+# end: test/ci.sh copies the tree when a task starts, and the docs task starts last.
+clean=1
+[[ -z $(git status --porcelain) ]] || clean=0
 
 echo "== lint"
 uvx zizmor@1.33.1 --offline --quiet .
@@ -60,13 +70,29 @@ python3 test/test_pr.py
 echo "lint passed"
 echo
 
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
 if ((docsonly)); then
-    test/ci.sh --docs-only
+    flags=(--docs-only)
 elif ((nodocs)); then
-    test/ci.sh -j --bounds
+    flags=(-j --bounds)
 else
-    test/ci.sh -j --bounds --docs
+    flags=(-j --bounds --docs)
 fi
+test/ci.sh "${flags[@]}" | tee "$out"
+
+# What passed, from the table that test/ci.sh ends with ("suite  Julia 1.13  pass  4 min 02 s
+# <log>") and the logs it names: the exact Julia version, and the number of tests.
+ran=
+while read -r task _ _ _ _ _ _ _ log; do
+    version=$(sed -n 's/^Julia \([0-9][^,]*\), depot.*/\1/p' "$log" | head -n1)
+    count=$(sed -n 's/^Honghu  *| *\([0-9][0-9]*\) .*/\1/p' "$log" | tail -n1)
+    [[ $task == docs || -n $count ]] || { echo "no number of tests in $log" >&2; exit 1; }
+    ran+="$task $version${count:+ $count tests}, "
+done < <(grep -E '^(suite|bounds|docs) +Julia [^ ]+ +pass ' "$out")
+ran+=lint
+((docsonly)) && ran="NO SUITE: $ran"
+((nodocs)) && ran="NO DOCS BUILD: $ran"
 
 echo
 echo "test/pre-pr.sh passed in $(((SECONDS - start) / 60)) min, at $(git rev-parse --short HEAD)."
@@ -75,4 +101,9 @@ if ((nodocs)); then
 fi
 if [[ -n $(git status --porcelain) ]]; then
     echo "The working tree has uncommitted changes, and they were tested: commit them as they are."
+fi
+if ((!clean)) || [[ -n $(git status --porcelain) || $(git rev-parse HEAD) != "$commit" ]]; then
+    echo "Not recorded on the pull request: the checkout was not clean, or changed during the run."
+elif ! python3 test/pr.py passed "$commit" "$ran"; then
+    printf 'Not recorded. Once the commit is on an open pull request, run:\n  test/pr.py passed %s "%s"\n' "${commit:0:7}" "$ran"
 fi
