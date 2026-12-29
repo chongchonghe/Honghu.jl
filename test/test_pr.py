@@ -149,12 +149,67 @@ class Comment(unittest.TestCase):
         self.assertTrue(out.endswith("**Review:** x"))
 
 
+    def test_a_local_pass_is_out_of_date_after_a_push(self):
+        head, old = "c" * 40, "a" * 40
+        one = pr.update_comment(None, [], False, old, [(old, "1", "Julia 1.13.5: suite 9")])
+        self.assertIn("**Local pass:** `test/pre-pr.sh` at aaaaaaa: Julia 1.13.5: suite 9\n" + pr.END, one)
+        two = pr.update_comment(one, [review(1)], False, head, [(old, "1", "x")])
+        self.assertIn("**Local pass:** OUT OF DATE, not on the head: `test/pre-pr.sh` at aaaaaaa: x", two)
+        self.assertEqual(two.count("**Local pass:**"), 1)
+        # the head's own pass is shown, even when an older commit's run ended later
+        self.assertIn("at ccccccc: y", pr.update_comment(two, [], False, head, [(head, "1", "y"), (old, "2", "x")]))
+
+    def test_no_local_pass_no_line(self):
+        self.assertNotIn("Local pass", pr.update_comment(None, [review(1)], True, "c" * 40))
+
+
+class Passed(unittest.TestCase):
+    """`test/pr.py passed` on a pull request that is ready, at a head that its comment does not name yet."""
+
+    def run_it(self, commit, behind=0, what="Julia 1.13.5: suite 9"):
+        head, calls = "c" * 40, []
+        body = pr.update_comment(None, [review(1)], True, "a" * 40)
+        p = pr.Pull.__new__(pr.Pull)
+        p.repo, p.number, p.head, p.draft, p.labels = "o/r", 7, head, False, []
+        p.pr = {"base": {"ref": "main"}}
+        p.comments = [{"id": 5, "body": body, "html_url": "u"}]
+        p.commits, p.records, p.passes = [{"oid": head}], [review(1)], []
+        p.load = lambda: None
+
+        def gh(*args, data=None, **kw):
+            calls.append((args, data and json.loads(data)))
+            return json.dumps({"n": behind, "base": "e" * 40} if "compare" in args[1] else {"id": 5, "body": "", "html_url": "u"})
+        with mock.patch.object(pr, "gh", gh), mock.patch.object(pr, "own_pull", lambda at_head: p), \
+                mock.patch.object(pr, "git", lambda *a: commit), mock.patch("builtins.print"):
+            pr.cmd_passed(argparse.Namespace(commit=commit, what=what))
+        return body, calls
+
+    def test_it_writes_the_record_and_the_line_and_nothing_else(self):
+        body, calls = self.run_it("c" * 40)
+        self.assertEqual([a[1] for a, _ in calls], ["repos/o/r/compare/main..." + "c" * 40, "repos/o/r/statuses/" + "c" * 40,
+                                                    "repos/o/r/issues/comments/5"])
+        self.assertEqual(calls[1][1], {"state": "success", "context": pr.LOCAL,
+                                       "description": "Julia 1.13.5: suite 9; has main at eeeeeee"})
+        new = calls[2][1]["body"]
+        self.assertEqual(new.split("\n")[0], body.split("\n")[0])        # READY is not judged again
+        self.assertIn("at ccccccc: Julia 1.13.5: suite 9; has main at eeeeeee", new)
+
+    def test_a_branch_behind_main_says_so(self):
+        self.assertIn("; 3 commit(s) behind main", self.run_it("c" * 40, behind=3)[1][1][1]["description"])
+
+    def test_it_refuses_a_commit_that_is_not_pushed_and_a_long_text(self):
+        for kw in [{"commit": "d" * 40}, {"commit": "c" * 40, "what": "x" * 140}]:
+            with self.assertRaises(SystemExit):
+                self.run_it(**kw)
+
+
 class Verdict(unittest.TestCase):
     def test_ci_has_finished(self):
         def checks(**buckets):
             return [{"name": k, "bucket": v} for k, v in buckets.items()]
         self.assertFalse(pr.ci_finished([]))
         self.assertFalse(pr.ci_finished(checks(readiness="pass")))
+        self.assertFalse(pr.ci_finished([{"name": n, "bucket": "pass"} for n in ("review/skip", pr.LOCAL)]))
         self.assertFalse(pr.ci_finished(checks(lint="pass", build="pending")))
         self.assertTrue(pr.ci_finished(checks(readiness="pending", lint="pass", deploy="skipping")))
 
@@ -175,7 +230,7 @@ class Draft(unittest.TestCase):
         calls, said = [], []
         p = pr.Pull.__new__(pr.Pull)
         p.repo, p.number, p.head, p.draft, p.labels, p.checks = "o/r", 7, "c" * 40, draft, [], []
-        p.records, p.author = list(records), pr.MAINTAINER
+        p.records, p.passes, p.author = list(records), [], pr.MAINTAINER
         p.comments = [{"id": 5, "body": pr.HEADING + ": x\nmine", "html_url": "u"}]
         p.facts = lambda: {"tier": "medium", "records": p.records, "due": [], "moved": False, "comment": p.status_comment()["body"],
                            "number": 7, "head": p.head, "conflicts": conflicts}

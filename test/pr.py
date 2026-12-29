@@ -12,6 +12,8 @@ session that works on one, from what GitHub holds and not from what the session 
                                        (rules 2 and 3 of "Rounds of review")
   test/pr.py ready                     leave draft, for the maintainer to look at it: as soon as the
                                        code is complete, whatever is still due
+  test/pr.py passed 1a2b3c4 "what ran" record a local pass of every check on a commit; test/pre-pr.sh
+                                       runs it, and it changes neither the draft nor the labels
 
 `next` also does what needs no judgement: it raises the tier label to what the changed files
 ask for, sets the label `review: n` or `review: done`, keeps the heading and the table of reviews of the status
@@ -22,7 +24,8 @@ auto-merge: the check `readiness` holds the merge while something is due. With a
 A review is recorded as a commit status, `review/1`, `review/2`, ..., on the commit it read.
 A push therefore never carries an old review along: the script asks for another as soon as
 later commits hold something that needs one. The record is the session's word: it catches a
-review that was forgotten, not one that is claimed.
+review that was forgotten, not one that is claimed. A local pass is the commit status
+`local/pre-pr.sh`, which GitHub lists beside the checks of CI, on that commit alone.
 
 .github/workflows/readiness.yml runs `test/pr.py ci` from `main`, which sets the labels and the
 commit status `readiness`. It needs only Python 3.9 and `gh`.
@@ -41,6 +44,7 @@ WHOLE, SINCE, CLOSING = "whole change", "commits since the last review", "closin
 ROUNDS = 3  # of a series, CONTRIBUTING.md, "Rounds of review"
 TODO = "TO FILL IN"
 HEADING = "## 🤖 Status"
+LOCAL = "local/pre-pr.sh"  # the commit status of a local pass
 BEGIN, END = "<!-- reviews: written by test/pr.py -->", "<!-- end of reviews -->"
 
 
@@ -235,9 +239,23 @@ def maintainer_tier(comments):
     return found
 
 
-def update_comment(body, records, ready, sha):
-    """The status comment with its heading and its table of reviews brought up to date; a new
-    one for `body = None`. The rest belongs to the session."""
+def local_pass(passes, head):
+    """The local pass to show, of a list of (commit, time, what ran): one of the head if there is
+    any, else the last."""
+    return max(passes, key=lambda p: (p[0] == head, p[1]), default=None)
+
+
+def local_line(shown, head):
+    """The line of the status comment on a local pass. One of an older commit says nothing about
+    the head, so the line then opens with that."""
+    sha, _, what = shown
+    return f"**Local pass:** {'' if sha == head else 'OUT OF DATE, not on the head: '}`test/pre-pr.sh` at {sha[:7]}: {what}"
+
+
+def update_comment(body, records, ready, sha, passes=()):
+    """The status comment with its heading, its table of reviews and its line on a local pass
+    brought up to date; a new one for `body = None`. `ready = None` leaves the heading as it is.
+    The rest belongs to the session."""
     head = f"{HEADING}: {'READY' if ready else 'WORK IN PROGRESS'}, at {sha[:7]}"
     rows = ["| Review | Commit | Level | Covers | Findings that block |", "|:---|:---|:---|:---|---:|"]
     for r in records:
@@ -245,13 +263,16 @@ def update_comment(body, records, ready, sha):
             rows.append(f"| none | up to {r['sha'][:7]} | | {r['reason']} | |")
         else:
             rows.append(f"| {r['n']} | {r['sha'][:7]} | {r['level']} | {r['covers']} | {r['blocking']} |")
-    table = "\n".join([BEGIN, *rows, END]) if records else f"{BEGIN}\nNo review yet.\n{END}"
+    shown = local_pass(passes, sha)
+    table = "\n".join([BEGIN, *(rows if records else ["No review yet."]),
+                       *(["", local_line(shown, sha)] if shown else []), END])
     if body is None:
         return "\n".join([head, "", table, "", f"**Findings:** {TODO}: one line per real finding and its fix, and per dismissed finding and the reason",
                           f"**Checks by hand:** {TODO}", f"**Performance:** {TODO}, or delete this line",
                           f"**Not verified:** {TODO}", f"**For the maintainer:** {TODO}", ""])
     body = body.replace("\r\n", "\n")
-    body = re.sub(r"^" + re.escape(HEADING) + r"[^\n]*", lambda _: head, body, count=1)
+    if ready is not None:
+        body = re.sub(r"^" + re.escape(HEADING) + r"[^\n]*", lambda _: head, body, count=1)
     if BEGIN in body and END in body:
         return body[:body.index(BEGIN)] + table + body[body.index(END) + len(END):]
     first, _, tail = body.partition("\n")
@@ -313,6 +334,8 @@ class Pull:
         records = [parse_record(s["context"], s["description"], s["createdAt"], c["oid"])
                    for c in self.commits for s in (c["status"] or {"contexts": []})["contexts"]]
         self.records = sorted((r for r in records if r), key=lambda r: r["created"])
+        self.passes = [(c["oid"], s["createdAt"], s["description"]) for c in self.commits
+                       for s in (c["status"] or {"contexts": []})["contexts"] if s["context"] == LOCAL]
         self.files = self.pages(f"pulls/{self.number}/files")
         self.base = self.api(f"compare/{self.pr['base']['sha']}...{self.head}", "-q", "{sha: .merge_base_commit.sha}")["sha"]
 
@@ -424,7 +447,7 @@ class Pull:
         old = self.status_comment()
         if tier == "low" and not old:
             return
-        body = update_comment(old and old["body"], self.records, ready, self.head)
+        body = update_comment(old and old["body"], self.records, ready, self.head, self.passes)
         if old and old["body"].replace("\r\n", "\n") == body:
             return
         path = f"issues/comments/{old['id']}" if old else f"issues/{self.number}/comments"
@@ -460,8 +483,9 @@ def own_pull(at_head=True):
 
 
 def ci_finished(checks):
-    """Whether CI has run: right after a push no check is listed yet."""
-    buckets = [c["bucket"] for c in checks if c["name"] != "readiness"]
+    """Whether CI has run: right after a push no check is listed yet. The records of reviews and
+    of a local pass are listed too, and are not CI."""
+    buckets = [c["bucket"] for c in checks if c["name"] != "readiness" and not c["name"].startswith(("review/", "local/"))]
     return bool(buckets) and "pending" not in buckets
 
 
@@ -520,6 +544,27 @@ def cmd_skip(args):
     pull.set_status(pull.head, "review/skip", "success", args.reason)
     print(f"no review needed up to {pull.head[:7]}: {args.reason}")
     again(args, pull)
+
+
+def cmd_passed(args):
+    """Only the record and its line: a run that ends in the background must leave the rest of the
+    pull request as it is."""
+    pull = own_pull(at_head=False)      # a later commit may be there already
+    pull.load()
+    sha = git("rev-parse", "--verify", "--quiet", args.commit + "^{commit}")
+    if sha not in [c["oid"] for c in pull.commits]:
+        raise SystemExit(f"{args.commit} is not a commit of pull request {pull.number} on GitHub: push it first")
+    base = pull.pr["base"]["ref"]
+    behind = pull.api(f"compare/{base}...{sha}", "-q", "{n: .behind_by, base: .base_commit.sha}")
+    what = f"{args.what}; " + (f"{behind['n']} commit(s) behind {base}" if behind["n"] else f"has {base} at {behind['base'][:7]}")
+    if len(what) > 140:
+        raise SystemExit(f"a commit status holds 140 characters, and this has {len(what)}: {what}")
+    pull.set_status(sha, LOCAL, "success", what)
+    print(f"recorded a local pass of {sha[:7]} on pull request {pull.number}: {what}")
+    # the new record last, as GitHub may not list it yet; "~" sorts after any time
+    pull.passes = [p for p in pull.passes if p[0] != sha] + [(sha, "~", what)]
+    if pull.status_comment():
+        pull.sync_comment(None, None)
 
 
 def again(args, pull):
@@ -607,6 +652,10 @@ def main():
     s = sub.add_parser("skip", help="the commits up to the head need no review")
     s.add_argument("reason")
     s.set_defaults(run=cmd_skip)
+    s = sub.add_parser("passed", help="record a local pass, for test/pre-pr.sh")
+    s.add_argument("commit")
+    s.add_argument("what", help="what ran, in a few words")
+    s.set_defaults(run=cmd_passed)
     sub.add_parser("ready", help="leave draft, for the maintainer to look at it").set_defaults(run=cmd_ready)
     sub.add_parser("ci", help="for the workflow").set_defaults(run=cmd_ci)
     args = p.parse_args()
