@@ -1,4 +1,5 @@
 """Tests of the rules in test/pr.py, without GitHub: `python3 test/test_pr.py`."""
+import argparse
 import json
 import os
 import subprocess
@@ -164,6 +165,51 @@ class Verdict(unittest.TestCase):
         self.assertLessEqual(len(text), 140)
         self.assertEqual(pr.ci_verdict("dependabot[bot]", facts)[0], "success")
         self.assertEqual(pr.ci_verdict(pr.MAINTAINER, dict(facts, records=[review(1)]))[0], "success")
+
+
+class Draft(unittest.TestCase):
+    """A pull request leaves draft early, and `readiness` alone holds its merge."""
+
+    def run_it(self, command, draft, records=(), conflicts=False):
+        """Run a command on a pull request with a filled-in comment; the calls of `gh`, the heading and the output."""
+        calls, said = [], []
+        p = pr.Pull.__new__(pr.Pull)
+        p.repo, p.number, p.head, p.draft, p.labels, p.checks = "o/r", 7, "c" * 40, draft, [], []
+        p.records, p.author = list(records), pr.MAINTAINER
+        p.comments = [{"id": 5, "body": pr.HEADING + ": x\nmine", "html_url": "u"}]
+        p.facts = lambda: {"tier": "medium", "records": p.records, "due": [], "moved": False, "comment": p.status_comment()["body"],
+                           "number": 7, "head": p.head, "conflicts": conflicts}
+
+        def gh(*args, data=None, **kw):
+            calls.append(args)
+            return json.dumps({"id": 5, "body": json.loads(data)["body"], "html_url": "u"} if "comments" in args[1] else {})
+        with mock.patch.object(pr, "gh", gh), mock.patch.object(pr, "own_pull", lambda: p), \
+                mock.patch.object(pr, "git", lambda *a: ""), mock.patch("builtins.print", said.append):
+            command(argparse.Namespace(number=None))
+        return [c[:2] for c in calls if c[0] == "pr"], p.comments[0]["body"].split("\n")[0], "\n".join(said)
+
+    def test_it_opens_before_its_review(self):
+        calls, heading, _ = self.run_it(pr.cmd_ready, True)
+        self.assertEqual(calls, [("pr", "ready")])
+        self.assertIn("WORK IN PROGRESS", heading)
+
+    def test_next_leaves_draft_and_auto_merge_alone(self):
+        calls, heading, said = self.run_it(pr.cmd_next, False)      # a review is due
+        self.assertEqual(calls, [])
+        self.assertIn("WORK IN PROGRESS", heading)
+        self.assertIn("NEXT: Review the whole change", said)
+
+    def test_next_asks_first_to_open_a_draft(self):
+        for records in ([], [review(1)]):
+            self.assertIn("NEXT: Open it for the maintainer", self.run_it(pr.cmd_next, True, records)[2])
+
+    def test_ready_once_nothing_is_due(self):
+        for command in (pr.cmd_next, pr.cmd_ready):
+            self.assertIn("READY, at ccccccc", self.run_it(command, False, [review(1)])[1])
+
+    def test_a_conflict_keeps_it_a_draft(self):
+        with self.assertRaises(SystemExit):
+            self.run_it(pr.cmd_ready, True, conflicts=True)
 
 
 class Workflow(unittest.TestCase):
