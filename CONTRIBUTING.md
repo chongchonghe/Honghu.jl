@@ -54,7 +54,7 @@ The script knows the rules of this section that can be counted: which reviews an
 | commits need no review of their own (rules 2 and 3 of "Rounds of review") | `test/pr.py skip "<reason>"` |
 | nothing is due, the title and the body agree with the code, and the checks by hand stand on this head | `test/pr.py ready` |
 
-A review is recorded on the commit it read, so later code asks for another. On GitHub the same script sets the check `readiness`, without which nothing merges; a session cannot set that itself. The check does not judge: a review recorded but not made, a finding wrongly dismissed or a missing check by hand passes it.
+A review is recorded on the commit it read, so later code asks for another. The label `review: n` gives the number of the last review while something is still due from the reviews; `review: done` takes its place when nothing is, and goes again when a push needs a review. On GitHub the same script sets the check `readiness`, whose text says what is due and without which nothing merges; a session cannot set that itself. (The check `Readiness / run test/pr.py` only says that the script ran.) The check does not judge: a review recorded but not made, a finding wrongly dismissed or a missing check by hand passes it.
 
 When CI has finished with no failure of the change's making and every comment is answered, report to the maintainer what changed, what was found and what was not checked, and end.
 
