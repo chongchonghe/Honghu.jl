@@ -15,8 +15,12 @@
 # the docs (CONTRIBUTING.md, "What CI checks"); docs.yml builds the site, which is the
 # check of such a change. The `changes` job lists the files the change touches, and the
 # suite runs if any of them is outside the documentation: markdown files, docs/, notes/,
-# LICENSE, and the parts of .github/ that only GitHub reads. A change to a docstring or
-# a comment in a source file still runs it, since no file list can tell it from code.
+# LICENSE, and the parts of .github/ that only GitHub reads. The tools and scripts of test/
+# that the suite neither runs nor reads count as documentation too: test/pr.py (lint.yml
+# tests it), pre-pr.sh, ci-gpu.sh, the GPU scripts and the benchmarks. Not test/ci.sh, which
+# runs the suite. Take a file off the list when a test starts to read it. A change to a
+# docstring or a comment in a source file still runs it, since no file list can tell it from
+# code.
 # The matrix jobs then skip their steps, not themselves: a job skipped by a job-level
 # `if` reports under its unexpanded name, so a required check such as "Julia 1.13" would
 # never report.
@@ -95,6 +99,9 @@ jobs:
                       *.md | docs/* | notes/* | LICENSE | .github/ISSUE_TEMPLATE/* | \
                       .github/dependabot.yml | .github/workflows/docs.yml | .github/workflows/lint.yml)
                           echo "documentation: $f" ;;
+                      test/pr.py | test/test_pr.py | test/pre-pr.sh | test/ci-gpu.sh | .github/workflows/readiness.yml | \
+                      test/amdgpu/* | test/gpu/* | test/benchmarks*.jl)
+                          echo "not part of the suite: $f" ;;
                       *)
                           echo "runs the suite: $f"
                           suite=true ;;
