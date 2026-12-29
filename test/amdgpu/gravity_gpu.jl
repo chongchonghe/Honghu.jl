@@ -53,14 +53,13 @@
 # steps, and at 0.4, over the same simulated time.
 
 include(joinpath(@__DIR__, "common.jl"))
-import FFTW                                    # the transforms of the CPU's side
 
 const COURANT = "--courant" in ARGS_POS
 args = filter(!=("--courant"), ARGS_POS)
 nsteps = length(args) >= 1 ? parse(Int, args[1]) : throughput_steps()
 const TOL = 1e-10
 P = Honghu.Problems
-tight = SelfGravity(G=1.0, reltol=1e-10, abstol=0.0)
+tight = SelfGravity(G=1.0, reltol=1e-10, abstol=0.0, solver=:multigrid)
 fft = SelfGravity(G=1.0, solver=:fft)
 # `:auto` at the default tolerance: whether a potential is kept is decided by a density, the
 # same to round-off on both sides, so the two keep the same ones

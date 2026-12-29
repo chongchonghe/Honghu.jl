@@ -56,6 +56,7 @@ uvx zizmor@1.33.1 --offline --quiet .
 # The versions lint.yml runs, so that a new release cannot fail here and not on CI.
 uvx --with shellcheck-py==0.12.0.1 --from actionlint-py==1.7.12.25 actionlint
 git ls-files -z '*.sh' | xargs -0 uvx --from shellcheck-py==0.12.0.1 shellcheck
+python3 test/test_pr.py
 echo "lint passed"
 echo
 

@@ -1,9 +1,14 @@
 #!/usr/bin/env julia
 #
 # Quokka's pressureless spherical collapse: a sphere of density 10 falling in on
-# itself under its own gravity, with isolated boundaries (James's method).
+# itself under its own gravity, with isolated boundaries.
 #
 #   julia --project=. -t auto examples/spherical_collapse.jl [n] [--no-plot] [--outdir=DIR]
+#
+# The Poisson solver takes its transforms from FFTW, here that of the test suite's
+# environment, set up once with
+#
+#   julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
 #
 # Runs n^3 cells (default 32) to t = 0.05, prints the central density against cold
 # free fall and the cost of the gravity, and writes spherical_collapse.png (a density
@@ -13,6 +18,10 @@ using Honghu
 using Printf
 include(joinpath(@__DIR__, "common.jl"))
 const P = Honghu.Problems
+
+push!(LOAD_PATH, joinpath(@__DIR__, "..", "test", "ka"))
+import FFTW
+FFTW.set_num_threads(Threads.nthreads())          # its default is one
 
 n = isempty(OPTS) ? 32 : parse(Int, OPTS[1])
 
@@ -34,8 +43,7 @@ c = n ÷ 2
 rc = sum(rho[c:c+1, c:c+1, c:c+1]) / 8
 @printf("central density %.6f, cold free fall %.6f (%.1e)\n", rc, freefall_density(sim.t),
         rc / freefall_density(sim.t) - 1)
-@printf("%d steps in %.1f s; %d Poisson solves, %.1f V-cycles each\n", sim.step, t,
-        sim.diag.gravity_solves, sim.diag.gravity_cycles / sim.diag.gravity_solves)
+@printf("%d steps in %.1f s; %d Poisson solves\n", sim.step, t, sim.diag.gravity_solves)
 
 if PLOTTING
     x = coordinates(sim)[1]

@@ -35,14 +35,14 @@ $$\mathbf v^{n+1/2} = \mathbf v^n + \tfrac{\Delta t}{2}\mathbf g^n, \qquad \math
 
 second order and, at a fixed step, symplectic. It is Quokka's order: kick, advance, drift, solve, kick. The solver keeps the total density, gas plus deposited particles, that its potential was solved for, and solves again only when the current one differs bit for bit; a drift, an added or removed particle and a change of mass are found that way. The opening kick of a step still costs no solve, and a massless particle changes nothing, so a test particle in a static gas costs one solve for the whole run.
 
-With gravitating particles each solve starts from zero (`SelfGravity(warm_start = :auto)`, the default). A solve started from the previous potential stops at the tolerance still holding part of that potential, so the force lags the particles by an error of the same sign step after step, and an orbit drifts. On the binary of [the test problems](tests-particles.md#the-mesh-force-and-a-circular-binary) over three orbits, at the default `reltol = 1e-5`:
+With gravitating particles nothing is kept from the previous potential (`SelfGravity(warm_start = :auto)`, the default): the default solver, `:auto`, solves by FFT for every change of the density, and `solver = :multigrid` starts each solve from zero. A multigrid solve started from the previous potential stops at the tolerance still holding part of that potential, so the force lags the particles by an error of the same sign step after step, and an orbit drifts. On the binary of [the test problems](tests-particles.md#the-mesh-force-and-a-circular-binary) over three orbits, at the default `reltol = 1e-5`:
 
 | 3D binary, three orbits | warm: $\Delta E/E$ | V-cycles per solve | cold: $\Delta E/E$ | V-cycles per solve |
 |:---|---:|---:|---:|---:|
 | 8 cells apart | $+1.04\times10^{-2}$ | 7.7 | $+6.7\times10^{-4}$ | 8.1 |
 | 16 cells apart | $+6.92\times10^{-2}$ | 7.4 | $-5.9\times10^{-4}$ | 8.2 |
 
-A warm start saves almost nothing here, because particles move into new cells every step, and it needs `reltol = 1e-8` (12 cycles) to match the cold start. Gas-only runs keep the warm start, which suits a density that changes slowly ([Self-gravity test problems](tests-gravity.md#cost-of-a-solve)); `warm_start = true` or `false` forces either.
+A warm start saves almost nothing here, because particles move into new cells every step, and it needs `reltol = 1e-8` (12 cycles) to match the cold start. Gas-only runs keep the previous potential, which suits a density that changes slowly ([Self-gravity test problems](tests-gravity.md#cost-of-a-solve)); `warm_start = true` or `false` forces either.
 
 ### 2.3 Boundaries and the time step
 

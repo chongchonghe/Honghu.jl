@@ -88,10 +88,10 @@ Allocation per step is flat in the grid size (152 KiB for hydrodynamics, 284 KiB
 
 The 3D Sedov blast at $128^3$, `Honghu.Problems.sedov_blast(n = 128, reconstruction = PLM())` with SSP-RK2, the default, 20 steps after one warm-up step, Apple M5 Max, Julia 1.13, measured 2026-11-28:
 
-| Threads | 20 steps | per step | throughput |
+| Threads | 20 steps | wall ns per cell update | throughput |
 |:---|---:|---:|---:|
-| 1 | 5.11 s | 0.256 s | 8.21 Mcell-updates/s |
-| 4 | 1.83 s | 0.091 s | 22.9 Mcell-updates/s |
+| 1 | 5.11 s | 122 | 8.21 Mcell-updates/s |
+| 4 | 1.83 s | 43.6 | 22.9 Mcell-updates/s |
 
 Four threads are 2.8 times faster than one. To measure it on your machine, save this as `sedov_timing.jl` and run it with `-t 1` and with `-t 4`:
 
@@ -100,7 +100,7 @@ using Honghu
 sim, _ = Honghu.Problems.sedov_blast(n = 128, reconstruction = PLM())
 step!(sim)                                         # warm-up: compiles the step
 t = @elapsed for _ in 1:20; step!(sim); end
-println(Threads.nthreads(), " threads: ", t / 20, " s per step")
+println(Threads.nthreads(), " threads: ", 1e9t / 20 / 128^3, " wall ns per cell update")
 ```
 
 ```bash
@@ -110,15 +110,15 @@ julia --project=. -t 4 sedov_timing.jl
 
 ## On a compute node
 
-On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), the Sedov blast with PPM and SSP-RK3, the defaults before 2026-11-27, measured with `test/benchmarks_parallel.jl`:
+On a 32-core workstation node (AMD Threadripper PRO 7975WX, one NUMA domain), the Sedov blast with PPM and SSP-RK3, the defaults before 2026-11-27, measured with `test/benchmarks_parallel.jl`, in ns of wall time per cell update:
 
-| threads | $128^3$ per step | $256^3$ per step |
+| threads | $128^3$ | $256^3$ |
 |---:|---:|---:|
-| 1 | 1.20 s | 9.5 s |
-| 8 | 0.20 s | 1.63 s |
-| 16 | 0.115 s | 0.88 s |
-| 32, pinned | 0.082 s | 0.67 s |
-| 64, pinned | 0.078 s | 0.64 s |
+| 1 | 572 | 566 |
+| 8 | 95 | 97 |
+| 16 | 55 | 52 |
+| 32, pinned | 39 | 40 |
+| 64, pinned | 37 | 38 |
 
 ## On a GPU
 
@@ -155,8 +155,10 @@ What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` 
 | 12 | ideal MHD | none | 6.5 | 2.1 | 154.5 |
 | 13 | 12 + grey radiation | 1 | 11.7 | 3.9 | 85.7 |
 | 14 | 12 + 4 radiation groups | 3 | 207.3 | 68.6 | 4.8 |
+| 15 | 1 + self-gravity, periodic | none | 3.9 | 1.3 | 254.9 |
+| 16 | 1 + self-gravity, isolated (outflow faces) | none | 6.4 | 2.1 | 157.5 |
 
-A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it).
+A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it). Self-gravity with the default solver costs 0.9 ns in a periodic box and 3.3 ns with isolated boundaries, one FFT solve and two kicks in every step here.
 
 What self-gravity costs on a device, from the throughput runs of `test/amdgpu/gravity_gpu.jl`: each problem runs 500 steps at the default solver tolerances on an MI210 (ROCm 10.2), with each `solver` of `SelfGravity` and with `gravity = nothing`, from the same initial state on the same grid. Each is timed as a loop of `step!`, the device synchronised at its ends only, and what gravity adds is the difference from the run without it, in ns of the device's time per cell and step. The times below come from runs during which no other process used the GPU, checked every 50 steps. The Sedov blast uses PLM and outflow boundaries, and runs with $G = 1$, isolated as its outflow box is.
 
@@ -266,18 +268,20 @@ The throughput of the MI210, each the mean over 500 steps after two warm-up step
 | Linear wave, MHD, PLM, LLFMHD | $512\times256\times256$ | 218.0 |
 | ... with `DualEnergy` | $512\times256\times256$ | 199.3 |
 | Sedov blast, PLM, HLLC | $256^3$ | 431.0 |
-| ... with self-gravity (isolated) | $256^3$ | 98.8 |
+| ... with self-gravity (isolated) | $256^3$ | 163.0 |
 | Blast in CGS units, tabulated equation of state, PLM, HLLC | $256^3$ | 425.0 |
 | Sedov blast, PPM, HLLC, shock flattening | $256^3$ | 313.7 |
 | Blast, PPM, HLLC, two mass scalars | $256^3$ | 210.3 |
 | Low-beta MHD blast, PPM, HLLD | $256^3$ | 170.3 |
 | ... with the adaptive Boris correction | $256^3$ | 153.0 |
 | Cooling supernova remnant, PPM, HLLC | $256^3$ | 311.7 |
-| Supernova remnant with cooling, self-gravity, a star and shock flattening | $256^3$ | 134.1 |
-| Jeans wave with self-gravity (periodic), PPM, HLLC | $256^3$ | 160.1 |
+| Supernova remnant with cooling, self-gravity, a star and shock flattening | $256^3$ | 202.3 |
+| Jeans wave with self-gravity (periodic), PPM, HLLC | $256^3$ | 273.1 |
 | Driven turbulence at Mach 0.2, PPM, HLLC | $256^3$ | 274.7 |
-| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 97.5 |
-| Collapse with 1000 sinks, PLM, HLLC | $128^3$ | 38.9 |
+| Spherical collapse with $10^5$ particles, PPM, HLLC | $128^3$ | 229.4 |
+| Collapse with 1000 sinks, PLM, HLLC | $128^3$ | 148.9 |
+
+Self-gravity is solved by the default, `solver = :auto`.
 
 The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script used cores of the other socket. The linear wave is `test/benchmarks_athenak.jl` at $128^3$, the best of three runs of 10 steps; the Sedov blast is `test/benchmarks_parallel.jl` at $128^3$, the best of seven steps:
 

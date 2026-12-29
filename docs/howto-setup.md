@@ -267,10 +267,11 @@ julia --project=. -t 8 examples/boris_paper.jl --outdir=DIR [section ...]
 
 ### Self-gravity
 
-`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. In 3D an isolated potential needs every `n` to be a multiple of 8 with the default solver. A cold sphere collapsing in an isolated box:
+`gravity = SelfGravity(G = ...)` adds the gravity of the gas. The boundaries of the potential follow those of the gas: with any periodic direction the potential is periodic there and zero on the other faces, and with none it is the isolated potential. On the CPU the solver takes its transforms from FFTW, a package that you add to your environment and load; on a GPU the device's own package has them already. A cold sphere collapsing in an isolated box:
 
 ```julia
-using Honghu
+using Honghu, FFTW
+FFTW.set_num_threads(Threads.nthreads())     # one unless told otherwise
 sim = Simulation(n = 32, xlo = (-1.0, -1.0, -1.0), xhi = (1.0, 1.0, 1.0),
                  gravity = SelfGravity(G = 1.0), boundaries = Boundaries(Outflow()))
 set_initial_conditions!(sim) do x, y, z
@@ -280,16 +281,9 @@ run!(sim; tmax = 0.3)        # the free-fall time is 0.54
 phi, _ = field(sim, :phi)   # also :gx, :gy, :gz
 ```
 
-The solver stops at `reltol = 1e-5` by default. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
+The default solver keeps a potential, and the multigrid stops, at `reltol = 1e-5`. A test that wants a tighter solve must lower `abstol` as well, because the stricter of the two decides. In CGS, `G = Honghu.CGS.G_grav`.
 
-The default solver is multigrid. A solver by fast Fourier transform is faster where the density changes much in a step, and slower where it hardly changes (times in [Performance](performance.md#on-a-gpu)); `solver = :auto` uses it, and skips the solve while the previous potential still meets the tolerance (`solver = :fft` never skips). On a GPU the device's package has the transforms already. On the CPU it needs FFTW, which you add to your environment and load; FFTW uses one thread unless told otherwise.
-
-```julia
-using Honghu, FFTW
-FFTW.set_num_threads(Threads.nthreads())
-sim = Simulation(n = 32, gravity = SelfGravity(G = 1.0, solver = :auto),
-                 boundaries = Boundaries(Periodic()))
-```
+The default, `solver = :auto`, skips the solve while the previous potential still meets the tolerance, and otherwise solves by fast Fourier transform. `solver = :fft` never skips. `solver = :multigrid` needs no FFTW; it is slower where the density changes much in a step (times in [Performance](performance.md#on-a-gpu)), and in 3D an isolated potential needs every `n` to be a multiple of 8 with it.
 
 [The FFT solver and the choice of solver](gravity.md#the-fft-solver-and-the-choice-of-solver) says what differs.
 
@@ -320,7 +314,7 @@ A gas at rest in a field keeps a small spurious flow, which converges at second 
 Particles are added by type. `Gravitating()` is a point mass that gravitates with the gas (Quokka's CIC particle); it needs self-gravity, and periodic, outflow or reflecting boundaries. Its components are `mass`, `vx`, `vy` and `vz`, and a keyword of [`add_particles!`](reference/particles.qmd#add_particles-bang) is one value for all the new particles or one per particle:
 
 ```julia
-using Honghu
+using Honghu, FFTW
 sim = Simulation(n = 32, xlo = (-1.0, -1.0, -1.0), xhi = (1.0, 1.0, 1.0),
                  gravity = SelfGravity(G = 1.0), particles = (Gravitating(),),
                  boundaries = Boundaries(Outflow()))
@@ -337,7 +331,7 @@ With `hydro = false` the gas does not move but still gravitates; with zero densi
 `Sink()` is a gravitating particle that also accretes the gas around it and forms where the gas is Jeans unstable (Quokka's sink particle, [Sink particles](particles.md#sink-particles)). It needs a 3D simulation with `hydro = true` and self-gravity. Sinks form on their own; here one forms at the peak of a Jeans-unstable clump, in the cell that holds the maximum, and then accretes:
 
 ```julia
-using Honghu
+using Honghu, FFTW
 sim = Simulation(n = 32, xlo = (-1.0, -1.0, -1.0), xhi = (1.0, 1.0, 1.0),
                  gravity = SelfGravity(G = 1.0), particles = (Sink(),),
                  boundaries = Boundaries(Periodic()))
@@ -580,7 +574,7 @@ The same works for `AbstractEOS`, `AbstractLimiter`, `AbstractReconstruction`, `
 A particle type is a struct with a `name` and its parameters, a list of components, and the physics modules that act on it. A planet that gravitates like `Gravitating`, under its own name:
 
 ```julia
-using Honghu
+using Honghu, FFTW
 struct Planet <: Honghu.AbstractParticleType
     name::Symbol
 end

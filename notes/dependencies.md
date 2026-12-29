@@ -24,11 +24,12 @@ the worked example: the four plotting entry points live in
 `ext/HonghuPlotsExt.jl`, and a compute node never pays for the ~100-package
 plotting stack.
 
-**`AbstractFFTs`** is another weak dependency, for `SelfGravity(solver = :fft)` and
-`:auto`. It is the interface that FFTW, AMDGPU and CUDA all implement and load, so one
+**`AbstractFFTs`** is another weak dependency, for the default solver of
+`SelfGravity` and `solver = :fft`. It is the interface that FFTW, AMDGPU and CUDA all implement and load, so one
 extension serves the CPU and every device without naming any of them, and a run on a GPU
-needs no further package. FFTW itself is not a dependency: a user who wants the FFT solver
-on the CPU loads it, and the default solver needs no transform. The suite has FFTW in
+needs no further package. FFTW itself is not a dependency, by the maintainer's choice, although
+a run on the CPU with self-gravity needs it: the user loads it, a missing one is an error
+that says so, and `solver = :multigrid` needs no transform. The suite has FFTW in
 `test/ka`, as the reference solution for the multigrid and for the solver's own tests.
 
 `OrdinaryDiffEq` used to be another, and is not any more. It is a hard

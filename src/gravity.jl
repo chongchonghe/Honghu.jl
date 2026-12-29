@@ -1,17 +1,18 @@
 # Self-gravity: the Poisson equation `lap phi = 4 pi G rho` solved on the
 # simulation's grid, and the momentum and energy kicks `-rho grad phi`.
 #
-# The solver is chosen from the hydro boundaries as Quokka chooses it
-# (`calculateGpotAllLevels`): a periodic direction makes it multigrid, periodic
-# there and phi = 0 elsewhere; no periodic direction makes it James's method. With
-# `solver = :fft` or `:auto` one FFT solver (`fft_poisson.jl`) covers all three. The
+# The potential's boundaries follow the hydro ones as in Quokka
+# (`calculateGpotAllLevels`): with a periodic direction, periodic there and phi = 0
+# elsewhere; with none, isolated. One FFT solver (`fft_poisson.jl`) covers them all;
+# with `solver = :multigrid` the isolated ones are James's method (`openbc.jl`). The
 # kick is Quokka's `applyPoissonGravityAtLevel`. Where it is applied is not: Quokka
 # solves once after the step and kicks a full dt, Honghu kicks dt/2 before the
 # advance and dt/2 after it (Strang), around the user's `strang_sources`. A kick
 # leaves rho, and so phi, unchanged, so the density at the closing solve of one step
-# is the density at the opening kick of the next, and a step costs one solve: the
-# workspace keeps the density its phi was solved for and solves again only when the
-# density differs, bit for bit, whatever changed it.
+# is the density at the opening kick of the next, and a step costs one solve at most:
+# the workspace keeps the density its phi was solved for and solves again only when the
+# density differs, whatever changed it: bit for bit with `:fft` and `:multigrid`, by more
+# than the tolerance with `:auto`.
 #
 # A uniform external field, `Simulation(external_gravity = (gx, gy, gz))`, is kicked in
 # the same slots by the same update, added to -grad phi when there is self-gravity and
@@ -24,7 +25,7 @@
 # source, but it is not kicked.
 
 """
-    SelfGravity(; G, solver = :multigrid, reltol = 1e-5, abstol = 1e-5, maxorder = 3,
+    SelfGravity(; G, solver = :auto, reltol = 1e-5, abstol = 1e-5, maxorder,
                 warm_start = :auto)
 
 Self-gravity for [`Simulation`](@ref)`(gravity = SelfGravity(G = ...))`: the
@@ -36,24 +37,24 @@ rest of the step.
 boundaries follow the hydro ones, as in Quokka: with any periodic direction the
 potential is periodic there and zero on the other faces (on a fully periodic box
 the source is `4 pi G (rho - mean rho)` and `phi` has zero mean); with none it is
-the isolated potential, by James's method ([`OpenBoundaryPoisson`](@ref)).
+the isolated potential.
 
 `solver` chooses how the Poisson equation is solved:
 
-  - `:multigrid` (the default): V-cycles down to the tolerance ([`MultigridPoisson`](@ref),
-    [`OpenBoundaryPoisson`](@ref)), which needs no other package;
+  - `:auto` (the default): the previous potential for as long as it meets the tolerance for
+    the current density, and the FFT when it does not;
   - `:fft`: a direct solve by fast Fourier transform whenever the density has changed
     ([`FFTPoisson`](@ref)), exact to round-off, for any grid size;
-  - `:auto`: the previous potential for as long as it meets the tolerance for the current
-    density, and the FFT when it does not.
+  - `:multigrid`: V-cycles down to the tolerance ([`MultigridPoisson`](@ref),
+    [`OpenBoundaryPoisson`](@ref)), which needs no other package.
 
 The FFT solves the multigrid's difference equations, so on a periodic box the three agree
 to the tolerance. With isolated boundaries in 2D and 3D they differ by what James's method
 approximates in its boundary values as well, about 1e-5 of the potential for a smooth
 clump on 32 or 64 cells a side, however tight the tolerance (in 1D it is exact);
 and on the faces with `phi = 0` of a box periodic along some directions only, the FFT has
-the ghost cells of `maxorder = 2` whatever `maxorder` says. It needs a
-package that supplies the transforms: on a GPU the device's own, which is loaded already;
+the ghost cells of `maxorder = 2`, so the two differ by the truncation error there. The FFT, and so the default,
+needs a package that supplies the transforms: on a GPU the device's own, which is loaded already;
 for a run on the CPU `using FFTW`, and `FFTW.set_num_threads(Threads.nthreads())` before the
 run, since FFTW uses one thread unless told otherwise.
 
@@ -67,8 +68,10 @@ initial residual, which with isolated boundaries grows as the grid is refined, a
 the solver's error with it; relative to `|f|`, `reltol = 1e-5` keeps the solver's
 share of the error at or below 10% of the truncation error on an isolated sphere
 (at most 0.2% up to `128^3`) and a Jeans wave (9% at 128 cells), the loosest tolerance that
-does (`docs/tests-gravity.md`, "Cost of a solve"). `maxorder` is the polynomial order of the ghost cells on faces with
-`phi = 0` (AMReX's default 3). With `warm_start = true` a solve starts from the
+does (`docs/tests-gravity.md`, "Cost of a solve"); the potentials that `:auto` keeps at it
+add at most 0.15% on a collapsing sphere up to `128^3`. `maxorder` is the polynomial order of the ghost cells on faces with
+`phi = 0`: 2, 3 or 4 with the multigrid (3 unless given, AMReX's default), and 2 with the
+FFT, which refuses another. With `warm_start = true` a solve starts from the
 previous potential; `false` starts from zero every time, as Quokka does, which
 makes a run restarted from a checkpoint repeat an uninterrupted one to the bit
 (the warm start repeats it to the solver tolerance; the potential is not saved).
@@ -87,13 +90,17 @@ struct SelfGravity{T<:AbstractFloat}
     abstol::T
     maxorder::Int
     warm_start::Union{Bool,Symbol}      # true, false, or :auto (resolved by the workspace)
-    solver::Symbol                      # :multigrid, :fft or :auto
+    solver::Symbol                      # :auto, :fft or :multigrid
 end
 
-function SelfGravity(; G::Real, reltol::Real=1e-5, abstol::Real=1e-5, maxorder::Integer=3,
-                     warm_start::Union{Bool,Symbol}=:auto, solver::Symbol=:multigrid)
+function SelfGravity(; G::Real, solver::Symbol=:auto, reltol::Real=1e-5, abstol::Real=1e-5,
+                     maxorder::Integer=solver === :multigrid ? 3 : 2,
+                     warm_start::Union{Bool,Symbol}=:auto)
     solver in (:multigrid, :fft, :auto) ||
-        throw(ArgumentError("solver must be :multigrid, :fft or :auto, got :$solver"))
+        throw(ArgumentError("solver must be :auto, :fft or :multigrid, got :$solver"))
+    solver === :multigrid || maxorder == 2 ||
+        throw(ArgumentError("the FFT solves the equations of maxorder = 2 only, got maxorder = $maxorder: " *
+                            "choose SelfGravity(solver = :multigrid) for another order"))
     warm_start isa Bool || warm_start === :auto ||
         throw(ArgumentError("warm_start must be true, false or :auto, got :$warm_start"))
     (isfinite(G) && G > 0) || throw(ArgumentError("SelfGravity needs a positive, finite G, got $G"))

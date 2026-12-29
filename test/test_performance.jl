@@ -490,24 +490,24 @@ end
         @test minimum(@allocated(Honghu.poisson_solve!(fp)) for _ in 1:3) / 48^3 < 8.0
     end
     # and the comparison of densities by which `:auto` keeps a potential
-    sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, solver=:auto))
+    sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
     set_initial_conditions!((x, y, z) -> (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0), sim)
     @test bytes_per_cell(() -> Honghu.apply_gravity!(sim, 1e-3), sim) < 8.0
 end
 
 @testset "self-gravity: the kick and a step do not allocate per cell" begin
-    sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0))
+    sim = Simulation(n=(24, 24, 24), boundaries=Boundaries(Periodic()), gravity=SelfGravity(G=1.0, solver=:multigrid))
     set_initial_conditions!((x, y, z) -> (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0), sim)
     # the potential is cached, so this is the density check and the kick
     @test bytes_per_cell(() -> Honghu.apply_gravity!(sim, 1e-3), sim) < 8.0
-    function step_bytes(n, bc)
-        s = Simulation(n=(n, n, n), boundaries=Boundaries(bc), gravity=SelfGravity(G=1.0))
+    function step_bytes(n, bc, solver)
+        s = Simulation(n=(n, n, n), boundaries=Boundaries(bc), gravity=SelfGravity(; G=1.0, solver))
         set_initial_conditions!((x, y, z) -> (rho=1 + 0.2 * sinpi(2x) * cospi(2y), p=1.0), s)
         step!(s)
         minimum(@allocated(step!(s)) for _ in 1:3)
     end
-    for bc in (Periodic(), Outflow())             # multigrid, and James's method
-        @test step_bytes(32, bc) < 4 * step_bytes(16, bc) + 200_000
+    for solver in (:multigrid, :auto), bc in (Periodic(), Outflow())     # isolated: James's method, or padding
+        @test step_bytes(32, bc, solver) < 4 * step_bytes(16, bc, solver) + 200_000
     end
 end
 

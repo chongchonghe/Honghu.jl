@@ -1,0 +1,148 @@
+"""Tests of the rules in test/pr.py, without GitHub: `python3 test/test_pr.py`."""
+import os
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pr  # noqa: E402
+
+
+def review(n, level="medium", covers=pr.WHOLE, blocking=0, sha="a" * 40, new_series=False):
+    r = pr.parse_record(f"review/{n}", pr.describe(level, covers, blocking, new_series), str(n), sha)
+    assert r is not None
+    return r
+
+
+DUE = [("b" * 40, "src/eos.jl")]
+
+
+def step(tier, records, due=(), moved=False):
+    return pr.review_step(tier, records, list(due), moved, 7, "c" * 40)
+
+
+class Tiers(unittest.TestCase):
+    def test_paths(self):
+        for path, tier in {"src/eos.jl": "high", "ext/HonghuHDF5Ext.jl": "high", "src/output.jl": "medium",
+                           "src/CLAUDE.md": "medium", ".claude/rules/docs.md": "medium", "CONTRIBUTING.md": "medium",
+                           ".github/workflows/test.yml": "medium", "test/test_mhd.jl": "medium", "Project.toml": "medium",
+                           "docs/mhd.md": "low", "README.md": "low", "docs/make.jl": "medium"}.items():
+            self.assertEqual(pr.path_tier(path), tier, path)
+
+    def test_words_of_a_source_file_are_low(self):
+        old = '"""\n    f(x)\n\nOld words.\n"""\nf(x) = x\' + \'"\' # why\n#= a #= b =# =#\n'
+        new = '"""\n    f(x)\n\nNew "words".\n"""\nf(x) = x\' + \'"\'   # because\n\n'
+        self.assertEqual(pr.file_tier("src/a.jl", lambda: old, lambda: new), "low")
+
+    def test_code_beside_words_is_not(self):
+        for old, new in [("f(x) = x # a", "f(x) = 2x # a"),
+                         ('error("a # b")', 'error("a # c")'),
+                         ('s = """\n1\n"""', 's = """\n2\n"""'),
+                         ("c = '#'; x = 1", "c = '#'; x = 2"),
+                         ("y = x'; z = 'a'", "y = x'; z = 'b'"),
+                         ('"a" * b', '"c" * b')]:
+            self.assertEqual(pr.file_tier("src/a.jl", lambda: old, lambda: new), "high", new)
+
+    def test_a_quote_between_backticks_hides_no_code(self):
+        text = 'a = `echo "`\n"""\nWords.\n"""\nf(x) = {}x\n"""\nWords.\n"""\ng(x) = x\n'
+        self.assertEqual(pr.file_tier("src/a.jl", lambda: text.format(1), lambda: text.format(2)), "high")
+
+    def test_the_label_is_raised_and_only_the_maintainer_lowers_it(self):
+        self.assertEqual(pr.wanted_tier(None, "medium", None, None), "medium")
+        self.assertEqual(pr.wanted_tier("low", "high", None, None), "high")
+        self.assertEqual(pr.wanted_tier("high", "low", None, None), "high")
+        self.assertEqual(pr.wanted_tier("high", "high", "medium", "low"), "medium")
+        self.assertEqual(pr.wanted_tier("medium", "high", "medium", "high"), "high")
+
+    def test_only_words_of_the_maintainer_count(self):
+        def comment(body, login=pr.MAINTAINER):
+            return {"body": body, "user": {"login": login}, "created_at": "t"}
+        self.assertEqual(pr.maintainer_tier([comment("fine\ntier: low")]), ("low", "t"))
+        for c in [comment("🤖 done\ntier: low"), comment("<!-- x -->\n🤖\ntier: low"), comment("tier: low", "someone"),
+                  comment("make it tier: low?"), comment(pr.HEADING + "\ntier: low")]:
+            self.assertIsNone(pr.maintainer_tier([c]))
+
+
+class Rounds(unittest.TestCase):
+    def test_low_needs_none(self):
+        self.assertIsNone(step("low", []))
+
+    def test_first_reviews_the_whole_change(self):
+        self.assertIn("whole change", step("medium", []))
+        self.assertIn("reviewed ccccccc medium", step("medium", []))
+
+    def test_done(self):
+        self.assertIsNone(step("medium", [review(1)]))
+
+    def test_a_later_commit_needs_a_review(self):      # pull request 106
+        self.assertIn("bbbbbbb (src/eos.jl)", step("medium", [review(1)], DUE, True))
+        self.assertIn("bbbbbbb", step("high", [review(1, "high"), review(2, "high", pr.CLOSING)], DUE, True))
+
+    def test_findings_are_fixed_first(self):
+        self.assertIn("Fix the 2", step("medium", [review(1, blocking=2)]))
+        self.assertIn("/code-review medium aaaaaaa..HEAD", step("medium", [review(1, blocking=2)], DUE, True))
+        self.assertIsNone(step("medium", [review(1, blocking=2)], [], True))
+
+    def test_a_review_below_the_tier_does_not_count(self):
+        self.assertIn("whole change", step("high", [review(1, "medium")]))
+        self.assertIsNone(step("medium", [review(1, "high")]))
+
+    def test_no_fourth_round(self):
+        three = [review(1), review(2, covers=pr.SINCE), review(3, covers=pr.SINCE, blocking=1)]
+        self.assertIn("3 rounds", step("medium", three, DUE, True))
+        self.assertIn("/code-review", step("medium", [*three, review(4, covers=pr.SINCE, new_series=True)], DUE, True))
+        skip = pr.parse_record("review/skip", "the suite covers it", "4", "b" * 40)
+        self.assertIsNone(step("medium", [*three, skip]))
+
+    def test_high_needs_a_closing_review_which_starts_a_series(self):
+        first = [review(1, "high"), review(2, "high", pr.SINCE), review(3, "high", pr.SINCE)]
+        self.assertIn("Closing review", step("high", first))
+        closed = [*first, review(4, "high", pr.CLOSING)]
+        self.assertIsNone(step("high", closed))
+        self.assertIn("/code-review high", step("high", closed, DUE, True))
+
+    def test_records_that_are_not_ours(self):
+        for c, d in [("build", "ok"), ("review/x", "medium, whole change, 0 blocking"), ("review/1", None),
+                     ("review/1", "medium"), ("review/1", "huge, whole change, 0 blocking")]:
+            self.assertIsNone(pr.parse_record(c, d, "", ""))
+
+
+class Comment(unittest.TestCase):
+    def test_new_then_updated(self):
+        new = pr.update_comment(None, [], False, "a" * 40)
+        self.assertIn(pr.TODO, new)
+        self.assertIsNotNone(pr.comment_step("medium", new))
+        mine = new.replace(pr.TODO, r"none \1")
+        ready = pr.update_comment(mine, [review(1)], True, "c" * 40)
+        self.assertTrue(ready.startswith("## 🤖 Status: READY, at ccccccc\n"))
+        self.assertIn("| 1 | aaaaaaa | medium | whole change | 0 |", ready)
+        self.assertIn(r"**Not verified:** none \1", ready)
+        self.assertEqual(pr.update_comment(ready, [review(1)], True, "c" * 40), ready)
+        self.assertIsNone(pr.comment_step("medium", ready))
+
+    def test_one_written_by_hand_gets_the_table(self):
+        out = pr.update_comment("## 🤖 Status: READY, at 1\r\n\r\n**Review:** x", [review(1)], False, "c" * 40)
+        self.assertEqual(out.count(pr.BEGIN), 1)
+        self.assertTrue(out.endswith("**Review:** x"))
+
+
+class Verdict(unittest.TestCase):
+    def test_ci_has_finished(self):
+        def checks(**buckets):
+            return [{"name": k, "bucket": v} for k, v in buckets.items()]
+        self.assertFalse(pr.ci_finished([]))
+        self.assertFalse(pr.ci_finished(checks(readiness="pass")))
+        self.assertFalse(pr.ci_finished(checks(lint="pass", build="pending")))
+        self.assertTrue(pr.ci_finished(checks(readiness="pending", lint="pass", deploy="skipping")))
+
+    def test_states(self):
+        facts = {"tier": "medium", "records": [], "due": [], "moved": True, "comment": "x", "number": 7, "head": "c" * 40}
+        state, text = pr.ci_verdict(pr.MAINTAINER, facts)
+        self.assertEqual(state, "pending")
+        self.assertLessEqual(len(text), 140)
+        self.assertEqual(pr.ci_verdict("dependabot[bot]", facts)[0], "success")
+        self.assertEqual(pr.ci_verdict(pr.MAINTAINER, dict(facts, records=[review(1)]))[0], "success")
+
+
+if __name__ == "__main__":
+    unittest.main()
