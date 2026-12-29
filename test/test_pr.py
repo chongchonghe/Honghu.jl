@@ -1,7 +1,11 @@
 """Tests of the rules in test/pr.py, without GitHub: `python3 test/test_pr.py`."""
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -142,6 +146,52 @@ class Verdict(unittest.TestCase):
         self.assertLessEqual(len(text), 140)
         self.assertEqual(pr.ci_verdict("dependabot[bot]", facts)[0], "success")
         self.assertEqual(pr.ci_verdict(pr.MAINTAINER, dict(facts, records=[review(1)]))[0], "success")
+
+
+class Workflow(unittest.TestCase):
+    """The session and the workflow write to a pull request at the same time."""
+
+    def pull(self, labels):
+        p = pr.Pull.__new__(pr.Pull)
+        p.repo, p.number, p.labels, p.records = "o/r", 7, labels, [review(2)]
+        p.head, p.author, p.pr = "c" * 40, pr.MAINTAINER, {"state": "open"}
+        return p
+
+    def sync(self, error):
+        """Replace `review: 1` where the removal of a label fails with `error`; the calls made."""
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            failed = "DELETE" in args
+            return subprocess.CompletedProcess(args, int(failed), "[]", error if failed else "")
+        with mock.patch.object(pr.subprocess, "run", run), mock.patch("builtins.print"):
+            self.pull(["tier: medium", "review: 1"]).sync_labels("medium")
+        return calls
+
+    def test_a_label_that_is_gone_already(self):
+        removed, added = self.sync("gh: Label does not exist (HTTP 404)")
+        self.assertIn("repos/o/r/issues/7/labels/review:%201", removed)
+        self.assertIn("repos/o/r/issues/7/labels", added)
+
+    def test_another_error_is_not_hidden(self):
+        with self.assertRaises(SystemExit):
+            self.sync("gh: Resource not accessible by integration (HTTP 403)")
+
+    def test_ci_writes_the_status_before_the_labels_and_corrects_both(self):
+        done, due = [], [True, False, False]     # a review is recorded after the first read
+        p = self.pull([])
+        p.facts = lambda everything: {"tier": "medium", "records": [] if due.pop(0) else [review(1)], "due": [],
+                                      "moved": False, "comment": "x", "number": 7, "head": p.head}
+        p.set_status = lambda sha, context, state, text: done.append(state)
+        p.sync_labels = lambda tier: done.append("labels")
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"issue": {"number": 7}}, f)
+            f.flush()
+            with mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_EVENT_PATH=f.name), \
+                    mock.patch.object(pr, "Pull", lambda repo, n: p), mock.patch("builtins.print"):
+                pr.cmd_ci(None)
+        self.assertEqual(done, ["pending", "labels", "success", "labels", "labels"])
 
 
 if __name__ == "__main__":

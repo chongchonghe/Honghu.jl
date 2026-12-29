@@ -243,9 +243,9 @@ def update_comment(body, records, ready, sha):
 
 # --- GitHub -------------------------------------------------------------------------------
 
-def gh(*args, data=None, ok=(0,)):
+def gh(*args, data=None, ok=(0,), gone_ok=False):
     p = subprocess.run(["gh", *args], input=data, capture_output=True, text=True)
-    if p.returncode not in ok:
+    if p.returncode not in ok and not (gone_ok and "HTTP 404" in p.stderr):
         raise SystemExit(f"gh {' '.join(args)[:200]}\n{p.stderr.strip()}")
     return p.stdout
 
@@ -396,7 +396,9 @@ class Pull:
         want = {f"tier: {tier}"} | ({f"review: {reviews[-1]['n']}"} if reviews else set())
         have = {x for x in self.labels if re.fullmatch(r"tier: \w+|review: \d+", x)}
         for name in sorted(have - want):
-            gh("api", "-X", "DELETE", f"repos/{self.repo}/issues/{self.number}/labels/{name.replace(' ', '%20')}")
+            # The session and the workflow both do this after a review, so it may be gone already.
+            gh("api", "-X", "DELETE", f"repos/{self.repo}/issues/{self.number}/labels/{name.replace(' ', '%20')}",
+               gone_ok=True)
         if want - have:
             self.api(f"issues/{self.number}/labels", "--input", "-", data=json.dumps({"labels": sorted(want - have)}))
             for name in sorted(want - have):
@@ -575,13 +577,15 @@ def cmd_ci(args):
                 break
             facts = pull.facts(everything=False)
             answer = pull.head, *ci_verdict(pull.author, facts)
-            if answer == written:
-                break
+            # The status first, which holds the merge; the labels only show it.
+            if answer != written:
+                pull.set_status(pull.head, "readiness", *answer[1:])
+                print(f"{n} at {pull.head[:7]}: {answer[1]}: {answer[2]}")
             if pull.author == MAINTAINER:
                 pull.sync_labels(facts["tier"])
-            pull.set_status(pull.head, "readiness", *answer[1:])
+            if answer == written:
+                break
             written = answer
-            print(f"{n} at {pull.head[:7]}: {answer[1]}: {answer[2]}")
 
 
 def main():
