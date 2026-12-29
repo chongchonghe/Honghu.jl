@@ -174,7 +174,7 @@ Every push to a pull request runs these on GitHub, on x86 Linux:
 
 Honghu supports the current Julia release. When a new one is out (1.14), CI runs the suite on both until the packages that Honghu depends on work with it. Then the older one is dropped from the matrix of `.github/workflows/test.yml` and from `[compat]` in `Project.toml`, and the maintainer changes the required checks to match.
 
-A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`), and ends with a report to paste into the pull request, which also names the scripts that did not run.
+A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. So does a change to the tools and scripts of `test/` that the suite does not use: `pr.py`, `pre-pr.sh`, `ci-gpu.sh`, the GPU scripts and the benchmarks. The two Julia checks then pass without running it, so auto-merge needs no force; the check "changed files" lists why the suite ran or did not. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`), and ends with a report to paste into the pull request, which also names the scripts that did not run.
 
 Nothing has to run on your own computer first. To find a failure before you push, `test/pre-pr.sh` runs the same checks locally, at the same time where they can be:
 
@@ -190,7 +190,7 @@ The maintainer may merge on that record without waiting for CI when all of these
 
 - it is on the head of the pull request;
 - it says `has main at <commit>`, and that is still the last commit of `main`: the record does not change when another pull request merges, and CI tests the merged result where a local run tests the branch alone;
-- it does not say `NO SUITE` (which is enough for a change to documentation alone) or `NO DOCS BUILD`;
+- it does not say `NO SUITE` (which is enough for a change that skips the suite on CI) or `NO DOCS BUILD`;
 - `readiness` is green and every review thread is resolved, since such a merge skips those checks too.
 
 For a change to a kernel of `src/` or `ext/`, wait for CI: a local pass does not replace it, since its CPU and operating system may differ from yours. Julia compiles the kernels for the CPU it runs on, so their vectorised loops differ from one CPU to another. GitHub's runners are not all the same model, and only some have AVX-512: the "Runner CPU" step of a test job says which it had. An ARM machine also skips a code path that x86 takes (`StaticRows`).
