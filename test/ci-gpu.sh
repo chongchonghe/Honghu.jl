@@ -33,8 +33,8 @@ usage() {
     sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
     cat <<'EOF'
 Options:
-  -v, --version V   the Julia version, a juliaup channel (default 1.13); 1.11 or newer,
-                    which reads the [sources] of test/amdgpu/Project.toml
+  -v, --version V   the Julia version, a juliaup channel (default 1.13, the lowest
+                    that Honghu supports)
   -t, --threads N   threads of the CPU reference (default 8)
   --fast            the smoke test above, with logs and records in gpu-fast/, not gpu/
   --timeout MIN     the longest one script may take (default 30)
@@ -74,7 +74,7 @@ done
 for n in "$threads" "$minutes"; do
     [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "--threads and --timeout take a positive integer, not '$n'" >&2; exit 2; }
 done
-[[ ! $version =~ ^1\.(10|[0-9])(\.|$) ]] || { echo "--version $version: the scripts need Julia 1.11 or newer" >&2; exit 2; }
+[[ ! $version =~ ^1\.(1[0-2]|[0-9])(\.|$) ]] || { echo "--version $version: Honghu needs Julia 1.13 or newer" >&2; exit 2; }
 
 for c in juliaup python3; do
     command -v "$c" >/dev/null || { echo "test/ci-gpu.sh needs $c" >&2; exit 1; }

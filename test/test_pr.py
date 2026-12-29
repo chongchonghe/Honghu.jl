@@ -1,7 +1,11 @@
 """Tests of the rules in test/pr.py, without GitHub: `python3 test/test_pr.py`."""
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -107,6 +111,24 @@ class Rounds(unittest.TestCase):
             self.assertIsNone(pr.parse_record(c, d, "", ""))
 
 
+class Label(unittest.TestCase):
+    def label(self, tier, records, due=(), moved=False):
+        return pr.review_label({"tier": tier, "records": records, "due": list(due), "moved": moved, "number": 7, "head": "c" * 40})
+
+    def test_none_before_the_first_review(self):
+        self.assertIsNone(self.label("medium", []))
+        self.assertIsNone(self.label("low", []))
+
+    def test_the_number_while_something_is_due(self):
+        self.assertEqual(self.label("medium", [review(1, blocking=2)]), "review: 1")
+        self.assertEqual(self.label("medium", [review(1), review(2, covers=pr.SINCE)], DUE, True), "review: 2")
+        self.assertEqual(self.label("high", [review(1, "high")]), "review: 1")       # the closing review
+
+    def test_done(self):
+        self.assertEqual(self.label("medium", [review(1)]), "review: done")
+        self.assertEqual(self.label("high", [review(1, "high"), review(2, "high", pr.CLOSING)]), "review: done")
+
+
 class Comment(unittest.TestCase):
     def test_new_then_updated(self):
         new = pr.update_comment(None, [], False, "a" * 40)
@@ -142,6 +164,56 @@ class Verdict(unittest.TestCase):
         self.assertLessEqual(len(text), 140)
         self.assertEqual(pr.ci_verdict("dependabot[bot]", facts)[0], "success")
         self.assertEqual(pr.ci_verdict(pr.MAINTAINER, dict(facts, records=[review(1)]))[0], "success")
+
+
+class Workflow(unittest.TestCase):
+    """The session and the workflow write to a pull request at the same time."""
+
+    def pull(self, labels):
+        p = pr.Pull.__new__(pr.Pull)
+        p.repo, p.number, p.labels = "o/r", 7, labels
+        p.head, p.author, p.pr = "c" * 40, pr.MAINTAINER, {"state": "open"}
+        return p
+
+    def sync(self, error, labels=("tier: medium", "review: 1")):
+        """Bring `labels` to `review: done` where the removal of one fails with `error`; the calls made."""
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            failed = "DELETE" in args
+            return subprocess.CompletedProcess(args, int(failed), "[]", error if failed else "")
+        with mock.patch.object(pr.subprocess, "run", run), mock.patch("builtins.print"):
+            self.pull(list(labels)).sync_labels({"tier": "medium", "records": [review(2)], "due": [], "moved": False,
+                                                 "number": 7, "head": "c" * 40})
+        return calls
+
+    def test_a_label_that_is_gone_already(self):
+        removed, added = self.sync("gh: Label does not exist (HTTP 404)")
+        self.assertIn("repos/o/r/issues/7/labels/review:%201", removed)
+        self.assertIn("repos/o/r/issues/7/labels", added)
+
+    def test_labels_that_are_right_stay(self):
+        self.assertEqual(self.sync("", ["tier: medium", "review: done", "bug"]), [])
+
+    def test_another_error_is_not_hidden(self):
+        with self.assertRaises(SystemExit):
+            self.sync("gh: Resource not accessible by integration (HTTP 403)")
+
+    def test_ci_writes_the_status_before_the_labels_and_corrects_both(self):
+        done, due = [], [True, False, False]     # a review is recorded after the first read
+        p = self.pull([])
+        p.facts = lambda everything: {"tier": "medium", "records": [] if due.pop(0) else [review(1)], "due": [],
+                                      "moved": False, "comment": "x", "number": 7, "head": p.head}
+        p.set_status = lambda sha, context, state, text: done.append(state)
+        p.sync_labels = lambda facts: done.append("labels")
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"issue": {"number": 7}}, f)
+            f.flush()
+            with mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_EVENT_PATH=f.name), \
+                    mock.patch.object(pr, "Pull", lambda repo, n: p), mock.patch("builtins.print"):
+                pr.cmd_ci(None)
+        self.assertEqual(done, ["pending", "labels", "success", "labels", "labels"])
 
 
 if __name__ == "__main__":

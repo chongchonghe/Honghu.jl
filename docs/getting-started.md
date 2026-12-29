@@ -4,7 +4,7 @@ In this tutorial you install Honghu, run a shock tube and compare it with the ex
 
 ## 1. Install
 
-You need [Julia](https://julialang.org/downloads/) 1.10 or newer. Start Julia, and install Honghu and Plots:
+You need [Julia](https://julialang.org/downloads/) 1.13 or newer. Start Julia, and install Honghu and Plots:
 
 ```julia
 using Pkg

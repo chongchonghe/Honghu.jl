@@ -13,7 +13,7 @@ session that works on one, from what GitHub holds and not from what the session 
   test/pr.py ready                     set the status to READY and leave draft, if nothing is due
 
 `next` also does what needs no judgement: it raises the tier label to what the changed files
-ask for, sets the `review: n` label, keeps the heading and the table of reviews of the status
+ask for, sets the label `review: n` or `review: done`, keeps the heading and the table of reviews of the status
 comment, and puts a pull request that is no longer ready back to draft. With a number
 (`next 111`) it only reads, for a pull request that is not this checkout's.
 
@@ -187,9 +187,22 @@ def comment_step(tier, body):
 CONFLICT = "Merge `origin/main`: the branch conflicts with it."
 
 
+def review_due(facts):
+    return review_step(facts["tier"], facts["records"], facts["due"], facts["moved"], facts["number"], facts["head"])
+
+
+def review_label(facts):
+    """`review: done` once no review is due and every finding that blocks is fixed, before that
+    `review: n` with the number of the last review, and None before the first one."""
+    reviews = [r for r in facts["records"] if r["kind"] == "review"]
+    if not reviews:
+        return None
+    return f"review: {reviews[-1]['n']}" if review_due(facts) else "review: done"
+
+
 def steps(facts):
     """What is still due: the gates of the `readiness` check, and the rest."""
-    gate = [review_step(facts["tier"], facts["records"], facts["due"], facts["moved"], facts["number"], facts["head"]),
+    gate = [review_due(facts),
             comment_step(facts["tier"], facts["comment"])]
     rest = []
     for url in facts.get("unanswered", ()):
@@ -243,9 +256,9 @@ def update_comment(body, records, ready, sha):
 
 # --- GitHub -------------------------------------------------------------------------------
 
-def gh(*args, data=None, ok=(0,)):
+def gh(*args, data=None, ok=(0,), gone_ok=False):
     p = subprocess.run(["gh", *args], input=data, capture_output=True, text=True)
-    if p.returncode not in ok:
+    if p.returncode not in ok and not (gone_ok and "HTTP 404" in p.stderr):
         raise SystemExit(f"gh {' '.join(args)[:200]}\n{p.stderr.strip()}")
     return p.stdout
 
@@ -391,12 +404,13 @@ class Pull:
 
     # what needs no judgement
 
-    def sync_labels(self, tier):
-        reviews = [r for r in self.records if r["kind"] == "review"]
-        want = {f"tier: {tier}"} | ({f"review: {reviews[-1]['n']}"} if reviews else set())
-        have = {x for x in self.labels if re.fullmatch(r"tier: \w+|review: \d+", x)}
+    def sync_labels(self, facts):
+        want = {f"tier: {facts['tier']}", review_label(facts)} - {None}
+        have = {x for x in self.labels if re.fullmatch(r"tier: \w+|review: (\d+|done)", x)}
         for name in sorted(have - want):
-            gh("api", "-X", "DELETE", f"repos/{self.repo}/issues/{self.number}/labels/{name.replace(' ', '%20')}")
+            # The session and the workflow both do this after a review, so it may be gone already.
+            gh("api", "-X", "DELETE", f"repos/{self.repo}/issues/{self.number}/labels/{name.replace(' ', '%20')}",
+               gone_ok=True)
         if want - have:
             self.api(f"issues/{self.number}/labels", "--input", "-", data=json.dumps({"labels": sorted(want - have)}))
             for name in sorted(want - have):
@@ -453,7 +467,7 @@ def cmd_next(args):
     if not args.number:
         if git("status", "--porcelain", "--untracked-files=no"):
             print("note: the checkout has changes that are not committed")
-        pull.sync_labels(facts["tier"])
+        pull.sync_labels(facts)
         before = steps(facts)[0]
         # READY is said by `ready` alone; `next` keeps it while nothing is due
         pull.sync_comment(facts["tier"], not pull.draft and not before)
@@ -534,7 +548,7 @@ def cmd_ready(args):
         for s in gate + rest:
             print(f"due: {s}")
         sys.exit(1)
-    pull.sync_labels(facts["tier"])
+    pull.sync_labels(facts)
     pull.sync_comment(facts["tier"], True)
     if pull.draft:
         gh("pr", "ready", str(pull.number), "-R", pull.repo)
@@ -575,13 +589,15 @@ def cmd_ci(args):
                 break
             facts = pull.facts(everything=False)
             answer = pull.head, *ci_verdict(pull.author, facts)
+            # The status first, which holds the merge; the labels only show it.
+            if answer != written:
+                pull.set_status(pull.head, "readiness", *answer[1:])
+                print(f"{n} at {pull.head[:7]}: {answer[1]}: {answer[2]}")
+            if pull.author == MAINTAINER:
+                pull.sync_labels(facts)
             if answer == written:
                 break
-            if pull.author == MAINTAINER:
-                pull.sync_labels(facts["tier"])
-            pull.set_status(pull.head, "readiness", *answer[1:])
             written = answer
-            print(f"{n} at {pull.head[:7]}: {answer[1]}: {answer[2]}")
 
 
 def main():

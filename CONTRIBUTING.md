@@ -54,7 +54,7 @@ The script knows the rules of this section that can be counted: which reviews an
 | commits need no review of their own (rules 2 and 3 of "Rounds of review") | `test/pr.py skip "<reason>"` |
 | nothing is due, the title and the body agree with the code, and the checks by hand stand on this head | `test/pr.py ready` |
 
-A review is recorded on the commit it read, so later code asks for another. On GitHub the same script sets the check `readiness`, without which nothing merges; a session cannot set that itself. The check does not judge: a review recorded but not made, a finding wrongly dismissed or a missing check by hand passes it.
+A review is recorded on the commit it read, so later code asks for another. The label `review: n` gives the number of the last review while something is still due from the reviews; `review: done` takes its place when nothing is, and goes again when a push needs a review. On GitHub the same script sets the check `readiness`, whose text says what is due and without which nothing merges; a session cannot set that itself. (The check `Readiness / run test/pr.py` only says that the script ran.) The check does not judge: a review recorded but not made, a finding wrongly dismissed or a missing check by hand passes it.
 
 When CI has finished with no failure of the change's making and every comment is answered, report to the maintainer what changed, what was found and what was not checked, and end.
 
@@ -168,9 +168,11 @@ It is a first round over again, not a later one: it covers the whole change, rep
 Every push to a pull request runs these on GitHub, on x86 Linux:
 
 - the lint of the workflows and shell scripts, and the tests of `test/pr.py`;
-- the suite on Julia 1.10 and 1.13;
+- the suite on Julia 1.13;
 - the suite on Julia 1.13 with bounds checking on (see "Other checks");
 - the documentation build.
+
+Honghu supports the current Julia release. When a new one is out (1.14), CI runs the suite on both until the packages that Honghu depends on work with it. Then the older one is dropped from the matrix of `.github/workflows/test.yml` and from `[compat]` in `Project.toml`, and the maintainer changes the required checks to match.
 
 A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`), and ends with a report to paste into the pull request, which also names the scripts that did not run.
 
@@ -192,12 +194,12 @@ julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # Kern
 julia --project=. -t 4 test/runtests.jl                       # the full suite, about 3.5 min
 ```
 
-To run the suite the way CI does, use `test/ci.sh`. It runs the suite on every Julia version of the CI matrix (installing the missing ones with [juliaup](https://github.com/JuliaLang/juliaup)), each in a copy of the working tree with its environment resolved afresh in a depot of its own, so that a compat problem on the oldest version shows up here and not only on GitHub. Both workflows call the same script, so the two cannot drift apart.
+To run the suite the way CI does, use `test/ci.sh`. It runs the suite on every Julia version of the CI matrix (installing the missing ones with [juliaup](https://github.com/JuliaLang/juliaup)), each in a copy of the working tree with its environment resolved afresh in a depot of its own, so that a compat problem shows up here and not only on GitHub. Both workflows call the same script, so the two cannot drift apart.
 
 ```bash
 test/ci.sh                    # every CI version, one after the other
 test/ci.sh -j                 # all at the same time, a log file each
-test/ci.sh -v 1.10 mhd boris  # one version, some test files
+test/ci.sh -v 1.13 mhd boris  # one version, some test files
 test/ci.sh --bounds           # and the bounds-checked suite
 test/ci.sh --docs             # and the documentation build
 ```

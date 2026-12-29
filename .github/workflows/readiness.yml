@@ -1,5 +1,5 @@
 # Say on each pull request which review it still needs, and hold the merge until it has it:
-# `test/pr.py ci` sets the tier and `review: n` labels and the commit status `readiness`,
+# `test/pr.py ci` sets the labels `tier: x` and `review: n` or `review: done`, and the commit status `readiness`,
 # from the reviews that sessions record with `test/pr.py reviewed` (CONTRIBUTING.md, "The
 # routine"). `readiness` is pending while something is due, and is a required check, from the
 # source GitHub Actions, so that a status which a session sets itself does not count.
@@ -26,7 +26,8 @@ permissions: {}
 
 jobs:
   update:
-    name: update readiness
+    # Not "readiness": a green job only says that the script ran, and the status `readiness` holds its answer.
+    name: run test/pr.py
     # Of the statuses only the records of reviews, of the comments only those on an open pull request.
     if: >-
       (github.event_name != 'status' || startsWith(github.event.context, 'review/')) &&
