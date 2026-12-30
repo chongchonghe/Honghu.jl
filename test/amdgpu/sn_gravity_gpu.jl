@@ -95,6 +95,7 @@ function remnant_pmax(onto)
     return rs, pmax, t
 end
 if terminal
+    check_perturbed()
     pterm = P.sn_terminal_momentum(1.0)
     res = Dict{String,Float64}()
     for (name, onto) in ((ON_GPU ? "gpu" : "kacpu", DEVICE), ("cpu", nothing))

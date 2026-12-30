@@ -26,12 +26,14 @@
 #
 # `--fused` (CUDA only) compares with the arithmetic a user's run has, where CUDA.jl fuses a
 # multiply and an add into one operation ("Fused multiply-adds", below). It shows how far
-# such a run is from the CPU's, and is not a check: a case whose substeps round-off chooses
-# exceeds its tolerance. Its records are named `<name>_fused`.
+# such a run is from the CPU's, and is not a check: a flow that amplifies round-off, or a case
+# whose substeps round-off chooses, exceeds its tolerance. Its records are named `<name>_fused`.
 #
 # `--perturbed` compares `CPUThreads` with itself, one of the two started from a state whose
-# numbers are changed by at most one unit in the last place: how far round-off alone takes
-# a case, the scale on which to read `--fused`. It is not a check either.
+# gas variables `U` are changed by at most one unit in the last place (the field, the radiation,
+# the entropy and the particles are left as they are): how far round-off alone takes a case,
+# the scale on which to read `--fused`. It is not a check either, and a comparison that does
+# not go through `run_pair` stops with an error, since nothing in it would be perturbed.
 #
 # Either agreement passes when the largest difference over each variable's scale is within
 # the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
@@ -65,10 +67,10 @@ const ARGS_POS = [a for a in ARGS
 # the device (ROCm not loaded, no `LocalPreferences.toml`) is then an error, not a silent
 # run on the CPU that the collector, which passes no `--backend`, would count as a pass; and
 # `AMDGPU.functional()` alone cannot tell, being true on a login node with ROCm loaded and
-# no device. Slurm may set NVIDIA's mask for any vendor's GPU, so the device files come
+# no device. (WSL2 has neither file: pass `--backend=cuda` there.) Slurm may set NVIDIA's mask for any vendor's GPU, so the device files come
 # first; with both vendors' in one machine the environment chooses, by its own dependencies:
 # `Base.find_package` would also find a package of the user's global environment.
-_gpu_env(v) = !(get(ENV, v, "") in ("", "-1"))
+_gpu_env(v) = !(get(ENV, v, "") in ("", "-1", "NoDevFiles"))   # the last: Slurm, for a job without a GPU
 _in_project(name) = haskey(get(TOML.parsefile(Base.active_project()), "deps", Dict()), name)
 function _auto_backend()
     amd, nvidia = ispath("/dev/kfd"), ispath("/dev/nvidiactl")
@@ -83,7 +85,7 @@ const ON_GPU = BACKEND != "cpu"
 const ON_CUDA = BACKEND == "cuda"
 FUSED && !ON_CUDA && error("--fused is for --backend=cuda: only CUDA.jl fuses a multiply and an add")
 const GPU_PACKAGE = ON_CUDA ? "CUDA" : "AMDGPU"
-const NO_GPU_HINT = (ON_CUDA ? "run in the environment `test/gpu` (README of `test/amdgpu`), " :
+const NO_GPU_HINT = (ON_CUDA ? "check NVIDIA's driver, `CUDA_VISIBLE_DEVICES` and `CUDA.versioninfo()`, " :
                      "load ROCm and tell AMDGPU.jl to use it (README of `test/amdgpu`), ") *
                     "or pass --backend=cpu to run on the CPU"
 ON_GPU && Base.find_package(GPU_PACKAGE) === nothing &&
@@ -258,8 +260,12 @@ function state_diff(host, cpu)
     return w, same
 end
 
-# Every number up, down or kept by its last bit, in a pattern that is the same in each run.
-perturb!(U) = foreach(i -> U[i] *= 1 + eps() * (hash(i) % 3 - 1.0), eachindex(U))
+# Every number up, down or kept by one unit in the last place, in a pattern that is the same in
+# each run; a zero stays, since its neighbour is a subnormal number and no round-off.
+perturb!(U) = foreach(i -> iszero(U[i]) || (U[i] = nextfloat(U[i], Int(hash(i) % 3) - 1)), eachindex(U))
+const WAS_PERTURBED = Ref(false)   # by `run_pair`, for the comparison that comes next
+check_perturbed() = !PERTURBED || WAS_PERTURBED[] ||
+    error("--perturbed: this comparison does not go through `run_pair`, so nothing in it is perturbed")
 
 # `mk()` is built twice: one copy steps on `CPUThreads`, the other is moved to DEVICE and
 # steps there, each taking its own time step, `nsteps` steps. `after(step, cpu, dev)`, if
@@ -267,7 +273,7 @@ perturb!(U) = foreach(i -> U[i] *= 1 + eps() * (hash(i) % 3 - 1.0), eachindex(U)
 function run_pair(mk; nsteps=NAGREE, after=nothing)
     FUSE[] = FUSED                 # a throughput run before this one has set it
     cpu, twin = mk(), mk()
-    PERTURBED && perturb!(twin.U)
+    PERTURBED && (perturb!(twin.U); WAS_PERTURBED[] = true)
     dev = Honghu.on_backend(twin, DEVICE)
     tc = tg = 0.0
     for s in 1:nsteps
@@ -280,6 +286,8 @@ end
 
 # Writes an agreement record and returns whether it passes: `w` within `tol` (a NaN fails).
 function record_agreement!(test, grid, scheme, steps, same, w, tol; fields...)
+    check_perturbed()
+    WAS_PERTURBED[] = false
     record!(; test, kind="agreement", grid, scheme, steps, mzcps=nothing, bit_identical=same,
             max_rel_diff=w, tolerance=tol, fields...)
     return w <= tol

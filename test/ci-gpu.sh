@@ -97,7 +97,7 @@ case $backend in
         [[ -e /dev/kfd ]] || { echo "no AMD GPU on this machine (/dev/kfd is missing)" >&2; exit 1; }
         export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
         [[ -e $ROCM_PATH/lib/libamdhip64.so ]] ||
-            { echo "no ROCm in $ROCM_PATH (lib/libamdhip64.so is missing): set ROCM_PATH" >&2; exit 1; } ;;
+            { echo "no ROCm in $ROCM_PATH (lib/libamdhip64.so is missing): set ROCM_PATH, or pass --backend=cuda for an NVIDIA GPU" >&2; exit 1; } ;;
     cuda)
         project=test/gpu suffix=-cuda
         [[ -e /dev/nvidiactl ]] || { echo "no NVIDIA GPU on this machine (/dev/nvidiactl is missing)" >&2; exit 1; } ;;
@@ -226,6 +226,7 @@ if [[ -n $pci && -r $dev/numa_node ]]; then
     used=0
     if [[ $backend == cuda ]]; then
         used=$(nvidia-smi --id="GPU-$id" --query-gpu=memory.used --format=csv,noheader,nounits) || used=0
+        [[ $used =~ ^[0-9]+$ ]] || used=0   # "[N/A]" where the GPU shares the host's memory
     elif [[ -r $dev/mem_info_vram_used ]]; then
         used=$(($(<"$dev/mem_info_vram_used") >> 20))
     fi
@@ -285,7 +286,7 @@ for name, seconds, status in ran:
     try:
         with open(f"{out}/{name}.json", encoding="utf-8") as f:
             records = [r for r in json.load(f) if r["kind"] == "agreement"]
-        diffs = [r["max_rel_diff"] for r in records]
+        diffs = [v for r in records for k, v in r.items() if k == "max_rel_diff" or k.startswith("max_rel_diff_")]
         worst = "-" if not diffs else "not finite" if None in diffs else f"{max(diffs):.1e}"
     except FileNotFoundError:
         records, worst = [], "no records"

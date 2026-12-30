@@ -15,12 +15,13 @@ Each script must:
 - **Keep subnormals on both sides of a comparison** (`flush_subnormals = false`) wherever a run makes them: a GPU does not flush them, and a CPU that does differs from it by round-off far below any tolerance, which hides real differences.
 - **Take `--json=PATH`** anywhere among its arguments and write a JSON array of records there through `record!`, rewritten after each record, so that a crash keeps what came before.
 
-A record has `test` (the script's `<name>`, `<name>_cpu` on the CPU, `<name>_cuda` on an NVIDIA GPU, and either with `_fast` added under `--fast`, so that these never share a series), `kind`, `grid`, `scheme` and `backend` (`"amdgpu"`, `"cuda"` or `"cpu"`). Records with the same `test`, `grid` and `scheme` are compared from run to run, so keep these stable for the same case. By `kind` it also has:
+A record has `test` (the script's `<name>`, `<name>_cpu` on the CPU, `<name>_cuda` on an NVIDIA GPU, and any of them with `_fast`, `_fused` or `_perturbed` added under that flag, so that these never share a series), `kind`, `grid`, `scheme` and `backend` (`"amdgpu"`, `"cuda"` or `"cpu"`). Records with the same `test`, `grid` and `scheme` are compared from run to run, so keep these stable for the same case. By `kind` it also has:
 
 | `kind` | Field | Meaning |
 |:---|:---|:---|
 | `"agreement"`, the same steps on the device and the CPU | `bit_identical` | `a == b` of the states; reported, not required (`src/CLAUDE.md`, "On a device") |
 | | `max_rel_diff` | the largest difference over each variable's scale, `null` if not finite |
+| | `max_rel_diff_<name>` | optional: a second measure held to the same `tolerance`, by the script's exit status and by `test/ci-gpu.sh`; a number for information only takes another name |
 | | `tolerance` | the largest `max_rel_diff` accepted: `1e-10`, unless the case states a reason for another |
 | `"throughput"` | `mzcps` | million cell updates per second |
 | | `steps` | 500 by default on the GPU |

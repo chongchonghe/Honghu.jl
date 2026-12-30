@@ -324,11 +324,14 @@ julia --project=test/gpu -t 8 test/amdgpu/sedov_gpu.jl              # takes the 
 CUDA.jl compiles `a * b + c` into one fused operation, which rounds once where the CPU and
 AMDGPU.jl round twice. The agreement checks compile the kernels without it, so that they hold
 an NVIDIA GPU to the tolerances of an AMD one; the throughput runs keep it, as a user's run
-does. `--fused` compares with it: the two then agree to round-off, and where round-off
-chooses the length of a substep (`HeunEulerCooling`, `RosenbrockChem`), to the solver's
-tolerance or worse as the flow amplifies it, so a script may fail. `--perturbed`, on any
+does. `--fused` compares with it: the two then differ by round-off, which a flow can amplify
+(the low-beta MHD blasts of `boris_gpu.jl`), as can a solver whose substeps round-off chooses
+(`HeunEulerCooling`, `RosenbrockChem`), so a script may fail. `--perturbed`, on any
 machine, gives the scale to read that on: the CPU against itself, one of the two started from
 a state changed in the last bit.
+
+WSL2 does not have the device file by which `auto` finds an NVIDIA GPU: pass `--backend=cuda`
+there. `test/ci-gpu.sh` does not run on it.
 
 `test/gpu/gpu_sweep.jl` compares the three hydrodynamic sweeps alone, in each of their modes.
 

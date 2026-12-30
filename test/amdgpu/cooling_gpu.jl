@@ -23,8 +23,8 @@
 # uniform heating; at 32^3 a power law (`PowerLawCooling`, `HeunEulerCooling`) with an
 # ideal gas, PLM; and at 32x24x16 the remnant with a magnetic field (PLM, HLLD). The states (and the face field) are compared
 # variable by variable, the largest difference over the largest `|value|` of that
-# variable, and so is each cell's internal energy, over its own value; the script exits
-# non-zero when either is past `TOL`. Whether the cooling's work counts match is reported too.
+# variable, and so is each cell's internal energy, over its own value or 1e-5 of the cell's
+# total energy, whichever is larger; the script exits non-zero when either is past `TOL`. Whether the cooling's work counts match is reported too.
 # Then the remnant at `n^3` (default 256 on the GPU, 128 on the CPU) is stepped `steps`
 # times (default 500 on the GPU, 100 on the CPU) after two warm-up steps, the throughput
 # printed in Mcell-updates per second (the state must still be finite), and

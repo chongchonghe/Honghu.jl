@@ -1798,11 +1798,12 @@ opacity or a boundary) moves with the state.
 The kernels are the CPU's. On an AMD GPU a hydrodynamic or MHD state is that of a CPU run
 with `flush_subnormals = false` to the bit. On an NVIDIA GPU every operation agrees to
 round-off, since CUDA.jl fuses a multiply and an add into one, which rounds once: the state then
-differs as that of a CPU run does whose initial state changes in the last bit. On either device
-the agreement is to round-off where the device's own `exp`, `log` or `^`, reductions or atomic
-adds enter (`DualEnergy`, cooling, radiation, particles, sinks), and to the solver's tolerance where round-off decides when an iteration stops or how long a
-substep is (self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)). The FFT solver of
-self-gravity takes the device's own transforms.
+differs as that of a CPU run does whose initial state changes in the last bit, which a flow can
+amplify far beyond round-off. On an AMD GPU the agreement is to round-off where the device's own
+`exp`, `log` or `^`, reductions or atomic adds enter (`DualEnergy`, cooling, radiation, particles,
+sinks), and to the solver's tolerance where round-off decides when an iteration stops or how long
+a substep is (self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)). The FFT solver
+of self-gravity takes the device's own transforms.
 
 What a kernel cannot run is refused, by name: a user source given as a function of the
 simulation (pass a [`CellSource`](@ref)), a boundary condition of the user's own without a
