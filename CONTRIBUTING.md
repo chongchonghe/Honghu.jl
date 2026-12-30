@@ -201,7 +201,7 @@ For a change to a kernel of `src/` or `ext/`, wait for CI: a local pass does not
 ## Running the tests
 
 ```bash
-julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once
+julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once; Pkg.update() instead when Project.toml changes
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
 julia --project=. -t 4 test/runtests.jl                       # the full suite, about 16 min
 ```
