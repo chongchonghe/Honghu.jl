@@ -33,6 +33,10 @@ nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : agreement_steps(ON_GP
 # a comparison measures the flow. The case with dust agrees to 3e-13 up to step 482, and at
 # step 483 one flux jumps by 1.5e-8, on the GPU and also on the CPU against itself for one in
 # six perturbations of 1e-15 to 3e-13 of its state: round-off picks the side of a branch.
+#
+# The case with dust is solved to 1e-13. At the default 1e-9 round-off decides when a solve
+# stops, and the CPU differs from itself by 1e-10 after 100 steps when its state is perturbed
+# by 1e-15; at 1e-13 by 1.4e-13, for the same number of iterations.
 const TOL = 1e-10
 const NRAD = agreement_steps(100)
 const TEST = "radiation"
@@ -70,7 +74,7 @@ agrees = all((
     check("32x24x16", "grey wavespeed correction MHD", (32, 24, 16); wavespeed_correction=true, mhd=true),
     check("16^3", "3 groups StabilityBound flux form", 16; ng=3, limiter=StabilityBound(flux_form=true), source=heat),
     check("16^3", "3 groups OpticalDepthFit dust", 16; ng=3, limiter=OpticalDepthFit(s=1.0, p=2.0),
-          dust=BateKetoDust(coefficient=1e2)),
+          dust=BateKetoDust(coefficient=1e2), coupling=BracketedCoupling(tolerance=1e-13)),
     check("16^3", "3 groups QuokkaCoupling", 16; ng=3, coupling=QuokkaCoupling()),
     check("16^3", "3 groups MHD Boris", 16; ng=3, mhd=true, boris=GlobalBoris(3.0)),
     check("16^3", "8 groups", 16; ng=8),

@@ -90,7 +90,9 @@ properties, and the step.
   - `Egas`      : gas internal energy density at the start of the step
   - `Erad`      : group radiation energy densities at the start of the step
   - `src`       : external radiation energy added to each group over the step
-  - `work`      : the lagged `v . F` work term for each group, already times `dt`
+  - `work`      : the lagged `v . F` work term for each group, already times `dt`; with
+    a dust model per unit of [`force_scale`](@ref), because the opacity in it is the
+    dust's, at the temperature being solved for
   - `rho`, `cv` : density and *volumetric* heat capacity `d(eint)/dT`, which is
     what [`heat_capacity`](@ref) returns, so `T = E_gas / cv` directly
   - `opacity`   : the opacity law, evaluated at whatever temperature the solver
@@ -106,6 +108,15 @@ properties, and the step.
   - `dust`      : the [`AbstractDustModel`](@ref). With [`NoDust`](@ref), the
     default when it is omitted, the radiation couples to the gas; with
     [`BateKetoDust`](@ref) it couples to the dust, and `opacity` is the dust's
+  - `kinetic`   : with a dust model, the kinetic energy each group's impulse gives
+    the gas over the step, lagged and per unit of `force_scale` like `work`; the dust
+    pays it (see [`dust_energy_balance`](@ref)). Zero without dust, where the gas
+    absorbs the photons itself and the driver takes it from the gas after the solve
+  - `drag`      : with a dust model, the part of the work that comes from the terms of
+    order `v/c` in the flux, whose force is itself proportional to the opacity: per
+    unit of `force_scale` times `rho kappa`, and lagged. Zero without dust
+  - `Tstart`    : the dust temperature the search for the root starts from: that of the
+    gas, or of the previous solve in the driver's outer iteration
 
 The *law* is carried, not a frozen pair of numbers, because the coupling is
 solved by Newton's method and the exact Jacobian of an emission term whose
@@ -132,7 +143,18 @@ struct CouplingState{NG,M,T<:AbstractFloat,O<:AbstractOpacity,D<:AbstractDustMod
     Tfloor::T
     Efloor::T
     dust::D
+    kinetic::SVec{NG,T}
+    drag::SVec{NG,T}
+    Tstart::T
 end
+
+# A cell at rest, which takes no kinetic energy from the radiation, solved from the gas
+# temperature.
+CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,
+                          groups, Tfloor, Efloor, dust) where {NG,M,T,O,D} =
+    CouplingState{NG,M,T,O,D}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad,
+                              k_B, groups, Tfloor, Efloor, dust, zero(SVec{NG,T}),
+                              zero(SVec{NG,T}), max(Egas / cv, Tfloor))
 
 # Without a dust model, as every caller that predates it constructs the state.
 CouplingState{NG,M,T,O}(Egas, Erad, src, work, rho, cv, opacity, dt, c, chat, a_rad, k_B,
@@ -400,12 +422,22 @@ a Newton iteration taking 9.
     return first(_eliminate_groups(s, emis, absorp))
 end
 
+"""
+    force_scale(absorption, dt * chat) -> SVec{NG}
+
+`rho kappa_g / (1 + rho kappa_g chat_g dt)`: how the momentum a group gives the matter
+over a backward-Euler step depends on the opacity, and so the two `v . F` terms of
+[`dust_energy_balance`](@ref), which are that momentum times a velocity.
+"""
+@inline force_scale(absorp::SVec{NG,T}, cdt::SVec{NG,T}) where {NG,T} =
+    divide(absorp, mul(cdt, absorp) + one(T))
+
 # The closed-form solve of the group block from its two coefficients, written
-# once and shared by the two forms above. Returns the denominator and the
-# `dt chat` factor as well, which the derivative needs.
-@inline function _eliminate_groups(s::CouplingState{NG,M,T}, emis, absorp) where {NG,M,T}
+# once and shared by the two forms above and the dust balance. Returns the denominator
+# and the `dt chat` factor as well, which the derivative needs.
+@inline function _eliminate_groups(s::CouplingState{NG,M,T}, emis, absorp, work=s.work) where {NG,M,T}
     cdt = s.dt * s.chat
-    rad0 = s.Erad + s.src + s.work
+    rad0 = s.Erad + s.src + work
     den = SVec{NG,T}(ntuple(g -> one(T) + cdt[g] * absorp[g], Val(NG))...)
     Erad = SVec{NG,T}(ntuple(g -> (rad0[g] + cdt[g] * emis[g]) / den[g], Val(NG))...)
     return (Erad, den, cdt)
@@ -457,16 +489,27 @@ Given `Td`, everything else is closed form:
 
  1. The group block is the dust-free one with the coefficients evaluated at
     `Td`: `E_g = (rad0_g + dt chat_g emission_g(Td)) / (1 + dt chat_g
-    absorption_g(Td))`, which is `_eliminate_groups` unchanged.
+    absorption_g(Td))`, which is `_eliminate_groups` unchanged, the opacity in the work
+    `W_g` of `rad0_g` included.
  2. The gas energy follows from energy conservation, [`energy_balance`](@ref)
-    `= 0` solved for `E_gas`: the dust holds no energy, so whatever the
-    radiation gained over the step the gas lost. `T = E_gas / cv`.
+    `= 0` solved for `E_gas`, less the kinetic energy `W_k`, the sum of
+    `state.kinetic` times [`force_scale`](@ref) at `Td`, that the radiation's impulse gives the gas: the dust holds no energy, so whatever
+    the radiation and the motion gained over the step the gas lost. `T = E_gas / cv`.
  3. What is left is the gas equation,
 
-        H = (gas0 - E_gas) - dt K sqrt(T) (T - Td) ,
+        H = (E_gas^0 - E_gas) - dt K sqrt(T) (T - Td) ,
 
-    the energy the radiation took from the dust minus the energy the dust took
-    from the gas by collisions. It is zero exactly where the dust is in balance.
+    the energy the dust gave to the radiation and the motion minus the energy it
+    took from the gas by collisions. It is zero exactly where the dust is in balance.
+
+The gas's internal energy therefore changes by collisions alone. Both `v . F` terms,
+the work `W_g` in the group energies and `W_k`, are the dust's: together they are the
+Doppler shift between the radiation energy of the lab frame and what the dust absorbs
+in its own, `c rho kappa (E - 2 v . F / c^2)`, and it is the dust that absorbs. Charged
+to the gas they cool it without limit where collisions are weak. The opacity in them is
+the one at the trial `Td`, as in the emission and the absorption, so that all of them grow
+and vanish with it together. Held at an earlier temperature it does not, and where it
+rises steeply with temperature the balance has false roots, or none.
 
 Steps 1 and 2 hold for every trial `Td`, so the total energy is conserved to
 round-off at every iterate, not only at the root. `H` is written with the sign
@@ -480,12 +523,12 @@ its final bracket instead.
 """
 @inline function dust_energy_balance(s::CouplingState{NG,M,T,O,D}, Td) where {NG,M,T,O,D<:BateKetoDust}
     emis, absorp = coupling_coefficients(s, Td)
-    Erad = first(_eliminate_groups(s, emis, absorp))
-    Egas = -energy_balance(s, zero(T), Erad)
-    gas0 = s.Egas - dot(gas_scale(s), s.work)
+    force = force_scale(absorp, s.dt * s.chat)
+    Erad = first(_eliminate_groups(s, emis, absorp, mul(force, s.work + mul(absorp, s.drag))))
+    Egas = s.Egas - dot(gas_scale(s), Erad - (s.Erad + s.src)) - dot(force, s.kinetic)
     Tgas = gas_temperature_of(s, Egas)
     K = dust_gas_coefficient(s.dust, s.rho)
-    return ((gas0 - Egas) - s.dt * K * sqrt(Tgas) * (Tgas - Td), Egas, Erad)
+    return ((s.Egas - Egas) - s.dt * K * sqrt(Tgas) * (Tgas - Td), Egas, Erad)
 end
 
 """

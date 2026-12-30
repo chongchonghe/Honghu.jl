@@ -62,7 +62,8 @@ Parameters of the two-moment (M1) radiation module, grey or multigroup.
     (radiation force, work, and the comoving-frame corrections); `0` drops them,
     which is appropriate only for a static medium.
   - `tolerance`, `max_iterations`, `max_outer_iterations` : controls of the
-    implicit coupling solve (see [`radiation_source_step!`](@ref)).
+    implicit coupling solve (see [`radiation_source_step!`](@ref)). A run with dust makes
+    at least two outer iterations.
   - `wavespeed_correction = false` : scale the HLL dissipation of the radiation
     *energy* at each face by `epsilon = min(1, 1/tau)`, with `tau` the harmonic
     mean of the two cells' flux-mean optical depths across the face (Skinner et
