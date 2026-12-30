@@ -86,3 +86,15 @@ end
         @test minimum(@allocated(root(2.0)) for _ in 1:3) == 0
     end
 end
+
+@testset "the ends of a bracket the caller has evaluated are not evaluated again" begin
+    count = Ref(0)
+    f(x, p) = (count[] += 1; x^3 - p)
+    root(; kw...) = (count[] = 0;
+                     (Honghu._bracketed_root(f, 1.0, 2.0, 3.0, Brent(); abstol=1e-12, maxiters=100, kw...),
+                      count[]))
+    r, n = root()
+    rk, nk = root(flo=1.0^3 - 3.0, fhi=2.0^3 - 3.0)
+    @test rk === r             # the same points, the same root and bracket
+    @test nk == n - 2
+end
