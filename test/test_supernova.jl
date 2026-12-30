@@ -266,6 +266,18 @@ explode!(sim) = particle_feedback!(sim, sim.t, 1.0)
         @test_throws ArgumentError SNThermalOrThermalMomentum(p_term=0.0)
     end
 
+    @testset "sn_remnant: one n for every side, or one for each" begin
+        L = 64SN_PC
+        cube = P.sn_remnant(; n=12, L)[1]
+        @test cube.grid.n == (12, 12, 12)
+        @test all(cube.grid.dx .≈ L / 12)
+        # different numbers: cubic cells, L the longest side, and the star still explodes
+        sim = P.sn_remnant(; n=(10, 12, 16), L)[1]
+        @test sim.grid.n == (10, 12, 16)
+        @test all(sim.grid.dx .≈ L / 16)
+        @test sim.diag.supernovae == 1
+    end
+
     @testset "remnants against the empirical terminal momentum, and overcooling" begin
         # Sec. 4.4 of He et al. (2026) at n_H = 10, on a box of 128 pc (32^3): the composite
         # scheme within 25% of the empirical relation; heat alone radiates away
