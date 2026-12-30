@@ -115,7 +115,7 @@ A change that has to report its performance does so in one comment of its own, e
 - **Rows, progressive:** hydrodynamics alone, then one piece of physics more in each row, radiation at 1 and at 3 substeps. `test/amdgpu/physics_cost.jl` measures these rows for the checkout it runs in (`--backend=cpu` for the CPU): run it on `main` and on the branch. New physics adds its row there. Leave out the rows that the change cannot reach, but not the first.
 - **Below it:** the machine, grid, thread count and commits, and why a row became slower. Say so when the changed code does not run on a GPU, and give the CPU's numbers alone.
 
-Time `main` and the branch one after the other on an idle machine. The scripts of `test/amdgpu/` wait for each other on the GPU, but not for other programs: `amd-smi process` shows those.
+Time `main` and the branch one after the other on an idle machine. The scripts of `test/amdgpu/` wait for each other on the GPU, but not for other programs: `amd-smi process` or `nvidia-smi` shows those.
 
 **The status is READY when, on this head,** all of these hold, and WORK IN PROGRESS as soon as one does not:
 
@@ -177,7 +177,7 @@ Every push to a pull request runs these on GitHub, on x86 Linux:
 
 Honghu supports the current Julia release. When a new one is out (1.14), CI runs the suite on both until the packages that Honghu depends on work with it. Then the older one is dropped from the matrix of `.github/workflows/test.yml` and from `[compat]` in `Project.toml`, and the maintainer changes the required checks to match.
 
-A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. So does a change to the tools and scripts of `test/` that the suite does not use: `pr.py`, `pre-pr.sh`, `ci-gpu.sh`, the GPU scripts and the benchmarks. The two Julia checks then pass without running it, so auto-merge needs no force; the check "changed files" lists why the suite ran or did not. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`), and ends with a report to paste into the pull request, which also names the scripts that did not run.
+A change to documentation alone (markdown files, `docs/`, `notes/`) skips the suite, which neither builds nor reads the docs. So does a change to the tools and scripts of `test/` that the suite does not use: `pr.py`, `pre-pr.sh`, `ci-gpu.sh`, the GPU scripts and the benchmarks. The two Julia checks then pass without running it, so auto-merge needs no force; the check "changed files" lists why the suite ran or did not. CI has no GPU: for a change that reaches the device code, run `test/ci-gpu.sh` on a machine with an AMD or an NVIDIA GPU. It runs every script of `test/amdgpu/`, or the ones named (`test/ci-gpu.sh sedov gravity`), and ends with a report to paste into the pull request, which also names the scripts that did not run.
 
 Nothing has to run on your own computer first. To find a failure before you push, `test/pre-pr.sh` runs the same checks locally, at the same time where they can be:
 

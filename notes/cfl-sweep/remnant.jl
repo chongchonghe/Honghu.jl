@@ -1,5 +1,5 @@
 # The supernova remnant at 64^3 against the Courant number, at six densities. On the GPU:
-#   julia --project=test/amdgpu -t 8 notes/cfl-sweep/remnant.jl [--backend=auto|cpu|amdgpu]
+#   julia --project=test/amdgpu -t 8 notes/cfl-sweep/remnant.jl [--backend=auto|cpu|amdgpu|cuda]
 include(joinpath(@__DIR__, "..", "..", "test", "amdgpu", "common.jl"))
 const P = Honghu.Problems
 const TABLE = read_cooling_table()

@@ -1,13 +1,13 @@
 #!/usr/bin/env julia
 #
-# A blast in CGS units with the cooling table's temperature (`TabulatedEOS`) on an AMD GPU,
+# A blast in CGS units with the cooling table's temperature (`TabulatedEOS`) on a GPU,
 # or on the CPU: whole steps on the device path against `CPUThreads`, then the
 # throughput. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/tabulated_eos_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #
@@ -37,7 +37,7 @@ nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 # The agreement asked of the device, the default of `test/amdgpu/CLAUDE.md`. The kernels are
 # the CPU's, and the CPU keeps subnormals as the GPU does, so the steps have agreed to the
 # bit; a difference could only come from the device's compilation of the arithmetic
-# (fused multiply-adds), which 500 steps of a shock may grow.
+# (without fused multiply-adds, `common.jl`), which 500 steps of a shock may grow.
 const TOL = 1e-10
 const TEST = "tabulated_eos"
 const EOS = TabulatedEOS()   # the cooling table that comes with Honghu
