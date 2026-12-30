@@ -101,6 +101,32 @@ $\eta = 0.01$ covers part of the range. In the same test at Mach 300 and above e
 
 A Runge-Kutta stage can take more entropy out of a cell beside a shock than it holds. The cell then gets the entropy per unit mass it had at the start of the step. A negative density is not repaired here: the floors do that, and count it.
 
+### 2.8 Precision
+
+A GPU may do single-precision arithmetic many times faster than double: an NVIDIA RTX PRO 6000 Blackwell does 64 times as many ([StorageReview's table](https://www.storagereview.com/review/nvidia-rtx-pro-6000-workstation-gpu-review-blackwell-architecture-and-96-gb-for-pro-workflows)). The hydrodynamic step therefore runs in three precisions, chosen when the [`Simulation`](reference/simulation.qmd#Simulation) is built:
+
+| | conserved state, update, time, sources | primitive state, reconstruction, Riemann solver | speed on that GPU |
+|:---|:---|:---|---:|
+| the default | `Float64` | `Float64` | 1 |
+| mixed, `flux_precision = Float32` | `Float64` | `Float32` | 5 |
+| single, `T = Float32` | `Float32` | `Float32` | 14 |
+
+The speeds are those of AthenaK's linear wave ([Speed against AthenaK](performance.md#speed-against-athenak)). The mixed mode is the split of Kratos (Wang 2025): the fluxes are differences of order one between states that carry a truncation error far above $10^{-7}$, so single precision is enough for them, while a conserved variable gathers the round-off of every step it goes through.
+
+**What the mixed mode keeps.** The two cells of a face take the same single-precision flux, and the pressure comes from a double-precision $E - \rho v^2/2$. So mass, momentum and energy are conserved to the round-off of `Float64`, and cold gas in fast motion is no worse than in `Float64`. On a GPU the increment of a cell, $\sum_d (c\,\Delta t/\Delta x_d)(F_{d-} - F_{d+})$, is summed as an unevaluated pair of single-precision numbers (Knuth's two-sum) and only the pair is widened, which takes 2 conversions per variable for 6. The mixed mode stores the fluxes. Computing each twice, once for either cell, would be faster, but a compiler that fuses a multiplication with an addition need not do so alike in both, and a Kelvin-Helmholtz box with PPM and HLLC then lost $10^{-10}$ of its mass per step.
+
+**What single precision costs.** On shocks, contacts and instabilities the three give the same answer to about $10^{-4}$ or better ([the table](tests-hydrodynamics.md#single-and-mixed-precision)). The limits are those of a state with seven digits:
+
+- A perturbation must be well above the round-off, $6\times10^{-8}$ of the background. A sound wave of amplitude $10^{-4}$ converges to about $n = 64$; one of $10^{-6}$ is lost, and in mixed precision it stops converging at $n = 32$, because the round-off of its fluxes is a few percent of the wave. Use `Float64` for such waves.
+- The round-off of the steps adds up, so the error stops falling on a fine grid: at about $4\times10^{-5}$ for smooth advection with $10^3$ cells and $10^4$ steps.
+- Mass and energy are conserved to about $10^{-7}$ over a run of $10^3$ steps.
+- The internal energy is $E - \rho v^2/2$, with a round-off of about $10^{-7}M^2$ of itself at Mach $M$. Above Mach 100 use the mixed mode, or [`DualEnergy`](#dual-energy) up to the Mach number of 1000 that it states.
+- `Float32` spans $10^{-38}$ to $10^{38}$. Gas of $10^{-24}$ g cm$^{-3}$ in CGS units runs, but with its rates of change near the lower end: choose units in which the density, the velocity and the box are of order one.
+
+Three sums are done with more care in single precision, so that the error stays that of the round-off. The clock is a compensated (Kahan) sum: a plain one loses up to half a unit in the last place of $t$ in every step. The weights of a Runge-Kutta stage are rounded so that they add to one: $1/3$ and $2/3$ rounded on their own add to $1 + 3\times10^{-8}$, which made the mean density grow by $2.6\times10^{-4}$ over the $10^4$ steps of an advection test with SSP-RK3. And [`conserved_totals`](reference/simulation.qmd#conserved_totals) sums in double precision on the CPU.
+
+Barad (2026, arXiv:2611.05365) keeps the state as a pair of single-precision numbers, for hardware with no double precision at all. Honghu does not do this: every GPU it runs on has some.
+
 ## 3. Turbulence driving
 
 `turbulence = TurbulentDriving(...)` adds a stochastic acceleration $\mathbf a(\mathbf x, t)$ that stirs the gas towards a target velocity dispersion $\sigma_v$: the force density is $\mathbf f = \rho(\mathbf a - \bar{\mathbf a})$, and the energy gains $\mathbf f\cdot\mathbf v$, so the internal energy is untouched. The method is that of Federrath et al. (2010) as TurbGen implements it (Federrath et al. 2022), which Quokka, FLASH and AREPO run; AthenaK's driver sums Ornstein-Uhlenbeck modes the same way. It was chosen because a sum of Fourier modes is periodic on the box by construction and needs no FFT, and because its Ornstein-Uhlenbeck process correlates the forcing over a turnover time, where white-noise forcing (Alvelius 1999) changes it every step and makes the energy injected depend on the step. The pattern is TurbGen's to round-off: with the same seed and parameters a Honghu run and a Quokka run drive their gas with the same field ([Hydrodynamics test problems](tests-hydrodynamics.md#driven-turbulence)). The reference entry is [`TurbulentDriving`](reference/hydro.qmd#TurbulentDriving).
@@ -143,6 +169,7 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 
 - Ideal gas with constant $\gamma$: HLLC uses $\gamma$ as a scalar, so it does not suit a general equation of state.
 - Without [`DualEnergy`](#dual-energy), the default, the internal energy is $E - \rho v^2/2$, so in a highly supersonic flow it holds the truncation error of the kinetic energy.
+- `flux_precision = Float32` is for hydrodynamics: with MHD or `DualEnergy` it is refused. Only hydrodynamics is tested in single precision.
 - No first-order flux correction, which Quokka has; a cell that a high-order stage leaves inadmissible is floored instead.
 - Turbulence driving far above Mach 2 is not robust, whatever the time step. In a $32^3$ box driven from rest with the natural mix at $\gamma = 1.001$, starting with `amplitude = 1` and run for up to two turnover times, the default scheme needs no floor repair at Mach 2 with the default Courant number of 0.9, nor at Mach 3 with `cfl = 0.4` (9 repairs at 0.9). At Mach 5 to 50 every run, with PPM or PLM and at 0.4 or 0.9, needed 100 floor repairs or more or became non-finite. Check `nrepaired(sim)`.
 - A uniform Cartesian grid on one shared-memory node: no adaptive mesh refinement and no MPI.
@@ -163,4 +190,5 @@ The mode sum costs 33 flops per mode and cell, and a shell from $k = 2$ to 3 has
 - Ryu, D., Ostriker, J. P., Kang, H. & Cen, R. 1993, ApJ, 414, 1.
 - Shu, C.-W. & Osher, S. 1988, J. Comput. Phys., 77, 439.
 - Toro, E. F. 2009, Riemann Solvers and Numerical Methods for Fluid Dynamics (Springer).
+- Wang, L. 2025, Kratos, a GPU code for fluid simulations, arXiv:2501.02317.
 - Wibking, B. D. & Krumholz, M. R. 2022, MNRAS, 512, 1430.

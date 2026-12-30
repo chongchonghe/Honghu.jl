@@ -73,7 +73,9 @@ throughput at `n^3` (default 256).
 `linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
 (PLM with the van Leer limiter, LLF, SSP-RK2), the GPU rows of the AthenaK table in
 `docs/performance.md`; each grid is `nx,ny,nz`, by default 128^3 and, on the GPU,
-512x256x256. Both the comparison and the last grid run again with `DualEnergy`.
+512x256x256. Both the comparison and the last grid run again with `DualEnergy`, and both
+grids in single precision (`T = Float32`) and in mixed precision (`flux_precision = Float32`),
+which must also conserve mass and energy to round-off with PPM and HLLC.
 With `--mhd` it runs the MHD wave (LLFMHD, constrained transport), and checks the
 face-centred field against the CPU's as well, on two more cases: PPM with HLLD, and a
 blast with outflow boundaries, whose ghost faces are integrated outward:
@@ -344,4 +346,6 @@ there. `test/ci-gpu.sh` does not run on it.
 the Riemann kernels of the sweeps along x, y and z. KernelAbstractions' own choice, a
 row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5), and as much slower on an MI210 (51.6 ms against
 38.8). `notes/amdgpu-performance.md` has the scans, made on the MI250X.
-No box has been measured on an NVIDIA GPU, where the scripts leave the choice to KernelAbstractions.
+`Honghu.BLACKWELL_WORKGROUPS`, `(32, 4, 4)` for every kernel, is the box measured best on an NVIDIA
+RTX PRO 6000 Blackwell, for the linear wave in single precision; the scripts take it on every
+NVIDIA GPU.

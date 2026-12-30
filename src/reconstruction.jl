@@ -226,7 +226,7 @@ five-point stencil of cell averages.
     # (3) monotonicity correction, C&W eq. (1.10)
     dqm = qc - am
     dqp = ap - qc
-    if dqp * dqm <= zero(T)
+    if _opposite(dqp, dqm)
         # local extremum: fall back to an MC-limited line (Balsara 2017)
         dq0 = limit(MonotonizedCentral(), qc - qm, qp - qc) / 2
         am = qc - dq0

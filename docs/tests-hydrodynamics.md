@@ -252,13 +252,58 @@ The price shows where there are shocks. The first table has Sod's tube (section 
 
 The front is where the density has fallen halfway from its peak to the 1 ahead, interpolated between cells. The changes with the total energy only are the round-off of the sum over the cells. The energy lost by the blast grows with the resolution and does not converge away: the cold cell ahead of the shock gives up the first heat it receives, a fraction of the energy behind, in every shell the shock crosses. The shock radius goes as the fifth root of the energy, so the front with the default threshold is only 0.5% behind.
 
-## 8. What the unit tests check
+## 8. Single and mixed precision
+
+The problems of sections 1 to 5 and Toro's shock tubes in the three [precisions](hydrodynamics.md#precision) of the hydrodynamic step: `Float64`, mixed (`flux_precision = Float32`: the conserved state in `Float64`, the reconstruction and the Riemann solver in `Float32`) and single (`T = Float32`).
+
+| Setup | |
+|:---|:---|
+| Physics | hydrodynamics, HLLC, PPM, SSP-RK2 (SSP-RK3 for the advection) |
+| Domain, initial and boundary conditions | those of sections 1 to 5; Toro's (2009, table 4.1) tests 2 to 5 on $[0, 1]$ with 200 cells and outflow boundaries |
+| Evolution | the default Courant number, and 0.4 for the sound wave |
+| Reference | the exact solutions; for the largest difference in the Sedov blast, the run in `Float64` |
+| Run | any of the problems with `T = Float32` or `flux_precision = Float32`, such as `sod_shock_tube(n = 256, T = Float32)` |
+
+| problem | `Float64` | mixed | single |
+|:---|---:|---:|---:|
+| Sod, 256 cells, $L_1$ error of $\rho$ | $1.3828\times10^{-3}$ | $1.3829\times10^{-3}$ | $1.3828\times10^{-3}$ |
+| Sod, 4096 cells, $L_1$ error of $\rho$ | $1.2163\times10^{-4}$ | $1.2155\times10^{-4}$ | $1.2164\times10^{-4}$ |
+| Toro 2 (123), 200 cells, $L_1$ error of $\rho$ | $4.3602\times10^{-3}$ | $4.3603\times10^{-3}$ | $4.3602\times10^{-3}$ |
+| Toro 3 (blast), 200 cells, $L_1$ error of $\rho$ | $5.9973\times10^{-2}$ | $5.9973\times10^{-2}$ | $5.9973\times10^{-2}$ |
+| Toro 4 (blast), 200 cells, $L_1$ error of $\rho$ | $5.3185\times10^{-2}$ | $5.3185\times10^{-2}$ | $5.3185\times10^{-2}$ |
+| Toro 5 (collision), 200 cells, $L_1$ error of $\rho$ | $1.8360\times10^{-1}$ | $1.8361\times10^{-1}$ | $1.8360\times10^{-1}$ |
+| Kelvin-Helmholtz, $128^2$, change of mass and energy | $1.4\times10^{-14}$ | $1.8\times10^{-14}$ | $1.2\times10^{-7}$ |
+| Sedov blast, $96^3$, change of mass and energy | $9.5\times10^{-14}$ | $8.0\times10^{-14}$ | $1.9\times10^{-8}$ |
+| Sedov blast, shock radius over the exact one | 1.0040 | 1.0040 | 1.0040 |
+| Sedov blast, largest difference of $\rho$ over its peak |  | $6.0\times10^{-5}$ | $3.6\times10^{-5}$ |
+
+No run has a floor repair. With discontinuities in the flow the errors agree to 0.1%, and the conservation of the mixed runs is that of `Float64`. The figure shows where single precision ends.
+
+![The error against resolution in the three precisions: a density wave carried once across the box, and the 3D sound wave of section 5 at two amplitudes.](figures/precision.png)
+
+| problem, $n$ | `Float64` | mixed | single |
+|:---|---:|---:|---:|
+| Smooth advection, 16 | $2.431\times10^{-2}$ | $2.431\times10^{-2}$ | $2.431\times10^{-2}$ |
+| Smooth advection, 64 | $1.307\times10^{-3}$ | $1.307\times10^{-3}$ | $1.307\times10^{-3}$ |
+| Smooth advection, 256 | $6.186\times10^{-5}$ | $6.186\times10^{-5}$ | $6.257\times10^{-5}$ |
+| Smooth advection, 1024 | $2.635\times10^{-6}$ | $4.257\times10^{-6}$ | $3.949\times10^{-5}$ |
+| Sound wave, $A = 10^{-4}$, 16 | $1.542\times10^{-1}$ | $1.540\times10^{-1}$ | $1.544\times10^{-1}$ |
+| Sound wave, $A = 10^{-4}$, 32 | $4.304\times10^{-2}$ | $4.270\times10^{-2}$ | $4.809\times10^{-2}$ |
+| Sound wave, $A = 10^{-4}$, 64 | $1.226\times10^{-2}$ | $1.408\times10^{-2}$ | $1.899\times10^{-2}$ |
+| Sound wave, $A = 10^{-6}$, 16 | $1.542\times10^{-1}$ | $2.124\times10^{-1}$ | $6.379\times10^{-1}$ |
+| Sound wave, $A = 10^{-6}$, 32 | $4.319\times10^{-2}$ | $2.014\times10^{-1}$ | 1.213 |
+| Sound wave, $A = 10^{-6}$, 64 | $1.219\times10^{-2}$ | $3.391\times10^{-1}$ | 1.804 |
+
+The density wave converges in single precision until the round-off gathered over the run, $4\times10^{-5}$, exceeds the truncation error, beyond 256 cells. The sound wave of amplitude $10^{-4}$, the amplitude at which Kratos measures its mixed precision (Wang 2025, arXiv:2501.02317), converges to $n = 64$, with an error there 1.5 times that of `Float64`. A wave of $10^{-6}$ is only 8 to 17 units in the last place of the density: single precision loses it, and in mixed precision, whose fluxes are rounded, its error stays at 0.2 and above.
+
+## 9. What the unit tests check
 
 The unit tests check:
 
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
 - second-order convergence of the 3D linear sound wave of section 5 with the default scheme at a Courant number of 0.4, from $n = 16$ to 32, its error at the default 0.9, and in 1D its convergence at the default 0.3, all without floor repairs;
 - the default Courant number in gas moving along an axis at Mach 30 and 100, with and without a magnetic field: a sound wave with noise does not grow over 500 steps, and at 1.1 it does;
+- in single and in mixed precision: Toro's five shock tubes with the tolerances of `Float64`, the same bits along $x$, $y$ and $z$, a uniform flow kept to the bit, the conservation of a Kelvin-Helmholtz box ($10^{-6}$ in single, $10^{-12}$ in mixed) on the CPU and on the device path, the Sedov blast against `Float64`, the convergence of a sound wave of amplitude $10^{-4}$, the clock and the mean density over $10^3$ steps and more, and a shock tube of interstellar gas in CGS units;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
 - conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$;
 - the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, an amplitude factor and its adjustment to a given dispersion, to $10^{-14}$ of the field (measured $8\times10^{-16}$);

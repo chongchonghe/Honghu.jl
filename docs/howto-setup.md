@@ -43,6 +43,19 @@ sim = Simulation(n = (128, 64, 1), xlo = (0.0, 0.0, 0.0), xhi = (2.0, 1.0, 1.0),
 
 `flattening = true` drops a cell's reconstruction toward first order where it sits in a strong, steep, converging pressure jump, as Quokka always does. It is off by default so that earlier results stay the same; turn it on for strong shocks with PLM or PPM, and to compare with Quokka. It runs on a GPU too (`Honghu.on_backend`), where the Riemann kernel flattens the interface states as it reads them.
 
+### Single precision, for speed on a GPU
+
+A run in single precision is several times as fast on a GPU with few double-precision units, such as an NVIDIA RTX or GeForce card. `T = Float32` puts the whole hydrodynamic run in single precision; `flux_precision = Float32` keeps the conserved state in double precision and computes only the fluxes in single, which conserves mass and energy as `Float64` does:
+
+```julia
+using Honghu
+fast, tmax = Honghu.Problems.sedov_blast(n = 64, T = Float32)                  # single precision
+safe, tmax = Honghu.Problems.sedov_blast(n = 64, flux_precision = Float32)     # mixed precision
+run!(fast; tmax)
+```
+
+Take single precision for shocks, instabilities and turbulence at moderate Mach numbers; mixed precision for long runs, for gas above about Mach 100, and where the energy budget matters; and `Float64` for waves weaker than about $10^{-4}$ of the background, and with MHD, radiation or chemistry. Choose units in which the density, the velocity and the box are of order one, since `Float32` ends at $10^{\pm38}$. [Precision](hydrodynamics.md#precision) has the reasons and [the results](tests-hydrodynamics.md#single-and-mixed-precision) of both. On a CPU neither is meant to be faster.
+
 ### Cold gas in fast motion
 
 Where the kinetic or the magnetic energy is far above the internal energy (a Mach number above about 100, or a plasma $\beta$ below about $10^{-4}$, an estimate from the same ratio of energies), turn on the [dual energy formalism](hydrodynamics.md#dual-energy), for hydrodynamics or MHD:

@@ -547,6 +547,18 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `max_radiation_substeps = 10` : if the hydro step would need more radiation
     substeps than this, the hydro step is shortened instead.
 
+# Precision
+  - `T = Float64` : the precision of the whole run. `T = Float32` runs the hydrodynamics in
+    single precision, 14 times as fast on an NVIDIA RTX PRO 6000 Blackwell, which has few
+    double-precision units. The state then holds seven digits: a perturbation well above
+    `1e-6` of the background, and a conservation of mass and energy to about `1e-7`.
+  - `flux_precision = T` : the precision of the primitive state, the reconstruction and the
+    Riemann solves. `flux_precision = Float32` with `T = Float64` keeps the conserved
+    state, its update, the time and the sources in double precision, so mass, momentum and
+    energy are conserved as in a run in `Float64`, at 5 times its speed on that GPU. For
+    hydrodynamics without `mhd` and `dual_energy`. The Hydrodynamics page, "Precision",
+    says what each costs in accuracy.
+
 # Parallel performance
   - `tile = :auto` : a tuple `(b1, b2, b3)` makes the hydrodynamic sweeps run
     one box of cells at a time, with the interface states and fluxes of a box in
