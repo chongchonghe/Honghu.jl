@@ -78,14 +78,17 @@ end
     # a select, not a branch: the quotient of a slope that is not taken is never used
     ifelse(p <= zero(T), zero(T), _div(T(2) * p, dL + dR))
 end
-# `2 dL dR / (dL + dR)` as `(s / 2)(1 - q^2)`, with `s` the sum and `q` the difference over the sum:
-# in single precision the product can underflow (`_opposite`). `|q| < 1` where the signs agree, and
-# only there; 0/0 is NaN and fails the test. A reflection of the stencil changes the signs of `s` and
-# `q` and nothing else, so the slope keeps its bits, with fused multiply-adds too.
+# In single precision the product can underflow (`_opposite`), so it is that of the two differences
+# over their sum, which lies in (0, 1/4] where the signs agree and only there. The bound of 1 drops the
+# infinity of a sum so small that its inverse overflows, and 0/0 is NaN and fails the test. A
+# reflection of the stencil swaps the two factors and changes the sign of the sum, so the slope keeps
+# its bits. `(s / 2)(1 - q^2)`, with `q` the difference over the sum, is cheaper, but cancels where the
+# differences are unequal: beside a dense cell a thin one could get a negative edge.
 @inline function limit(::VanLeer, dL::Float32, dR::Float32)
     s = dL + dR
-    q = _div(dL - dR, s)
-    ifelse(abs(q) < 1, 0.5f0 * s * (1 - q * q), 0.0f0)
+    r = _div(1.0f0, s)
+    p = (dL * r) * (dR * r)
+    ifelse((p > 0) & (p < 1), 2 * s * p, 0.0f0)
 end
 
 @inline function limit(lim::Sweby, dL::T, dR::T) where {T}

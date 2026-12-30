@@ -109,7 +109,7 @@ A GPU may do single-precision arithmetic many times faster than double: an NVIDI
 |:---|:---|:---|---:|
 | the default | `Float64` | `Float64` | 1 |
 | mixed, `flux_precision = Float32` | `Float64` | `Float32` | 5 |
-| single, `T = Float32` | `Float32` | `Float32` | 14 |
+| single, `T = Float32` | `Float32` | `Float32` | 13 |
 
 The speeds are those of AthenaK's linear wave ([Speed against AthenaK](performance.md#speed-against-athenak)). The mixed mode is the split of Kratos (Wang 2025): the fluxes are differences of order one between states that carry a truncation error far above $10^{-7}$, so single precision is enough for them, while a conserved variable gathers the round-off of every step it goes through.
 

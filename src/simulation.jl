@@ -549,7 +549,7 @@ A three-dimensional (radiation-)hydrodynamics simulation.
 
 # Precision
   - `T = Float64` : the precision of the whole run. `T = Float32` runs the hydrodynamics in
-    single precision, 14 times as fast on an NVIDIA RTX PRO 6000 Blackwell, which has few
+    single precision, 13 times as fast on an NVIDIA RTX PRO 6000 Blackwell, which has few
     double-precision units. The state then holds seven digits: a perturbation well above
     `1e-6` of the background, and a conservation of mass and energy to about `1e-7`.
   - `flux_precision = T` : the precision of the primitive state, the reconstruction and the

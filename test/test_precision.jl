@@ -179,17 +179,19 @@ end
 
 @testset "the van Leer slope in single precision" begin
     # A reflection of the stencil swaps the differences and their signs, and the slope changes sign,
-    # to the bit; and it is the slope of Float64 to the round-off of the sum of the two, at any scale.
+    # to the bit. It is the slope of Float64 to round-off, at any scale and for any ratio of the two:
+    # an error of the round-off of the larger one could make the edge of a thin cell negative.
     rng = Random.Xoshiro(7)
     lim = VanLeer()
     ok = map(1:10^4) do _
-        a, b = randn(rng, Float32) * 10.0f0^rand(rng, -25:5), randn(rng, Float32)
-        b *= abs(a) * 10.0f0^rand(rng, -3:3)
+        a, b = randn(rng, Float32) * 10.0f0^rand(rng, -20:5), randn(rng, Float32)
+        b *= abs(a) * 10.0f0^rand(rng, -9:9)
         s, d = Honghu.limit(lim, a, b), Honghu.limit(lim, Float64(a), Float64(b))
-        s == -Honghu.limit(lim, -b, -a), abs(s - d) <= 1e-6 * abs(Float64(a) + Float64(b)) + 1e-6 * abs(d)
+        s == -Honghu.limit(lim, -b, -a), isapprox(s, d; rtol=1e-6)
     end
     @test all(first, ok) && all(last, ok)
     @test Honghu.limit(lim, 0.0f0, 0.0f0) === 0.0f0 && Honghu.limit(lim, 1.0f0, 0.0f0) === 0.0f0
+    @test Honghu.limit(lim, 1.0f-40, 1.0f-40) in (0.0f0, 1.0f-40)      # no infinity from the inverse
 end
 
 @testset "the device path in $name precision" for (name, kw) in PRECISIONS
