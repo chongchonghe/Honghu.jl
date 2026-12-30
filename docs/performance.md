@@ -131,9 +131,24 @@ An NVIDIA GPU runs every module too, with `using CUDA` in the place of `AMDGPU`:
 ```julia
 using Honghu, CUDA, KernelAbstractions
 sim, tend = Honghu.Problems.sedov_blast(n = 128)
-gpu = Honghu.on_backend(sim, Honghu.KABackend(CUDABackend()))
+gpu = Honghu.on_backend(sim, Honghu.KABackend(CUDABackend(); Honghu.NVIDIA_WORKGROUPS...))
 run!(gpu; tmax = tend)
 ```
+
+`NVIDIA_WORKGROUPS` sets how many cells a workgroup takes along each direction. It changes the speed and not the state, and without it KernelAbstractions takes rows along $x$. The time the kernels of one step take on the GPU, in ms, at $256^3$ with SSP-RK2 (hydrodynamics: the Sedov blast with PPM and HLLC; MHD: AthenaK's linear wave with PLM and LLFMHD), one run of ten steps for each box:
+
+| Workgroup | H200, hydrodynamics | H200, MHD | A100, hydrodynamics | A100, MHD |
+|:---|---:|---:|---:|---:|
+| KernelAbstractions' own | 21.4 | 31.5 | 41.5 | 60.3 |
+| `MI250X_WORKGROUPS` | 18.9 | 26.8 | 41.2 | 48.2 |
+| (32, 2, 4) | 18.1 | 26.8 | 38.7 | 47.5 |
+| (32, 4, 2) | 18.1 | 26.7 | 39.0 | 46.3 |
+| (16, 4, 4) | 18.3 | 26.6 | 39.3 | 48.1 |
+| (64, 2, 2) | 18.5 | 28.1 | 39.2 | 48.1 |
+| (16, 8, 2) | 18.3 | 26.6 | 40.2 | 46.9 |
+| (16, 2, 8) | 18.5 | 26.7 | 39.3 | 49.5 |
+| (64, 4, 1) | 18.6 | 24.7 | 38.2 | 49.0 |
+| (32, 8, 1), `NVIDIA_WORKGROUPS` | 18.2 | 23.8 | 37.6 | 48.1 |
 
 CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU and AMDGPU.jl round twice, so on an NVIDIA GPU no state is the CPU's to the bit. The scripts of `test/amdgpu/` compile their comparisons without it, and then hold an NVIDIA GPU to the tolerances of an AMD one. A run of yours has it, and differs from the CPU's by round-off in every operation. Where the flow or a solver amplifies round-off, the states end up much further apart, as two CPU runs do whose initial gas states differ in the last bit: after 500 steps of these cases of the scripts, where the table gives no other number, the largest difference over each variable's scale is
 

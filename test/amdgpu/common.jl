@@ -141,8 +141,8 @@ end
 const GPU_LOCK = ON_GPU && !haskey(ENV, "HONGHU_GPU_LOCKED") ? lock_gpu() : nothing   # open until the end
 
 # The backend the agreement check runs against `CPUThreads`.
-# KernelAbstractions chooses the workgroups on NVIDIA, where no other box has been measured.
-const DEVICE = ON_CUDA ? Honghu.KABackend(Main.CUDA.CUDABackend()) :
+# Each vendor's GPU gets the workgroup boxes measured best on it.
+const DEVICE = ON_CUDA ? Honghu.KABackend(Main.CUDA.CUDABackend(); Honghu.NVIDIA_WORKGROUPS...) :
                ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
                PERTURBED ? Honghu.CPUThreads() : Honghu.KABackend(KernelAbstractions.CPU())
 const DEVICE_LABEL = ON_GPU ? "GPU" : PERTURBED ? "perturbed CPU" : "KernelAbstractions CPU"
