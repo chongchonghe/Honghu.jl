@@ -1153,7 +1153,7 @@ _fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
 # that is in single precision throughout. A state in double precision keeps the pass that
 # converts it once per cell, which the stage would repeat for every cell of its stencil.
 _stages_from_state(sim::Simulation{T}) where {T} =
-    T === Float32 && _fuses_rhs(sim) && _recomputes_fluxes(sim.hw.backend, sim.hw.prim) &&
+    T === Float32 && _fuses_rhs(sim) && _recomputes_fluxes(sim.hw.backend, sim.hw.prim, T) &&
     sim.nscalars == 0 && sim.hw.chi === nothing && !has_dual_energy(sim) && any(sim.grid.active)
 
 """

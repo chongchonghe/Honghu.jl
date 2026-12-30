@@ -348,21 +348,26 @@ function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
                            g::CartesianGrid{T}, nvar::Int, nscalars::Int, update,
                            backend::AbstractBackend, chi=nothing) where {T}
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
-    if _recomputes_fluxes(backend, prim) && eltype(prim) !== T && update !== nothing
-        # fluxes narrower than the state: the update in few operations of the state's precision
-        a, U0, b, U, c, target = update
-        w = map(x -> eltype(prim)(c * x), invdx)
-        launch!(backend, interior_box(g), _narrow_flux_stage_cell!, target, a, U0, b, U, prim,
-                recon, eos, solver, eltype(prim)(adiabatic_index(eos)), w, Val(g.active[1]),
-                Val(g.active[2]), Val(g.active[3]), Val(nscalars), chi)
-        return nothing
-    elseif _recomputes_fluxes(backend, prim)
+    if _recomputes_fluxes(backend, prim, T)
         launch!(backend, interior_box(g), _flux_stage_cell!, dU, prim, recon, eos, solver,
                 eltype(prim)(adiabatic_index(eos)), invdx, Val(g.active[1]), Val(g.active[2]),
                 Val(g.active[3]), Val(nscalars), update, chi)
         return nothing
     end
-    _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g, nscalars, backend, chi)
+    if eltype(prim) === T || update === nothing
+        _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g, nscalars, backend, chi)
+    else
+        # fluxes narrower than the state: the update in few operations of the state's precision
+        a, U0, b, U, c, target = update
+        launch!(backend, ntuple(d -> g.lo[d]:(g.hi[d] + g.active[d]), Val(3)), _hydro_flux3_cell!,
+                fluxes[1], fluxes[2], fluxes[3], prim, recon, eos, solver,
+                eltype(prim)(adiabatic_index(eos)), g.hi, Val(g.active[1]), Val(g.active[2]),
+                Val(g.active[3]), Val(nscalars), chi)
+        launch!(backend, interior_box(g), _narrow_divergence3_cell!, target, a, U0, b, U,
+                fluxes[1], fluxes[2], fluxes[3], map(x -> eltype(prim)(c * x), invdx),
+                Val(g.active[1]), Val(g.active[2]), Val(g.active[3]), _val(nvar))
+        return nothing
+    end
     launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
             _val(nvar), update)
@@ -370,11 +375,14 @@ function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
 end
 
 # Whether a stage computes the fluxes of a cell's faces inside its update, each face twice,
-# rather than store them: on a device whose sweeps are in single precision. There the
-# arithmetic costs little and the thirty numbers per cell that the face arrays write and read
-# back are most of the memory traffic of a stage.
-_recomputes_fluxes(::AbstractBackend, prim) = false
-_recomputes_fluxes(::KABackend, prim::AbstractArray{Float32}) = true
+# rather than store them: on a device in single precision. There the arithmetic costs little and
+# the thirty numbers per cell that the face arrays write and read back are most of the memory
+# traffic of a stage. The two evaluations of a face can differ in the last bit, because a
+# compiler that fuses multiply-adds (CUDA.jl's) need not fuse both alike: that is the round-off
+# of a single-precision state, but not of a state in double precision, which keeps its exact
+# conservation by storing the fluxes.
+_recomputes_fluxes(::AbstractBackend, prim, ::Type) = false
+_recomputes_fluxes(::KABackend, prim::AbstractArray{Float32}, ::Type{Float32}) = true
 
 # A stage in one kernel: the fluxes of the cell's faces, their divergence and the update, with
 # the arithmetic of `_hydro_flux_cell!` (or `_hydro_scalar_flux_cell!`) and `_divergence3_cell!`.
@@ -387,36 +395,52 @@ _recomputes_fluxes(::KABackend, prim::AbstractArray{Float32}) = true
     return nothing
 end
 
-# The same stage with a state in a wider precision than the fluxes (`flux_precision`). A state in
-# double precision keeps the round-off of the step from accumulating, but a GPU with few
-# double-precision units would spend most of the stage on widening six fluxes per row. So the
-# increment is formed in the narrow precision as an unevaluated sum of two numbers: `w F` of
+# The fluxes of the low faces of a cell along the three directions in one kernel, which reads the
+# primitive state once for the three: in single precision a pass is bound by memory traffic. The
+# box is the interior and one more cell along each active direction, `hi` the last interior cell.
+@inline function _hydro_flux3_cell!(i, j, k, f1, f2, f3, prim, recon, eos, solver, gam, hi, a1::Val,
+                                    a2::Val, a3::Val, ns::Val, chi)
+    x, y, z = i <= hi[1], j <= hi[2], k <= hi[3]
+    (y & z) && _store_face!(a1, f1, Val(1), a2, a3, i, j, k, prim, recon, eos, solver, gam, ns, chi)
+    (x & z) && _store_face!(a2, f2, Val(2), a3, a1, i, j, k, prim, recon, eos, solver, gam, ns, chi)
+    (x & y) && _store_face!(a3, f3, Val(3), a1, a2, i, j, k, prim, recon, eos, solver, gam, ns, chi)
+    return nothing
+end
+
+@inline _store_face!(::Val{false}, f, ::Val, t1, t2, i, j, k, args::Vararg{Any,N}) where {N} = nothing
+@inline function _store_face!(::Val{true}, f, ::Val{D}, ::Val{A1}, ::Val{A2}, i, j, k, prim, recon,
+                              eos, solver, gam, ns::Val, chi) where {D,A1,A2}
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
+    _store_rows!(f, _face_flux_rows(i, j, k, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns), i, j, k)
+    return nothing
+end
+
+# `_divergence3_cell!` with a state in a wider precision than the fluxes (`flux_precision`). A
+# state in double precision keeps the round-off of the steps from accumulating, but a GPU with
+# few double-precision units would spend most of the update on widening six fluxes per row. So
+# the increment is formed in the narrow precision as an unevaluated sum of two numbers: `w F` of
 # each face, `w = c dt / dx` (rounded once, so that the two cells of a face add and subtract the
 # same number), summed without error but for the rounding of the second number, `eps^2` of the
 # fluxes. Only that pair is widened, and the grid conserves to the round-off of the state.
-@inline function _narrow_flux_stage_cell!(i, j, k, target, a, U0, b, U, prim, recon, eos, solver,
-                                          gam, w, a1::Val, a2::Val, a3::Val, ns::Val{NS}, chi) where {NS}
-    nv = Val(NHYDRO + NS)
-    z = zero(gam)
-    s = ntuple(_ -> (z, z), nv)
-    s = _add_faces(a1, s, Val(1), a2, a3, i, j, k, prim, recon, eos, solver, gam, w, ns, chi)
-    s = _add_faces(a2, s, Val(2), a3, a1, i, j, k, prim, recon, eos, solver, gam, w, ns, chi)
-    s = _add_faces(a3, s, Val(3), a1, a2, i, j, k, prim, recon, eos, solver, gam, w, ns, chi)
+@inline function _narrow_divergence3_cell!(i, j, k, target, a, U0, b, U, f1, f2, f3, w, a1::Val,
+                                           a2::Val, a3::Val, nv::Val)
+    z = zero(w[1])
+    s = _map_rows(_ -> (z, z), _load_rows(U, nv, i, j, k))
+    s = _add_faces(a1, s, f1, Val(1), w, nv, i, j, k)
+    s = _add_faces(a2, s, f2, Val(2), w, nv, i, j, k)
+    s = _add_faces(a3, s, f3, Val(3), w, nv, i, j, k)
     v = _map_rows((x0, x1, d) -> a * x0 + b * x1 + (oftype(x1, d[1]) + oftype(x1, d[2])),
                   _load_rows(U0, nv, i, j, k), _load_rows(U, nv, i, j, k), s)
     _store_rows!(target, v, i, j, k)
     return nothing
 end
 
-@inline _add_faces(::Val{false}, s, ::Val, t1, t2, i, j, k, args::Vararg{Any,N}) where {N} = s
-@inline function _add_faces(::Val{true}, s, ::Val{D}, ::Val{A1}, ::Val{A2}, i, j, k, prim, recon,
-                            eos, solver, gam, w, ns::Val, chi) where {D,A1,A2}
+@inline _add_faces(::Val{false}, s, f, ::Val, w, nv, i, j, k) = s
+@inline function _add_faces(::Val{true}, s, f, ::Val{D}, w, nv, i, j, k) where {D}
     e1, e2, e3 = _shift(Val(D))
-    qL = FaceStates{:L}(prim, recon, Val(D), chi)
-    qR = FaceStates{:R}(prim, recon, Val(D), chi)
-    fp = _face_flux_rows(i + e1, j + e2, k + e3, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns)
-    fm = _face_flux_rows(i, j, k, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns)
-    return _map_rows((x, p, m) -> _add_pair(_add_pair(x, w[D], m), -w[D], p), s, fp, fm)
+    return _map_rows((x, p, m) -> _add_pair(_add_pair(x, w[D], m), -w[D], p), s,
+                     _load_rows(f, nv, i + e1, j + e2, k + e3), _load_rows(f, nv, i, j, k))
 end
 
 # `(h, l) + w f`, the product rounded and the sum not. The product is an explicit `fma`: a compiler
