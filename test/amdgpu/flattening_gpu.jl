@@ -16,9 +16,10 @@
 # variable, the largest difference over the largest `|value|` of that variable: the 64^3
 # Sedov blast with PPM and with PLM, and an MHD blast with outflow boundaries (32x24x16,
 # PPM of the specific internal energy, HLLD), the settings of the Boris tests and of
-# Quokka, and a 64^3 blast with two mass scalars. On the CPU the sweep flattens the face
-# states in a pass of its own (`_flatten_cell!`); on a device the Riemann kernel flattens
-# them as it reads them (`FaceStates` with `chi`), with the same arithmetic. The agreement
+# Quokka, and a 64^3 blast with two mass scalars. Without a field the CPU
+# flattens the face states in a pass of its own (`_flatten_cell!`); on a device, and with
+# MHD on the CPU too, the Riemann kernel flattens them as it reads them (`FaceStates` with
+# `chi`), with the same arithmetic. The agreement
 # runs set `flush_subnormals = false`: flattening makes subnormal numbers ahead of the
 # blast, which the CPU flushes to zero by default and a device keeps, a difference of
 # 1e-240 of the scale after 500 steps that says nothing of the device's arithmetic;

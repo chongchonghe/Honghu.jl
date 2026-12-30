@@ -397,6 +397,23 @@ end
                 Honghu._divergence3_cell!(i, 1, 1, dU, args3..., (0.25, U0, 0.75, Us, 0.4), rA)
             end
             @test Ul == Us
+            rA === nothing && continue
+            # against the stage without a correction: the same bits in the rows of the mass
+            # scalars, and in every row where rho_A = 0. Where it is not, the stage combines
+            # (rho + rho_A) u, to round-off.
+            Ui = copy(U)
+            Honghu.launch!(Honghu.CPUThreads(), box, Honghu._divergence3_cell!, dU, args3...,
+                           (0.25, U0, 0.75, Ui, 0.4), nothing)
+            @test Ul[6:end, :, :, :] == Ui[6:end, :, :, :]
+            @test Ul[:, 1:2:n, :, :] == Ui[:, 1:2:n, :, :]
+            @test Ul[:, 2:2:n, :, :] != Ui[:, 2:2:n, :, :]
+            for i in 2:2:n, m in 2:4
+                A = rA[1, i, 1, 1]
+                q(W) = W[m, i, 1, 1] * (1 + A / W[1, i, 1, 1])
+                d = -(0.3 * (f1[m, i+1, 1, 1] - f1[m, i, 1, 1]) + 0.2 * (f2[m, i, 2, 1] - f2[m, i, 1, 1]) +
+                      0.1 * (f3[m, i, 1, 2] - f3[m, i, 1, 1]))
+                @test q(Ul) ≈ 0.25 * q(U0) + 0.75 * q(U) + 0.4 * d rtol = 1e-12
+            end
         end
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), rhoA) == 0
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), nothing) == 0

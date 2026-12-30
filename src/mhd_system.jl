@@ -234,8 +234,9 @@ end
 # its own face arrays, then one update that takes the divergence along all three and the
 # Runge-Kutta stage, as `_fused_hydro_rhs!` does for the hydrodynamics of a device. The
 # Riemann kernel reconstructs, and flattens the gas, as it reads (`FaceStates`): each edge is
-# computed twice, which costs a few percent on one core, but no interface state goes through
-# memory, whose bandwidth limits the step on many threads and on a GPU.
+# computed twice, which on one thread costs a few percent with PLM and about 16% with PPM, but
+# no interface state goes through memory, whose bandwidth limits the step on many threads and
+# on a GPU.
 function _fused_mhd_rhs!(dU, sim, fluxes::NTuple{3,Any}, update)
     g, hw = sim.grid, sim.hw
     T = eltype(g)

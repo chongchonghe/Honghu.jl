@@ -182,3 +182,32 @@ end
     @test Honghu.enforce_scalar_floors!(U, s.grid, 2, true) == 0
     @test U[6, i+2, 1, 1] == 0 && U[7, i+2, 1, 1] == 0
 end
+
+@testset "the scalar fluxes of MHD equal those from stored interface states" begin
+    # MHD computes the upwind side's interface state as it reads it, on every backend; the
+    # hydrodynamics on the CPU reads stored states, both sides. The same fluxes, to the bit,
+    # for either sign of the mass flux and where a side fell back to its cell.
+    g = CartesianGrid(n=(9, 8, 7), nghost=4)
+    q, flux = allocate(g, 7), allocate(g, 7)
+    q .= [0.5 + abs(sin(1.7n + 3.1i + 2.3j * k + 0.7k)) for n in 1:7, i in axes(q, 2), j in axes(q, 3), k in axes(q, 4)]
+    # edges with a density or a pressure that is not positive, on both sides of faces
+    q[IRHO, 3:5:end, :, :] .*= -1
+    q[IPRE, :, 4:3:end, :] .*= -1
+    flux[1, :, :, :] .= [sin(1.3i + 0.7j + 2.9k) for i in axes(q, 2), j in axes(q, 3), k in axes(q, 4)]
+    for recon in (PCM(), PLM(), PPM()), D in (Val(1), Val(2), Val(3))
+        qL, qR = allocate(g, 7), allocate(g, 7)
+        reconstruct!(qL, qR, q, recon, D, g, 7)
+        faces = Honghu.face_ranges(g, D)
+        fallback(A) = [A[IRHO, I] <= 0 || A[IPRE, I] <= 0 for I in CartesianIndices(faces)]
+        up = view(flux, 1, faces...) .>= 0
+        for (side, A) in ((up, qL), (.!up, qR))        # every branch is taken
+            @test any(side .& fallback(A)) && any(side .& .!fallback(A))
+        end
+        a, b = copy(flux), copy(flux)
+        Honghu.launch!(Honghu.CPUThreads(), faces, Honghu._scalar_flux_cell!, a, qL, qR, q, D, 2)
+        Honghu.launch!(Honghu.CPUThreads(), faces, Honghu._upwind_scalar_flux_cell!, b,
+                       Honghu.FaceStates{:L}(q, recon, D), Honghu.FaceStates{:R}(q, recon, D), q, D, Val(2))
+        @test a == b
+        @test any(!iszero, b[6:7, :, :, :])
+    end
+end

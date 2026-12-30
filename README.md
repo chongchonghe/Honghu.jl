@@ -34,7 +34,7 @@ The [overview of the methods](docs/overview.md) says how a step combines the mod
 
 ## Speed
 
-On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
+On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. The MHD speeds on CPUs in this section predate a change that makes MHD a few percent slower on one core and faster on many ([Performance](docs/performance.md#a-test-run-on-a-cpu-and-gpu-node)). Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
 
 ### Compared with the CPU code Athena++
 

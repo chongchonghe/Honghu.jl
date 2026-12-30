@@ -11,6 +11,8 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 | Athena++ | Intel icpx, `-O3 -ipo -qopenmp-simd -march=native -fp-model=precise` |            2.91 |
 | Honghu   | Julia 1.13                                                           |            2.64 |
 
+Honghu's number was measured before MHD fused its reconstruction into the Riemann solver, which costs a few percent on one core with PLM.
+
 Honghu does no reassociation and no approximate division. Athena++ is therefore built with IEEE-precise floating point too, so both codes do the arithmetic the source says. The schemes are close but not the same:
 
 - Athena++'s VL2 predictor is a first-order half step. It is cheaper than the first of Honghu's two PLM stages of SSP-RK2.
@@ -37,6 +39,8 @@ Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (R
 | AthenaK (published) | AMD MI250 GPU (one GCD)            |                405 |               190 |
 | Honghu              | AMD MI210 GPU                      |                475 |               217 |
 | Honghu, `DualEnergy` | AMD MI210 GPU                     |                414 |               199 |
+
+The MHD numbers on the Apple CPUs were measured before MHD fused its reconstruction into the Riemann solver.
 
 The MI210 is the single-die version of the MI250. An MI250 is a card of two graphics compute dies (GCDs), which a program sees as two GPUs, and an MI210 is [a card with one of them](https://www.tomshardware.com/news/amd-launches-instinct-mi210-pcie-card): 104 compute units and 64 GB of memory, against 208 ("104 per GCD") and 128 GB, both of the CDNA2 architecture (gfx90a), in [AMD's table](https://rocm.docs.amd.com/en/latest/reference/gpu-arch-specs.html), and 1.6 TB/s of memory bandwidth against 3.2. AthenaK's paper gives its speeds per device and calls this one "AMD MI250". It does not say whether the number is for one GCD or for the whole card, but elsewhere it counts one GCD of an MI250X as one GPU, so the number is taken here to be for one GCD. On that reading the GPU rows compare the two codes on the same amount of hardware. The host, the power limit of the card and the software differ, and how much they matter was not measured.
 
@@ -76,7 +80,7 @@ The cost of one step, per cell and per CPU core, for the same 3D blast wave at $
 | time step | 1 | 1 | 3 |
 | other (copies, combines) | 4 | 11 | 10 |
 
-The MHD column was measured while MHD still reconstructed in a pass of its own. It now reconstructs inside the Riemann solver, so `test/benchmarks.jl` gives that time in the Riemann solver's row, and none for the reconstruction.
+The MHD column was measured while MHD still reconstructed in a pass of its own. It now reconstructs inside the Riemann solver, so `test/benchmarks.jl` gives that time in the Riemann solver's row, and none for the reconstruction, and the total differs too.
 
 The rows below the totals are CPU-ns per cell-update and add up to the total: a profile of whole steps assigns each sample to the kernel it was in, and the radiation rows hold everything under the transport operator and the coupling solve, ghost cells and floors included. A radiation run with more substeps per step pays the two radiation rows once per substep. With radiation, reconstruction and the Riemann solver cost what they cost without it, and MHD costs 2.5 times hydrodynamics, mostly in the HLLD solver and the edge-centred EMFs. To measure it on your machine:
 
@@ -183,7 +187,7 @@ The multigrid's cost follows its V-cycles per solve, which a warm start keeps lo
 
 The multigrid takes more V-cycles per solve at the default Courant number of 0.9 than at the 0.4 that was the default before: the density changes more in a longer step, and the warm start has more to correct. `test/amdgpu/gravity_gpu.jl --courant` runs both over the same simulated time, 500 steps at 0.9. The blast takes 8.0 V-cycles per solve at 0.9 and 7.7 device ns of gravity per cell update, against 6.5 and 6.5 ns at 0.4; the Jeans wave takes 4.2 and 3.4 ns, against 3.8 and 3.2 ns. Over the same simulated time the whole run spends about half as long on gravity at 0.9, 53% and 48% of the time at 0.4, because it takes 2.25 times fewer steps. The collapse sets its own Courant number, 0.25.
 
-On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2, a Courant number of 0.3), an AMD MI210 runs at 475 million cell updates per second on AthenaK's GPU grid, $512\times256\times256$, against AthenaK's 405 million on an MI250, and its MHD wave (LLFMHD, constrained transport) at 217 million, against AthenaK's 190 million ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone: the Riemann kernel reconstructs the interface states, and flattens them with `flattening = true`, as it reads them (`FaceStates`) instead of a reconstruction pass and a flattening pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does; and the workgroups are boxes along all three directions (`MI250X_WORKGROUPS`, named after the GPU they were first measured on; on the MI210 they make a step of the $256^3$ Sedov blast with PLM 1.33 times faster than KernelAbstractions' own choice, 2.31 device ns per cell update against 3.08). [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought when it was made, on another GPU, and where the time went.
+On AthenaK's linear wave with AthenaK's scheme (PLM with the van Leer limiter, LLF, SSP-RK2, a Courant number of 0.3), an AMD MI210 runs at 475 million cell updates per second on AthenaK's GPU grid, $512\times256\times256$, against AthenaK's 405 million on an MI250, and its MHD wave (LLFMHD, constrained transport) at 217 million, against AthenaK's 190 million ([Speed against AthenaK](#speed-against-athenak) has the table and the differences). A GPU runs the step differently from a CPU, in three ways that leave the arithmetic of each cell alone (MHD takes the first two on the CPU as well): the Riemann kernel reconstructs the interface states, and flattens them with `flattening = true`, as it reads them (`FaceStates`) instead of a reconstruction pass and a flattening pass writing them to memory; one kernel takes the flux divergence of all three directions and the Runge-Kutta stage, as Quokka's `PredictStep` does; and the workgroups are boxes along all three directions (`MI250X_WORKGROUPS`, named after the GPU they were first measured on; on the MI210 they make a step of the $256^3$ Sedov blast with PLM 1.33 times faster than KernelAbstractions' own choice, 2.31 device ns per cell update against 3.08). [`notes/amdgpu-performance.md`](https://github.com/chongchonghe/Honghu.jl/blob/main/notes/amdgpu-performance.md) records what each change bought when it was made, on another GPU, and where the time went.
 
 ```julia
 using Honghu, AMDGPU, KernelAbstractions
