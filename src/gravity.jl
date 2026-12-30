@@ -551,7 +551,7 @@ function _step_quokka_order!(sim, dt)
     has_sinks(sim) && (enforce_state!(sim); sink_step!(sim, T(dt)))
     has_particles(sim) && particle_feedback!(sim, sim.t, T(dt))
     enforce_state!(sim)
-    sim.t += T(dt)
+    _advance_clock!(sim, T(dt))
     sim.dt = T(dt)
     sim.step += 1
     sim.diag.steps += 1

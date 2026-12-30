@@ -103,8 +103,10 @@ mutable struct RunRecord
     written::Int
     step::Int
     history::Vector{RunPoint}
+    clock::Float64          # the clock of a single-precision run, and the part of the time
+    clock_low::Float64      # that it cannot hold (`_advance_clock!`)
 end
-RunRecord() = RunRecord(_new_run_id(), 0, 0, RunPoint[])
+RunRecord() = RunRecord(_new_run_id(), 0, 0, RunPoint[], 0.0, 0.0)
 
 const _RUN_COUNT = Threads.Atomic{Int}(0)
 
@@ -1334,12 +1336,12 @@ function advance_hydro!(sim::Simulation{T}, dt::T) where {T}
         end
     end
     # The stage `target = a U0 + b U + c dt dU` is formed in the last sweep; `U0` is `sim.U`.
-    stages = tableau(sim.integrator)
+    stages = _tableau_in(T, sim.integrator)
     U = sim.U
     for (s, (a, b, c)) in enumerate(stages)
         last_stage = s == length(stages)
         target = last_stage ? sim.U : hw.U0
-        hydro_rhs!(hw.dU, U, sim; update=(T(a), sim.U, T(b), T(c) * dt), target, stage=s, last_stage)
+        hydro_rhs!(hw.dU, U, sim; update=(a, sim.U, b, c * dt), target, stage=s, last_stage)
         U = target
     end
     has_dual_energy(sim) && length(stages) == 1 && _copyto!(hw.backend, hw.dual.K, hw.dual.K1)
@@ -1631,11 +1633,28 @@ function _step!(sim::Simulation{T}, dtT::T) where {T}
     # ejecta's density, one more Poisson solve on a step with a supernova.
     has_particles(sim) && particle_feedback!(sim, sim.t, dtT)
     enforce_state!(sim)
-    sim.t += dtT
+    _advance_clock!(sim, dtT)
     sim.dt = dtT
     sim.step += 1
     sim.diag.steps += 1
     return dtT
+end
+
+# `sim.t += dt`. In single precision a plain sum loses up to half an ulp of `t` per step, 1e-4 of
+# the time after some thousand steps, by which a wave would be out of phase with the exact
+# solution at `sim.t`. So what each sum rounds off is carried into the next (Kahan). The carry
+# belongs to one value of the clock: a time set by hand or read from a checkpoint starts without.
+function _advance_clock!(sim::Simulation{T}, dt::T) where {T}
+    run = sim.run
+    if T === Float64
+        sim.t += dt
+        return sim
+    end
+    low = run.clock == sim.t ? run.clock_low : 0.0
+    now = Float64(sim.t) + low + Float64(dt)
+    sim.t = T(now)
+    run.clock, run.clock_low = Float64(sim.t), now - Float64(sim.t)
+    return sim
 end
 
 """
@@ -2178,13 +2197,9 @@ function conserved_totals(sim::Simulation{T}) where {T}
     sim.U isa Array || return _conserved_totals_device(sim)
     g = sim.grid
     dV = cellvolume(g)
-    mass = zero(T)
-    px = zero(T)
-    py = zero(T)
-    pz = zero(T)
-    egas = zero(T)
-    erad = zero(T)
-    scalars = zeros(T, sim.nscalars)
+    # summed in double precision: a running sum of 10^6 single-precision cells is wrong by 1e-4
+    mass = px = py = pz = egas = erad = 0.0
+    scalars = zeros(sim.nscalars)
     @inbounds for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
         mass += sim.U[IRHO, i, j, k]
         px += sim.U[IMX, i, j, k]
