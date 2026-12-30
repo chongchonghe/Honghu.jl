@@ -37,6 +37,7 @@
 # the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
 
 using Honghu, KernelAbstractions, Printf
+import TOML
 import FFTW                # the transforms of self-gravity on the CPU's side of a comparison
 
 # --- arguments ---------------------------------------------------------------
@@ -65,11 +66,13 @@ const ARGS_POS = [a for a in ARGS
 # run on the CPU that the collector, which passes no `--backend`, would count as a pass; and
 # `AMDGPU.functional()` alone cannot tell, being true on a login node with ROCm loaded and
 # no device. Slurm may set NVIDIA's mask for any vendor's GPU, so the device files come
-# first; with both vendors' in one machine the environment chooses.
+# first; with both vendors' in one machine the environment chooses, by its own dependencies:
+# `Base.find_package` would also find a package of the user's global environment.
 _gpu_env(v) = !(get(ENV, v, "") in ("", "-1"))
+_in_project(name) = haskey(get(TOML.parsefile(Base.active_project()), "deps", Dict()), name)
 function _auto_backend()
     amd, nvidia = ispath("/dev/kfd"), ispath("/dev/nvidiactl")
-    amd && nvidia && return Base.find_package("AMDGPU") === nothing ? "cuda" : "amdgpu"
+    amd && nvidia && return _in_project("AMDGPU") ? "amdgpu" : "cuda"
     amd && return "amdgpu"
     nvidia && return "cuda"
     any(_gpu_env, ("SLURM_JOB_GPUS", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")) && return "amdgpu"
