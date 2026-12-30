@@ -329,8 +329,8 @@ does. `--fused` compares with it: the two then differ by round-off, which a flow
 (`HeunEulerCooling`, `RosenbrockChem`), so a script may fail. `--perturbed`, on any
 machine, gives the scale to read that on: the CPU against itself, one of the two started from
 a state whose gas variables are changed in the last bit. `diagnostics_gpu.jl`, the table
-lookups at the end of `tabulated_eos_gpu.jl` and `sn_gravity_gpu.jl --terminal` have nothing
-to perturb, and stop with an error.
+lookups at the end of `tabulated_eos_gpu.jl` and `sn_gravity_gpu.jl --terminal` make comparisons
+that do not go through `run_pair`, where the change is made, and stop with an error.
 
 WSL2 does not have the device file by which `auto` finds an NVIDIA GPU: pass `--backend=cuda`
 there. `test/ci-gpu.sh` does not run on it.

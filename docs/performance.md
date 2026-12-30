@@ -148,13 +148,13 @@ CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU 
 | ... `ExactCooling` with a magnetic field | $1.2\times10^{-12}$ | $1.7\times10^{-12}$ |
 | ... with self-gravity and three exploding stars | $7.5\times10^{-14}$ | $7.6\times10^{-14}$ |
 | `DualEnergy`, the largest of four cases | $4.9\times10^{-12}$ | $3.1\times10^{-11}$ |
-| Blasts with shock flattening, MHD included, the largest of four | $1.3\times10^{-13}$ | $4.1\times10^{-3}$ |
+| Blasts with shock flattening, the largest of four (`flattening_gpu.jl`) | $1.3\times10^{-13}$ | $4.1\times10^{-3}$ |
 | Linear MHD wave, PPM, HLLD | $2.2\times10^{-9}$ | $2.4\times10^{-9}$ |
 | ... PLM, LLF | $2.5\times10^{-11}$ | $2.6\times10^{-11}$ |
 | Ionization fronts, `RosenbrockChem`, 50 steps | $1.5\times10^{-3}$ | $3.5\times10^{-3}$ |
 | ... `BackwardEulerChem`, 10 or 100 steps | $4.6\times10^{-11}$ | $6.0\times10^{-12}$ |
 
-The second column is a scale for the first, not a bound on it: it changes the gas variables once, at the start, and leaves the magnetic field, the radiation, the entropy and the particles as they are. With `BackwardEulerChem` the fused run takes 4 to 7% more solver steps than the CPU's. The other cases, the MHD blast and MHD with `TabulatedEOS` among them, differ by less than $10^{-11}$ in the first column, and the linear MHD wave with `DualEnergy` as it does without. The first column is `boris_gpu.jl`, `cooling_gpu.jl`, `sn_gravity_gpu.jl`, `dual_energy_gpu.jl`, `flattening_gpu.jl`, `linear_wave_gpu.jl --mhd` and `photochemistry_gpu.jl` with `--fused`, on an RTX PRO 6000 Blackwell Max-Q (CUDA.jl 6.6.0, CUDA 13.5, Julia 1.13.5), and the second the same scripts with `--perturbed`, on 8 threads of the CPU beside it.
+The second column is a scale for the first, not a bound on it: it changes the gas variables once, at the start, and leaves the magnetic field, the radiation, the entropy and the particles as they are. Each of the four blasts with shock flattening differs by $7\times10^{-4}$ or more in it, so a flattened blast of yours may differ from the CPU's by as much, though these did not. With `BackwardEulerChem` the fused run is about 8 times further from the CPU's than the second column, and takes 4 to 7% more solver steps. The other cases, the outflow MHD blast of `linear_wave_gpu.jl --mhd` and MHD with `TabulatedEOS` among them, differ by less than $10^{-11}$ in the first column, and the linear MHD wave with `DualEnergy` as it does without. The first column is `boris_gpu.jl`, `cooling_gpu.jl`, `sn_gravity_gpu.jl`, `dual_energy_gpu.jl`, `flattening_gpu.jl`, `linear_wave_gpu.jl --mhd` and `photochemistry_gpu.jl` with `--fused`, on an RTX PRO 6000 Blackwell Max-Q (CUDA.jl 6.6.0, CUDA 13.5, Julia 1.13.5), and the second the same scripts with `--perturbed`, on 8 threads of the CPU beside it.
 
 `on_backend` refuses what cannot run in a kernel, and names it. For each, the table names what runs on both:
 

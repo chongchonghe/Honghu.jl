@@ -1796,13 +1796,14 @@ supernova feedback. A table (of a [`TabulatedEOS`](@ref), a [`ResampledCooling`]
 opacity or a boundary) moves with the state.
 
 The kernels are the CPU's. On an AMD GPU a hydrodynamic or MHD state is that of a CPU run
-with `flush_subnormals = false` to the bit. On an NVIDIA GPU every operation agrees to
-round-off, since CUDA.jl fuses a multiply and an add into one, which rounds once, and a flow can
-amplify that far beyond round-off. On either GPU the agreement is no better than round-off where
-the device's own `exp`, `log` or `^`, reductions or atomic adds enter (`DualEnergy`, cooling,
-radiation, particles, sinks), and no better than the solver's tolerance where round-off decides
-when an iteration stops or how long a substep is (self-gravity, [`HeunEulerCooling`](@ref),
-[`RosenbrockChem`](@ref)). The FFT solver of self-gravity takes the device's own transforms.
+with `flush_subnormals = false` to the bit. Where the device's own `exp`, `log` or `^`,
+reductions or atomic adds enter (`DualEnergy`, cooling, radiation, chemistry, turbulence driving, particles, sinks) it
+agrees to round-off, and where round-off decides when an iteration stops or how long a substep is
+(self-gravity, [`HeunEulerCooling`](@ref), [`RosenbrockChem`](@ref)) to the solver's tolerance.
+On an NVIDIA GPU no state is the CPU's to the bit, since CUDA.jl fuses a multiply and an add into
+one operation, which rounds once: it agrees as well as that, except where the flow or the solver
+amplifies round-off, as it does between two CPU runs that differ in the last bit. The FFT solver
+of self-gravity takes the device's own transforms.
 
 What a kernel cannot run is refused, by name: a user source given as a function of the
 simulation (pass a [`CellSource`](@ref)), a boundary condition of the user's own without a
