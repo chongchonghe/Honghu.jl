@@ -158,7 +158,7 @@ struct HydroTiles{T<:AbstractFloat}
     scratch::Vector{NTuple{3,Vector{T}}}          # [task] = (qL, qR, flux)
 end
 
-function HydroTiles(g::CartesianGrid{T}, nvar::Integer, tile::NTuple{3,Int}) where {T}
+function HydroTiles(g::CartesianGrid, nvar::Integer, tile::NTuple{3,Int}, ::Type{T}=eltype(g)) where {T}
     all(>(0), tile) || throw(ArgumentError("tile sizes must be positive, got $tile"))
     boxes = ntuple(D -> g.active[D] ? tile_boxes(g, D, tile) : NTuple{3,UnitRange{Int}}[], Val(3))
     dims = ntuple(D -> _tile_dims(g, D, tile, nvar), Val(3))
@@ -189,7 +189,7 @@ them, box by box ([`_sweep_box!`](@ref)):
 A reconstruction defined outside the package has no cell kernel, so it runs as
 one box with its own `reconstruct!`.
 """
-function hydro_sweep!(dU::AbstractArray{T,4}, prim::AbstractArray{T,4}, scratch::Tuple,
+function hydro_sweep!(dU::AbstractArray{T,4}, prim::AbstractArray{<:AbstractFloat,4}, scratch::Tuple,
                       recon::AbstractReconstruction, eos::AbstractEOS,
                       solver::AbstractRiemannSolver, ::Val{D}, g::CartesianGrid{T},
                       nvar::Int, nscalars::Int, overwrite::Bool, update,
@@ -213,7 +213,7 @@ _uses_tiles(tiles, recon::AbstractReconstruction, backend::AbstractBackend) =
 
 function _hydro_sweep!(dU, prim, scratch, recon, eos, solver, ::Val{D}, g::CartesianGrid{T},
                        nvar, nscalars, ow::Val, update, backend, tiles, chi=nothing, ent=nothing) where {T,D}
-    gam = T(adiabatic_index(eos))
+    gam = eltype(prim)(adiabatic_index(eos))       # in the precision of the sweep
     act1 = g.active[_tdir1(Val(D))]
     act2 = g.active[_tdir2(Val(D))]
     invdx = one(T) / g.dx[D]
@@ -347,17 +347,150 @@ end
 function _fused_hydro_rhs!(dU, prim, fluxes::NTuple{3,Any}, recon, eos, solver,
                            g::CartesianGrid{T}, nvar::Int, nscalars::Int, update,
                            backend::AbstractBackend, chi=nothing) where {T}
-    _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g, nscalars, backend, chi)
     invdx = ntuple(d -> one(T) / g.dx[d], Val(3))
+    if _recomputes_fluxes(backend, prim) && eltype(prim) !== T && update !== nothing
+        # fluxes narrower than the state: the update in few operations of the state's precision
+        a, U0, b, U, c, target = update
+        w = map(x -> eltype(prim)(c * x), invdx)
+        launch!(backend, interior_box(g), _narrow_flux_stage_cell!, target, a, U0, b, U, prim,
+                recon, eos, solver, eltype(prim)(adiabatic_index(eos)), w, Val(g.active[1]),
+                Val(g.active[2]), Val(g.active[3]), Val(nscalars), chi)
+        return nothing
+    elseif _recomputes_fluxes(backend, prim)
+        launch!(backend, interior_box(g), _flux_stage_cell!, dU, prim, recon, eos, solver,
+                eltype(prim)(adiabatic_index(eos)), invdx, Val(g.active[1]), Val(g.active[2]),
+                Val(g.active[3]), Val(nscalars), update, chi)
+        return nothing
+    end
+    _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g, nscalars, backend, chi)
     launch!(backend, interior_box(g), _divergence3_cell!, dU, fluxes[1], fluxes[2],
             fluxes[3], invdx, Val(g.active[1]), Val(g.active[2]), Val(g.active[3]),
             _val(nvar), update)
     return nothing
 end
 
-function _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g::CartesianGrid{T}, nscalars,
-                              backend, chi) where {T}
-    gam = T(adiabatic_index(eos))
+# Whether a stage computes the fluxes of a cell's faces inside its update, each face twice,
+# rather than store them: on a device whose sweeps are in single precision. There the
+# arithmetic costs little and the thirty numbers per cell that the face arrays write and read
+# back are most of the memory traffic of a stage.
+_recomputes_fluxes(::AbstractBackend, prim) = false
+_recomputes_fluxes(::KABackend, prim::AbstractArray{Float32}) = true
+
+# A stage in one kernel: the fluxes of the cell's faces, their divergence and the update, with
+# the arithmetic of `_hydro_flux_cell!` (or `_hydro_scalar_flux_cell!`) and `_divergence3_cell!`.
+@inline function _flux_stage_cell!(i, j, k, dU, prim, recon, eos, solver, gam, invdx, a1::Val,
+                                   a2::Val, a3::Val, ns::Val{NS}, update, chi) where {NS}
+    d = _face_div(a1, nothing, Val(1), a2, a3, i, j, k, prim, recon, eos, solver, gam, invdx, ns, chi)
+    d = _face_div(a2, d, Val(2), a3, a1, i, j, k, prim, recon, eos, solver, gam, invdx, ns, chi)
+    d = _face_div(a3, d, Val(3), a1, a2, i, j, k, prim, recon, eos, solver, gam, invdx, ns, chi)
+    _stage_store!(dU, d, update, Val(NHYDRO + NS), i, j, k)
+    return nothing
+end
+
+# The same stage with a state in a wider precision than the fluxes (`flux_precision`). A state in
+# double precision keeps the round-off of the step from accumulating, but a GPU with few
+# double-precision units would spend most of the stage on widening six fluxes per row. So the
+# increment is formed in the narrow precision as an unevaluated sum of two numbers: `w F` of
+# each face, `w = c dt / dx` (rounded once, so that the two cells of a face add and subtract the
+# same number), summed without error but for the rounding of the second number, `eps^2` of the
+# fluxes. Only that pair is widened, and the grid conserves to the round-off of the state.
+@inline function _narrow_flux_stage_cell!(i, j, k, target, a, U0, b, U, prim, recon, eos, solver,
+                                          gam, w, a1::Val, a2::Val, a3::Val, ns::Val{NS}, chi) where {NS}
+    nv = Val(NHYDRO + NS)
+    z = zero(gam)
+    s = ntuple(_ -> (z, z), nv)
+    s = _add_faces(a1, s, Val(1), a2, a3, i, j, k, prim, recon, eos, solver, gam, w, ns, chi)
+    s = _add_faces(a2, s, Val(2), a3, a1, i, j, k, prim, recon, eos, solver, gam, w, ns, chi)
+    s = _add_faces(a3, s, Val(3), a1, a2, i, j, k, prim, recon, eos, solver, gam, w, ns, chi)
+    v = _map_rows((x0, x1, d) -> a * x0 + b * x1 + (oftype(x1, d[1]) + oftype(x1, d[2])),
+                  _load_rows(U0, nv, i, j, k), _load_rows(U, nv, i, j, k), s)
+    _store_rows!(target, v, i, j, k)
+    return nothing
+end
+
+@inline _add_faces(::Val{false}, s, ::Val, t1, t2, i, j, k, args::Vararg{Any,N}) where {N} = s
+@inline function _add_faces(::Val{true}, s, ::Val{D}, ::Val{A1}, ::Val{A2}, i, j, k, prim, recon,
+                            eos, solver, gam, w, ns::Val, chi) where {D,A1,A2}
+    e1, e2, e3 = _shift(Val(D))
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
+    fp = _face_flux_rows(i + e1, j + e2, k + e3, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns)
+    fm = _face_flux_rows(i, j, k, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns)
+    return _map_rows((x, p, m) -> _add_pair(_add_pair(x, w[D], m), -w[D], p), s, fp, fm)
+end
+
+# `(h, l) + w f`, the product rounded and the sum not. The product is an explicit `fma`: a compiler
+# that may fuse a multiply into the add that follows it (CUDA.jl's) would round it with the
+# sum in one use and by itself in another, and the error term would be that of neither.
+@inline function _add_pair((h, l)::Tuple{K,K}, w::K, f::K) where {K}
+    s, e = _two_sum(h, fma(w, f, zero(K)))
+    return s, l + e
+end
+
+"""
+    PrimitiveView(U, eos, floors, eint_min)
+
+The primitive state of the conserved state `U`, computed when read: entry `[n, i, j, k]` is
+what [`cons2prim!`](@ref) would hold after the floors of [`enforce_floors!`](@ref), `U` being
+left as it is. A stage in single precision on a device reads it in place of an array
+(`_state_stage_cell!`), which saves the pass that writes the array and every read of it. The
+five rows of a cell are loaded once per work-item, whatever is read of them, since the
+compiler merges equal loads.
+"""
+struct PrimitiveView{T,A<:AbstractArray{T,4},E<:AbstractEOS} <: AbstractArray{T,4}
+    U::A
+    eos::E
+    floors::Floors{T}
+    eint_min::T
+end
+Base.size(P::PrimitiveView) = size(P.U)
+Base.@propagate_inbounds function Base.getindex(P::PrimitiveView, n::Int, i::Int, j::Int, k::Int)
+    rho, mx, my, mz, E, _, _ = _floored_state(P.U, i, j, k, P.eos, P.floors, P.eint_min, nothing)
+    vx, vy, vz, p = _velocity_pressure(rho, mx, my, mz, E, P.eos, nothing, i, j, k)
+    return (rho, vx, vy, vz, p)[n]
+end
+
+# A stage from the conserved state alone: the floors, the conversion, the fluxes and the update
+# of `_floor_cons2prim!` and `_flux_stage_cell!` in one kernel. Neither `U` nor `U0` is
+# repaired in memory; the update takes the floored state of both, as if they had been.
+# Returns the repairs of the cell of `U`.
+@inline function _state_stage_cell!(i, j, k, P::PrimitiveView, recon, eos, solver, gam, invdx,
+                                    a1::Val, a2::Val, a3::Val, update)
+    ns = Val(0)
+    d = _face_div(a1, nothing, Val(1), a2, a3, i, j, k, P, recon, eos, solver, gam, invdx, ns, nothing)
+    d = _face_div(a2, d, Val(2), a3, a1, i, j, k, P, recon, eos, solver, gam, invdx, ns, nothing)
+    d = _face_div(a3, d, Val(3), a1, a2, i, j, k, P, recon, eos, solver, gam, invdx, ns, nothing)
+    a, U0, b, U, c, target = update
+    r0, x0, y0, z0, E0, _, _ = _floored_state(U0, i, j, k, eos, P.floors, P.eint_min, nothing)
+    r1, x1, y1, z1, E1, reset, fixed = _floored_state(U, i, j, k, eos, P.floors, P.eint_min, nothing)
+    v = _map_rows((u0, u1, dx) -> a * u0 + b * u1 + c * dx, (r0, x0, y0, z0, E0), (r1, x1, y1, z1, E1), d)
+    _store_rows!(target, v, i, j, k)
+    return UInt8(reset) + UInt8(fixed)
+end
+
+function _state_hydro_stage!(U::AbstractArray{T,4}, recon, eos, solver, g::CartesianGrid{T},
+                             floors, update, backend) where {T}
+    P = PrimitiveView(U, eos, floors, internal_energy(eos, floors.rho, floors.pressure))
+    return launch_mapreduce(Int, +, 0, UInt8, backend, interior_box(g), _state_stage_cell!, P,
+                            recon, eos, solver, T(adiabatic_index(eos)),
+                            ntuple(d -> one(T) / g.dx[d], Val(3)), Val(g.active[1]),
+                            Val(g.active[2]), Val(g.active[3]), update)
+end
+
+@inline _face_div(::Val{false}, d, ::Val, t1, t2, i, j, k, args::Vararg{Any,N}) where {N} = d
+@inline function _face_div(::Val{true}, d, ::Val{D}, ::Val{A1}, ::Val{A2}, i, j, k, prim, recon,
+                           eos, solver, gam, invdx, ns::Val, chi) where {D,A1,A2}
+    e1, e2, e3 = _shift(Val(D))
+    qL = FaceStates{:L}(prim, recon, Val(D), chi)
+    qR = FaceStates{:R}(prim, recon, Val(D), chi)
+    fp = _face_flux_rows(i + e1, j + e2, k + e3, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns)
+    fm = _face_flux_rows(i, j, k, qL, qR, prim, eos, solver, Val(D), gam, A1, A2, ns)
+    return _add_div(d, fp, fm, invdx[D])
+end
+
+function _fused_hydro_fluxes!(fluxes, prim, recon, eos, solver, g::CartesianGrid, nscalars,
+                              backend, chi)
+    gam = eltype(prim)(adiabatic_index(eos))
     g.active[1] && _fused_fluxes!(backend, fluxes[1], prim, recon, eos, solver, Val(1), g,
                                   gam, nscalars, chi)
     g.active[2] && _fused_fluxes!(backend, fluxes[2], prim, recon, eos, solver, Val(2), g,
@@ -370,7 +503,7 @@ end
 # The fluxes of every direction of a device step, with or without a magnetic field.
 _fused_fluxes!(fluxes::NTuple{3,Any}, sim) =
     has_mhd(sim) ? _fused_mhd_fluxes!(fluxes, sim) :
-    _fused_hydro_fluxes!(fluxes, sim.hw.prim, sim.reconstruction, sim.eos, sim.riemann, sim.grid,
+    _fused_hydro_fluxes!(fluxes, sim.hw.prim, sim.reconstruction, _sweep_eos(sim), sim.riemann, sim.grid,
                          sim.nscalars, sim.hw.backend, sim.hw.chi)
 
 function _fused_fluxes!(backend, fl, prim, recon, eos, solver, ::Val{D}, g, gam,
@@ -400,9 +533,10 @@ end
 @inline function _div_along(::Val{true}, d, f, e, invdx, nv, i, j, k)
     fp = _load_rows(f, nv, i + e[1], j + e[2], k + e[3])
     fm = _load_rows(f, nv, i, j, k)
-    return d === nothing ? _map_rows((p, m) -> -(invdx * (p - m)), fp, fm) :
-           _map_rows((x, p, m) -> x - invdx * (p - m), d, fp, fm)
+    return _add_div(d, fp, fm, invdx)
 end
+@inline _add_div(::Nothing, fp, fm, invdx) = _map_rows((p, m) -> -(invdx * _fdiff(invdx, p, m)), fp, fm)
+@inline _add_div(d, fp, fm, invdx) = _map_rows((x, p, m) -> x - invdx * _fdiff(invdx, p, m), d, fp, fm)
 
 @inline _stage_store!(dU, d, ::Nothing, nv, i, j, k, rhoA=nothing) = _store_rows!(dU, d, i, j, k)
 @inline function _stage_store!(dU, d, update::Tuple, nv, i, j, k, rhoA=nothing)

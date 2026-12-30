@@ -338,15 +338,16 @@ box, never tiled. The arrays are of type `A`: `Array` on the CPU, a device array
 after [`on_backend`](@ref). `C` and `CD` are the types of the shock-flattening
 coefficients `chi` and `chid`: `Nothing` without flattening, arrays on the same device as `A` with it.
 """
-mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},C<:Union{Nothing,AbstractArray{T,3}},
-                              CD<:Union{Nothing,AbstractArray{T,4}},DW<:Union{Nothing,DualWorkspace}}
-    const prim::A
-    const qL::A
-    const qR::A
-    const flux::A
+mutable struct HydroWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},K<:AbstractFloat,W<:AbstractArray{K,4},
+                              C<:Union{Nothing,AbstractArray{K,3}},CD<:Union{Nothing,AbstractArray{K,4}},
+                              DW<:Union{Nothing,DualWorkspace}}
+    const prim::W
+    const qL::W
+    const qR::W
+    const flux::W
     const dU::A
     const U0::A                                  # the stages before the last (`advance_hydro!`)
-    const tiling::Union{Nothing,HydroTiles{T}}   # `nothing`: one whole-grid box
+    const tiling::Union{Nothing,HydroTiles{K}}   # `nothing`: one whole-grid box
     backend::AbstractBackend
     const chi::C                                 # shock flattening: the coefficient of each cell
     const chid::CD                               # ... and along each direction
@@ -356,12 +357,16 @@ end
 function HydroWorkspace(g::CartesianGrid{T}, nvar::Integer=NHYDRO;
                         tile::Union{Nothing,NTuple{3,Int}}=nothing,
                         backend::AbstractBackend=CPUThreads(), flattening::Bool=false,
-                        dual::Union{Nothing,DualWorkspace}=nothing) where {T}
-    HydroWorkspace(allocate(g, nvar), allocate(g, nvar), allocate(g, nvar),
-                   allocate(g, nvar), allocate(g, nvar), allocate(g, nvar),
-                   tile === nothing ? nothing : HydroTiles(g, nvar, tile), backend,
-                   flattening ? ones(T, g.dims...) : nothing, flattening ? ones(T, 3, g.dims...) : nothing, dual)
+                        dual::Union{Nothing,DualWorkspace}=nothing,
+                        flux_precision::Type{K}=T) where {T,K<:AbstractFloat}
+    sweep() = zeros(K, nvar, g.dims...)
+    HydroWorkspace(sweep(), sweep(), sweep(), sweep(), allocate(g, nvar), allocate(g, nvar),
+                   tile === nothing ? nothing : HydroTiles(g, nvar, tile, K), backend,
+                   flattening ? ones(K, g.dims...) : nothing, flattening ? ones(K, 3, g.dims...) : nothing, dual)
 end
+
+# The precision of the sweeps, that of the primitive state (`Simulation(flux_precision)`).
+_flux_precision(::HydroWorkspace{T,A,K}) where {T,A,K} = K
 
 # Whether this workspace's sweeps run tiled with `reconstruction`.
 _uses_tiles(hw::HydroWorkspace, recon::AbstractReconstruction) =
@@ -649,7 +654,8 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                     particles::Tuple=(),
                     tile::Union{Symbol,Nothing,NTuple{3,Int}}=:auto,
                     flush_subnormals::Bool=true,
-                    T::Type{<:AbstractFloat}=Float64)
+                    T::Type{<:AbstractFloat}=Float64,
+                    flux_precision::Type{<:AbstractFloat}=T)
     for pt in particles
         pt isa AbstractParticleType ||
             throw(ArgumentError("`particles` must be a tuple of particle types, such as " *
@@ -670,6 +676,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
         throw(ArgumentError("$(nameof(typeof(eos))) does not run with radiation: the matter-radiation " *
                             "coupling assumes a heat capacity independent of the temperature " *
                             "(has_constant_heat_capacity); use an IdealGas"))
+    eos = _eos_in(T, eos)
     mhd && check_mhd_boundaries(boundaries)
     gravity === nothing || gravity isa SelfGravity ||
         throw(ArgumentError("`gravity` must be a SelfGravity, got $(typeof(gravity))"))
@@ -691,6 +698,7 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
         _check_boris(boris, mhd)
     reconstruct_eint && !mhd &&
         throw(ArgumentError("reconstruct_eint is implemented for the MHD sweep only: pass mhd = true"))
+    flux_precision === T || _check_flux_precision(flux_precision, T, hydro, mhd, dual_energy)
     dual_energy === nothing || hydro ||
         throw(ArgumentError("the dual energy formalism is a part of the hydrodynamic step: it " *
                             "needs hydro = true"))
@@ -749,8 +757,23 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
                turbulence === nothing ? nothing : TurbulenceDriver(turbulence, grid), chemistry,
                dual_energy === nothing ? nothing : DualEnergy{T}(dual_energy.eta), fl, T(cfl),
                T(cfl_radiation), T(cfl_particles), Int(max_radiation_substeps), hydro, Int(nscalars), U, Rarr, B,
-               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening,
+               HydroWorkspace(grid, nvar; tile=hydro ? _resolve_tile(tile, grid) : nothing, flattening, flux_precision,
                               dual=dual_energy === nothing ? nothing : DualWorkspace(grid, boundaries, nstages(integrator))), rw, cw, mw, boris, gw, gext, psets, sw, Diagnostics(), flush_subnormals, RunRecord(), zero(T), zero(T), 0)
+end
+
+# What sweeps in a lower precision than the state need: hydrodynamics alone, whose fluxes are
+# the only thing the state takes from them.
+function _check_flux_precision(K, T, hydro, mhd, dual_energy)
+    precision(K) < precision(T) ||
+        throw(ArgumentError("flux_precision must not be wider than the state's T = $T, got $K"))
+    hydro || throw(ArgumentError("flux_precision = $K is the precision of the hydrodynamic sweeps: it needs hydro = true"))
+    mhd && throw(ArgumentError("flux_precision = $K is implemented for hydrodynamics, not for MHD: " *
+                               "use T = $K for the whole run, or leave flux_precision out"))
+    dual_energy === nothing ||
+        throw(ArgumentError("flux_precision = $K does not run with DualEnergy, whose entropy is " *
+                            "advected in the precision of the state: the internal energy is already " *
+                            "taken from a state in $T"))
+    return nothing
 end
 
 # A uniform external field as an `NTuple{3,T}`: three finite numbers, zero along an
@@ -1107,11 +1130,14 @@ end
 function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
                        update=nothing, ent=nothing) where {D}
     hw = sim.hw
-    hydro_sweep!(dU, hw.prim, (hw.qL, hw.qR, hw.flux), sim.reconstruction, sim.eos,
+    hydro_sweep!(dU, hw.prim, (hw.qL, hw.qR, hw.flux), sim.reconstruction, _sweep_eos(sim),
                  sim.riemann, Val(D), sim.grid, nhydrovars(sim), sim.nscalars, overwrite,
                  update, hw.backend, hw.tiling, hw.chi, ent)
     return nothing
 end
+
+# The equation of state in the precision of the sweeps.
+_sweep_eos(sim::Simulation{T}) where {T} = _sweep_eos(_flux_precision(sim.hw), T, sim.eos)
 
 # Whether `hydro_rhs!` floors and converts in one kernel (`_floor_cons2prim!`), and
 # whether hydrodynamics runs the device form of the sweeps, `_fused_hydro_rhs!`: off the
@@ -1119,6 +1145,14 @@ end
 # `_fused_mhd_rhs!`.)
 _fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) && has_tiled_method(sim.reconstruction)
 _fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
+
+# Whether a stage reads the conserved state alone (`_state_hydro_stage!`): gas without mass
+# scalars or flattening, whose coefficients need the pressure of every cell first, in a run
+# that is in single precision throughout. A state in double precision keeps the pass that
+# converts it once per cell, which the stage would repeat for every cell of its stencil.
+_stages_from_state(sim::Simulation{T}) where {T} =
+    T === Float32 && _fuses_rhs(sim) && _recomputes_fluxes(sim.hw.backend, sim.hw.prim) &&
+    sim.nscalars == 0 && sim.hw.chi === nothing && !has_dual_energy(sim) && any(sim.grid.active)
 
 """
     hydro_rhs!(dU, U, sim; update = nothing)
@@ -1147,6 +1181,12 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     S1 = dw === nothing ? nothing : _entropy_target(dw, stage, last_stage)     # after the stage
     has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend)    # first: U's ghosts read them
     _fill_gas_ghosts!(sim, U, sim.t)
+    if update !== nothing && _stages_from_state(sim)
+        # single precision on a device: the whole stage in one kernel (`PrimitiveView`)
+        sim.diag.floors_hydro += _state_hydro_stage!(U, sim.reconstruction, sim.eos, sim.riemann, g,
+                                                     sim.floors, (update[1:3]..., U, update[4], target), backend)
+        return dU
+    end
     dw === nothing || fill_ghosts!(S, dw.boundaries, g; momentum_blocks=0, backend)
     if _fuses_floors(sim)
         # a device: the three passes in one (`_floor_cons2prim!`)
@@ -1158,7 +1198,8 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
         sim.diag.floors_hydro += nh
         sim.diag.floors_scalar += ns
     else
-        nh = enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars; bfield=sim.B, backend)
+        nh = enforce_floors!(U, sim.eos, g, sim.floors, sim.nscalars; bfield=sim.B, backend,
+                             sweep=_flux_precision(sim.hw))
         sim.diag.floors_hydro += nh
         sim.diag.floors_scalar += enforce_scalar_floors!(U, g, sim.nscalars, sim.chemistry !== nothing;
                                                          backend)
@@ -1168,7 +1209,7 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     end
     has_mhd(sim) && sim.mw.eint && pressure_to_eint!(sim.hw.prim, sim.eos, g; backend)
     sim.hw.chi === nothing ||
-        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, sim.eos, g,
+        flattening_coefficients!(sim.hw.chi, sim.hw.chid, sim.hw.prim, _sweep_eos(sim), g,
                                  Val(has_mhd(sim) && sim.mw.eint); backend)
     has_mhd(sim) && mhd_prepare!(sim)
     # The first active direction overwrites `dU` rather than adding to it, which
@@ -1201,7 +1242,7 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     if dfirst !== nothing && _fuses_rhs(sim)
         # a device: every direction's fluxes, then one update (`_fused_hydro_rhs!`)
         hw = sim.hw
-        _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
+        _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, _sweep_eos(sim),
                           sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend, hw.chi)
     elseif dfirst !== nothing && has_mhd(sim)
         # MHD, on every backend: the face arrays of every direction too, then one update
@@ -1508,7 +1549,8 @@ function timestep(sim::Simulation{T}) where {T}
             cons2prim!(sim.hw.prim, sim.U, sim.eos, sim.grid; bfield=sim.B, backend)
             dt = boris_timestep(sim.hw.prim, sim.eos, sim.grid, sim.cfl, sim.B, sim.boris; backend)
         else
-            dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend)
+            dt = _hydro_timestep_cons(sim.U, sim.eos, sim.grid, sim.cfl; bfield=sim.B, backend,
+                                      sweep=_flux_precision(sim.hw))
         end
         dt = _turbulence_timestep(sim.turbulence, sim, dt)
     end
@@ -1732,7 +1774,7 @@ function enforce_state!(sim::Simulation)
     n = 0
     if sim.hydro_enabled
         m = enforce_floors!(sim.U, sim.eos, sim.grid, sim.floors, sim.nscalars; bfield=sim.B,
-                            backend=sim.hw.backend)
+                            backend=sim.hw.backend, sweep=_flux_precision(sim.hw))
         sim.diag.floors_hydro += m
         n += m
     end
@@ -1829,7 +1871,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     cw = host && sim.chemistry !== nothing ?
          chem_row_workspaces(sim.chemistry, T, g.n[2] * g.n[3]) : nothing
     nhw = HydroWorkspace(mv(hw.prim), mv(hw.qL), mv(hw.qR), mv(hw.flux), mv(hw.dU), mv(hw.U0),
-                         tiles === nothing ? nothing : HydroTiles(g, nvar, tiles), backend,
+                         tiles === nothing ? nothing : HydroTiles(g, nvar, tiles, _flux_precision(hw)), backend,
                          hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid),
                          _dual_to(backend, hw.dual))
     return Simulation(g, _tables_to(backend, sim.eos), _tables_to(backend, sim.radiation), sim.reconstruction,
@@ -2203,8 +2245,10 @@ every ten steps and one that was not could quietly disagree.
 """
 function primitives(sim::Simulation{T}) where {T}
     g = sim.grid
-    cons2prim!(sim.hw.prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B, backend=sim.hw.backend)
-    _host_array(sim.hw.prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
+    # in the precision of the state, which the sweeps' own array may not have
+    prim = _flux_precision(sim.hw) === T ? sim.hw.prim : similar(sim.U)
+    cons2prim!(prim, sim.U, sim.eos, g, sim.nscalars; bfield=sim.B, backend=sim.hw.backend)
+    _host_array(prim[:, g.lo[1]:g.hi[1], g.lo[2]:g.hi[2], g.lo[3]:g.hi[3]])
 end
 
 """

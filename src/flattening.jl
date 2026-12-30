@@ -98,7 +98,7 @@ The sweeps then move a cell's two face states toward its mean by `chi`
 (`Simulation(flattening = true)`).
 """
 function flattening_coefficients!(chi::AbstractArray{T,3}, chid::AbstractArray{T,4},
-                                  prim::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
+                                  prim::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid,
                                   ::Val{EINT}; backend::AbstractBackend=CPUThreads()) where {T,EINT}
     gm1 = T(adiabatic_index(eos)) - 1
     box = (1:g.dims[1], 1:g.dims[2], 1:g.dims[3])

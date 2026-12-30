@@ -29,13 +29,13 @@ struct HLLC <: AbstractRiemannSolver end
     # --- Roe averages --------------------------------------------------------
     wl = _sqrt(sL.rho)
     wr = _sqrt(sR.rho)
-    nrm = one(T) / (wl + wr)
+    nrm = _div(one(T), wl + wr)
     ut = (wl * sL.u + wr * sR.u) * nrm
     vt = (wl * sL.v + wr * sR.v) * nrm
     wt = (wl * sL.w + wr * sR.w) * nrm
     vsq = ut * ut + vt * vt + wt * wt
-    HL = (sL.E + sL.P) / sL.rho          # specific enthalpy
-    HR = (sR.E + sR.P) / sR.rho
+    HL = _div(sL.E + sL.P, sL.rho)          # specific enthalpy
+    HR = _div(sR.E + sR.P, sR.rho)
     Ht = (wl * HL + wr * HR) * nrm
     csq = (gamma - 1) * (Ht - vsq / 2)
     cst = csq > zero(T) ? _sqrt(csq) : (sL.cs + sR.cs) / 2
@@ -49,19 +49,19 @@ struct HLLC <: AbstractRiemannSolver end
 
     # --- carbuncle correction, Minoshima & Miyoshi (2021) eq. 10 -------------
     cs_max = max(sL.cs, sR.cs)
-    tp = min(one(T), (cs_max - min(du, zero(T))) / (cs_max - min(dw, zero(T))))
+    tp = min(one(T), _div(cs_max - min(du, zero(T)), cs_max - min(dw, zero(T))))
     theta = tp * tp * tp * tp
 
     # --- contact speed -------------------------------------------------------
     dmL = sL.rho * (S_L - sL.u)
     dmR = sR.rho * (S_R - sR.u)
-    S_star = (theta * (sR.P - sL.P) +
-              (sL.rho * sL.u * (S_L - sL.u) - sR.rho * sR.u * (S_R - sR.u))) / (dmL - dmR)
+    S_star = _div(theta * (sR.P - sL.P) +
+                  (sL.rho * sL.u * (S_L - sL.u) - sR.rho * sR.u * (S_R - sR.u)), dmL - dmR)
 
     # --- low-dissipation pressure, Minoshima & Miyoshi (2021) eq. 23 ---------
     vmagL = _sqrt(sL.u * sL.u + sL.v * sL.v + sL.w * sL.w)
     vmagR = _sqrt(sR.u * sR.u + sR.v * sR.v + sR.w * sR.w)
-    chi = min(one(T), max(vmagL, vmagR) / cs_max)
+    chi = min(one(T), _div(max(vmagL, vmagR), cs_max))
     phi = chi * (2 - chi)
     # The linearised star pressure can go negative when two strong rarefactions
     # open up a near vacuum (Toro's "123" problem), where the wave-speed

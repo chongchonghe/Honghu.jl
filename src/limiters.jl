@@ -69,7 +69,8 @@ end
 
 @inline function limit(::VanLeer, dL::T, dR::T) where {T}
     p = dL * dR
-    p <= zero(T) ? zero(T) : T(2) * p / (dL + dR)
+    # a select, not a branch: the quotient of a slope that is not taken is never used
+    ifelse(p <= zero(T), zero(T), _div(T(2) * p, dL + dR))
 end
 
 @inline function limit(lim::Sweby, dL::T, dR::T) where {T}
