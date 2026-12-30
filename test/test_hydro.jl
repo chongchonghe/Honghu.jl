@@ -150,6 +150,31 @@ end
     @test a.U == b.U
 end
 
+@testset "a state moved to another processor is admissible, and else as it was" begin
+    using Honghu: IRHO, IPRE, IEGAS
+    for T in (Float64, Float32)
+        s = Simulation(; n=(16, 1, 1), boundaries=Boundaries(Periodic()), T, floors=Floors(rho=1e-3))
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.3x, vx=1 + x, vy=0.3, p=1e-20), s)
+        kept(sim) = (U0 = copy(sim.U); Honghu._admit_state!(sim); isequal(sim.U, U0))
+        @test kept(s)                                         # its own state
+        i = s.grid.lo[1]
+        # below the kinetic energy by the round-off of another processor
+        s.U[IEGAS, i, 1, 1] *= 1 - 2eps(T)
+        @test primitives(s)[IPRE, 1, 1, 1] < 0
+        b = Honghu.on_backend(s, Honghu.CPUThreads())
+        @test all(>=(0), primitives(b)[IPRE, :, 1, 1]) && isfinite(timestep(b)) && nrepaired(b) == nrepaired(s)
+        @test b.U[:, i+1:end, 1, 1] == s.U[:, i+1:end, 1, 1]
+        # what is corrupt, or below the density floor, is not hidden
+        for (q, x) in ((IEGAS, NaN), (IEGAS, 0.5), (IRHO, NaN), (IRHO, -1), (IRHO, 1e-6))
+            c = deepcopy(b)
+            c.U[q, i, 1, 1] = x
+            @test kept(c)
+        end
+        fill!(b.U, 0)
+        @test kept(b)
+    end
+end
+
 @testset "reflecting wall" begin
     # a symmetric problem in a reflecting box must stay symmetric
     sim = Simulation(n=(64, 1, 1), boundaries=Boundaries(Reflecting()))

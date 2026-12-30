@@ -53,9 +53,9 @@ how often you looked, and the repairs went uncounted. Keep them apart.
 """
 function enforce_floors!(U::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
                          floors::Floors{T}, nscalars::Integer=0; bfield=nothing,
-                         backend::AbstractBackend=CPUThreads(), sweep::Type=T,
-                         eint_min=internal_energy(eos, floors.rho, floors.pressure)) where {T}
+                         backend::AbstractBackend=CPUThreads(), sweep::Type=T) where {T}
     n1, n2, n3 = g.dims
+    eint_min = internal_energy(eos, floors.rho, floors.pressure)
     # a device stores one byte per cell for the count (`launch_mapreduce`)
     return launch_mapreduce(Int, +, 0, UInt8, backend, (1:n1, 1:n2, 1:n3), _floor_cell!, U, eos,
                             floors, eint_min, Int(nscalars), bfield, zero(sweep))
@@ -209,6 +209,30 @@ end
         E = nextfloat(E)
     end
     return E
+end
+
+# One cell of a state that another processor may have written (`_admit_state!`). At the pressure
+# floor the internal energy can be below the round-off of the kinetic energy, and `E` is then the
+# kinetic energy as the writer rounds it. An NVIDIA GPU, which fuses a multiply into the add
+# that follows, rounds it otherwise, reads a pressure below zero and finds no time step. Such a
+# cell gets the kinetic energy of this processor. Only an internal energy that is negative by
+# round-off is one: any other cell, a corrupt one included, keeps its bits for `timestep` to report.
+@inline function _admit_cell!(i, j, k, U::AbstractArray{T,4}, bfield) where {T}
+    @inbounds rho, mx, my, mz, E = U[IRHO, i, j, k], U[IMX, i, j, k], U[IMY, i, j, k],
+                                   U[IMZ, i, j, k], U[IEGAS, i, j, k]
+    # the arithmetic of `_floored_state` and `_velocity_pressure`
+    inv_rho = _inv(T, rho)
+    vx = mx * inv_rho
+    vy = my * inv_rho
+    vz = mz * inv_rho
+    ekin = rho * (vx * vx + vy * vy + vz * vz) / 2
+    emag = magnetic_energy(bfield, i, j, k)
+    eint = E - ekin - emag
+    # each side rounds some ten operations
+    if rho > 0 && eint < 0 && eint > -16 * eps(T) * (ekin + emag)
+        @inbounds U[IEGAS, i, j, k] = _floored_energy(bfield, ekin, zero(T), emag)
+    end
+    return nothing
 end
 
 """

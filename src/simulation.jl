@@ -1929,18 +1929,12 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
     return _admit_state!(moved)
 end
 
-# A gas state that another processor may have written (`on_backend`, `load_checkpoint!`), made
-# admissible to this one. A cell at the pressure floor whose internal energy is below the
-# round-off of its kinetic energy holds the kinetic energy as the writer rounds it. An NVIDIA GPU,
-# which fuses a multiply into the add that follows, rounds it otherwise, would read a pressure
-# below zero and find no time step. Such a cell gets the kinetic energy of this processor, which is
-# the floors at zero; every other keeps its bits, whatever the floors of `sim`. Not counted as a
-# repair: the state was admissible where it was written.
-function _admit_state!(sim::Simulation{T}) where {T}
-    sim.hydro_enabled || return sim
-    none = Floors{T}(ntuple(_ -> zero(T), fieldcount(Floors{T}))...)
-    enforce_floors!(sim.U, sim.eos, sim.grid, none, sim.nscalars; bfield=sim.B,
-                    backend=sim.hw.backend, eint_min=zero(T))
+# The gas state of `sim`, which another processor may have written (`on_backend`,
+# `load_checkpoint!`), made admissible to this one (`_admit_cell!`). Not counted as a repair:
+# the state was admissible where it was written.
+function _admit_state!(sim::Simulation)
+    n1, n2, n3 = sim.grid.dims
+    sim.hydro_enabled && launch!(sim.hw.backend, (1:n1, 1:n2, 1:n3), _admit_cell!, sim.U, sim.B)
     return sim
 end
 

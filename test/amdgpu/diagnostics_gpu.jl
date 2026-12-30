@@ -205,8 +205,17 @@ heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 
 
 # Gas at the pressure floor in fast motion, whose internal energy is below the round-off of its
 # kinetic energy: moved either way it reads no pressure below zero, and has a time step. An
-# NVIDIA GPU rounds the kinetic energy otherwise than the CPU that floored it.
+# NVIDIA GPU rounds the kinetic energy otherwise than the CPU that floored it, where it fuses
+# multiply-adds: so it does here, as in a user's run.
 function floored(name; kw...)
+    FUSE[] = ON_CUDA
+    try
+        return _floored(name; kw...)
+    finally
+        FUSE[] = FUSED
+    end
+end
+function _floored(name; kw...)
     s = Simulation(; n=(4096, 1, 1), boundaries=Boundaries(Periodic()), flush_subnormals=false, kw...)
     set_initial_conditions!((x, y, z) -> (rho=1 + 0.3x, vx=1 + x, vy=0.3, p=1e-20), s)
     admissible(q) = minimum(primitives(q)[5, :, 1, 1]) >= 0
