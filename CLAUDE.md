@@ -39,7 +39,7 @@ A shell that is not interactive may not have these variables: then take the path
 
 ```bash
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # once, and when test/ka/Project.toml changes
-julia --project=. -t 4 test/runtests.jl             # full suite, ~3.5 min
+julia --project=. -t 4 test/runtests.jl             # full suite, ~16 min
 julia --project=. -t 4 test/runtests.jl mhd boris   # only test_mhd.jl and test_boris.jl
 test/ci.sh -j --bounds                              # the suite as CI runs it: Julia 1.13, and again with bounds checking
 test/pre-pr.sh [--docs-only | --no-docs]            # optional: every check of CI, on this machine
