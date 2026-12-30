@@ -24,11 +24,11 @@ nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : agreement_steps(ON_GP
 # `BackwardEulerChem` takes the same Newton steps on both, to the last bit of the rates'
 # `exp` and `^`, and 100 steps of a front keep that to about 1e-12; the margin is for the
 # decades that the rates span. In Iliev Test 5 the gas makes the front unstable to round-off:
-# the CPU against itself, its state perturbed by 1e-16, differs by 6e-9 after 20 steps and by
+# the CPU against itself, its state perturbed by 1e-16 (not by `--perturbed`), differs by 6e-9 after 20 steps and by
 # 1e-3 after 50. It is compared over 10.
 const TOL_BE = 1e-8
 # `RosenbrockChem` chooses its steps from an error that round-off reaches (its docstring):
-# the CPU against itself, perturbed as above, differs by up to 3e-3 after 50 steps. So the two
+# the CPU against itself, with `--perturbed`, differs by up to 4e-3 after 50 steps. So the two
 # backends are held to the solver's own tolerance, 1e-2, and no better.
 const TOL_ROS = 1e-2
 const TEST = "photochemistry"

@@ -286,8 +286,11 @@ for name, seconds, status in ran:
     try:
         with open(f"{out}/{name}.json", encoding="utf-8") as f:
             records = [r for r in json.load(f) if r["kind"] == "agreement"]
-        diffs = [v for r in records for k, v in r.items() if k == "max_rel_diff" or k.startswith("max_rel_diff_")]
-        worst = "-" if not diffs else "not finite" if None in diffs else f"{max(diffs):.1e}"
+        largest = lambda d: "-" if not d else "not finite" if None in d else f"{max(d):.1e}"
+        worst = largest([r["max_rel_diff"] for r in records])
+        # a second measure has a scale of its own, and its name says which it is
+        for k in sorted({k for r in records for k in r if k.startswith("max_rel_diff_")}):
+            worst += f" ({k[13:]} {largest([r[k] for r in records if k in r])})"
     except FileNotFoundError:
         records, worst = [], "no records"
     except (OSError, ValueError, KeyError, TypeError):
