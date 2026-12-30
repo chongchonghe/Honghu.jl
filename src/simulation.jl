@@ -1106,11 +1106,6 @@ end
 # `ent` is what the entropy of a `DualEnergy` needs of each sweep (`_entropy_sweep!`).
 function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
                        update=nothing, ent=nothing) where {D}
-    if has_mhd(sim)
-        overwrite ? _mhd_sweep!(dU, sim, Val(D), Val(true), update, ent) :
-        _mhd_sweep!(dU, sim, Val(D), Val(false), update, ent)
-        return nothing
-    end
     hw = sim.hw
     hydro_sweep!(dU, hw.prim, (hw.qL, hw.qR, hw.flux), sim.reconstruction, sim.eos,
                  sim.riemann, Val(D), sim.grid, nhydrovars(sim), sim.nscalars, overwrite,
@@ -1119,9 +1114,9 @@ function _hydro_sweep!(dU, sim::Simulation, ::Val{D}, overwrite::Bool=false,
 end
 
 # Whether `hydro_rhs!` floors and converts in one kernel (`_floor_cons2prim!`), and
-# whether it runs the device form of the sweeps, `_fused_hydro_rhs!`: off the CPU, for
-# the hydrodynamics whose sweep has cell kernels throughout (the MHD sweep has a
-# device form of its own, `_mhd_sweep!`).
+# whether hydrodynamics runs the device form of the sweeps, `_fused_hydro_rhs!`: off the
+# CPU, for a reconstruction with a cell kernel. (MHD has one form on every backend,
+# `_fused_mhd_rhs!`.)
 _fuses_floors(sim::Simulation) = _fuses_faces(sim.hw.backend) && has_tiled_method(sim.reconstruction)
 _fuses_rhs(sim::Simulation) = _fuses_floors(sim) && !has_mhd(sim)
 
@@ -1190,9 +1185,9 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
                                    update[3], zero(T), Val(true))
         upd === nothing || (target .= upd[1] .* upd[2] .+ upd[3] .* U .+ upd[5] .* dU)
     end
-    fused = dfirst !== nothing && (_fuses_rhs(sim) || has_mhd(sim) && _fuses_mhd_rhs(sim))
+    fused = dfirst !== nothing && (has_mhd(sim) || _fuses_rhs(sim))
     if fused && dw !== nothing && upd !== nothing
-        # a device: every direction's fluxes, the field's stage, whose energy the choice needs,
+        # MHD, or a device: every direction's fluxes, the field's stage, whose energy the choice needs,
         # then one update of the gas and the entropy
         fluxes = (sim.hw.flux, sim.hw.qL, sim.hw.qR)
         _fused_fluxes!(fluxes, sim)
@@ -1208,8 +1203,8 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
         hw = sim.hw
         _fused_hydro_rhs!(dU, hw.prim, (hw.flux, hw.qL, hw.qR), sim.reconstruction, sim.eos,
                           sim.riemann, g, nhydrovars(sim), sim.nscalars, upd, hw.backend, hw.chi)
-    elseif dfirst !== nothing && has_mhd(sim) && _fuses_mhd_rhs(sim)
-        # ... and with MHD: the face arrays of every direction too, then one update
+    elseif dfirst !== nothing && has_mhd(sim)
+        # MHD, on every backend: the face arrays of every direction too, then one update
         _fused_mhd_rhs!(dU, sim, (sim.hw.flux, sim.hw.qL, sim.hw.qR), upd)
     else
         g.active[1] && _hydro_sweep!(dU, sim, Val(1), dfirst == 1, dlast == 1 ? upd : nothing, ent)

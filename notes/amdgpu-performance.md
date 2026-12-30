@@ -201,7 +201,8 @@ plumbing more than kernels:
 - The MHD sweep, the EMF, the induction update and `mhd_prepare!` launch on
   `sim.hw.backend` instead of `CPUThreads()`; on a device the MHD Riemann kernel reads
   the interface states of the gas and of the cell-centred field as `FaceStates`, as the
-  hydrodynamic one does, so `bL` and `bR` are not even allocated there.
+  hydrodynamic one does, so there are no arrays of the field's interface states (the CPU took the
+  same form later).
 - Passes that were host loops became cell kernels: the ghost faces of the field on any
   backend but `CPUThreads`, which keeps its slab copies (`_periodic_face!`, which finds
   the face the slab copies leave in one step, and `_outflow_faces!`, one work-item per

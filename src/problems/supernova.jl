@@ -68,6 +68,10 @@ PPM with shock flattening, HLLC, SSP-RK2, the default Courant number, 0.9. With
 `gravitating = true` the star gravitates (`MassiveStar(; gravitating = true)`), which
 needs a `gravity = SelfGravity(; G = Honghu.CGS.G_grav)` among the keywords.
 
+`n` is the number of cells along every side, or one number for each, `n = (64, 64, 128)`.
+The cells stay cubic, as [`MassiveStar`](@ref) needs, so `L` is then the longest side of
+the box and the others are shorter.
+
 `tmax` defaults to five shell-formation times ([`shell_formation`](@ref)), after which
 the radial momentum ([`radial_momentum`](@ref) about the star) has saturated.
 [`sn_terminal_momentum`](@ref) is the empirical value it is compared with.
@@ -77,8 +81,8 @@ function sn_remnant(; n_H=1.0, scheme::Honghu.AbstractSNScheme=SNThermalOrTherma
                     gravitating::Bool=false, kwargs...)
     CGS = Honghu.CGS
     nn = n isa Integer ? (n, n, n) : Tuple(n)
-    h = L / 2
-    sim = Simulation(; n=nn, xlo=(-h, -h, -h), xhi=(h, h, h), eos=TabulatedEOS(table),
+    h = L / 2 .* (nn ./ maximum(nn))   # cubic cells, the longest side L
+    sim = Simulation(; n=nn, xlo=.-h, xhi=h, eos=TabulatedEOS(table),
                      cooling=Cooling(ResampledCooling(table)), boundaries=Boundaries(Periodic()),
                      reconstruction=PPM(), riemann=HLLC(), integrator=SSPRK2(), flattening=true,
                      floors=Floors(rho=1e-30, pressure=1e-20),

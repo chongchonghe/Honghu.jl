@@ -155,7 +155,7 @@ end
     Honghu.mhd_prepare!(sim)
     @test bytes_per_cell(() -> Honghu.mhd_prepare!(sim), sim) < LIMIT
     for D in 1:3
-        @test bytes_per_cell(() -> Honghu._hydro_sweep!(hw.dU, sim, Val(D), D == 1), sim) < LIMIT
+        @test bytes_per_cell(() -> Honghu._fused_mhd_fluxes!(hw.flux, sim, Val(D)), sim) < LIMIT
     end
     foreach(d -> copyto!(sim.mw.B0[d], B[d]), 1:3)        # as advance_hydro! does
     upd = (0.5, nothing, 0.5, 1e-4)
@@ -166,6 +166,12 @@ end
         set_initial_conditions!((x, y, z) -> (rho=1 + 0.2sinpi(2x), vx=0.3, p=1.0, bx=0.5), s)
         @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s), s) < LIMIT
     end
+    # with mass scalars and a dual energy, the fused update of a stage (`_launch_dual_update!`)
+    s = Simulation(n=(32, 32, 32), mhd=true, nscalars=2, dual_energy=DualEnergy(), boundaries=Boundaries(Periodic()))
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.2sinpi(2x), vx=0.3, p=1e-6, bx=0.5, X=(0.4, 0.6)), s)
+    copyto!(s.hw.U0, s.U)
+    upd = (0.5, s.hw.U0, 0.5, 1e-4)
+    @test bytes_per_cell(() -> Honghu.hydro_rhs!(s.hw.dU, s.U, s; update=upd), s) < LIMIT
     # the Boris correction: the inertia of a step and the right-hand side with its stage update.
     # A whole right-hand side, here and with flattening below, makes enough threaded launches
     # that their fixed cost (task objects, ~0.1 MB with four threads on Julia 1.10, the same

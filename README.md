@@ -34,11 +34,11 @@ The [overview of the methods](docs/overview.md) says how a step combines the mod
 
 ## Speed
 
-On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
+On one core of an Apple M5 Max laptop, a $128^3$ blast wave runs at 8.3 million cell updates per second with hydrodynamics, 3.3 million with radiation and 3.4 million with MHD. The MHD speeds on CPUs in this section were measured before MHD fused its reconstruction into the Riemann solver, which makes it faster on many cores, and on one core slower by a few percent with PLM, which they use, and 11% with PPM, the default ([Performance](docs/performance.md#a-test-run-on-a-cpu-and-gpu-node)). Two comparisons with the Athena codes, on their own test problems, put these numbers in context.
 
 ### Compared with the CPU code Athena++
 
-Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, written for CPUs. On one core, Honghu runs Athena++'s own MHD blast wave at 91% of Athena++'s speed.
+Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abstract)) is a production MHD code in C++, written for CPUs. On one core, Honghu as of November 2026, before that change, ran Athena++'s own MHD blast wave at 91% of Athena++'s speed.
 
 > Athena++'s MHD blast wave (`inputs/mhd/athinput.blast`: PLM, HLLD, CFL 0.3, periodic boundaries) at $128^3$ as one block, 40 steps with no output, on one core of an AMD Threadripper PRO 7975WX (Zen 4). Speed in million cell updates per second.
 
@@ -75,7 +75,9 @@ end
 
 ## Verification
 
-Nearly 3000 tests check exact Riemann solutions, analytic diffusion, Marshak waves, the Sedov blast, the Lowrie & Edwards radiative shocks (including the Zel'dovich spike), measured convergence orders, and properties that must hold exactly: conservation, directional isotropy and positivity. [Test problems](docs/verification.md) lists every built-in problem with its reference solution, and links one page per area that gives each setup exactly, so that another code can reproduce it. Every figure and number on these pages is made by scripts in `docs/`.
+The test suite compares Honghu with exact and analytic solutions: the Sod shock tube, radiation diffusion, the Mach 3 radiative shock of Lowrie & Edwards (2008) with its Zel'dovich spike, the radius of a Sedov blast, Jeans waves, Bondi-Hoyle accretion and the growth of a Strömgren sphere. It measures the order of convergence of sound, Alfvén and fast magnetosonic waves and of the Poisson solvers, and checks conservation on periodic boundaries and that the same problem gives the same answer along x, y and z. MHD shock tubes are compared with Quokka's runs, since Honghu has no exact MHD Riemann solver, and Marshak waves are checked for their expected behaviour, without a reference solution.
+
+[Test problems](docs/verification.md) lists the built-in problems, with a reference solution where there is one, and links one page per area with their setups and results. The figures on those pages are made by scripts in `docs/`.
 
 ## Why Honghu
 
