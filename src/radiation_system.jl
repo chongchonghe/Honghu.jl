@@ -711,8 +711,7 @@ end
 @inline function _limiter_opacities(op, groups::RadiationGroups{NG}, kappa, rho, Tgas,
                                     gr) where {NG}
     NG == 1 || return (kappa[gr], kappa[gr], kappa[gr])
-    return (planck_opacity(op, rho, Tgas), energy_mean_opacity(op, rho, Tgas),
-            flux_mean_opacity(op, rho, Tgas))
+    return opacity_means(op, rho, Tgas)
 end
 
 """

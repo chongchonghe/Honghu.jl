@@ -161,3 +161,35 @@ end
     # the vendored reference table is parsed once and shared
     @test P.radhydro_shock_exact()[1] === P.radhydro_shock_exact()[1]
 end
+
+# The oracle is the exponential series in 256-bit arithmetic, summed until its terms are
+# below 1e-45. The bound is the round-off of a sum of fifteen terms: the worst error over
+# these points is about 2e-15. It covers both series on both sides of x = 2, where they meet.
+@testset "the Planck integral is exact to round-off" begin
+    oracle(x) = setprecision(BigFloat, 256) do
+        y, s, n = big(x), big(0.0), 1
+        while true
+            t = exp(-n * y) * (y^3 / n + 3y^2 / big(n)^2 + 6y / big(n)^3 + 6 / big(n)^4)
+            s += t
+            t < big(1e-45) && break
+            n += 1
+        end
+        return 1 - s * 15 / big(pi)^4
+    end
+    xs = [range(0.1, 4.0; length=79); prevfloat(2.0); 2.0; 5.0; 10.0; 30.0]
+    @test maximum(Float64(abs(planck_integral(x) / oracle(x) - 1)) for x in xs) < 5e-15
+    # to leading order P = (15/pi^4) x^3 / 3 far below the thermal frequency
+    @test planck_integral(1e-6) ≈ 5e-18 / pi^4 rtol = 1e-6
+    @test planck_integral(0.0) == 0 && planck_integral(Inf) == 1
+    @test planck_integral(1.5f0) isa Float32 && planck_integral(3.0f0) isa Float32
+end
+
+@testset "a power law evaluated once is the law evaluated in every group and mean" begin
+    groups = RadiationGroups(0.1, 20.0, 4)
+    for (m, n) in ((1.0, -3.5), (0.0, -0.5), (2.0, 0.0), (0.0, 0.0)), T in (0.3, 7.0)
+        pl = PowerLawOpacity(kappa0=5.0, rho0=2.0, T0=10.0; m, n)
+        k = 5.0 * (3.0 / 2.0)^m * (T / 10.0)^n
+        @test Honghu.opacity_means(pl, 3.0, T) == (k, k, k)
+        @test Tuple(Honghu.group_opacities(pl, groups, 3.0, T)) == (k, k, k, k)
+    end
+end
