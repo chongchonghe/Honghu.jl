@@ -37,7 +37,7 @@ nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()
 # The agreement asked of the device, the default of `test/amdgpu/CLAUDE.md`. The kernels are
 # the CPU's, and the CPU keeps subnormals as the GPU does, so the steps have agreed to the
 # bit; a difference could only come from the device's compilation of the arithmetic
-# (fused multiply-adds), which 500 steps of a shock may grow.
+# (without fused multiply-adds, `common.jl`), which 500 steps of a shock may grow.
 const TOL = 1e-10
 const TEST = "tabulated_eos"
 const EOS = TabulatedEOS()   # the cooling table that comes with Honghu

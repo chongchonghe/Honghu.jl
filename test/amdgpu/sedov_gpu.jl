@@ -14,8 +14,8 @@
 # and as many on the device (`on_backend(sim, DEVICE)`), each taking its own time step,
 # and the states are compared variable by variable, the largest difference over the
 # largest `|value|` of that variable. The cell kernels are the same functions on both, so
-# a difference on the GPU can only be the device's compilation of the arithmetic (fused
-# multiply-adds); the script exits non-zero if it exceeds `TOL`, 1e-12. Then an `n^3`
+# a difference on the GPU can only be the device's compilation of the arithmetic, which
+# leaves out fused multiply-adds here (`common.jl`); the script exits non-zero if it exceeds `TOL`, 1e-12. Then an `n^3`
 # blast (default 256 on the GPU, 128 on the CPU) is stepped `steps` times (default 500 on
 # the GPU, 100 on the CPU) after two warm-up steps, and the throughput printed in million
 # cell updates per second (Mzcps), each step a full SSP-RK2 step with its time step. The
@@ -24,7 +24,10 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-const TOL = 1e-12   # the agreement tolerance: the same kernels, so only fused multiply-adds differ
+# The agreement tolerance. The kernels are the CPU's and are compared without fused
+# multiply-adds (`common.jl`), so the arithmetic is the same and the states have agreed to the bit;
+# the margin is for round-off that a compiler may move, grown over 500 steps.
+const TOL = 1e-12
 
 n = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=256, cpu=128)
 nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : throughput_steps()

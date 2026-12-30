@@ -137,15 +137,15 @@ run!(gpu; tmax = tend)
 
 CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU and AMDGPU.jl round twice, so on an NVIDIA GPU no state is the CPU's to the bit. The scripts of `test/amdgpu/` compile their comparisons without it, and then hold an NVIDIA GPU to the tolerances of an AMD one. A run of yours has it, and differs from the CPU's as two CPU runs do whose initial states differ in the last bit. Where the flow amplifies round-off, that is far more than round-off: after 500 steps of these cases of the scripts, the largest difference over each variable's scale is
 
-| Case | NVIDIA GPU, fused, against the CPU | CPU against itself, perturbed by $2\times10^{-16}$ |
+| Case | NVIDIA GPU, fused, against the CPU | CPU against itself, changed in the last bit |
 |:---|---:|---:|
 | Low-beta MHD blast, `GlobalBoris` | $5.4\times10^{-3}$ | $5.4\times10^{-3}$ |
-| ... with `AdaptiveBoris` | $9.3\times10^{-4}$ | $8.9\times10^{-4}$ |
+| ... with `AdaptiveBoris` | $9.3\times10^{-4}$ | $9.8\times10^{-4}$ |
 | ... with `RempelBoris` | $3.7\times10^{-4}$ | $3.7\times10^{-4}$ |
-| Supernova remnant, `HeunEulerCooling` of the table | $1.5\times10^{-2}$ | $1.1\times10^{-2}$ |
-| Linear MHD wave, PPM, HLLD | $2.2\times10^{-9}$ | $2.8\times10^{-9}$ |
+| Supernova remnant, `HeunEulerCooling` of the table | $1.5\times10^{-2}$ | $1.4\times10^{-2}$ |
+| Linear MHD wave, PPM, HLLD | $2.2\times10^{-9}$ | $2.6\times10^{-9}$ |
 
-The hydrodynamic, self-gravity, radiation, particle, sink and turbulence cases differ by less than $10^{-11}$. `--fused` makes a script compare that way.
+The hydrodynamic, self-gravity, radiation, particle, sink and turbulence cases differ by less than $10^{-11}$. The first column is `boris_gpu.jl`, `cooling_gpu.jl` and `linear_wave_gpu.jl --mhd` with `--fused`, on an RTX PRO 6000 Blackwell Max-Q (CUDA.jl 6.6.0, CUDA 13.5, Julia 1.13.4), and the second the same scripts with `--perturbed`, on 8 threads of the CPU beside it.
 
 `on_backend` refuses what cannot run in a kernel, and names it. For each, the table names what runs on both:
 

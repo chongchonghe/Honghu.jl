@@ -29,6 +29,10 @@
 # such a run is from the CPU's, and is not a check: a case whose substeps round-off chooses
 # exceeds its tolerance. Its records are named `<name>_fused`.
 #
+# `--perturbed` compares `CPUThreads` with itself, one of the two started from a state whose
+# numbers are changed by at most one unit in the last place: how far round-off alone takes
+# a case, the scale on which to read `--fused`. It is not a check either.
+#
 # Either agreement passes when the largest difference over each variable's scale is within
 # the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
 
@@ -48,8 +52,9 @@ BACKEND_NAME in ("auto", "cpu", "amdgpu", "cuda") ||
     error("--backend=$BACKEND_NAME: the backends are auto, cpu, amdgpu and cuda")
 const FAST = "--fast" in ARGS
 const FUSED = "--fused" in ARGS
+const PERTURBED = "--perturbed" in ARGS
 const ARGS_POS = [a for a in ARGS
-                  if !startswith(a, "--json=") && !startswith(a, "--backend=") && !(a in ("--fast", "--fused"))]
+                  if !startswith(a, "--json=") && !startswith(a, "--backend=") && !(a in ("--fast", "--fused", "--perturbed"))]
 
 # --- backend -----------------------------------------------------------------
 # `auto` is decided by the machine and the job, not by whether the vendor's package works:
@@ -70,7 +75,7 @@ function _auto_backend()
     any(_gpu_env, ("SLURM_JOB_GPUS", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")) && return "amdgpu"
     return _gpu_env("CUDA_VISIBLE_DEVICES") ? "cuda" : "cpu"
 end
-const BACKEND = BACKEND_NAME == "auto" ? _auto_backend() : BACKEND_NAME   # "cpu", "amdgpu" or "cuda"
+const BACKEND = PERTURBED ? "cpu" : BACKEND_NAME == "auto" ? _auto_backend() : BACKEND_NAME   # "cpu", "amdgpu" or "cuda"
 const ON_GPU = BACKEND != "cpu"
 const ON_CUDA = BACKEND == "cuda"
 FUSED && !ON_CUDA && error("--fused is for --backend=cuda: only CUDA.jl fuses a multiply and an add")
@@ -97,7 +102,7 @@ ON_GPU && !_gpu_usable() && error("$GPU_PACKAGE finds no usable GPU on this mach
 
 # What a script needs of the vendor's package: the type of its arrays, and an error at a read
 # of one element of such an array, which is slow and a mistake in a kernel's place.
-const DEVICE_ARRAY = ON_CUDA ? Main.CUDA.CuArray : ON_GPU ? DEVICE_ARRAY : Array
+const DEVICE_ARRAY = ON_CUDA ? Main.CUDA.CuArray : ON_GPU ? Main.AMDGPU.ROCArray : Array
 disallow_scalar() = ON_CUDA ? Main.CUDA.allowscalar(false) : ON_GPU ? Main.AMDGPU.allowscalar(false) : nothing
 gpu_name() = ON_CUDA ? Main.CUDA.name(Main.CUDA.device()) : string(Main.AMDGPU.device())
 gpu_runtime() = ON_CUDA ? "CUDA $(Main.CUDA.runtime_version())" : "HIP $(Main.AMDGPU.HIP.runtime_version())"
@@ -134,8 +139,8 @@ const GPU_LOCK = ON_GPU && !haskey(ENV, "HONGHU_GPU_LOCKED") ? lock_gpu() : noth
 # KernelAbstractions chooses the workgroups on NVIDIA, where no other box has been measured.
 const DEVICE = ON_CUDA ? Honghu.KABackend(Main.CUDA.CUDABackend()) :
                ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
-               Honghu.KABackend(KernelAbstractions.CPU())
-const DEVICE_LABEL = ON_GPU ? "GPU" : "KernelAbstractions CPU"
+               PERTURBED ? Honghu.CPUThreads() : Honghu.KABackend(KernelAbstractions.CPU())
+const DEVICE_LABEL = ON_GPU ? "GPU" : PERTURBED ? "perturbed CPU" : "KernelAbstractions CPU"
 # --- Fused multiply-adds -------------------------------------------------------
 # CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU, and
 # AMDGPU.jl, round twice. That difference alone, in the last bit, is enough to end a cooling
@@ -178,7 +183,7 @@ const BUILD_KW = ON_GPU ? (; tile=nothing) : (;)
 # with an event at some step places it by the number of steps, so that `--fast` keeps it.
 const FAST_STEPS = 10
 agreement_steps(full; fast=FAST_STEPS) = FAST ? fast : full
-const NAGREE = agreement_steps(ON_GPU ? 500 : 100)
+const NAGREE = agreement_steps(ON_GPU || PERTURBED ? 500 : 100)
 # The defaults of the throughput runs: the steps, and the cells along each side.
 throughput_steps() = FAST ? FAST_STEPS : ON_GPU ? 500 : 100
 function throughput_grid(; gpu, cpu)
@@ -186,7 +191,8 @@ function throughput_grid(; gpu, cpu)
     return FAST ? min(n, 128) : n
 end
 
-testname(name) = name * (ON_GPU ? "" : "_cpu") * (FAST ? "_fast" : "") * (FUSED ? "_fused" : "")
+testname(name) = name * (ON_CUDA ? "_cuda" : ON_GPU ? "" : "_cpu") * (FAST ? "_fast" : "") *
+                 (FUSED ? "_fused" : "") * (PERTURBED ? "_perturbed" : "")
 synchronize() = ON_GPU ? KernelAbstractions.synchronize(DEVICE.backend) : nothing
 
 println(ON_GPU ? "device: $(gpu_name())" : "device: CPU",
@@ -203,7 +209,8 @@ jsonval(x::Bool) = string(x)
 jsonval(x::Integer) = string(x)
 jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
 jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
-# `test` is the script's name; `testname` marks the CPU's records and those of `--fast`.
+# `test` is the script's name; `testname` marks the records of the CPU, of an NVIDIA GPU and of
+# the flags, so that none is compared with an AMD GPU's of the same grid and scheme.
 function record!(; test, kw...)
     kw = (; test=testname(test), kw..., backend=BACKEND)
     push!(RECORDS, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in pairs(kw)), ", ") * "}")
@@ -248,13 +255,17 @@ function state_diff(host, cpu)
     return w, same
 end
 
+# Every number up, down or kept by its last bit, in a pattern that is the same in each run.
+perturb!(U) = foreach(i -> U[i] *= 1 + eps() * (hash(i) % 3 - 1.0), eachindex(U))
+
 # `mk()` is built twice: one copy steps on `CPUThreads`, the other is moved to DEVICE and
 # steps there, each taking its own time step, `nsteps` steps. `after(step, cpu, dev)`, if
 # given, runs after each step, on both. Returns the two and the time each took.
 function run_pair(mk; nsteps=NAGREE, after=nothing)
     FUSE[] = FUSED                 # a throughput run before this one has set it
-    cpu = mk()
-    dev = Honghu.on_backend(mk(), DEVICE)
+    cpu, twin = mk(), mk()
+    PERTURBED && perturb!(twin.U)
+    dev = Honghu.on_backend(twin, DEVICE)
     tc = tg = 0.0
     for s in 1:nsteps
         tc += @elapsed step!(cpu)

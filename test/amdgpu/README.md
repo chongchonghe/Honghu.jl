@@ -26,7 +26,7 @@ every Kokkos backend, chosen by `--backend`:
   the throughput runs `CPUThreads` with its tiling on a smaller grid (the script's header
   gives its sizes). Checks that only mean something on a GPU, such as that the device
   simulation holds device arrays, are skipped. Its JSON records are named `<name>_cpu`,
-  so that they are never compared with the GPU's.
+  so that they are never compared with the GPU's; an NVIDIA GPU's are named `<name>_cuda`.
 
 Each takes `--json=PATH` too, and writes its results there; every record carries
 `backend` (`"amdgpu"`, `"cuda"` or `"cpu"`). `common.jl` has the code the scripts share.
@@ -67,7 +67,7 @@ ROCm below by itself. On an NVIDIA GPU it takes the environment `test/gpu`, and 
 logs and packages apart (`gpu-cuda/`). On a machine with both, `--backend=cuda` picks NVIDIA's.
 
 `sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
-each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
+each variable's scale (the same kernels and arithmetic, so the margin is for round-off alone), then the
 throughput at `n^3` (default 256).
 
 `linear_wave_gpu.jl` does the same for AthenaK's 3D linear wave with AthenaK's scheme
@@ -326,7 +326,9 @@ AMDGPU.jl round twice. The agreement checks compile the kernels without it, so t
 an NVIDIA GPU to the tolerances of an AMD one; the throughput runs keep it, as a user's run
 does. `--fused` compares with it: the two then agree to round-off, and where round-off
 chooses the length of a substep (`HeunEulerCooling`, `RosenbrockChem`), to the solver's
-tolerance or worse as the flow amplifies it, so a script may fail.
+tolerance or worse as the flow amplifies it, so a script may fail. `--perturbed`, on any
+machine, gives the scale to read that on: the CPU against itself, one of the two started from
+a state changed in the last bit.
 
 `test/gpu/gpu_sweep.jl` compares the three hydrodynamic sweeps alone, in each of their modes.
 

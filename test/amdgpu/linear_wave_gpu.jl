@@ -27,7 +27,11 @@
 
 include(joinpath(@__DIR__, "common.jl"))
 
-const TOL = 1e-12   # the agreement tolerance: the same kernels, so only fused multiply-adds differ
+# The agreement tolerance. The kernels are the CPU's and are compared without fused
+# multiply-adds (`common.jl`), so the arithmetic is the same and the states have agreed to the bit (but for `DualEnergy`, whose
+# entropy takes the device's `exp` and `log`);
+# the margin is for round-off that a compiler may move, grown over 500 steps.
+const TOL = 1e-12
 
 const MHD = "--mhd" in ARGS_POS
 args = filter(!=("--mhd"), ARGS_POS)

@@ -15,7 +15,7 @@ Each script must:
 - **Keep subnormals on both sides of a comparison** (`flush_subnormals = false`) wherever a run makes them: a GPU does not flush them, and a CPU that does differs from it by round-off far below any tolerance, which hides real differences.
 - **Take `--json=PATH`** anywhere among its arguments and write a JSON array of records there through `record!`, rewritten after each record, so that a crash keeps what came before.
 
-A record has `test` (the script's `<name>`, `<name>_cpu` on the CPU, and either with `_fast` added under `--fast`, so that these never share a series), `kind`, `grid`, `scheme` and `backend` (`"amdgpu"`, `"cuda"` or `"cpu"`). Records with the same `test`, `grid` and `scheme` are compared from run to run, so keep these stable for the same case. By `kind` it also has:
+A record has `test` (the script's `<name>`, `<name>_cpu` on the CPU, `<name>_cuda` on an NVIDIA GPU, and either with `_fast` added under `--fast`, so that these never share a series), `kind`, `grid`, `scheme` and `backend` (`"amdgpu"`, `"cuda"` or `"cpu"`). Records with the same `test`, `grid` and `scheme` are compared from run to run, so keep these stable for the same case. By `kind` it also has:
 
 | `kind` | Field | Meaning |
 |:---|:---|:---|

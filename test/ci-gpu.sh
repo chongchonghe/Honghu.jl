@@ -223,9 +223,10 @@ if [[ -n $pci && -r $dev/numa_node ]]; then
         n=$(taskset -c "$cpus" env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null) || n=0
         if ((n >= threads)); then pin=(taskset -c "$cpus"); fi
     fi
+    used=0
     if [[ $backend == cuda ]]; then
         used=$(nvidia-smi --id="GPU-$id" --query-gpu=memory.used --format=csv,noheader,nounits) || used=0
-    else
+    elif [[ -r $dev/mem_info_vram_used ]]; then
         used=$(($(<"$dev/mem_info_vram_used") >> 20))
     fi
     ((used < 1024)) ||
