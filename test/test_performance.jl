@@ -214,6 +214,21 @@ end
                                                                    nothing, Honghu.CPUSerial(), h.chi), s) < LIMIT
         mhd && @test bytes_per_cell(() -> Honghu._fused_mhd_fluxes!(h.flux, s, Val(1)), s) < LIMIT
     end
+    # single and mixed precision: the sweeps of the CPU, and the kernels of a device, a stage from
+    # the conserved state alone and one whose Float32 fluxes update a Float64 state
+    for kw in ((; T=Float32), (; flux_precision=Float32))
+        s = Simulation(; n=(32, 32, 32), boundaries=Boundaries(Periodic()), kw...)
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.2sinpi(2x), vx=0.3, p=1.0), s)
+        h, T = s.hw, eltype(s.U)
+        @test bytes_per_cell(() -> Honghu.hydro_rhs!(h.dU, s.U, s), s) < LIMIT
+        update = (T(0.5), s.U, T(0.5), s.U, T(1e-3), h.U0)
+        @test bytes_per_cell(() -> Honghu._fused_hydro_rhs!(h.dU, h.prim, (h.flux, h.qL, h.qR), s.reconstruction,
+                                                            Honghu._sweep_eos(s), s.riemann, s.grid, 5, 0, update,
+                                                            Honghu.CPUSerial()), s) < LIMIT
+        T === Float32 &&
+            @test bytes_per_cell(() -> Honghu._state_hydro_stage!(s.U, s.reconstruction, s.eos, s.riemann, s.grid,
+                                                                  s.floors, update, Honghu.CPUSerial()), s) < LIMIT
+    end
 
     # outflow: the ghost faces integrated across the boundary, and the ghost energies
     out = Simulation(n=(24, 24, 24), mhd=true, boundaries=Boundaries(Outflow()))

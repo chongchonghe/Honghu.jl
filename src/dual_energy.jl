@@ -211,16 +211,16 @@ function _floor_cons2prim_entropy!(S, prim, U::AbstractArray{T,4}, eos, g::Carte
                                    floors::Floors{T}, bfield, backend, nscalars::Integer,
                                    renormalise::Bool, compare::Bool) where {T}
     eint_min = internal_energy(eos, floors.rho, floors.pressure)
-    c = launch_reduce(+, Int64(0), backend, (1:g.dims[1], 1:g.dims[2], 1:g.dims[3]),
-                      _floor_prim_entropy_cell!, S, prim, U, eos, floors, eint_min, bfield,
-                      Val(Int(nscalars)), Val(renormalise), T(adiabatic_index(eos)) - 1, compare, g.lo, g.hi)
+    c = launch_mapreduce(_floor_counts, +, Int64(0), UInt8, backend, (1:g.dims[1], 1:g.dims[2], 1:g.dims[3]),
+                         _floor_prim_entropy_cell!, S, prim, U, eos, floors, eint_min, bfield,
+                         Val(Int(nscalars)), Val(renormalise), T(adiabatic_index(eos)) - 1, compare, g.lo, g.hi)
     return Int(c & ((Int64(1) << 32) - 1)), Int(c >> 32)
 end
 
 @inline function _floor_prim_entropy_cell!(i, j, k, S, prim, U, eos, floors, eint_min, bfield,
                                            ns::Val, r::Val, gm1, compare::Bool, lo, hi)
     c = _floor_prim_cell!(i, j, k, prim, U, eos, floors, eint_min, bfield, ns, r)
-    _refresh_entropy_cell!(i, j, k, S, prim, U, eos, gm1, compare | (c % Int32 != 0), lo, hi)
+    _refresh_entropy_cell!(i, j, k, S, prim, U, eos, gm1, compare | (c & 0x03 != 0), lo, hi)
     return c
 end
 

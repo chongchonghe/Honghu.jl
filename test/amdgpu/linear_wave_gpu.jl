@@ -24,6 +24,9 @@
 # too, with `--mhd`), or the script exits non-zero: the long run checks that nothing
 # breaks over many steps. The last grid runs again with `DualEnergy`, which is to stay above
 # the speed AthenaK reports without one, 405 Mzcps and 190 with MHD (docs/performance.md).
+# Hydrodynamics runs all of it again in single precision and with single-precision sweeps
+# under a double-precision state (`flux_precision = Float32`), which must also conserve mass and
+# energy to the round-off of double precision.
 
 include(joinpath(@__DIR__, "common.jl"))
 
@@ -32,6 +35,14 @@ include(joinpath(@__DIR__, "common.jl"))
 # entropy takes the device's `exp` and `log`);
 # the margin is for round-off that a compiler may move, grown over 500 steps.
 const TOL = 1e-12
+
+# Single and mixed precision (docs/hydrodynamics.md, "Precision"), for hydrodynamics: the keywords
+# of the simulation and the tolerance of its agreement. The device takes other operations than the CPU (the
+# quotient of its fast divide, fluxes summed as pairs), so the two differ by the round-off of
+# Float32, grown over 500 steps; the wave has an amplitude of 0.1 there, since that round-off is
+# measured against each variable's scale, and a momentum of 1e-3 would leave four digits.
+const PRECISIONS = (("Float32", (; T=Float32), 3e-5),
+                    ("Float32 sweeps", (; flux_precision=Float32), 1e-5))
 
 const MHD = "--mhd" in ARGS_POS
 args = filter(!=("--mhd"), ARGS_POS)
@@ -58,6 +69,20 @@ function mhd_blast()
     return sim
 end
 
+# With its state in Float64 and its sweeps in Float32 the device must conserve as Float64 does:
+# with PPM and HLLC a compiler that fuses multiply-adds differently for the two cells of a face
+# lost 1e-10 of the mass a step, so this runs with the arithmetic of a user's run. 1e-13 a step
+# would show; the round-off of the sums over the cells is below 1e-14.
+function conserves(nsteps=agreement_steps(200))
+    dev = device_sim(() -> first(P.kelvin_helmholtz(; n=64, flux_precision=Float32, BUILD_KW...)))
+    before = conserved_totals(dev)
+    foreach(_ -> step!(dev), 1:nsteps)
+    after = conserved_totals(dev)
+    w = max(abs(after.mass / before.mass - 1), abs(after.energy_total / before.energy_total - 1))
+    @printf("mixed precision, PPM HLLC, %d steps: mass and energy change by %.1e\n", nsteps, w)
+    return w < 1e-12
+end
+
 # --- agreement ---------------------------------------------------------------
 agrees = agreement(TEST, "64x32x32", SCHEME, () -> wave(64, 32, 32); tol=TOL)
 agrees &= agreement(TEST, "64x32x32 DualEnergy", SCHEME * " DualEnergy",
@@ -67,6 +92,12 @@ if MHD
                         () -> wave(64, 32, 32; reconstruction=PPM(), riemann=HLLD()); tol=TOL)
     agrees &= agreement(TEST, "outflow blast 32x24x16", "PLM(MC) HLLD SSPRK2, outflow", mhd_blast;
                         tol=TOL)
+else
+    for (name, kw, tol) in PRECISIONS
+        global agrees &= agreement(TEST, "64x32x32 $name", "$SCHEME $name",
+                                   () -> wave(64, 32, 32; amplitude=0.1, kw...); tol)
+    end
+    global agrees &= conserves()
 end
 
 # --- throughput --------------------------------------------------------------
@@ -74,6 +105,10 @@ finite = true
 for (nx, ny, nz) in grids
     global finite &= throughput(TEST, "$(nx)x$(ny)x$(nz)", SCHEME,
                                 () -> wave(nx, ny, nz; BUILD_KW...), nsteps)
+end
+MHD || for (name, kw, _) in PRECISIONS, (nx, ny, nz) in grids
+    global finite &= throughput(TEST, "$(nx)x$(ny)x$(nz)", "$SCHEME $name",
+                                () -> wave(nx, ny, nz; kw..., BUILD_KW...), nsteps)
 end
 let (nx, ny, nz) = last(grids)
     global finite &= throughput(TEST, "$(nx)x$(ny)x$(nz)", SCHEME * " DualEnergy",

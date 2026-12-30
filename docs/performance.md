@@ -13,7 +13,7 @@ Athena++ ([Stone et al. 2020](https://scixplorer.org/abs/2020ApJS..249....4S/abs
 
 Honghu's number was measured before MHD fused its reconstruction into the Riemann solver, which costs a few percent on one core with PLM.
 
-Honghu does no reassociation and no approximate division. Athena++ is therefore built with IEEE-precise floating point too, so both codes do the arithmetic the source says. The schemes are close but not the same:
+Honghu does no reassociation, and in `Float64` no approximate division. Athena++ is therefore built with IEEE-precise floating point too, so both codes do the arithmetic the source says. The schemes are close but not the same:
 
 - Athena++'s VL2 predictor is a first-order half step. It is cheaper than the first of Honghu's two PLM stages of SSP-RK2.
 - Honghu's HLLD carries the Minoshima & Miyoshi (2021) low-Mach and carbuncle terms.
@@ -39,8 +39,15 @@ Honghu runs PLM of the primitive variables with the van Leer limiter, the LLF (R
 | AthenaK (published) | AMD MI250 GPU (one GCD)            |                405 |               190 |
 | Honghu              | AMD MI210 GPU                      |                475 |               217 |
 | Honghu, `DualEnergy` | AMD MI210 GPU                     |                414 |               199 |
+| AthenaK (published) | NVIDIA H100 GPU                    |                677 |               290 |
+| AthenaK (published) | NVIDIA Grace Hopper                |               1077 |               565 |
+| Honghu              | NVIDIA RTX PRO 6000 Blackwell Max-Q |               363 |                   |
+| Honghu, `flux_precision = Float32` | NVIDIA RTX PRO 6000 Blackwell Max-Q | 1699 |                 |
+| Honghu, `T = Float32` | NVIDIA RTX PRO 6000 Blackwell Max-Q |            4665 |                   |
 
 The MHD numbers on the Apple CPUs were measured before MHD fused its reconstruction into the Riemann solver.
+
+The RTX PRO 6000 Blackwell has few double-precision units, 1 for every 64 of single precision ([StorageReview's table](https://www.storagereview.com/review/nvidia-rtx-pro-6000-workstation-gpu-review-blackwell-architecture-and-96-gb-for-pro-workflows)), so its rows are for the three [precisions](hydrodynamics.md#precision) of Honghu's hydrodynamics, measured on 2026-12-30 (300 W Max-Q card, CUDA.jl with CUDA 13.5, Julia 1.13.4). Single precision runs 13 times as fast as `Float64` there and mixed precision 4.7 times, and they pass the rate AthenaK reports for a Grace Hopper 4.3 and 1.6 times over. This compares two GPUs of different kinds, and different precisions as far as is known: AthenaK's paper does not state the precision of its runs. In single precision a $128^3$ grid runs at 5093 Mzcps, and grids of $512\times512\times256$ and $512^3$ cells ran within 5% of the speed of $512\times256\times256$. With PPM and HLLC, Honghu's default scheme, a $256^3$ grid of the same wave runs at 1630 Mzcps in single precision, against 152 in `Float64` (100 and 12 steps, single precision with the box of `BLACKWELL_WORKGROUPS`). For `Float32` alone the kernels ask for the approximate division and square root of the GPU, good to about one unit in the last place. What single precision costs in accuracy is in [the test problems](tests-hydrodynamics.md#single-and-mixed-precision).
 
 The MI210 is the single-die version of the MI250. An MI250 is a card of two graphics compute dies (GCDs), which a program sees as two GPUs, and an MI210 is [a card with one of them](https://www.tomshardware.com/news/amd-launches-instinct-mi210-pcie-card): 104 compute units and 64 GB of memory, against 208 ("104 per GCD") and 128 GB, both of the CDNA2 architecture (gfx90a), in [AMD's table](https://rocm.docs.amd.com/en/latest/reference/gpu-arch-specs.html), and 1.6 TB/s of memory bandwidth against 3.2. AthenaK's paper gives its speeds per device and calls this one "AMD MI250". It does not say whether the number is for one GCD or for the whole card, but elsewhere it counts one GCD of an MI250X as one GPU, so the number is taken here to be for one GCD. On that reading the GPU rows compare the two codes on the same amount of hardware. The host, the power limit of the card and the software differ, and how much they matter was not measured.
 
@@ -59,6 +66,7 @@ To measure Honghu's CPU rows on your machine, and its GPU rows on an AMD GPU ([O
 julia --project=. test/benchmarks_athenak.jl                    # 1, 4 and 8 threads
 julia --project=. test/benchmarks_athenak.jl --threads=1,12     # chosen thread counts
 julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl 50 128,128,128 256,256,256 512,256,256
+julia --project=test/gpu -t 8 test/amdgpu/linear_wave_gpu.jl    # on an NVIDIA GPU, in the three precisions
 ```
 
 ## Cost per cell and per kernel
@@ -140,6 +148,8 @@ sim, tend = Honghu.Problems.sedov_blast(n = 128)
 gpu = Honghu.on_backend(sim, Honghu.KABackend(CUDABackend()))
 run!(gpu; tmax = tend)
 ```
+
+On a GPU with few double-precision units, `sedov_blast(n = 128, T = Float32)` or `sedov_blast(n = 128, flux_precision = Float32)` runs several times faster ([Precision](hydrodynamics.md#precision)). For these two with PPM, `KABackend(CUDABackend(); Honghu.BLACKWELL_WORKGROUPS...)` sets the box of cells per workgroup measured best on an RTX PRO 6000 Blackwell; in `Float64` it makes a step slower. A single-precision step also differs in form: one kernel reads the conserved state, converts it, computes the fluxes of a cell's six faces and updates the cell, because there the memory traffic costs more than computing each flux twice.
 
 CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU and AMDGPU.jl round twice, so on an NVIDIA GPU no state is the CPU's to the bit. The scripts of `test/amdgpu/` compile their comparisons without it, and then hold an NVIDIA GPU to the tolerances of an AMD one. A run of yours has it, and differs from the CPU's by round-off in every operation. Where the flow or a solver amplifies round-off, the states end up much further apart, as two CPU runs do whose initial gas states differ in the last bit: after 500 steps of these cases of the scripts, where the table gives no other number, the largest difference over each variable's scale is
 

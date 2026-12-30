@@ -18,6 +18,9 @@ const Adapt = KA.Adapt
 Adapt.adapt_structure(to, F::Honghu.FaceStates{S,Q,R,D}) where {S,Q,R,D} =
     Honghu.FaceStates{S}(Adapt.adapt(to, F.q), F.recon, Val(D), Adapt.adapt(to, F.chi))
 
+Adapt.adapt_structure(to, P::Honghu.PrimitiveView) =
+    Honghu.PrimitiveView(Adapt.adapt(to, P.U), Adapt.adapt(to, P.eos), P.floors, P.eint_min)
+
 # The face-centred field of MHD goes to the device as its three arrays.
 Adapt.adapt_structure(to, B::Honghu.MagneticField) =
     Honghu.MagneticField(map(A -> Adapt.adapt(to, A), B.b), B.o)

@@ -488,6 +488,106 @@ function figure_mhd_alfven(ns=(16, 32, 64, 128))
     save(plot(pl; size=(520, 400)), "mhd_alfven.png")
 end
 
+# --- Hydrodynamics in Float64, mixed and single precision ---------------------
+# The hydrodynamic test problems in the three precisions of docs/hydrodynamics.md §2.8: the
+# table, and the error against resolution of a wave of density and of a sound wave.
+const PRECISIONS = ("Float64" => (;), "mixed" => (; flux_precision=Float32), "single" => (; T=Float32))
+
+function figure_precision()
+    row(name, f) = println("  | ", name, " | ", join((f(kw) for (_, kw) in PRECISIONS), " | "), " |")
+    function finish!(sim, tmax)
+        run!(sim; tmax, verbose=false)
+        nrepaired(sim) == 0 || error("floor repairs in a run of figure_precision")
+        return sim
+    end
+    # the L1 error of the density along x against `exact(x)`
+    l1(sim, exact) = (n = sim.grid.n[1]; r = primitives(sim)[1, :, 1, 1];
+                      sum(abs(r[i] - exact((i - 0.5) / n)) for i in 1:n) / n)
+    drift(sim, t0) = (t1 = conserved_totals(sim);
+                      max(abs(t1.mass / t0.mass - 1), abs(t1.energy_total / t0.energy_total - 1)))
+    println("  | problem | ", join(first.(PRECISIONS), " | "), " |")
+    for n in (256, 4096)
+        row("Sod, $n cells, L1 of rho", kw -> begin
+            s = finish!(P.sod_shock_tube(; n, kw...)...)
+            @sprintf("%.4e", l1(s, x -> P.sod_exact(x, Float64(s.t))[1]))
+        end)
+    end
+    tubes = (("Toro 2 (123)", (1.0, -2.0, 0.4), (1.0, 2.0, 0.4), 0.15),
+             ("Toro 3 (blast)", (1.0, 0.0, 1000.0), (1.0, 0.0, 0.01), 0.012),
+             ("Toro 4 (blast)", (1.0, 0.0, 0.01), (1.0, 0.0, 100.0), 0.035),
+             ("Toro 5 (collision)", (5.99924, 19.5975, 460.894), (5.99242, -6.19633, 46.095), 0.035))
+    for (name, L, R, tmax) in tubes
+        row("$name, 200 cells, L1 of rho", kw -> begin
+            s = Simulation(; n=(200, 1, 1), eos=IdealGas(gamma=1.4), boundaries=Boundaries(Outflow()), kw...)
+            set_initial_conditions!(s) do x, y, z
+                x < 0.5 ? (rho=L[1], vx=L[2], p=L[3]) : (rho=R[1], vx=R[2], p=R[3])
+            end
+            finish!(s, tmax)
+            @sprintf("%.4e", l1(s, x -> P.sod_exact(x, Float64(s.t); rhoL=L[1], uL=L[2], pL=L[3], rhoR=R[1],
+                                                    uR=R[2], pR=R[3], gamma=1.4)[1]))
+        end)
+    end
+    row("Kelvin-Helmholtz, 128^2, change of mass and energy", kw -> begin
+        s, _ = P.kelvin_helmholtz(; n=128, kw...)
+        t0 = conserved_totals(s)
+        @sprintf("%.1e", drift(finish!(s, 1.0), t0))
+    end)
+    ref = nothing
+    row("Sedov, 96^3, change of mass and energy; shock radius over the exact one; largest difference of rho", kw -> begin
+        s, tmax = P.sedov_blast(; n=96, kw...)
+        t0 = conserved_totals(s)
+        finish!(s, tmax)
+        r = Float64.(primitives(s)[1, :, :, :])
+        ref === nothing && (ref = r)
+        R = coordinates(s.grid, 1)[47+argmax(r[48:end, 48, 48])]
+        @sprintf("%.1e; %.4f; %.1e", drift(s, t0), R / (1.152 * tmax^0.4), maximum(abs, r .- ref) / maximum(ref))
+    end)
+
+    # a wave of density carried at uniform pressure and velocity: the round-off of the total energy
+    # shows in the pressure, as the square of the Mach number
+    for M in (10, 100, 300, 1000)
+        row("Density wave at Mach $M, rms error of p", kw -> begin
+            p0 = 1 / (5 / 3 * M^2)
+            s = Simulation(; n=(256, 1, 1), boundaries=Boundaries(Periodic()), kw...)
+            set_initial_conditions!((x, y, z) -> (rho=1 + 0.3sinpi(2x), vx=0.8, vy=0.6, p=p0), s)
+            run!(s; tmax=0.2, verbose=false)
+            p = Float64.(primitives(s)[5, :, 1, 1]) ./ p0 .- 1
+            @sprintf("%.1e (%d repairs)", sqrt(sum(abs2, p) / 256), nrepaired(s))
+        end)
+    end
+    for (name, kw) in PRECISIONS[[1, 3]]
+        s = finish!(P.cold_compression(; dual_energy=DualEnergy(), kw...)...)
+        q = Float64.(primitives(s))
+        println("  cold compression at Mach 1000 with DualEnergy, $name: largest error of the entropy ",
+                @sprintf("%.1e", maximum(abs, q[5, :, 1, 1] ./ q[1, :, 1, 1] .^ (5 / 3) .* (5 / 3 * 1e6) .- 1)))
+    end
+
+    waves(n, A) = kw -> begin
+        s, tmax = P.linear_wave(; n, amplitude=A, cfl=0.4, kw...)
+        U0 = copy(s.U)
+        finish!(s, tmax)
+        Float64(P.linear_wave_errors(s, U0).rms) / A
+    end
+    advect(n) = kw -> l1(finish!(P.smooth_advection(; n, integrator=SSPRK3(), kw...)...), x -> 1 + 0.5sinpi(2x))
+    panels = []
+    for (f, ns, name, title, ylab) in
+        ((advect, (16, 64, 256, 1024), "smooth advection", "Smooth advection, PPM, SSP-RK3", "L1 error of density"),
+         (n -> waves(n, 1e-4), (16, 32, 64), "sound wave, A = 1e-4", "3D sound wave, amplitude 1e-4", "RMS-L1 error / amplitude"),
+         (n -> waves(n, 1e-6), (16, 32, 64), "sound wave, A = 1e-6", "3D sound wave, amplitude 1e-6", "RMS-L1 error / amplitude"))
+        errs = [[f(n)(kw) for (_, kw) in PRECISIONS] for n in ns]
+        for (n, e) in zip(ns, errs)
+            println("  | $name, n = $n | ", join((@sprintf("%.3e", x) for x in e), " | "), " |")
+        end
+        pl = plot(; xscale=:log10, yscale=:log10, xlabel="n", ylabel=ylab, title, xticks=(collect(ns), string.(ns)))
+        for (i, (lbl, _)) in enumerate(PRECISIONS)
+            plot!(pl, collect(ns), getindex.(errs, i); marker=(:circle, :diamond, :utriangle)[i], c=i, lw=1.5,
+                  ls=(:solid, :dash, :dot)[i], label=isempty(panels) ? lbl : "")
+        end
+        push!(panels, pl)
+    end
+    save(plot(panels...; layout=(1, 3), size=(1150, 340), left_margin=5Plots.mm, bottom_margin=5Plots.mm), "precision.png")
+end
+
 # AthenaK's 3D linear wave (Problems.linear_wave), hydrodynamics (left sound wave) and MHD
 # (left fast wave), after one period: the RMS of the L1 errors over the amplitude, with
 # PLM with the van Leer limiter, LLF and SSPRK2 at AthenaK's step, and with
@@ -2009,6 +2109,7 @@ want("sedov") && figure_sedov()
 want("dual_energy") && table_dual_energy()
 want("linear_wave") && figure_linear_wave()
 want("courant") && table_courant()
+want("precision") && figure_precision()
 for t in (1, 2)          # `stromgren` makes both, `stromgren1` or `stromgren2` one
     (want("stromgren") || "stromgren$t" in ARGS) && figure_stromgren(t)
 end

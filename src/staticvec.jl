@@ -101,8 +101,47 @@ end
 # such a branch in it is not straight-line code, and LLVM will not vectorise its loop
 # over cells; the branches cost the scalar code too. For the sound and fast speeds
 # and the Riemann solvers, whose arguments are non-negative by construction.
-@inline _sqrt(x::Union{Float32,Float64}) = Core.Intrinsics.sqrt_llvm(x)
+#
+# In Float32 it carries LLVM's flag `afn`, as the division `_div` below does: an NVIDIA GPU then
+# takes its approximate instructions, good to about one unit in the last place, in place of
+# the correctly rounded ones, which are calls with a slow path and took half the time of a
+# hydrodynamic stage. A backend without such instructions ignores the flag. No other
+# assumption is made: a NaN or an infinity stays what it is, and nothing is reassociated.
+@inline _sqrt(x::Float64) = Core.Intrinsics.sqrt_llvm(x)
+@inline _sqrt(x::Float32) = Base.llvmcall(("""
+    declare float @llvm.sqrt.f32(float)
+    define float @entry(float %x) #0 {
+        %y = call afn float @llvm.sqrt.f32(float %x)
+        ret float %y
+    }
+    attributes #0 = { alwaysinline }
+    """, "entry"), Float32, Tuple{Float32}, x)
 @inline _sqrt(x) = sqrt(x)
+
+# `a / b` in the kernels of the hydrodynamic step: the IEEE quotient but for Float32 on a
+# device that has a faster one (see `_sqrt`).
+@inline _div(a, b) = a / b
+@inline _div(a::Float32, b::Float32) = Base.llvmcall("""
+    %q = fdiv afn float %0, %1
+    ret float %q
+    """, Float32, Tuple{Float32,Float32}, a, b)
+
+# `1 / x`, with the division made in `K`. For `K` the type of `x`, that quotient itself; for a
+# narrower `K`, one Newton step in the type of `x` squares its relative error, to about 1e-14
+# from Float32, with three operations of the wider type in place of a division, which on a GPU
+# with few double-precision units is some twenty. `x` must be in the range of `K`.
+@inline _inv(::Type{T}, x::T) where {T} = _div(one(T), x)
+@inline function _inv(::Type{K}, x::T) where {K,T}
+    r = T(_div(one(K), K(x)))
+    return r * (T(2) - x * r)
+end
+
+# `a + b` rounded, and what the rounding lost (Knuth's TwoSum): exactly `s + e = a + b`.
+@inline function _two_sum(a::T, b::T) where {T}
+    s = a + b
+    v = s - a
+    return s, (a - (s - v)) + (b - v)
+end
 
 """
     MVec{N,T}()

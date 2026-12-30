@@ -22,8 +22,8 @@
 # The cases are a gas with a table (`TabulatedEOS`), an MHD box with everything a file can
 # hold (a Boris correction, scalars, gravity, particles, driving), three groups of
 # radiation, the D-type front with its chemistry, the Bonnor-Ebert sphere,
-# whose boundary reads a table on the device, and a single cell. The last two are stepped
-# too. There is no throughput run: no case here measures the speed of a step.
+# whose boundary reads a table on the device, a single cell, and gas at the pressure floor in
+# three precisions. The last three are stepped too. There is no throughput run: no case here measures the speed of a step.
 
 include(joinpath(@__DIR__, "common.jl"))
 
@@ -203,6 +203,30 @@ function single_cell_steps(name; kw...)
 end
 heat = CellSource((u, x, y, z, t, dt, order) -> (u[1], u[2], u[3], u[4], u[5] + 0.1dt))
 
+# Gas at the pressure floor in fast motion, whose internal energy is below the round-off of its
+# kinetic energy: moved either way it reads no pressure below zero, and has a time step. An
+# NVIDIA GPU rounds the kinetic energy otherwise than the CPU that floored it, where it fuses
+# multiply-adds: so it does here, as in a user's run.
+function floored(name; kw...)
+    FUSE[] = ON_CUDA
+    try
+        return _floored(name; kw...)
+    finally
+        FUSE[] = FUSED
+    end
+end
+function _floored(name; kw...)
+    s = Simulation(; n=(4096, 1, 1), boundaries=Boundaries(Periodic()), flush_subnormals=false, kw...)
+    set_initial_conditions!((x, y, z) -> (rho=1 + 0.3x, vx=1 + x, vy=0.3, p=1e-20), s)
+    admissible(q) = minimum(primitives(q)[5, :, 1, 1]) >= 0
+    dev = Honghu.on_backend(s, DEVICE)
+    ok = admissible(dev)
+    ok && step!(dev)                # throws where there is no time step
+    ok = ok && admissible(dev) && admissible(host_sim(dev)) && isfinite(timestep(host_sim(dev)))
+    println("4096 $name: gas at the floor ", ok ? "stays admissible" : "READS A NEGATIVE PRESSURE")
+    return record_agreement!(TEST, "4096", name, 1, ok, ok ? 0.0 : Inf, TOL)
+end
+
 # --- the measures and the driver of the built-in problems ------------------------
 # An equation of state that reads a table for its pressure, as a user's may: the fields
 # computed on the host need its table there.
@@ -269,6 +293,9 @@ agrees = all((reads("16x12x8 table", table_gas; exact_files=false),
               measures(),
               single_cell_steps("hydro, heated"; strang_sources=heat),
               single_cell_steps("MHD"; mhd=true),
+              floored("floored gas"),
+              floored("floored gas, Float32"; T=Float32),
+              floored("floored gas, Float32 sweeps"; flux_precision=Float32),
               agreement(TEST, "16^3", "PLM HLLC SSPRK2 Bonnor-Ebert", sphere; tol=TOL,
                         nsteps=agreement_steps(100))))
 finish(agrees, true, 0)     # no throughput run, so no state of one to be finite

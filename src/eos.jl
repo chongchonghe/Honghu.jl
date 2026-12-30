@@ -22,7 +22,9 @@ Only the first four are needed for pure hydrodynamics; the rest are used by the
 radiation-matter coupling, and [`temperature`](@ref) and
 [`eint_from_temperature`](@ref) also by the cooling ([`Cooling`](@ref)). An EOS whose
 heat capacity depends on the temperature also returns `false` from
-[`has_constant_heat_capacity`](@ref), so that a run with radiation refuses it. `test/test_extensions.jl` pins this list: it defines
+[`has_constant_heat_capacity`](@ref), so that a run with radiation refuses it. For a run
+with `T = Float32` the methods must return the type of `rho`, whatever the type of the
+EOS's own parameters (`oftype(rho, ...)`). `test/test_extensions.jl` pins this list: it defines
 an EOS implementing exactly these methods and runs a simulation with it.
 
 !!! warning "The built-in HLLC solver assumes a gamma-law gas"
@@ -56,6 +58,17 @@ end
 
 IdealGas(; gamma=5 / 3, cv=1.0) = IdealGas(promote(float(gamma), float(cv))...)
 
+# The equation of state with its numbers in the precision `T`: a Float64 `gamma` in a kernel
+# of Float32 states promotes every Riemann solve to Float64, at 1/64 of the speed on many GPUs.
+# An equation of state that does not define it is used as it is.
+_eos_in(::Type, eos::AbstractEOS) = eos
+_eos_in(::Type{T}, eos::IdealGas) where {T} = IdealGas{T}(T(eos.gamma), T(eos.cv))
+
+# The equation of state of the sweeps, which compute in `K` (`Simulation(flux_precision = K)`)
+# on a state in `T`: `eos` itself where the two are the same.
+_sweep_eos(::Type{T}, ::Type{T}, eos::AbstractEOS) where {T} = eos
+_sweep_eos(::Type{K}, ::Type, eos::AbstractEOS) where {K} = _eos_in(K, eos)
+
 """
     cv_from_mu(mu, gamma; k_B = CGS.k_B, m_u = CGS.m_u)
 
@@ -76,14 +89,19 @@ Thermal pressure from mass density `rho` and internal energy *density* `eint`.
 
 Internal energy *density* from mass density and pressure.
 """
-@inline internal_energy(eos::IdealGas, rho, p) = p / (eos.gamma - 1)
+@inline internal_energy(eos::IdealGas, rho, p) = _div(p, eos.gamma - 1)
+
+# The internal energy at the pressure floor in gas of density `rho`; `eint_min` is that at the
+# density floor, which for a gamma law is the same number and saves a division per cell.
+@inline _floor_eint(eos::AbstractEOS, rho, pfloor, eint_min) = internal_energy(eos, rho, pfloor)
+@inline _floor_eint(::IdealGas, rho, pfloor, eint_min) = eint_min
 
 """
     soundspeed(eos, rho, p)
 
 Adiabatic sound speed.
 """
-@inline soundspeed(eos::IdealGas, rho, p) = _sqrt(eos.gamma * p / rho)
+@inline soundspeed(eos::IdealGas, rho, p) = _sqrt(_div(eos.gamma * p, rho))
 
 """
     temperature(eos, rho, eint)
@@ -167,6 +185,9 @@ _map_tables(f, eos::TabulatedEOS) = TabulatedEOS(eos.grid, f(eos.lgT), eos.gamma
 @inline temperature(eos::TabulatedEOS, rho, eint) =
     fast_pow2(interpolate(eos.grid, eos.lgT, rho, eint / rho))
 has_constant_heat_capacity(::TabulatedEOS) = false
+# the sweeps take no temperature, so a gamma law is all they need of the table
+_sweep_eos(::Type{T}, ::Type{T}, eos::TabulatedEOS) where {T} = eos
+_sweep_eos(::Type{K}, ::Type, eos::TabulatedEOS) where {K} = IdealGas{K}(K(eos.gamma), one(K))
 
 @inline function eint_from_temperature(eos::TabulatedEOS, rho, Tgas)
     g = eos.grid

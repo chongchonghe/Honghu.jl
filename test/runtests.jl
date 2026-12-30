@@ -24,7 +24,7 @@ import FFTW
 # Every file of the suite, in the order it runs.
 const TESTFILES = [
     "test_utils.jl", "test_grid.jl", "test_reconstruction.jl", "test_riemann.jl",
-    "test_hydro.jl", "test_scalars.jl", "test_radiation.jl", "test_rootfind.jl",
+    "test_hydro.jl", "test_precision.jl", "test_scalars.jl", "test_radiation.jl", "test_rootfind.jl",
     "test_radiation_multigroup.jl", "test_dust.jl", "test_rsla.jl",
     "test_coupling_adaptive.jl",        # after test_radiation_multigroup.jl, whose helper it borrows
     "test_chemistry.jl", "test_stromgren.jl", "test_cooling.jl",
@@ -40,6 +40,7 @@ const TESTFILES = [
 # Files named on the command line (`test_mhd.jl`, `test_mhd` or `mhd`) run alone, in the
 # order above, with the files whose helpers they borrow; none named runs them all.
 const BORROWS = Dict("test_coupling_adaptive.jl" => ["test_radiation_multigroup.jl"],
+                     "test_precision.jl" => ["test_hydro.jl"],
                      "test_mhd.jl" => ["test_chemistry.jl"])
 function selected_testfiles(args)
     names = [a for a in args if !startswith(a, "--")]

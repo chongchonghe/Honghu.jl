@@ -443,7 +443,7 @@ script that does so leaves one checkpoint: delete those you do not need.
 """
 function save_checkpoint(sim::Simulation, path::AbstractString)
     return _save_checkpoint_file(path, _run_point!(sim)) do f
-        _write_checkpoint_head(f, sim.grid, sim.t, sim.dt, sim.step, size(sim.U, 1), size(sim.R, 1),
+        _write_checkpoint_head(f, sim.grid, _clock(sim), sim.dt, sim.step, size(sim.U, 1), size(sim.R, 1),
                                has_radiation(sim), has_mhd(sim), has_dual_energy(sim))
         _write_turbulence(f, sim.turbulence)
         write(f, _host_array(sim.U))
@@ -730,7 +730,7 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         end
         # Locals until every check has passed, so that a refused file leaves the clock as it
         # was along with the state.
-        t = T(read(f, Float64))
+        t = read(f, Float64)
         dt = T(read(f, Float64))
         step = Int(read(f, Int64))
         hasrad = read(f, Int64) == 1
@@ -775,7 +775,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
         converted && has_dual_energy(sim) &&
             set_entropy!(sim, startswith(note, _CONVERTED * _WITH_EINT) ? read!(f, Array{T,3}(undef, g.n)) : nothing)
         set_turbulence!()
-        sim.t, sim.dt, sim.step = t, dt, step
+        sim.dt, sim.step = dt, step
+        _set_clock!(sim, t)
     end
     # Another run, even if `sim` has run before: what it wrote since is not the past of this state.
     runs = _checkpoint_runs(path)
@@ -784,6 +785,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     if converted
         _fill_gas_ghosts!(sim, sim.U, sim.t)
         enforce_state!(sim)
+    else
+        _admit_state!(sim)
     end
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so

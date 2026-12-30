@@ -141,10 +141,15 @@ end
 const GPU_LOCK = ON_GPU && !haskey(ENV, "HONGHU_GPU_LOCKED") ? lock_gpu() : nothing   # open until the end
 
 # The backend the agreement check runs against `CPUThreads`.
-# KernelAbstractions chooses the workgroups on NVIDIA, where no other box has been measured.
+# KernelAbstractions chooses the workgroups on NVIDIA in Float64, where `BLACKWELL_WORKGROUPS` makes a
+# step 4% slower, and with MHD 8% (`device_for`).
 const DEVICE = ON_CUDA ? Honghu.KABackend(Main.CUDA.CUDABackend()) :
                ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
                PERTURBED ? Honghu.CPUThreads() : Honghu.KABackend(KernelAbstractions.CPU())
+# The backend of a simulation: `DEVICE`, but on NVIDIA one with the box for single precision where the
+# sweeps are in it.
+const DEVICE_SINGLE = ON_CUDA ? Honghu.KABackend(Main.CUDA.CUDABackend(); Honghu.BLACKWELL_WORKGROUPS...) : DEVICE
+device_for(sim) = eltype(sim.hw.prim) === Float32 ? DEVICE_SINGLE : DEVICE
 const DEVICE_LABEL = ON_GPU ? "GPU" : PERTURBED ? "perturbed CPU" : "KernelAbstractions CPU"
 # --- Fused multiply-adds -------------------------------------------------------
 # CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU, and
@@ -274,7 +279,7 @@ function run_pair(mk; nsteps=NAGREE, after=nothing)
     FUSE[] = FUSED                 # a throughput run before this one has set it
     cpu, twin = mk(), mk()
     PERTURBED && (perturb!(twin.U); WAS_PERTURBED[] = true)
-    dev = Honghu.on_backend(twin, DEVICE)
+    dev = Honghu.on_backend(twin, device_for(twin))
     tc = tg = 0.0
     for s in 1:nsteps
         tc += @elapsed step!(cpu)
@@ -316,7 +321,7 @@ function device_sim(mk)
     FUSE[] = true                  # the arithmetic of a user's run, whose speed this measures
     sim = mk()
     ON_GPU || return sim
-    dev = Honghu.on_backend(sim, DEVICE)
+    dev = Honghu.on_backend(sim, device_for(sim))
     sim = nothing
     GC.gc()
     return dev

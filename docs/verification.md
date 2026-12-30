@@ -22,6 +22,7 @@ The example scripts are in [`examples/`](https://github.com/chongchonghe/Honghu.
 | [`sedov_blast`](reference/problems.qmd#sedov_blast) | 3D strong explosion, spherical symmetry on a Cartesian grid | the Sedov-Taylor radius | yes |  |
 | [`cold_compression`](reference/problems.qmd#cold_compression) | the dual energy formalism: gas that runs into itself at Mach 1000, with or without a strong field | uniform entropy, exact until the flow lines cross | yes | [with MHD](tests-mhd.md#cold-compression-in-a-strong-field) |
 | [`turbulent_box`](reference/problems.qmd#turbulent_box) | turbulence driving: the dispersion it settles at, the momentum it adds, its pattern against Quokka's TurbGen | the target dispersion, within Quokka's 7.5%; Quokka's own run, within 2.1% after one turnover; TurbGen's pattern to round-off | | [Hydrodynamics test problems](tests-hydrodynamics.md#driven-turbulence) |
+| the problems above with `T = Float32` or `flux_precision = Float32` | the hydrodynamic step in single and in mixed precision | the same exact solutions, and the run in `Float64` | | [Hydrodynamics test problems](tests-hydrodynamics.md#single-and-mixed-precision) |
 
 The setups and the results: [Hydrodynamics test problems](tests-hydrodynamics.md).
 

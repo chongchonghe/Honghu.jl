@@ -57,6 +57,13 @@ tableau(::ForwardEuler) = ((1.0, 0.0, 1.0),)
 tableau(::SSPRK2) = ((1.0, 0.0, 1.0), (0.5, 0.5, 0.5))
 tableau(::SSPRK3) = ((1.0, 0.0, 1.0), (0.75, 0.25, 0.25), (1 / 3, 2 / 3, 2 / 3))
 
+# The tableau in the precision of the run. A narrower precision than Float64 takes `a = 1 - b`,
+# which is exact, so that the two weights add to one: 1/3 and 2/3 each rounded to Float32 add
+# to 1 + 3e-8, and a run of 10^4 steps with SSP-RK3 gained 3e-4 of its mass.
+_tableau_in(::Type{Float64}, i::AbstractIntegrator) = tableau(i)
+_tableau_in(::Type{T}, i::AbstractIntegrator) where {T} =
+    map(((a, b, c),) -> (one(T) - T(b), T(b), T(c)), tableau(i))
+
 """
     nstages(integrator)
 
