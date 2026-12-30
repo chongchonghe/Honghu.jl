@@ -135,7 +135,9 @@ end
 # A reader of the `.vti` files `write_vtk` writes, independent of the writer: it takes the
 # offsets, types and component counts from the XML header, and the size of each block from
 # its own UInt64 prefix. Returns the cell arrays by name, laid out (component, x, y, z) as
-# VTK defines them, the field data, and the whole extent.
+# VTK defines them, the field data, and the whole extent. A file that breaks the format is an
+# error, not a failed `@test`: some tests read thousands of files, and each `@test` here would
+# count once per block of each, more than all the other tests of the suite together.
 function read_vti(fn)
     raw = read(fn)
     mark = findfirst(b"<AppendedData encoding=\"raw\">", raw)
@@ -149,7 +151,8 @@ function read_vti(fn)
     for m in eachmatch(r"<DataArray type=\"(\w+)\" Name=\"(\w+)\" NumberOfComponents=\"(\d+)\" format=\"appended\" offset=\"(\d+)\"/>", head)
         T, nc, off = types[m[1]], parse(Int, m[3]), parse(Int, m[4])
         nbytes = Int(reinterpret(UInt64, raw[base+off:base+off+7])[1])
-        @test nbytes == nc * prod(n) * sizeof(T)            # the block holds what the header says
+        nbytes == nc * prod(n) * sizeof(T) ||               # the block holds what the header says
+            error("$fn: the block of $(m[2]) has $nbytes bytes, not $(nc * prod(n) * sizeof(T))")
         cells[m[2]] = reshape(collect(reinterpret(T, raw[base+off+8:base+off+7+nbytes])), nc, n...)
         stop = max(stop, base + off + 8 + nbytes)
     end
@@ -158,7 +161,8 @@ function read_vti(fn)
     fielddata = Dict{String,Any}(m[1] => value(m[1], m[2]) for m in
                      eachmatch(r"Name=\"(\w+)\" NumberOfTuples=\"1\" format=\"ascii\">([^<]*)<", head))
     # the last block ends where the closing tags begin: no bytes unaccounted for
-    @test String(raw[stop:end]) == "\n  </AppendedData>\n</VTKFile>\n"
+    String(raw[stop:end]) == "\n  </AppendedData>\n</VTKFile>\n" ||
+        error("$fn: the last block does not end where the closing tags begin")
     return cells, fielddata, n
 end
 
@@ -175,6 +179,14 @@ end
         @test occursin("type=\"ImageData\"", String(read(f)[1:200]))
         cells, fd, n = read_vti(f)
         @test n == (6, 5, 4)
+        # `read_vti` refuses a block of the wrong size and bytes after the last block
+        raw = read(f)
+        base = findnext(==(UInt8('_')), raw, last(findfirst(b"<AppendedData encoding=\"raw\">", raw))) + 1
+        bad = joinpath(dir, "bad.vti")
+        write(bad, [raw[1:base-1]; reinterpret(UInt8, [reinterpret(UInt64, raw[base:base+7])[1] - 8]); raw[base+8:end]])
+        @test_throws "bytes, not" read_vti(bad)
+        write(bad, [raw; 0x00])
+        @test_throws "closing tags" read_vti(bad)
         # the time and step, for ParaView (TimeValue) and VisIt (TIME, CYCLE), exactly
         @test fd["TimeValue"] == sim.t && fd["TIME"] == sim.t
         @test fd["CYCLE"] == sim.step == 3
