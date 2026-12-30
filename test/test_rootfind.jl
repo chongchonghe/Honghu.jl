@@ -5,8 +5,10 @@
 # fails without it: it evaluates each point once, and it has the minimum step of
 # Brent (1973) / Numerical Recipes' `zbrent`. The library's `Brent` had neither
 # before 1.12.8, and an in-tree `ZBrent` stood in for it until
-# SciML/NonlinearSolve.jl#1340 took the method upstream; `Project.toml` requires
-# 1.12.8, and these tests are what would notice if a later release lost either.
+# SciML/NonlinearSolve.jl#1340 took the method upstream; these tests are what would
+# notice if a later release lost either. `Project.toml` requires 1.16, the first
+# release that visits the same points as the loop of `src/brent.jl` also when the
+# left end of the bracket is the root.
 
 using Honghu: IntervalNonlinearProblem, solve
 using SciMLBase: ReturnCode

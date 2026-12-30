@@ -88,7 +88,10 @@ in the worst, against 7.7 and 12 for an in-tree `ZBrent` of about 60 lines, so
 upstream (SciML/NonlinearSolve.jl#1340, released in 1.12.8). Measured again on
 the sweep, the library's `Brent` matched `ZBrent` in every count, answer and
 timing, so `ZBrent` was deleted and BracketingNonlinearSolve is back in `[deps]`
-with compat 1.12.8. `test/test_rootfind.jl`
+with compat 1.12.8, since raised to 1.16: up to 1.15 the library evaluated the
+right end of the bracket even when the left end was the root, which the loop of
+`src/brent.jl` does not, and the test that compares the points the two visit
+failed. `test/test_rootfind.jl`
 pins the two properties that made the difference, one evaluation per point and
 the minimum step, on the library's `Brent`, so a release that lost either fails
 the suite. Two things about bracketing

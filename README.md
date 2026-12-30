@@ -75,7 +75,9 @@ end
 
 ## Verification
 
-Nearly 3000 tests check exact Riemann solutions, analytic diffusion, Marshak waves, the Sedov blast, the Lowrie & Edwards radiative shocks (including the Zel'dovich spike), measured convergence orders, and properties that must hold exactly: conservation, directional isotropy and positivity. [Test problems](docs/verification.md) lists every built-in problem with its reference solution, and links one page per area that gives each setup exactly, so that another code can reproduce it. Every figure and number on these pages is made by scripts in `docs/`.
+The test suite compares Honghu with exact and analytic solutions: the Sod shock tube, radiation diffusion, the Mach 3 radiative shock of Lowrie & Edwards (2008) with its Zel'dovich spike, the radius of a Sedov blast, Jeans waves, Bondi-Hoyle accretion and the growth of a Strömgren sphere. It measures the order of convergence of sound, Alfvén and fast magnetosonic waves and of the Poisson solvers, and checks conservation on periodic boundaries and that the same problem gives the same answer along x, y and z. MHD shock tubes are compared with Quokka's runs, since Honghu has no exact MHD Riemann solver, and Marshak waves are checked for their expected behaviour, without a reference solution.
+
+[Test problems](docs/verification.md) lists the built-in problems, with a reference solution where there is one, and links one page per area with their setups and results. The figures on those pages are made by scripts in `docs/`.
 
 ## Why Honghu
 

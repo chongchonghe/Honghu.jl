@@ -85,9 +85,11 @@ Aqua = "0.8"
 # The timing table of `test/benchmarks.jl`, test-only.
 BenchmarkTools = "1"
 # 1.12.8 is the first release whose `Brent` has the minimum step and evaluates
-# each point once. Every method terminates on bracket width rather than on the
-# residual, which `BracketedCoupling` converts for.
-BracketingNonlinearSolve = "1.12.8"
+# each point once, and 1.16 the first that stops at a root on the left end of the
+# bracket without evaluating the right end, as `src/brent.jl` does. Every method
+# terminates on bracket width rather than on the residual, which
+# `BracketedCoupling` converts for.
+BracketingNonlinearSolve = "1.16"
 # 0.7 has `GzipDecompressorStream`, all that `read_table` uses.
 CodecZlib = "0.7"
 # Dates, LinearAlgebra, Printf and Test are standard libraries, which carry

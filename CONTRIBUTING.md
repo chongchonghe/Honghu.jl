@@ -201,9 +201,9 @@ For a change to a kernel of `src/` or `ext/`, wait for CI: a local pass does not
 ## Running the tests
 
 ```bash
-julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once
+julia --project=. -e 'using Pkg; Pkg.instantiate()'           # once; Pkg.update() instead when Project.toml changes
 julia --project=test/ka -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'  # KernelAbstractions and FFTW for the suite; again when test/ka/Project.toml changes
-julia --project=. -t 4 test/runtests.jl                       # the full suite, about 3.5 min
+julia --project=. -t 4 test/runtests.jl                       # the full suite, about 16 min
 ```
 
 To run the suite the way CI does, use `test/ci.sh`. It runs the suite on every Julia version of the CI matrix (installing the missing ones with [juliaup](https://github.com/JuliaLang/juliaup)), each in a copy of the working tree with its environment resolved afresh in a depot of its own, so that a compat problem shows up here and not only on GitHub. Both workflows call the same script, so the two cannot drift apart.
