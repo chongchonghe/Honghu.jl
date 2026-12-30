@@ -135,17 +135,25 @@ gpu = Honghu.on_backend(sim, Honghu.KABackend(CUDABackend()))
 run!(gpu; tmax = tend)
 ```
 
-CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU and AMDGPU.jl round twice, so on an NVIDIA GPU no state is the CPU's to the bit. The scripts of `test/amdgpu/` compile their comparisons without it, and then hold an NVIDIA GPU to the tolerances of an AMD one. A run of yours has it, and differs from the CPU's as two CPU runs do whose initial states differ in the last bit. Where the flow amplifies round-off, that is far more than round-off: after 500 steps of these cases of the scripts, the largest difference over each variable's scale is
+CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU and AMDGPU.jl round twice, so on an NVIDIA GPU no state is the CPU's to the bit. The scripts of `test/amdgpu/` compile their comparisons without it, and then hold an NVIDIA GPU to the tolerances of an AMD one. A run of yours has it, and differs from the CPU's as two CPU runs do whose initial states differ in the last bit. Where the flow amplifies round-off, that is far more than round-off: after 500 steps of these cases of the scripts, where the table gives no other number, the largest difference over each variable's scale is
 
 | Case | NVIDIA GPU, fused, against the CPU | CPU against itself, changed in the last bit |
 |:---|---:|---:|
-| Low-beta MHD blast, `GlobalBoris` | $5.4\times10^{-3}$ | $5.4\times10^{-3}$ |
-| ... with `AdaptiveBoris` | $9.3\times10^{-4}$ | $9.8\times10^{-4}$ |
+| Low-beta MHD blast, `GlobalBoris` | $5.4\times10^{-3}$ | $5.2\times10^{-3}$ |
+| ... with `AdaptiveBoris` | $9.3\times10^{-4}$ | $1.1\times10^{-3}$ |
 | ... with `RempelBoris` | $3.7\times10^{-4}$ | $3.7\times10^{-4}$ |
-| Supernova remnant, `HeunEulerCooling` of the table | $1.5\times10^{-2}$ | $1.4\times10^{-2}$ |
-| Linear MHD wave, PPM, HLLD | $2.2\times10^{-9}$ | $2.6\times10^{-9}$ |
+| Supernova remnant, `HeunEulerCooling` of the table | $1.5\times10^{-2}$ | $1.6\times10^{-2}$ |
+| ... `HeunEulerCooling` of a power law | $1.9\times10^{-11}$ | $1.5\times10^{-11}$ |
+| ... `ExactCooling` of the table | $9.5\times10^{-13}$ | $1.1\times10^{-12}$ |
+| ... `ExactCooling` with a magnetic field | $1.2\times10^{-12}$ | $1.7\times10^{-12}$ |
+| ... with self-gravity and three exploding stars | $7.5\times10^{-14}$ | $7.6\times10^{-14}$ |
+| `DualEnergy`, the largest of four cases | $4.9\times10^{-12}$ | $3.1\times10^{-11}$ |
+| Linear MHD wave, PPM, HLLD | $2.2\times10^{-9}$ | $2.4\times10^{-9}$ |
+| ... PLM, LLF | $2.5\times10^{-11}$ | $2.6\times10^{-11}$ |
+| Ionization fronts, `RosenbrockChem`, 50 steps | $1.5\times10^{-3}$ | $3.5\times10^{-3}$ |
+| ... `BackwardEulerChem`, 10 or 100 steps | $4.6\times10^{-11}$ | $6.0\times10^{-12}$ |
 
-The hydrodynamic, self-gravity, radiation, particle, sink and turbulence cases differ by less than $10^{-11}$. The first column is `boris_gpu.jl`, `cooling_gpu.jl` and `linear_wave_gpu.jl --mhd` with `--fused`, on an RTX PRO 6000 Blackwell Max-Q (CUDA.jl 6.6.0, CUDA 13.5, Julia 1.13.4), and the second the same scripts with `--perturbed`, on 8 threads of the CPU beside it.
+With `BackwardEulerChem` the fused run also takes 4 to 7% more solver steps, and is the one case that differs clearly more than round-off in the initial state explains. The hydrodynamic, self-gravity, radiation, particle, sink and turbulence cases differ by less than $10^{-11}$. The first column is `boris_gpu.jl`, `cooling_gpu.jl`, `sn_gravity_gpu.jl`, `dual_energy_gpu.jl`, `linear_wave_gpu.jl --mhd` and `photochemistry_gpu.jl` with `--fused`, on an RTX PRO 6000 Blackwell Max-Q (CUDA.jl 6.6.0, CUDA 13.5, Julia 1.13.5), and the second the same scripts with `--perturbed`, on 8 threads of the CPU beside it.
 
 `on_backend` refuses what cannot run in a kernel, and names it. For each, the table names what runs on both:
 
