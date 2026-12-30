@@ -329,14 +329,15 @@ The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script
 
 The linear wave speeds up 3.5 times (hydrodynamics) and 1.6 times (MHD) on 8 threads and gains nothing beyond, while the Sedov blast, which does more arithmetic per cell (PPM and HLLC against PLM and LLF), still gains at 24. That is the pattern of a step limited by the socket's memory bandwidth, but the step was not profiled to confirm it.
 
-MHD has since taken the fused right-hand side of the GPU on the CPU too, which sends fewer numbers through memory. Measured on 2026-12-30 on the same node, pinned to 24 cores of one socket, with Julia 1.13.4, the MHD wave runs at 3.1, 10.7 and 10.0 Mzcps on 1, 8 and 24 threads; the code before the change, run after it, gives 3.4, 5.7 and 5.8. Few threads pay for computing each interface state twice, most with PPM, the default. A $128^3$ blast with HLLD on the same socket, in Mzcps before and after the change, each the median of 2 (one thread) or 4 runs that alternate between the two versions:
+MHD has since taken the fused right-hand side of the GPU on the CPU too, which sends fewer numbers through memory. Measured on 2026-12-30 on the same node, pinned to 24 cores of one socket, with Julia 1.13.4, the MHD wave runs at 3.4, 14.1 and 15.9 Mzcps on 1, 8 and 24 threads, and the code before the change at 3.5, 8.6 and 9.2 (each the mean of two runs). Few threads pay for computing each interface state twice, most with PPM, the default. A $128^3$ blast with HLLD on the same socket, in Mzcps before and after the change, each the median of 2 to 6 runs that alternate between the two versions on an otherwise idle node (other programs that use the memory slow the old version more):
 
 | Threads | PLM, before | PLM, after | PPM, before | PPM, after |
 |---:|---:|---:|---:|---:|
-| 1 | 1.27 | 1.25 | 0.97 | 0.84 |
-| 4 | 3.88 | 4.40 | 3.38 | 3.01 |
-| 8 | | | 4.55 | 5.14 |
-| 16 | 5.29 | 8.81 | 4.72 | 6.57 |
+| 1 | 1.28 | 1.26 | 0.96 | 0.85 |
+| 4 | 4.26 | 4.56 | 3.47 | 3.12 |
+| 8 | 6.11 | 7.23 | 5.35 | 5.33 |
+| 16 | 7.88 | 10.71 | 6.27 | 7.77 |
+| 24 | 8.33 | 9.99 | 7.37 | 9.39 |
 
 One run of the blast; start it with `taskset -c <cores> julia --project=. -t 16`:
 
@@ -349,7 +350,7 @@ set_initial_conditions!(sim) do x, y, z
     (rho=1.0, p=x^2 + y^2 + z^2 < 0.01 ? 10.0 : 0.1, bx=cospi(1 / 6), by=sinpi(1 / 6), bz=0.0)
 end
 foreach(_ -> step!(sim), 1:2)
-nsteps = 8                                                     # 4 on 4 and 8 threads, 2 on one
+nsteps = 8                                                     # on 16 and 24 threads; 4 on 4 and 8, 2 on one
 t = @elapsed foreach(_ -> step!(sim), 1:nsteps)
 println(nsteps * 128^3 / t / 1e6, " Mzcps")
 ```
