@@ -54,7 +54,7 @@ safe, tmax = Honghu.Problems.sedov_blast(n = 64, flux_precision = Float32)     #
 run!(fast; tmax)
 ```
 
-Take single precision for shocks, instabilities and turbulence at moderate Mach numbers; mixed precision for long runs, for gas above about Mach 100, and where the energy budget matters; and `Float64` for waves weaker than about $10^{-4}$ of the background, and with MHD, radiation or chemistry. Choose units in which the density, the velocity and the box are of order one, since `Float32` ends at $10^{\pm38}$. [Precision](hydrodynamics.md#precision) has the reasons and [the results](tests-hydrodynamics.md#single-and-mixed-precision) of both. On a CPU neither is meant to be faster.
+Take single precision for shocks, instabilities and turbulence at moderate Mach numbers; mixed precision for long runs and where the energy budget matters; and `Float64` for waves weaker than about $10^{-4}$ of the background, for the temperature of gas above about Mach 100 (mixed precision gets its pressure to 0.03% at Mach 100 and 2.5% at Mach 1000), and with MHD, radiation or chemistry. Choose units in which the density, the velocity and the box are of order one, since `Float32` ends at $10^{\pm38}$. [Precision](hydrodynamics.md#precision) has the reasons and [the results](tests-hydrodynamics.md#single-and-mixed-precision) of both. On a CPU neither is meant to be faster.
 
 ### Cold gas in fast motion
 

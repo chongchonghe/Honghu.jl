@@ -551,7 +551,8 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `T = Float64` : the precision of the whole run. `T = Float32` runs the hydrodynamics in
     single precision, 13 times as fast on an NVIDIA RTX PRO 6000 Blackwell, which has few
     double-precision units. The state then holds seven digits: a perturbation well above
-    `1e-6` of the background, and a conservation of mass and energy to about `1e-7`.
+    `1e-6` of the background, and a conservation of mass and energy to about `1e-7` with
+    SSP-RK2, and to `3e-9` per step with SSP-RK3.
   - `flux_precision = T` : the precision of the primitive state, the reconstruction and the
     Riemann solves. `flux_precision = Float32` with `T = Float64` keeps the conserved
     state, its update, the time and the sources in double precision, so mass, momentum and
@@ -1198,7 +1199,9 @@ function hydro_rhs!(dU::AbstractArray{T,4}, U::AbstractArray{T,4}, sim::Simulati
     S1 = dw === nothing ? nothing : _entropy_target(dw, stage, last_stage)     # after the stage
     has_mhd(sim) && fill_ghosts!(sim.B, sim.boundaries, g; backend)    # first: U's ghosts read them
     _fill_gas_ghosts!(sim, U, sim.t)
-    if update !== nothing && _stages_from_state(sim)
+    # not where the stage is stored over the state it reads (forward Euler, and the second stage of
+    # SSP-RK3): a cell would find neighbours that are already updated
+    if update !== nothing && target !== U && _stages_from_state(sim)
         # single precision on a device: the whole stage in one kernel (`PrimitiveView`)
         sim.diag.floors_hydro += _state_hydro_stage!(U, sim.reconstruction, sim.eos, sim.riemann, g,
                                                      sim.floors, (update[1:3]..., U, update[4], target), backend)
@@ -1660,15 +1663,18 @@ end
 # solution at `sim.t`. So what each sum rounds off is carried into the next (Kahan). The carry
 # belongs to one value of the clock: a time set by hand or read from a checkpoint starts without.
 function _advance_clock!(sim::Simulation{T}, dt::T) where {T}
-    run = sim.run
     if T === Float64
         sim.t += dt
         return sim
     end
-    low = run.clock == sim.t ? run.clock_low : 0.0
-    now = Float64(sim.t) + low + Float64(dt)
+    return _set_clock!(sim, _clock(sim) + Float64(dt))
+end
+
+# The time with what `sim.t` cannot hold of it, which a checkpoint keeps, and its inverse.
+_clock(sim::Simulation) = Float64(sim.t) + (sim.run.clock == sim.t ? sim.run.clock_low : 0.0)
+function _set_clock!(sim::Simulation{T}, now::Float64) where {T}
     sim.t = T(now)
-    run.clock, run.clock_low = Float64(sim.t), now - Float64(sim.t)
+    sim.run.clock, sim.run.clock_low = Float64(sim.t), now - Float64(sim.t)
     return sim
 end
 
@@ -1807,8 +1813,10 @@ driver.
 function enforce_state!(sim::Simulation)
     n = 0
     if sim.hydro_enabled
+        # with the division of the state's own precision, as every reader of the state has it: gas at
+        # the floor would read a pressure below zero with another
         m = enforce_floors!(sim.U, sim.eos, sim.grid, sim.floors, sim.nscalars; bfield=sim.B,
-                            backend=sim.hw.backend, sweep=_flux_precision(sim.hw))
+                            backend=sim.hw.backend)
         sim.diag.floors_hydro += m
         n += m
     end

@@ -276,8 +276,13 @@ The problems of sections 1 to 5 and Toro's shock tubes in the three [precisions]
 | Sedov blast, $96^3$, change of mass and energy | $9.5\times10^{-14}$ | $8.0\times10^{-14}$ | $1.9\times10^{-8}$ |
 | Sedov blast, shock radius over the exact one | 1.0040 | 1.0040 | 1.0040 |
 | Sedov blast, largest difference of $\rho$ over its peak |  | $6.0\times10^{-5}$ | $3.6\times10^{-5}$ |
+| Density wave at Mach 10, rms error of $p$ | $5.5\times10^{-14}$ | $2.7\times10^{-6}$ | $3.3\times10^{-5}$ |
+| Density wave at Mach 100, rms error of $p$ | $4.2\times10^{-12}$ | $2.9\times10^{-4}$ | $3.0\times10^{-3}$ |
+| Density wave at Mach 300, rms error of $p$ | $4.1\times10^{-11}$ | $2.7\times10^{-3}$ | $2.5\times10^{-2}$ |
+| Density wave at Mach 1000, rms error of $p$ | $4.9\times10^{-10}$ | $2.5\times10^{-2}$ | $3.5\times10^{-1}$ |
+| Cold compression at Mach 1000 with `DualEnergy`, largest error of the entropy | $2.1\times10^{-10}$ | refused | $9.5\times10^{-2}$ |
 
-No run has a floor repair. With discontinuities in the flow the errors agree to 0.1%, and the conservation of the mixed runs is that of `Float64`. The figure shows where single precision ends.
+The density wave is $\rho = 1 + 0.3\sin 2\pi x$ in gas of uniform pressure that moves at speed 1 along $(0.8, 0.6, 0)$, on 256 cells to $t = 0.2$; the pressure should stay uniform. No run has a floor repair but the one in single precision at Mach 1000, which has 2. With discontinuities in the flow the errors agree to 0.1%, and the conservation of the mixed runs is that of `Float64`. The figure shows where single precision ends.
 
 ![The error against resolution in the three precisions: a density wave carried once across the box, and the 3D sound wave of section 5 at two amplitudes.](figures/precision.png)
 
@@ -303,7 +308,7 @@ The unit tests check:
 - smooth-advection convergence at the rates of section 2: 1 for PCM, 2 for PLM and 2.3 for PPM;
 - second-order convergence of the 3D linear sound wave of section 5 with the default scheme at a Courant number of 0.4, from $n = 16$ to 32, its error at the default 0.9, and in 1D its convergence at the default 0.3, all without floor repairs;
 - the default Courant number in gas moving along an axis at Mach 30 and 100, with and without a magnetic field: a sound wave with noise does not grow over 500 steps, and at 1.1 it does;
-- in single and in mixed precision: Toro's five shock tubes with the tolerances of `Float64`, the same bits along $x$, $y$ and $z$, a uniform flow kept to the bit, the conservation of a Kelvin-Helmholtz box ($10^{-6}$ in single, $10^{-12}$ in mixed) on the CPU and on the device path, the Sedov blast against `Float64`, the convergence of a sound wave of amplitude $10^{-4}$, the clock and the mean density over $10^3$ steps and more, and a shock tube of interstellar gas in CGS units;
+- in single and in mixed precision: Toro's five shock tubes with the tolerances of `Float64`, the same bits along $x$, $y$ and $z$, a uniform flow kept to the bit, the conservation of a Kelvin-Helmholtz box ($10^{-6}$ in single, $10^{-12}$ in mixed) on the CPU and on the device path, the Sedov blast against `Float64`, the convergence of a sound wave of amplitude $10^{-4}$, the clock and the mean density over $10^3$ steps and more, and a shock tube of interstellar gas in CGS units, the pressure of the density wave at Mach 100, the entropy of a cold compression at Mach 1000 in single precision with `DualEnergy`, no negative pressure in gas at the floor, and a run continued from a checkpoint to the bit;
 - Toro's five shock tubes, including the "123" near-vacuum problem and both strong blasts, against the exact solution and without triggering positivity floors;
 - conservation of mass, momentum, and total energy to $10^{-14}$ relative on periodic boundaries, and bitwise-comparable profiles when the same 1D problem is run along $x$, $y$, or $z$;
 - the turbulence driving's pattern against TurbGen's (`TurbGen.h`, Quokka's copy, compiled on its own) for the band, paraboloid and power-law spectra in 1D, 2D and 3D, with OU updates, an amplitude factor and its adjustment to a given dispersion, to $10^{-14}$ of the field (measured $8\times10^{-16}$);

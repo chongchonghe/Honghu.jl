@@ -677,7 +677,7 @@ end
 @inline function _cons_signal_rate_cell(i, j, k, U, eos, sweep_eos, inv_dx::NTuple{3,K}, bfield) where {K}
     @inbounds rho, mx, my, mz, E = U[IRHO, i, j, k], U[IMX, i, j, k], U[IMY, i, j, k],
                                    U[IMZ, i, j, k], U[IEGAS, i, j, k]
-    vx, vy, vz, p = map(K, _velocity_pressure(rho, mx, my, mz, E, eos, bfield, i, j, k, K))
+    vx, vy, vz, p = map(K, _velocity_pressure(rho, mx, my, mz, E, eos, bfield, i, j, k))
     c1, c2, c3 = map(K, _signal_speeds(bfield, sweep_eos, K(rho), p, i, j, k))
     return (abs(vx) + c1) * inv_dx[1] + (abs(vy) + c2) * inv_dx[2] + (abs(vz) + c3) * inv_dx[3]
 end

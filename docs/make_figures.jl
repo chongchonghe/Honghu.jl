@@ -543,6 +543,25 @@ function figure_precision()
         @sprintf("%.1e; %.4f; %.1e", drift(s, t0), R / (1.152 * tmax^0.4), maximum(abs, r .- ref) / maximum(ref))
     end)
 
+    # a wave of density carried at uniform pressure and velocity: the round-off of the total energy
+    # shows in the pressure, as the square of the Mach number
+    for M in (10, 100, 300, 1000)
+        row("Density wave at Mach $M, rms error of p", kw -> begin
+            p0 = 1 / (5 / 3 * M^2)
+            s = Simulation(; n=(256, 1, 1), boundaries=Boundaries(Periodic()), kw...)
+            set_initial_conditions!((x, y, z) -> (rho=1 + 0.3sinpi(2x), vx=0.8, vy=0.6, p=p0), s)
+            run!(s; tmax=0.2, verbose=false)
+            p = Float64.(primitives(s)[5, :, 1, 1]) ./ p0 .- 1
+            @sprintf("%.1e (%d repairs)", sqrt(sum(abs2, p) / 256), nrepaired(s))
+        end)
+    end
+    for (name, kw) in PRECISIONS[[1, 3]]
+        s = finish!(P.cold_compression(; dual_energy=DualEnergy(), kw...)...)
+        q = Float64.(primitives(s))
+        println("  cold compression at Mach 1000 with DualEnergy, $name: largest error of the entropy ",
+                @sprintf("%.1e", maximum(abs, q[5, :, 1, 1] ./ q[1, :, 1, 1] .^ (5 / 3) .* (5 / 3 * 1e6) .- 1)))
+    end
+
     waves(n, A) = kw -> begin
         s, tmax = P.linear_wave(; n, amplitude=A, cfl=0.4, kw...)
         U0 = copy(s.U)

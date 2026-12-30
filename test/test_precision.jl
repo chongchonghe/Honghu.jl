@@ -136,7 +136,7 @@ end
     e64, _ = err((;))
     e32, dm = err(SINGLE)
     @test e32 < 1.3e64                   # measured 1.1; 1.6 with the weights rounded one by one
-    @test dm < 2e-5
+    @test dm < 1e-5                      # measured 6.2e-6, 2.6e-9 a step; 7e-5 with the weights rounded
     @test first(err(MIXED)) ≈ e64 rtol = 1e-3
     # the clock alone
     sim = Simulation(n=(8, 1, 1), T=Float32)
@@ -177,6 +177,52 @@ end
     end
 end
 
+@testset "cold gas in fast motion" begin
+    # A wave of density carried at uniform pressure. The energy flux in Float32 carries an error of
+    # 1e-7 of the total energy, 0.8 M^2 times the internal energy.
+    function perr(M; kw...)
+        p0 = 1 / (5 / 3 * M^2)
+        s = Simulation(; n=(256, 1, 1), boundaries=Boundaries(Periodic()), kw...)
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.3sinpi(2x), vx=0.8, vy=0.6, p=p0), s)
+        run!(s; tmax=0.2, verbose=false)
+        @test nrepaired(s) == 0
+        return maximum(abs, Float64.(primitives(s)[IPRE, :, 1, 1]) ./ p0 .- 1)
+    end
+    @test perr(100; MIXED...) < 5e-3
+    @test perr(100; SINGLE...) < 5e-2
+    # and up to Mach 1000 in single precision with the entropy: measured 9%, 1e-9 in Float64
+    s, tmax = P.cold_compression(; dual_energy=DualEnergy(), SINGLE...)
+    run!(s; tmax, verbose=false)
+    q = Float64.(primitives(s))
+    @test all(x -> abs(x - 1) < 0.15, q[IPRE, :, 1, 1] ./ q[IRHO, :, 1, 1] .^ (5 / 3) .* (5 / 3 * 1e6))
+    # gas at the pressure floor reads no pressure below zero: the floors divide as the reader does
+    for kw in (SINGLE, MIXED, (;))
+        s = Simulation(; n=(64, 1, 1), boundaries=Boundaries(Periodic()), kw...)
+        set_initial_conditions!((x, y, z) -> (rho=1 + 0.3x, vx=1 + x, vy=0.3, p=1e-20), s)
+        @test minimum(primitives(s)[IPRE, :, 1, 1]) >= 0
+        step!(s)
+        @test minimum(primitives(s)[IPRE, :, 1, 1]) >= 0 && isfinite(timestep(s))
+    end
+end
+
+@testset "a run in $name precision continues from a checkpoint to the bit" for (name, kw) in PRECISIONS
+    # with the part of the time that a Float32 clock cannot hold
+    mk() = P.kelvin_helmholtz(; n=16, kw...)[1]
+    a = mk()
+    foreach(_ -> step!(a), 1:15)
+    path = joinpath(mktempdir(), "c.honghu")
+    save_checkpoint(a, path)
+    b = load_checkpoint!(mk(), path)
+    @test Honghu._clock(a) == Honghu._clock(b) && a.t === b.t
+    name == "single" && @test a.run.clock_low != 0
+    for _ in 1:40
+        step!(a)
+        step!(b)
+    end
+    box = Honghu.interior_box(a.grid)
+    @test a.t === b.t && a.U[:, box...] == b.U[:, box...]
+end
+
 @testset "the van Leer slope in single precision" begin
     # A reflection of the stencil swaps the differences and their signs, and the slope changes sign,
     # to the bit. It is the slope of Float64 to round-off, at any scale and for any ratio of the two:
@@ -202,7 +248,10 @@ end
     problems = (() -> P.kelvin_helmholtz(; n=32, kw...)[1],
                 () -> P.kelvin_helmholtz(; n=32, riemann=LLF(), reconstruction=PLM(), kw...)[1],
                 () -> P.kelvin_helmholtz(; n=32, flattening=true, nscalars=1, kw...)[1],
-                () -> P.sedov_blast(; n=16, kw...)[1], () -> P.sod_shock_tube(; n=64, kw...)[1])
+                () -> P.sedov_blast(; n=16, kw...)[1], () -> P.sod_shock_tube(; n=64, kw...)[1],
+                # stages stored over the state that they read
+                () -> P.kelvin_helmholtz(; n=32, integrator=ForwardEuler(), cfl=0.1, kw...)[1],
+                () -> P.kelvin_helmholtz(; n=32, integrator=SSPRK3(), kw...)[1])
     for mk in problems
         host, dev = mk(), Honghu.on_backend(mk(), _KADEV)
         for _ in 1:20
