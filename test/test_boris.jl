@@ -414,6 +414,14 @@ end
                       0.1 * (f3[m, i, 1, 2] - f3[m, i, 1, 1]))
                 @test q(Ul) ≈ 0.25 * q(U0) + 0.75 * q(U) + 0.4 * d rtol = 1e-12
             end
+            # ... and E + rho_A u^2 / 2; the density is that of the stage without a correction
+            @test Ul[1, :, :, :] == Ui[1, :, :, :]
+            for i in 2:2:n
+                e(W) = W[5, i, 1, 1] + rA[1, i, 1, 1] * sum(abs2, W[2:4, i, 1, 1]) / W[1, i, 1, 1]^2 / 2
+                d = -(0.3 * (f1[5, i+1, 1, 1] - f1[5, i, 1, 1]) + 0.2 * (f2[5, i, 2, 1] - f2[5, i, 1, 1]) +
+                      0.1 * (f3[5, i, 1, 2] - f3[5, i, 1, 1]))
+                @test e(Ul) ≈ 0.25 * e(U0) + 0.75 * e(U) + 0.4 * d rtol = 1e-12
+            end
         end
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), rhoA) == 0
         @test readbacks(Honghu._uniform_kick_cell!, box, U, 0.1, (0.3, -0.2, 0.5), nothing) == 0

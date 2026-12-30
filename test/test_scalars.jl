@@ -210,4 +210,28 @@ end
         @test a == b
         @test any(!iszero, b[6:7, :, :, :])
     end
+
+    # ... and as the sweeps of a simulation launch it, with shock flattening
+    s = Simulation(; n=(10, 9, 8), mhd=true, nscalars=2, flattening=true, boundaries=Boundaries(Periodic()))
+    set_initial_conditions!(s) do x, y, z
+        (rho=1 + 0.5sinpi(2x), vx=0.2, p=(x - 0.4)^2 + (y - 0.5)^2 + (z - 0.6)^2 < 0.05 ? 10.0 : 0.1,
+         bx=0.5, X=(0.5 + 0.4sinpi(2(x - y + z)), 0.5 + 0.3cospi(2y)))
+    end
+    for _ in 1:3; step!(s); end
+    Honghu.hydro_rhs!(s.hw.dU, s.U, s)                  # the primitives and the coefficients
+    g, prim, chi = s.grid, s.hw.prim, s.hw.chi
+    @test minimum(chi) < 1
+    for D in (Val(1), Val(2), Val(3))
+        fl, qL, qR = allocate(g, 7), allocate(g, 7), allocate(g, 7)
+        Honghu._fused_mhd_fluxes!(fl, s, D)
+        reconstruct!(qL, qR, prim, s.reconstruction, D, g, 7)
+        unflattened = copy(fl)
+        faces = Honghu.face_ranges(g, D)
+        Honghu.launch!(Honghu.CPUThreads(), faces, Honghu._scalar_flux_cell!, unflattened, qL, qR, prim, D, 2)
+        Honghu._flatten!(Honghu.CPUThreads(), Honghu.cell_ranges(g, D), qL, qR, prim, chi, D, 7)
+        ref = copy(fl)
+        Honghu.launch!(Honghu.CPUThreads(), faces, Honghu._scalar_flux_cell!, ref, qL, qR, prim, D, 2)
+        @test view(fl, 6:7, faces...) == view(ref, 6:7, faces...)
+        @test view(fl, 6:7, faces...) != view(unflattened, 6:7, faces...)      # it can fail
+    end
 end
