@@ -141,7 +141,7 @@ gpu = Honghu.on_backend(sim, Honghu.KABackend(CUDABackend(); Honghu.NVIDIA_WORKG
 run!(gpu; tmax = tend)
 ```
 
-`NVIDIA_WORKGROUPS` sets how many cells a workgroup takes along each direction. It changes the speed and not the state, and without it KernelAbstractions takes rows along $x$. The time the kernels of one step take on the GPU, in ms, at $256^3$ with SSP-RK2 (hydrodynamics: the Sedov blast with PPM and HLLC; MHD: AthenaK's linear wave with PLM and LLFMHD), one run of ten steps for each box:
+`NVIDIA_WORKGROUPS` sets how many cells a workgroup takes along each direction. It changes the speed and not the state, and without it KernelAbstractions takes rows along $x$. The time the kernels of one step take on the GPU, in ms, at $256^3$ with SSP-RK2 (hydrodynamics: the Sedov blast with PPM and HLLC; MHD: AthenaK's linear wave with PLM and LLFMHD), one run of ten steps for each box, by `julia --project=test/gpu -t 8 notes/performance-experiments/nvidia_workgroups.jl sedov` (or `mhd`) with CUDA.jl 6.6.0, CUDA 12.9 and Julia 1.13.6:
 
 | Workgroup | H200, hydrodynamics | H200, MHD | A100, hydrodynamics | A100, MHD |
 |:---|---:|---:|---:|---:|
@@ -155,6 +155,8 @@ run!(gpu; tmax = tend)
 | (16, 2, 8) | 18.5 | 26.7 | 39.3 | 49.5 |
 | (64, 4, 1) | 18.6 | 24.7 | 38.2 | 49.0 |
 | (32, 8, 1), `NVIDIA_WORKGROUPS` | 18.2 | 23.8 | 37.6 | 48.1 |
+
+A smaller grid gains less: at $128^3$ the whole step of hydrodynamics takes as long with either choice on both GPUs, and MHD is 11% faster on the H200 and no faster on the A100. Photoionization with `BackwardEulerChem` was 7% slower with `NVIDIA_WORKGROUPS` on the A100, with 3 radiation substeps.
 
 CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU and AMDGPU.jl round twice, so on an NVIDIA GPU no state is the CPU's to the bit. The scripts of `test/amdgpu/` compile their comparisons without it, and then hold an NVIDIA GPU to the tolerances of an AMD one. A run of yours has it, and differs from the CPU's by round-off in every operation. Where the flow or a solver amplifies round-off, the states end up much further apart, as two CPU runs do whose initial gas states differ in the last bit: after 500 steps of these cases of the scripts, where the table gives no other number, the largest difference over each variable's scale is
 
@@ -208,6 +210,29 @@ What each piece of physics costs on one GPU, from `test/amdgpu/physics_cost.jl` 
 | 14 | 12 + 4 radiation groups | 3 | 207.3 | 68.6 | 4.8 |
 | 15 | 1 + self-gravity, periodic | none | 3.9 | 1.3 | 254.9 |
 | 16 | 1 + self-gravity, isolated (outflow faces) | none | 6.4 | 2.1 | 157.5 |
+
+The rows with radiation (2 to 6, 13 and 14) were measured before the coupling was made cheaper (fixed-length sums for the Planck integral, an opacity evaluated once per temperature), and have not been repeated on the MI210. The same table with it, on an NVIDIA H200 and an A100 (`NVIDIA_WORKGROUPS`, CUDA.jl 6.6.0, CUDA 12.9, Julia 1.13.6, the median of five blocks), in ns per cell update:
+
+| # | physics | radiation substeps | H200 | A100 |
+|--:|:--|--:|--:|--:|
+| 1 | hydrodynamics | none | 1.4 | 2.5 |
+| 2 | 1 + grey radiation | 1 | 3.6 | 6.7 |
+| 3 | 1 + grey radiation | 3 | 8.2 | 15.4 |
+| 4 | 1 + 4 radiation groups | 1 | 15.3 | 26.4 |
+| 5 | 1 + 4 radiation groups | 3 | 42.9 | 74.5 |
+| 6 | 4 + dust | 1 | 25.9 | 40.7 |
+| 7 | 1 + 3 species and an ionizing band, no chemistry | 1 | 4.1 | 7.2 |
+| 8 | 7 + hydrogen photoionization, `RosenbrockChem` | 1 | 13.2 | 20.2 |
+| 9 | 7 + hydrogen photoionization, `RosenbrockChem` | 3 | 35.6 | 56.0 |
+| 10 | 7 + hydrogen photoionization, `BackwardEulerChem` | 1 | 4.9 | 9.2 |
+| 11 | 7 + hydrogen photoionization, `BackwardEulerChem` | 3 | 9.9 | 19.2 |
+| 12 | ideal MHD | none | 2.9 | 5.8 |
+| 13 | 12 + grey radiation | 1 | 5.3 | 10.2 |
+| 14 | 12 + 4 radiation groups | 3 | 44.2 | 76.8 |
+| 15 | 1 + self-gravity, periodic | none | 1.7 | 2.9 |
+| 16 | 1 + self-gravity, isolated (outflow faces) | none | 1.9 | 3.4 |
+
+There a step with four groups and one substep takes about 11 times as long as hydrodynamics. The text below is about the MI210 table.
 
 A grey radiation substep costs about 5 ns, 1.7 steps of the gas. With four groups it costs about 66 ns, most of it the implicit coupling, which solves an equation over all the groups in every cell. A burn of the hydrogen network costs about 25 ns with `RosenbrockChem` and 3 ns with `BackwardEulerChem`, which takes one step, first order in time, and in this run failed to converge in fewer than one cell in ten million (the cell keeps its last iterate, and the run counts it). Self-gravity with the default solver costs 0.9 ns in a periodic box and 3.3 ns with isolated boundaries, one FFT solve and two kicks in every step here.
 
