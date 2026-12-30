@@ -82,8 +82,8 @@ end
 # `qR` may be tile-local arrays indexed with global indices
 # ([`TileArray`](@ref)) or device arrays, hence their own types.
 #
-# A device does not run these: it reconstructs inside its Riemann kernel, as it reads
-# (`FaceStates`), with `_edges`, which holds the arithmetic of one row of each of them
+# A device does not run these, nor does MHD on any backend: they reconstruct inside the
+# Riemann kernel, as it reads (`FaceStates`), with `_edges`, which holds the arithmetic of one row of each of them
 # and must be kept the same as theirs, to the operation. The loops here are what a CPU
 # vectorises; written as `ntuple`s of `_edges` they ran four times slower.
 @inline function _reconstruct_cell!(i, j, k, qL, qR, q, ::PCM, ::Val{D}, nvar) where {D}
@@ -173,7 +173,9 @@ toward the cell's mean as `_flatten_cell!` moves it (`_flat_edge`), to the bit t
 It is how a device runs the sweep (`_sweep_box!`): the reconstruction pass writes
 `qL` and `qR` to memory and the Riemann pass reads them back, twenty numbers per
 cell, and on a GPU, where the sweep waits on memory, not arithmetic, recomputing
-each edge twice is cheaper. A CPU keeps the pass, whose scratch stays in cache.
+each edge twice is cheaper. The hydrodynamic sweep of a CPU keeps the pass, whose scratch
+stays in the cache of a tile; the MHD fluxes, which are not tiled, are computed this way on
+every backend (`_fused_mhd_fluxes!`).
 Like [`TileArray`](@ref), only scalar `getindex` is defined.
 """
 struct FaceStates{S,Q,R<:AbstractReconstruction,D,C}
@@ -183,6 +185,11 @@ struct FaceStates{S,Q,R<:AbstractReconstruction,D,C}
 end
 FaceStates{S}(q::Q, recon::R, ::Val{D}, chi::C=nothing) where {S,Q,R,D,C} =
     FaceStates{S,Q,R,D,C}(q, recon, chi)
+
+# On the CPU `launch!` gives the array that the edges are computed from its row count in its
+# type, as it does the arrays it hands a kernel directly (`StaticRows`).
+_static_row(F::FaceStates{S,Q,R,D}) where {S,Q,R,D} =
+    FaceStates{S}(_static_row(F.q), F.recon, Val(D), F.chi)
 
 Base.@propagate_inbounds function Base.getindex(F::FaceStates{:L,Q,R,D}, n::Int, i::Int,
                                                 j::Int, k::Int) where {Q,R,D}

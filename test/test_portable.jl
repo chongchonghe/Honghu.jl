@@ -521,7 +521,6 @@ end
         # the cooling leaves the field's energy alone (`magnetic_energy` in the kernel)
         "cooling, CGS" => () -> _cooling_blast(; mhd=true),
         "cooling, CGS, flattening" => () -> _cooling_blast(; mhd=true, flattening=true),
-        # mass scalars take the unfused MHD sweeps on a device (`_fuses_mhd_rhs`)
         "outflow blast 3D, scalars" => () -> _mhd_outflow_blast(; nscalars=2),
         "outflow blast 3D, scalars, flattening" => () -> _mhd_outflow_blast(; nscalars=2, flattening=true),
     ]
@@ -546,8 +545,8 @@ end
         same_div(x, y) = exact ? Honghu.divergence_b(x) == Honghu.divergence_b(y) :
                          maximum(abs, Honghu.divergence_b(x) .- Honghu.divergence_b(y)) * minimum(x.grid.dx) <=
                          1e-12 * maximum(b -> maximum(abs, b), x.B.b)
-        # the backend swapped on the host arrays: the three-pass sweeps of the CPU
-        # path become fused ones off it, so this checks `FaceStates` in the MHD sweep
+        # the backend swapped on the host arrays: the floors and the conversion of the CPU
+        # path become one kernel off it
         a, b = mk(), mk()
         b.hw.backend = backends[1]
         for _ in 1:3
@@ -569,9 +568,8 @@ end
                 step!(b, dt)
             end
             c = Honghu.on_backend(b, Honghu.CPUThreads())
-            # flattening acted, and the device kept its fused right-hand side
-            c.hw.chi === nothing || @test (exact ? c.hw.chi == a.hw.chi : c.hw.chi ≈ a.hw.chi) && minimum(a.hw.chi) < 1 &&
-                                        Honghu._fuses_mhd_faces(b) && (b.nscalars > 0 || Honghu._fuses_mhd_rhs(b))
+            # flattening acted
+            c.hw.chi === nothing || @test (exact ? c.hw.chi == a.hw.chi : c.hw.chi ≈ a.hw.chi) && minimum(a.hw.chi) < 1
             ok = same(c, a)
             ok || @info "MHD: on_backend differs from CPUThreads" name maximum(abs, c.U .- a.U)
             @test ok
@@ -591,7 +589,7 @@ end
 # step's bound (a max, the same in any order), on a low-beta blast where `rho_A > 0` in most
 # cells. A user's source runs on the device as a `CellSource`, and as a function only with the
 # backend swapped on the host arrays (`on_backend` refuses a function source), which checks
-# its Boris kernel too. With mass scalars the stage update goes through the sweeps.
+# its Boris kernel too.
 # a blast in the x-z plane, the middle direction inactive
 function _boris_xz_blast()
     sim = Simulation(; n=(12, 1, 10), mhd=true, boris=GlobalBoris(0.2), boundaries=Boundaries(Outflow()))

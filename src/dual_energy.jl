@@ -318,7 +318,7 @@ end
     return Int(took)
 end
 
-# The last kernel of a device's right-hand side (`_divergence3_cell!`) with the entropy's
+# The last kernel of the right-hand side of MHD, and of any on a device (`_divergence3_cell!`), with the entropy's
 # flux, its stage and the choice in it: no pass of its own.
 function _launch_dual_update!(backend, g::CartesianGrid{T}, fluxes, invdx, nv::Val, update, rhoA,
                               S1, S, S0, recon, eos, dual::DualEnergy, bfield) where {T}
