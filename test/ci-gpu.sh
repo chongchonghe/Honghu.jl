@@ -245,9 +245,13 @@ bad = not records
 for r in records:
     if r["kind"] == "agreement":
         w, tol = r["max_rel_diff"], r["tolerance"]
-        ok = w is not None and w <= tol
+        # a script may judge a second measure (cooling_gpu.jl: each cell's internal energy)
+        more = {k[13:]: v for k, v in r.items() if k.startswith("max_rel_diff_")}
+        ok = all(v is not None and v <= tol for v in (w, *more.values()))
         what = ("differs, not finite" if w is None else "identical" if r.get("bit_identical")
-                else f"max diff {w:.1e}") + f" (tolerance {tol:.0e})"
+                else f"max diff {w:.1e}")
+        what += "".join(f", {k} " + ("not finite" if v is None else f"{v:.1e}") for k, v in more.items())
+        what += f" (tolerance {tol:.0e})"
     else:
         ok = r.get("finite") is True
         v = r.get("mzcps")

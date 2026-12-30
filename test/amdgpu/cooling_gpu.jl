@@ -23,8 +23,8 @@
 # uniform heating; at 32^3 a power law (`PowerLawCooling`, `HeunEulerCooling`) with an
 # ideal gas, PLM; and at 32x24x16 the remnant with a magnetic field (PLM, HLLD). The states (and the face field) are compared
 # variable by variable, the largest difference over the largest `|value|` of that
-# variable; the script exits non-zero past `TOL`. The largest relative difference of one
-# cell's internal energy, and whether the cooling's work counts match, are reported too.
+# variable, and so is each cell's internal energy, over its own value; the script exits
+# non-zero when either is past `TOL`. Whether the cooling's work counts match is reported too.
 # Then the remnant at `n^3` (default 256 on the GPU, 128 on the CPU) is stepped `steps`
 # times (default 500 on the GPU, 100 on the CPU) after two warm-up steps, the throughput
 # printed in Mcell-updates per second (the state must still be finite), and
@@ -83,9 +83,15 @@ function cooling_agreement(grid, mk)
     host = host_sim(dev)
     w, same = state_diff(host, cpu)
     # what the cooling acts on, cell by cell: the largest relative difference of the
-    # internal energy, which a variable's scale would hide in the cold gas
+    # internal energy, which a variable's scale would hide in the cold gas. The step takes it
+    # as the total energy less the kinetic, so in cold gas that moves fast it is known only
+    # to round-off of the total: no cell is asked for more than TOL * 1e-5 = 1e-15 of its
+    # total energy, 4.5 units in the last place. (At 64^3 the coldest such cells hold 2e-7 of
+    # their energy as heat; an NVIDIA GPU's `log1p` moves them by 2 units, 2e-9 of the heat,
+    # and is the whole difference: with Julia's `log1p` and `expm1` the states are identical.)
     ea, eb = first(field(host, :internal_energy)), first(field(cpu, :internal_energy))
-    we = maximum(abs.(ea .- eb) ./ max.(abs.(eb), floatmin()))
+    E = view(cpu.U, 5, Honghu.interior_box(cpu.grid)...)
+    we = maximum(abs.(ea .- eb) ./ max.(abs.(eb), 1e-5 .* E))
     # the work of a solver that walks a table can differ by a piece where round-off moves
     # an energy across a node; reported, and judged only through the state
     work = coolwork(dev) == coolwork(cpu)
