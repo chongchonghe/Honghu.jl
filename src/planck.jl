@@ -42,7 +42,9 @@ This is the fraction of a blackbody's energy radiated below `nu`.
 @inline function planck_integral(x::Real)
     T = float(typeof(x))
     x > 0 || return zero(T)
-    isinf(x) && return one(T)
+    # the tail is below 1e-37 here; much further out its x^3 overflows and `exp(-x)` is 0,
+    # whose product is NaN
+    x > 100 && return one(T)
     y = T(x)
     return y < 2 ? _planck_series(y) : _planck_tail(y)
 end

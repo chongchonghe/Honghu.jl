@@ -182,6 +182,10 @@ end
     @test planck_integral(1e-6) ≈ 5e-18 / pi^4 rtol = 1e-6
     @test planck_integral(0.0) == 0 && planck_integral(Inf) == 1
     @test planck_integral(1.5f0) isa Float32 && planck_integral(3.0f0) isa Float32
+    # a cell at the temperature floor: x^3 overflows, and the integral is still 1
+    @test all(x -> planck_integral(x) === one(x), (99.0, 101.0, 1e30, 1e120, floatmax(), 1f13, 1f30, floatmax(Float32)))
+    cold = planck_fractions(RadiationGroups((0.1f0, 1.0f0, 10.0f0, 20.0f0); energy_unit=1.0f0), 1f-30, 1.0f0)
+    @test Tuple(cold) === (1.0f0, 0.0f0, 0.0f0)
 end
 
 @testset "a power law evaluated once is the law evaluated in every group and mean" begin
@@ -191,5 +195,7 @@ end
         k = 5.0 * (3.0 / 2.0)^m * (T / 10.0)^n
         @test Honghu.opacity_means(pl, 3.0, T) == (k, k, k)
         @test Tuple(Honghu.group_opacities(pl, groups, 3.0, T)) == (k, k, k, k)
+        d = first(Honghu.dkappa_dT(pl, 3.0, T))
+        @test Tuple(Honghu.group_opacities_dT(pl, groups, 3.0, T)) == (d, d, d, d)
     end
 end

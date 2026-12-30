@@ -322,3 +322,9 @@ temperature-independent law and an approximation for the rest.
     nu = group_centers(groups)
     return SVec{NG,T}(ntuple(g -> T(group_opacity_dT(op, nu[g], rho, Tgas)), Val(NG))...)
 end
+
+@inline function group_opacities_dT(op::PowerLawOpacity, ::RadiationGroups{NG,M,T}, rho,
+                                    Tgas) where {NG,M,T}
+    d = T(first(dkappa_dT(op, rho, Tgas)))
+    return SVec{NG,T}(ntuple(_ -> d, Val(NG))...)
+end
