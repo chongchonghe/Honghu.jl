@@ -299,7 +299,30 @@ The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script
 
 The linear wave speeds up 3.5 times (hydrodynamics) and 1.6 times (MHD) on 8 threads and gains nothing beyond, while the Sedov blast, which does more arithmetic per cell (PPM and HLLC against PLM and LLF), still gains at 24. That is the pattern of a step limited by the socket's memory bandwidth, but the step was not profiled to confirm it.
 
-MHD has since taken the fused right-hand side of the GPU on the CPU too, which sends fewer numbers through memory. Measured on 2026-12-30 on the same node, pinned to 24 cores of one socket, with Julia 1.13.4, the MHD wave runs at 3.1, 10.7 and 10.0 Mzcps on 1, 8 and 24 threads; the code before the change, run after it, gives 3.4, 5.7 and 5.8. Few threads pay for computing each interface state twice, most with PPM, the default: the $128^3$ blast is 11% slower on 4 threads, and the $64^3$ blast 16% on one.
+MHD has since taken the fused right-hand side of the GPU on the CPU too, which sends fewer numbers through memory. Measured on 2026-12-30 on the same node, pinned to 24 cores of one socket, with Julia 1.13.4, the MHD wave runs at 3.1, 10.7 and 10.0 Mzcps on 1, 8 and 24 threads; the code before the change, run after it, gives 3.4, 5.7 and 5.8. Few threads pay for computing each interface state twice, most with PPM, the default. A $128^3$ blast with HLLD on the same socket, in Mzcps before and after the change, each the median of 2 (one thread) or 4 runs that alternate between the two versions:
+
+| Threads | PLM, before | PLM, after | PPM, before | PPM, after |
+|---:|---:|---:|---:|---:|
+| 1 | 1.27 | 1.25 | 0.97 | 0.84 |
+| 4 | 3.88 | 4.40 | 3.38 | 3.01 |
+| 8 | | | 4.55 | 5.14 |
+| 16 | 5.29 | 8.81 | 4.72 | 6.57 |
+
+One run of the blast; start it with `taskset -c <cores> julia --project=. -t 16`:
+
+```julia
+using Honghu
+sim = Simulation(; n=(128, 128, 128), xlo=(-1.0, -1.0, -1.0), xhi=(1.0, 1.0, 1.0),
+                 eos=IdealGas(; gamma=5 / 3, cv=1.0), boundaries=Boundaries(Periodic()),
+                 mhd=true, cfl=0.3, reconstruction=PPM())      # or PLM()
+set_initial_conditions!(sim) do x, y, z
+    (rho=1.0, p=x^2 + y^2 + z^2 < 0.01 ? 10.0 : 0.1, bx=cospi(1 / 6), by=sinpi(1 / 6), bz=0.0)
+end
+foreach(_ -> step!(sim), 1:2)
+nsteps = 8                                                     # 4 on 4 and 8 threads, 2 on one
+t = @elapsed foreach(_ -> step!(sim), 1:nsteps)
+println(nsteps * 128^3 / t / 1e6, " Mzcps")
+```
 
 To repeat the runs:
 
