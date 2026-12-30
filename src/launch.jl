@@ -57,7 +57,7 @@ in cache. `sweep_workgroupsize`, three such tuples, gives the Riemann kernel of 
 sweep along `D` a box of its own, longer along `D`, where its reconstruction
 stencil lies. The step is the same to the bit whatever the boxes; only its speed
 changes. [`MI250X_WORKGROUPS`](@ref) holds the boxes measured on an AMD MI250X and
-[`BLACKWELL_WORKGROUPS`](@ref) that measured on an NVIDIA RTX PRO 6000 Blackwell.
+[`BLACKWELL_WORKGROUPS`](@ref) one for single precision on an NVIDIA RTX PRO 6000 Blackwell.
 """
 struct KABackend{B,W<:Union{Nothing,NTuple{3,Int}},S<:Union{Nothing,NTuple{3,NTuple{3,Int}}}} <: AbstractBackend
     backend::B
@@ -85,11 +85,12 @@ const MI250X_WORKGROUPS = (workgroupsize=(32, 2, 4),
 """
     BLACKWELL_WORKGROUPS
 
-The workgroup box of [`KABackend`](@ref) measured best for a hydrodynamic step on an NVIDIA RTX
-PRO 6000 Blackwell, as a keyword: `KABackend(CUDABackend(); BLACKWELL_WORKGROUPS...)`. On the
-linear wave of `test/amdgpu/linear_wave_gpu.jl`, `512 x 256 x 256` cells in single precision,
-`(32, 4, 4)` was the fastest of the boxes tried (`(32, 2, 2)` 0.96 of its speed, a row of 64
-cells 0.90).
+A workgroup box of [`KABackend`](@ref) for hydrodynamics with PPM in single or mixed precision on an
+NVIDIA RTX PRO 6000 Blackwell, as a keyword: `KABackend(CUDABackend(); BLACKWELL_WORKGROUPS...)`. On
+`256^3` cells of a sound wave with HLLC a step in single precision runs 1.28 times as fast with it as
+with the box that KernelAbstractions chooses, and one in mixed precision 1.06 times. With PLM and LLF it
+changes the speed by 1% there, and on `512 x 256 x 256` cells single precision is 1.06 times as fast. Leave it out in `Float64`, where hydrodynamics with PPM is 4% slower with it
+and MHD 8%.
 """
 const BLACKWELL_WORKGROUPS = (workgroupsize=(32, 4, 4),)
 

@@ -690,6 +690,9 @@ function Simulation(; n, xlo=(0.0, 0.0, 0.0), xhi=(1.0, 1.0, 1.0),
         throw(ArgumentError("$(nameof(typeof(eos))) does not run with radiation: the matter-radiation " *
                             "coupling assumes a heat capacity independent of the temperature " *
                             "(has_constant_heat_capacity); use an IdealGas"))
+    T === Float64 || !(eos isa TabulatedEOS) ||
+        throw(ArgumentError("TabulatedEOS holds its table in Float64 and does not run with T = $T: " *
+                            "use flux_precision = $T, which keeps the state in Float64"))
     eos = _eos_in(T, eos)
     mhd && check_mhd_boundaries(boundaries)
     gravity === nothing || gravity isa SelfGravity ||
@@ -2205,11 +2208,12 @@ total energy is only conserved exactly when every boundary is periodic or
 reflecting and there are no sources. On a device ([`on_backend`](@ref)) the sums are
 its own reductions, equal to the host's to round-off.
 """
-function conserved_totals(sim::Simulation{T}) where {T}
+function conserved_totals(sim::Simulation)
     sim.U isa Array || return _conserved_totals_device(sim)
     g = sim.grid
-    dV = cellvolume(g)
-    # summed in double precision: a running sum of 10^6 single-precision cells is wrong by 1e-4
+    # in double precision: a running sum of 10^6 single-precision cells is wrong by 1e-4, and the
+    # volume of a cell in cm^3 is out of the range of Float32
+    dV = prod(Float64, g.dx)
     mass = px = py = pz = egas = erad = 0.0
     scalars = zeros(sim.nscalars)
     @inbounds for k in g.lo[3]:g.hi[3], j in g.lo[2]:g.hi[2], i in g.lo[1]:g.hi[1]
@@ -2233,20 +2237,21 @@ function conserved_totals(sim::Simulation{T}) where {T}
 end
 
 # The same as one reduction on the device for the gas, and one for the radiation.
-function _conserved_totals_device(sim::Simulation{T}) where {T}
+function _conserved_totals_device(sim::Simulation)
     N = nhydrovars(sim)
-    dV = cellvolume(sim.grid)
+    dV = prod(Float64, sim.grid.dx)
     box = interior_box(sim.grid)
-    s = launch_reduce(_tadd, ntuple(_ -> zero(T), N), sim.hw.backend, box, _state_rows, sim.U,
+    s = launch_reduce(_tadd, ntuple(_ -> 0.0, N), sim.hw.backend, box, _state_rows, sim.U,
                       Val(N)) .* dV
     erad = has_radiation(sim) ?
-           launch_reduce(+, zero(T), sim.hw.backend, box, _erad_cell, sim.R,
-                         Val(ngroups(sim.radiation))) * dV : zero(T)
+           launch_reduce(+, 0.0, sim.hw.backend, box, _erad_total, sim.R,
+                         Val(ngroups(sim.radiation))) * dV : 0.0
     return (mass=s[IRHO], momentum=(s[IMX], s[IMY], s[IMZ]), energy_gas=s[IEGAS],
             energy_rad=erad, energy_total=s[IEGAS] + erad,
-            scalars=T[s[scalar_index(q)] for q in 1:sim.nscalars])
+            scalars=[s[scalar_index(q)] for q in 1:sim.nscalars])
 end
-@inline _state_rows(i, j, k, U, nv) = _load_rows(U, nv, i, j, k)
+@inline _state_rows(i, j, k, U, nv) = map(Float64, _load_rows(U, nv, i, j, k))
+@inline _erad_total(i, j, k, R, nv) = Float64(_erad_cell(i, j, k, R, nv))
 
 # The radiation energy density of a cell, summed over its groups.
 @inline function _erad_cell(i, j, k, R::AbstractArray{T}, ::Val{NG}) where {T,NG}

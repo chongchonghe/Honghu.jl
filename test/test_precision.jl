@@ -5,6 +5,7 @@
 # three side by side.
 
 import KernelAbstractions
+import Random
 
 const SINGLE = (; T=Float32)
 const MIXED = (; flux_precision=Float32)
@@ -167,7 +168,28 @@ end
         # measured 1% in single precision, where the smallest changes per second underflow
         @test e(sim, rho0) ≈ e(one_, 1.0) rtol = 0.03
         @test nrepaired(sim) == 0
+        # the volume of a cell, 2e53 cm^3, is out of the range of Float32. The mass is measured to 8e-5
+        # in single precision, whose smallest changes underflow
+        for s in (sim, Honghu.on_backend(sim, _KADEV))
+            @test conserved_totals(s).mass ≈ 0.5625rho0 * L^3 rtol = 5e-4
+        end
+        @test Honghu._conserved_totals_device(sim).mass ≈ conserved_totals(sim).mass rtol = 1e-12
     end
+end
+
+@testset "the van Leer slope in single precision" begin
+    # A reflection of the stencil swaps the differences and their signs, and the slope changes sign,
+    # to the bit; and it is the slope of Float64 to the round-off of the sum of the two, at any scale.
+    rng = Random.Xoshiro(7)
+    lim = VanLeer()
+    ok = map(1:10^4) do _
+        a, b = randn(rng, Float32) * 10.0f0^rand(rng, -25:5), randn(rng, Float32)
+        b *= abs(a) * 10.0f0^rand(rng, -3:3)
+        s, d = Honghu.limit(lim, a, b), Honghu.limit(lim, Float64(a), Float64(b))
+        s == -Honghu.limit(lim, -b, -a), abs(s - d) <= 1e-6 * abs(Float64(a) + Float64(b)) + 1e-6 * abs(d)
+    end
+    @test all(first, ok) && all(last, ok)
+    @test Honghu.limit(lim, 0.0f0, 0.0f0) === 0.0f0 && Honghu.limit(lim, 1.0f0, 0.0f0) === 0.0f0
 end
 
 @testset "the device path in $name precision" for (name, kw) in PRECISIONS
@@ -215,6 +237,13 @@ end
     @test_throws ArgumentError Simulation(; n=(8, 1, 1), T=Float32, flux_precision=Float64)
     @test_throws ArgumentError Simulation(; n=(8, 1, 1), mhd=true, MIXED...)
     @test_throws ArgumentError Simulation(; n=(8, 1, 1), dual_energy=DualEnergy(), MIXED...)
+    # a table in Float64: refused in single precision, and run by mixed
+    eos = TabulatedEOS()
+    @test_throws ArgumentError Simulation(; n=(8, 1, 1), eos, T=Float32)
+    s = Simulation(; n=(8, 1, 1), eos, floors=Floors(rho=1e-30, pressure=1e-20), MIXED...)
+    set_initial_conditions!((x, y, z) -> (rho=1e-24, p=1e-12), s)
+    step!(s)
+    @test all(isfinite, primitives(s))
     @test Simulation(n=(8, 1, 1), flux_precision=Float64).hw.prim isa Array{Float64}
     sim = Simulation(; n=(8, 1, 1), MIXED...)
     @test eltype(sim.U) === Float64 && eltype(sim.hw.prim) === Float32

@@ -78,11 +78,14 @@ end
     # a select, not a branch: the quotient of a slope that is not taken is never used
     ifelse(p <= zero(T), zero(T), _div(T(2) * p, dL + dR))
 end
-# In single precision without the product, which can underflow (`_opposite`): the quotient lies
-# between 0 and 1 where the signs agree, and only there; 0/0 is NaN and fails the test.
+# `2 dL dR / (dL + dR)` as `(s / 2)(1 - q^2)`, with `s` the sum and `q` the difference over the sum:
+# in single precision the product can underflow (`_opposite`). `|q| < 1` where the signs agree, and
+# only there; 0/0 is NaN and fails the test. A reflection of the stencil changes the signs of `s` and
+# `q` and nothing else, so the slope keeps its bits, with fused multiply-adds too.
 @inline function limit(::VanLeer, dL::Float32, dR::Float32)
-    q = _div(dR, dL + dR)
-    ifelse(abs(q - 0.5f0) < 0.5f0, 2 * dL * q, 0.0f0)
+    s = dL + dR
+    q = _div(dL - dR, s)
+    ifelse(abs(q) < 1, 0.5f0 * s * (1 - q * q), 0.0f0)
 end
 
 @inline function limit(lim::Sweby, dL::T, dR::T) where {T}

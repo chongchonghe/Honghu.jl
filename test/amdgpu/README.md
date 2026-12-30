@@ -346,6 +346,6 @@ there. `test/ci-gpu.sh` does not run on it.
 the Riemann kernels of the sweeps along x, y and z. KernelAbstractions' own choice, a
 row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5), and as much slower on an MI210 (51.6 ms against
 38.8). `notes/amdgpu-performance.md` has the scans, made on the MI250X.
-`Honghu.BLACKWELL_WORKGROUPS`, `(32, 4, 4)` for every kernel, is the box measured best on an NVIDIA
-RTX PRO 6000 Blackwell, for the linear wave in single precision; the scripts take it on every
-NVIDIA GPU.
+On an NVIDIA GPU the scripts leave the choice to KernelAbstractions in `Float64`, and take
+`Honghu.BLACKWELL_WORKGROUPS`, `(32, 4, 4)` for every kernel, in single and mixed precision; its
+docstring has the numbers, and those of the cases it makes slower.
