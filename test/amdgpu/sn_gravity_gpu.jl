@@ -1,16 +1,16 @@
 #!/usr/bin/env julia
 #
-# The project's target on an AMD GPU, or on the CPU: a supernova remnant (`sn_remnant`: `TabulatedEOS`,
+# The project's target on a GPU, or on the CPU: a supernova remnant (`sn_remnant`: `TabulatedEOS`,
 # `ResampledCooling` integrated by `ExactCooling`, PPM with shock flattening, HLLC, SSP-RK2)
 # with self-gravity added and its stars gravitating, whole steps on the device path
 # against `CPUThreads`, then the throughput and where a step's time goes. Not part of the
 # test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_gravity_gpu.jl --terminal [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #
@@ -120,7 +120,7 @@ mk = () -> target(32; flush_subnormals=false)[1]
 if ON_GPU
     # the stars live on the device, every component of them
     let dev = Honghu.on_backend(mk(), DEVICE)
-        all(c -> getproperty(dev.particles.star, c) isa Main.AMDGPU.ROCArray, Honghu.components(dev.particles.star)) ||
+        all(c -> getproperty(dev.particles.star, c) isa DEVICE_ARRAY, Honghu.components(dev.particles.star)) ||
             error("the stars' components are not device arrays")
     end
 end

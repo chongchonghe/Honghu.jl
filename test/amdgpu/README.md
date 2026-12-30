@@ -1,4 +1,4 @@
-# Honghu on an AMD GPU, or on the CPU
+# Honghu on an AMD GPU, an NVIDIA GPU, or the CPU
 
 Each `*_gpu.jl` script here runs whole steps on a device against the CPU, which it must
 agree with to within its tolerance (`1e-10` of each variable's scale unless the script
@@ -7,16 +7,19 @@ states a reason for another, see `CLAUDE.md` here), then measures the throughput
 part of the test suite, which never needs a GPU; `test/test_portable.jl` runs the same
 device path through KernelAbstractions' CPU backend.
 
-Every script runs unchanged on an AMD GPU and on the CPU, as AthenaK's one source runs on
+Every script runs unchanged on an AMD GPU, an NVIDIA GPU and the CPU, as AthenaK's one source runs on
 every Kokkos backend, chosen by `--backend`:
 
-- `--backend=auto` (the default) takes the GPU in a job given one (`SLURM_JOB_GPUS`,
-  `ROCR_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES`) or on a machine that has one
-  (`/dev/kfd`), and the CPU otherwise. On a GPU node where AMDGPU.jl cannot use the GPU
-  (ROCm not loaded) it stops with an error, rather than pass on the CPU.
+- `--backend=auto` (the default) takes the GPU on a machine that has one (`/dev/kfd` for
+  AMD, `/dev/nvidiactl` for NVIDIA) or in a job given one (`SLURM_JOB_GPUS`,
+  `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES`), and the CPU
+  otherwise. On a GPU node where the vendor's package cannot use the GPU (ROCm not loaded,
+  the other vendor's environment) it stops with an error, rather than pass on the CPU.
 - `--backend=amdgpu` runs on the GPU, the case the defaults of each script describe
   below: the agreement check runs the device against `CPUThreads`, the throughput runs
   on the device.
+- `--backend=cuda` runs the same on an NVIDIA GPU, in the environment `test/gpu`
+  ("CUDA", below).
 - `--backend=cpu` runs on the CPU, each in a few minutes on 16 cores: the agreement check
   runs the device path through KernelAbstractions' CPU backend against `CPUThreads`, on
   the same cases and within the same tolerance but for fewer steps (100 by default), and
@@ -26,11 +29,11 @@ every Kokkos backend, chosen by `--backend`:
   so that they are never compared with the GPU's.
 
 Each takes `--json=PATH` too, and writes its results there; every record carries
-`backend` (`"amdgpu"` or `"cpu"`). `common.jl` has the code the scripts share.
+`backend` (`"amdgpu"`, `"cuda"` or `"cpu"`). `common.jl` has the code the scripts share.
 
 ```bash
 julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'       # once
-julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu] [--json=PATH]
+julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 julia --project=test/amdgpu -t 16 test/amdgpu/sedov_gpu.jl --backend=cpu   # on the CPU
 ```
 
@@ -59,8 +62,9 @@ full run's. `--fast` works on one script too, on either backend:
 The results for a pull request are in `comment.md`, whose path the last line prints: a table of
 the scripts, those without a result, and the report. Paste it as it is.
 
-It needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of ROCm below by
-itself.
+On an AMD GPU it needs ROCm in `$ROCM_PATH` (default `/opt/rocm`) and makes the choice of
+ROCm below by itself. On an NVIDIA GPU it takes the environment `test/gpu`, and keeps its
+logs and packages apart (`gpu-cuda/`). On a machine with both, `--backend=cuda` picks NVIDIA's.
 
 `sedov_gpu.jl` runs the 3D Sedov blast: 500 steps at 64^3 against the CPU, to `1e-12` of
 each variable's scale (the same kernels, so only fused multiply-adds can differ), then the
@@ -250,7 +254,7 @@ runs at 274.7 million cell updates per second, 356.1 without driving, a source c
 taking 6 ms and a pattern 16 ms:
 
 ```bash
-julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu]
+julia --project=test/amdgpu -t 8 test/amdgpu/turbulence_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu|cuda]
 ```
 
 `diagnostics_gpu.jl` checks what reads or sets the state besides a step, with the state on
@@ -261,7 +265,7 @@ cases that no other script does: a single cell, and the Bonnor-Ebert sphere, who
 reads a table. It has no throughput run:
 
 ```bash
-julia --project=test/amdgpu -t 8 test/amdgpu/diagnostics_gpu.jl [--backend=auto|cpu|amdgpu]
+julia --project=test/amdgpu -t 8 test/amdgpu/diagnostics_gpu.jl [--backend=auto|cpu|amdgpu|cuda]
 ```
 
 `sn_remnant_quokka.jl` is Honghu's side of the benchmark against Quokka in
@@ -306,6 +310,26 @@ A GPU job there may not ask for CPUs (each GCD comes with eight cores), and the 
 must be on a shared file system, not in `/tmp`. A one-GCD job has an eighth of a node's
 memory, which holds the CPU simulation `on_backend` copies from up to about 256^3.
 
+## CUDA
+
+An NVIDIA GPU needs its driver alone: CUDA.jl downloads the toolkit. `test/gpu` is the
+environment, with CUDA.jl in the place of AMDGPU.jl, so that neither vendor's machine
+installs the other's packages. Every command of this page runs with it:
+
+```bash
+julia --project=test/gpu -e 'using Pkg; Pkg.instantiate()'          # once
+julia --project=test/gpu -t 8 test/amdgpu/sedov_gpu.jl              # takes the NVIDIA GPU
+```
+
+CUDA.jl compiles `a * b + c` into one fused operation, which rounds once where the CPU and
+AMDGPU.jl round twice. The agreement checks compile the kernels without it, so that they hold
+an NVIDIA GPU to the tolerances of an AMD one; the throughput runs keep it, as a user's run
+does. `--fused` compares with it: the two then agree to round-off, and where round-off
+chooses the length of a substep (`HeunEulerCooling`, `RosenbrockChem`), to the solver's
+tolerance or worse as the flow amplifies it, so a script may fail.
+
+`test/gpu/gpu_sweep.jl` compares the three hydrodynamic sweeps alone, in each of their modes.
+
 ## Workgroups
 
 `Honghu.MI250X_WORKGROUPS` are the workgroup boxes measured best on an MI250X:
@@ -313,3 +337,4 @@ memory, which holds the CPU simulation `on_backend` copies from up to about 256^
 the Riemann kernels of the sweeps along x, y and z. KernelAbstractions' own choice, a
 row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5), and as much slower on an MI210 (51.6 ms against
 38.8). `notes/amdgpu-performance.md` has the scans, made on the MI250X.
+No box has been measured on an NVIDIA GPU, where the scripts leave the choice to KernelAbstractions.

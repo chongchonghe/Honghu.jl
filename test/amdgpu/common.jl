@@ -2,10 +2,12 @@
 # agreement check and the throughput loop. A script `include`s it first, then reads its
 # positional arguments from `ARGS_POS` and sizes its default case by `ON_GPU`.
 #
-# `--backend=auto|cpu|amdgpu` (default `auto`) picks where the step runs. `auto` takes the
-# AMD GPU on a machine that has one and the CPU otherwise, and stops with an error, as
-# `amdgpu` does, when the machine has a GPU that AMDGPU.jl cannot use. The same script then
-# runs on both, as AthenaK's one source runs on every Kokkos backend:
+# `--backend=auto|cpu|amdgpu|cuda` (default `auto`) picks where the step runs. `auto` takes
+# the GPU on a machine that has one and the CPU otherwise, and stops with an error, as
+# `amdgpu` and `cuda` do, when the machine has a GPU that its package cannot use. An AMD GPU
+# needs the environment `test/amdgpu`, an NVIDIA GPU `test/gpu`: each has the package of its
+# vendor alone. The same script then runs on all three, as AthenaK's one source runs on
+# every Kokkos backend:
 #
 # - on the GPU, the agreement check runs the steps on the device and on `CPUThreads`;
 #   the throughput runs on the device, untiled;
@@ -22,6 +24,11 @@
 # know about it, so without the flag nothing changes. Its records are named `<name>_fast`
 # (`<name>_cpu_fast`), so that they are never compared with the full run's.
 #
+# `--fused` (CUDA only) compares with the arithmetic a user's run has, where CUDA.jl fuses a
+# multiply and an add into one operation ("Fused multiply-adds", below). It shows how far
+# such a run is from the CPU's, and is not a check: a case whose substeps round-off chooses
+# exceeds its tolerance. Its records are named `<name>_fused`.
+#
 # Either agreement passes when the largest difference over each variable's scale is within
 # the script's tolerance (CLAUDE.md here); whether the two are identical is recorded.
 
@@ -37,37 +44,72 @@ function _option(prefix, default)
 end
 const JSONPATH = _option("--json=", nothing)
 const BACKEND_NAME = _option("--backend=", "auto")
-BACKEND_NAME in ("auto", "cpu", "amdgpu") ||
-    error("--backend=$BACKEND_NAME: the backends are auto, cpu and amdgpu")
+BACKEND_NAME in ("auto", "cpu", "amdgpu", "cuda") ||
+    error("--backend=$BACKEND_NAME: the backends are auto, cpu, amdgpu and cuda")
 const FAST = "--fast" in ARGS
+const FUSED = "--fused" in ARGS
 const ARGS_POS = [a for a in ARGS
-                  if !startswith(a, "--json=") && !startswith(a, "--backend=") && a != "--fast"]
+                  if !startswith(a, "--json=") && !startswith(a, "--backend=") && !(a in ("--fast", "--fused"))]
 
 # --- backend -----------------------------------------------------------------
-# `auto` is decided by the machine and the job, not by whether AMDGPU.jl works: the GPU
-# when the job was given one (Slurm's `--gres=gpu`, or ROCm's device mask) or the AMD
-# kernel driver's `/dev/kfd` is there, the CPU otherwise, without loading AMDGPU.jl. A GPU
-# node where AMDGPU.jl cannot use the device (ROCm not loaded, no `LocalPreferences.toml`)
-# is then an error, not a silent run on the CPU that the collector, which passes no
-# `--backend`, would count as a pass; and `AMDGPU.functional()` alone cannot tell, being
-# true on a login node with ROCm loaded and no device.
+# `auto` is decided by the machine and the job, not by whether the vendor's package works:
+# the GPU when the job was given one (Slurm's `--gres=gpu`, or a vendor's device mask) or
+# the kernel driver's device file is there (AMD's `/dev/kfd`, NVIDIA's `/dev/nvidiactl`),
+# the CPU otherwise, without loading either package. A GPU node where the package cannot use
+# the device (ROCm not loaded, no `LocalPreferences.toml`) is then an error, not a silent
+# run on the CPU that the collector, which passes no `--backend`, would count as a pass; and
+# `AMDGPU.functional()` alone cannot tell, being true on a login node with ROCm loaded and
+# no device. Slurm may set NVIDIA's mask for any vendor's GPU, so the device files come
+# first; with both vendors' in one machine the environment chooses.
 _gpu_env(v) = !(get(ENV, v, "") in ("", "-1"))
-const GPU_ALLOCATED = any(_gpu_env, ("SLURM_JOB_GPUS", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"))
-const ON_GPU = BACKEND_NAME == "amdgpu" ||
-               (BACKEND_NAME == "auto" && (GPU_ALLOCATED || ispath("/dev/kfd")))
-const NO_GPU_HINT = "load ROCm and tell AMDGPU.jl to use it (README of `test/amdgpu`), " *
+function _auto_backend()
+    amd, nvidia = ispath("/dev/kfd"), ispath("/dev/nvidiactl")
+    amd && nvidia && return Base.find_package("AMDGPU") === nothing ? "cuda" : "amdgpu"
+    amd && return "amdgpu"
+    nvidia && return "cuda"
+    any(_gpu_env, ("SLURM_JOB_GPUS", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")) && return "amdgpu"
+    return _gpu_env("CUDA_VISIBLE_DEVICES") ? "cuda" : "cpu"
+end
+const BACKEND = BACKEND_NAME == "auto" ? _auto_backend() : BACKEND_NAME   # "cpu", "amdgpu" or "cuda"
+const ON_GPU = BACKEND != "cpu"
+const ON_CUDA = BACKEND == "cuda"
+FUSED && !ON_CUDA && error("--fused is for --backend=cuda: only CUDA.jl fuses a multiply and an add")
+const GPU_PACKAGE = ON_CUDA ? "CUDA" : "AMDGPU"
+const NO_GPU_HINT = (ON_CUDA ? "run in the environment `test/gpu` (README of `test/amdgpu`), " :
+                     "load ROCm and tell AMDGPU.jl to use it (README of `test/amdgpu`), ") *
                     "or pass --backend=cpu to run on the CPU"
-ON_GPU && @eval Main using AMDGPU
+ON_GPU && Base.find_package(GPU_PACKAGE) === nothing &&
+    error("$GPU_PACKAGE.jl is not in this environment: run with --project=test/$(ON_CUDA ? "gpu" : "amdgpu") " *
+          "for --backend=$BACKEND, or pass --backend=cpu to run on the CPU")
+BACKEND == "amdgpu" && @eval Main using AMDGPU
+ON_CUDA && @eval Main using CUDA
 # (a statement of its own: the module a `using` defines is seen only by the statements after it)
 function _gpu_usable()
     try
+        ON_CUDA && return Main.CUDA.functional()
         return Main.AMDGPU.functional() && !isempty(Main.AMDGPU.devices())
     catch err   # `devices()` throws `hipErrorNoDevice` where there is none
-        @error "AMDGPU" exception = err
+        @error GPU_PACKAGE exception = err
         return false
     end
 end
-ON_GPU && !_gpu_usable() && error("AMDGPU finds no usable GPU on this machine: $NO_GPU_HINT")
+ON_GPU && !_gpu_usable() && error("$GPU_PACKAGE finds no usable GPU on this machine: $NO_GPU_HINT")
+
+# What a script needs of the vendor's package: the type of its arrays, and an error at a read
+# of one element of such an array, which is slow and a mistake in a kernel's place.
+const DEVICE_ARRAY = ON_CUDA ? Main.CUDA.CuArray : ON_GPU ? DEVICE_ARRAY : Array
+disallow_scalar() = ON_CUDA ? Main.CUDA.allowscalar(false) : ON_GPU ? Main.AMDGPU.allowscalar(false) : nothing
+gpu_name() = ON_CUDA ? Main.CUDA.name(Main.CUDA.device()) : string(Main.AMDGPU.device())
+gpu_runtime() = ON_CUDA ? "CUDA $(Main.CUDA.runtime_version())" : "HIP $(Main.AMDGPU.HIP.runtime_version())"
+# What names the device in the lock's path: the PCI address, or CUDA's UUID.
+function gpu_id()
+    ON_CUDA && return string(Main.CUDA.uuid(Main.CUDA.device()))
+    id = zeros(UInt8, 32)
+    return GC.@preserve id begin
+        Main.AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), Main.AMDGPU.device().device)
+        lowercase(unsafe_string(pointer(id)))
+    end
+end
 
 # One Honghu program on a GPU at a time: a second would slow the throughput of both, and
 # neither would say so. The lock is a file per user and GPU in /tmp, so that it holds between
@@ -75,12 +117,7 @@ ON_GPU && !_gpu_usable() && error("AMDGPU finds no usable GPU on this machine: $
 # ends. `test/ci-gpu.sh` holds the same lock (same path) while it runs the scripts, and says
 # so in `HONGHU_GPU_LOCKED`.
 function lock_gpu()
-    id = zeros(UInt8, 32)
-    pci = GC.@preserve id begin
-        Main.AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), Main.AMDGPU.device().device)
-        lowercase(unsafe_string(pointer(id)))
-    end
-    path = "/tmp/honghu-gpu-$(Libc.getuid())-$pci.lock"
+    path = "/tmp/honghu-gpu-$(Libc.getuid())-$(gpu_id()).lock"
     io = open(path, "a")
     # LOCK_EX | LOCK_NB, in a loop, so that Ctrl-C still stops the wait
     trylock() = ccall(:flock, Cint, (Cint, Cint), fd(io), 2 | 4) == 0
@@ -94,9 +131,42 @@ end
 const GPU_LOCK = ON_GPU && !haskey(ENV, "HONGHU_GPU_LOCKED") ? lock_gpu() : nothing   # open until the end
 
 # The backend the agreement check runs against `CPUThreads`.
-const DEVICE = ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
+# KernelAbstractions chooses the workgroups on NVIDIA, where no other box has been measured.
+const DEVICE = ON_CUDA ? Honghu.KABackend(Main.CUDA.CUDABackend()) :
+               ON_GPU ? Honghu.KABackend(Main.AMDGPU.ROCBackend(); Honghu.MI250X_WORKGROUPS...) :
                Honghu.KABackend(KernelAbstractions.CPU())
 const DEVICE_LABEL = ON_GPU ? "GPU" : "KernelAbstractions CPU"
+# --- Fused multiply-adds -------------------------------------------------------
+# CUDA.jl compiles `a * b + c` into one operation that rounds once, where the CPU, and
+# AMDGPU.jl, round twice. That difference alone, in the last bit, is enough to end a cooling
+# substep elsewhere, and would hide a real one. So an agreement check compiles the kernels
+# without it, and the same tolerances then hold on both vendors' GPUs; a throughput run
+# (`device_sim`) has it, as a user's run does. CUDA.jl has the option in its compiler but not in
+# `CUDABackend`, so this replaces the method that compiles a kernel, for this process
+# alone; CUDA.jl keys its cache of kernels by the options. `_check_fusion` stops the script when
+# a new release compiles its kernels another way.
+const FUSE = Ref(FUSED)
+if ON_CUDA
+    @eval Main.CUDA.CUDACore.CUDAKernels function KI.kernel_function(backend::CUDABackend, f::F, tt::TT=Tuple{};
+                                                                    name=nothing, kwargs...) where {F,TT}
+        kernel = cufunction(cudaconvert(f), tt; name, backend.always_inline, backend.fastmath, backend.rdc,
+                            fma_contraction=$FUSE[], kwargs...)
+        KI.Kernel(backend, CompiledKernel(kernel, f))
+    end
+end
+_muladd_cell!(i, j, k, y, a, b, c) = (@inbounds y[i, j, k] = a[i, j, k] * b[i, j, k] + c[i, j, k]; nothing)
+function _check_fusion()
+    a = [1 + i * 2.0^-30 for i in 1:64, _ in 1:1, _ in 1:1]      # squares that need rounding
+    c = .-(a .* a)                                      # rounded twice the sum is 0, once it is not
+    y = Honghu.to_backend(DEVICE, zero(a))
+    Honghu.launch!(DEVICE, (1:64, 1:1, 1:1), _muladd_cell!, y,
+                   (Honghu.to_backend(DEVICE, x) for x in (a, a, c))...)
+    all(iszero, Array(y)) == !FUSE[] ||
+        error("CUDA.jl $(pkgversion(Main.CUDA)) no longer takes `fma_contraction` as `common.jl` passes it: " *
+              "the comparison with the CPU would measure fused multiply-adds")
+end
+ON_CUDA && _check_fusion()
+
 # The keywords a throughput problem is built with: one untiled box on the device, the
 # default tiling on the CPU.
 const BUILD_KW = ON_GPU ? (; tile=nothing) : (;)
@@ -116,12 +186,12 @@ function throughput_grid(; gpu, cpu)
     return FAST ? min(n, 128) : n
 end
 
-testname(name) = name * (ON_GPU ? "" : "_cpu") * (FAST ? "_fast" : "")
+testname(name) = name * (ON_GPU ? "" : "_cpu") * (FAST ? "_fast" : "") * (FUSED ? "_fused" : "")
 synchronize() = ON_GPU ? KernelAbstractions.synchronize(DEVICE.backend) : nothing
 
-println(ON_GPU ? "device: $(Main.AMDGPU.device())" : "device: CPU",
-        "   threads: ", Threads.nthreads(), "   backend: ", ON_GPU ? "amdgpu" : "cpu",
-        ON_GPU ? "   HIP: $(Main.AMDGPU.HIP.runtime_version())" : "")
+println(ON_GPU ? "device: $(gpu_name())" : "device: CPU",
+        "   threads: ", Threads.nthreads(), "   backend: ", BACKEND,
+        ON_GPU ? "   $(gpu_runtime())" : "")
 FAST && println("fast mode: a smoke test of $FAST_STEPS steps, not the check for a pull request")
 
 # --- JSON records ------------------------------------------------------------
@@ -135,7 +205,7 @@ jsonval(x::Real) = isfinite(x) ? string(Float64(x)) : "null"
 jsonval(x::AbstractString) = "\"" * escape_string(x) * "\""
 # `test` is the script's name; `testname` marks the CPU's records and those of `--fast`.
 function record!(; test, kw...)
-    kw = (; test=testname(test), kw..., backend=ON_GPU ? "amdgpu" : "cpu")
+    kw = (; test=testname(test), kw..., backend=BACKEND)
     push!(RECORDS, "{" * join(("\"$k\": $(jsonval(v))" for (k, v) in pairs(kw)), ", ") * "}")
     JSONPATH === nothing || write(JSONPATH, "[\n  " * join(RECORDS, ",\n  ") * "\n]\n")
     return nothing
@@ -182,6 +252,7 @@ end
 # steps there, each taking its own time step, `nsteps` steps. `after(step, cpu, dev)`, if
 # given, runs after each step, on both. Returns the two and the time each took.
 function run_pair(mk; nsteps=NAGREE, after=nothing)
+    FUSE[] = FUSED                 # a throughput run before this one has set it
     cpu = mk()
     dev = Honghu.on_backend(mk(), DEVICE)
     tc = tg = 0.0
@@ -220,6 +291,7 @@ end
 # before the device steps (a one-GCD job has an eighth of the node's memory), or `mk()`
 # itself on the CPU.
 function device_sim(mk)
+    FUSE[] = true                  # the arithmetic of a user's run, whose speed this measures
     sim = mk()
     ON_GPU || return sim
     dev = Honghu.on_backend(sim, DEVICE)

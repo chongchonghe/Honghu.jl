@@ -6,9 +6,9 @@
 # (`cooling_gpu.jl` and `sn_gravity_gpu.jl` check this problem's device path against the CPU):
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl [steps] [n ...] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sn_remnant_quokka.jl [steps] [n ...] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`).
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA).
 #
 # The problem is `sn_remnant` at n_H = 1 cm^-3 (`TabulatedEOS`, `ResampledCooling`
 # integrated by `ExactCooling`, PPM with shock flattening, HLLC, SSP-RK2, Courant number
@@ -23,6 +23,7 @@
 # warm-up steps, the remnant's radial momentum not taken.
 
 include(joinpath(@__DIR__, "common.jl"))
+FUSE[] = true     # a benchmark: the arithmetic of a user's run throughout (`common.jl`)
 
 nums = [parse(Int, a) for a in ARGS_POS]
 nsteps = length(nums) >= 1 ? nums[1] : 200

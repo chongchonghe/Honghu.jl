@@ -5,6 +5,8 @@
 #   julia --project=test/gpu -e 'using Pkg; Pkg.instantiate()'    # once
 #   julia --project=test/gpu -t 8 test/gpu/gpu_sweep.jl [n]
 #
+# Whole steps of every module run there too: the scripts of `test/amdgpu`, in this environment.
+#
 # (On a machine whose home depot is short of space, put the CUDA toolkit
 # elsewhere first: `JULIA_DEPOT_PATH=/somewhere/with/space: julia ...`, the
 # trailing colon keeping the default depot after it.)

@@ -1,12 +1,12 @@
 #!/usr/bin/env julia
 #
-# The 3D Sedov blast on an AMD GPU, or on the CPU: whole steps on the device path
+# The 3D Sedov blast on a GPU, or on the CPU: whole steps on the device path
 # against `CPUThreads`, then the throughput. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/sedov_gpu.jl [n] [steps] [PLM|PPM|PCM] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #

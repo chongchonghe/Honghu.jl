@@ -1,12 +1,12 @@
 #!/usr/bin/env julia
 #
-# Output, diagnostics and initial conditions of a simulation on an AMD GPU, or on the CPU:
+# Output, diagnostics and initial conditions of a simulation on a GPU, or on the CPU:
 # everything that reads or sets the state besides a step. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/diagnostics_gpu.jl [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/diagnostics_gpu.jl [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, whose arrays are the
 # host's, so that only a GPU shows an array indexed element by element.
 #
@@ -32,7 +32,7 @@ include(joinpath(@__DIR__, "common.jl"))
 const TOL = 1e-10
 const TEST = "diagnostics"
 const P = Honghu.Problems
-ON_GPU && Main.AMDGPU.allowscalar(false)
+disallow_scalar()
 
 init_all(x, y, z) = (rho=1 + 0.3sinpi(2x), vx=0.2, vy=-0.1sinpi(2z), p=1 + 0.2sinpi(2y),
                      bx=1.0, by=0.3, X=(x, 1 - x))

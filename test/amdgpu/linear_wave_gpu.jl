@@ -1,14 +1,14 @@
 #!/usr/bin/env julia
 #
-# AthenaK's 3D linear wave (Stone et al. 2024, Table 1) on an AMD GPU, or on the CPU,
+# AthenaK's 3D linear wave (Stone et al. 2024, Table 1) on a GPU, or on the CPU,
 # hydrodynamics or, with `--mhd`, ideal MHD with constrained transport, with the scheme of
 # AthenaK's input file and of test/benchmarks_athenak.jl: PLM of the primitive variables
 # with the van Leer limiter, LLF (LLFMHD), SSP-RK2, Courant number 0.3. Not part of the
 # test suite:
 #
-#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/linear_wave_gpu.jl [--mhd] [steps] [nx,ny,nz ...] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #

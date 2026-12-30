@@ -1,13 +1,13 @@
 #!/usr/bin/env julia
 #
-# Gravitating particles in a self-gravitating gas on an AMD GPU, or on the CPU: whole
+# Gravitating particles in a self-gravitating gas on a GPU, or on the CPU: whole
 # steps on the device path against `CPUThreads`, then the throughput with and without
 # particles. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/particles_gpu.jl [steps] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #

@@ -28,7 +28,7 @@ include(joinpath(@__DIR__, "common.jl"))
 
 const NCELL = length(ARGS_POS) >= 1 ? parse(Int, ARGS_POS[1]) : throughput_grid(gpu=128, cpu=48)
 const NBLOCK = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : 7
-ON_GPU && Main.AMDGPU.allowscalar(false)
+disallow_scalar()
 FFTW.set_num_threads(Threads.nthreads())     # one unless told otherwise; the CPU's self-gravity
 
 const GAS = (; reconstruction=PPM(), integrator=SSPRK2())

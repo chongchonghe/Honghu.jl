@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the GPU checks that GitHub CI cannot, on a machine with an AMD GPU: every
+# Run the GPU checks that GitHub CI cannot, on a machine with an AMD or an NVIDIA GPU: every
 # test/amdgpu/*_gpu.jl, one after the other, each of which steps the device against the
 # CPU and then measures the device's throughput (but for diagnostics_gpu.jl, whose
 # cases say nothing about speed). The counterpart of test/ci.sh.
@@ -15,13 +15,15 @@
 #   test/ci-gpu.sh sedov gravity    # sedov_gpu.jl and gravity_gpu.jl
 #   test/ci-gpu.sh --fast           # a smoke test of every script, for use while developing
 #   test/ci-gpu.sh --list           # the names
+#   test/ci-gpu.sh --backend=cuda   # on the NVIDIA GPU of a machine that has both vendors'
 #
 # --fast takes 10 steps, and throughput grids of at most 128^3, so most of its time is
 # compilation. It misses a slow drift and the branches rarely taken, its sinks form but
 # hardly grow, and its throughput is not the full run's: the full run is the one for a pull
 # request.
 #
-# Needs juliaup, python3 and ROCm, in $ROCM_PATH (default /opt/rocm). It exits non-zero
+# Needs juliaup, python3 and, for an AMD GPU, ROCm, in $ROCM_PATH (default /opt/rocm);
+# CUDA.jl brings its own toolkit, and needs only NVIDIA's driver. It exits non-zero
 # when a script fails, runs out of time, or leaves a record that fails: an agreement
 # outside its tolerance, or a state that is not finite. Throughput is reported, not judged.
 #
@@ -36,13 +38,14 @@ Options:
   -v, --version V   the Julia version, a juliaup channel (default 1.13, the lowest
                     that Honghu supports)
   -t, --threads N   threads of the CPU reference (default 8)
-  --fast            the smoke test above, with logs and records in gpu-fast/, not gpu/
+  --backend=NAME    amdgpu or cuda (default: the GPU this machine has, AMD's first)
+  --fast            the smoke test above, with logs and records in a -fast/ folder
   --timeout MIN     the longest one script may take (default 30)
   --fresh-depot     empty the depot first (a first install: slow)
   --list            print the names of the scripts
   -h, --help        this text
 Scratch space: $HONGHU_CI_DIR, default ~/.cache/honghu-ci; logs and JSON records in
-trees/<this checkout>/gpu/. The copy of the tree is removed when the run passes.
+trees/<this checkout>/gpu/ (gpu-cuda/ on an NVIDIA GPU). The copy of the tree is removed when the run passes.
 EOF
 }
 
@@ -52,6 +55,7 @@ threads=8
 minutes=30
 fresh=0
 fast=0
+backend=auto
 names=()
 all=()
 for f in "$root"/test/amdgpu/*_gpu.jl; do all+=("$(basename "$f" _gpu.jl)"); done
@@ -63,6 +67,7 @@ while (($#)); do
         --timeout) need_value "$@"; minutes=$2; shift 2 ;;
         --fresh-depot) fresh=1; shift ;;
         --fast) fast=1; shift ;;
+        --backend=*) backend=${1#--backend=}; shift ;;
         --list) printf '%s\n' "${all[@]}"; exit 0 ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -80,20 +85,34 @@ for c in juliaup python3; do
     command -v "$c" >/dev/null || { echo "test/ci-gpu.sh needs $c" >&2; exit 1; }
 done
 # Without the driver the scripts would choose the CPU and pass: not a GPU check.
-[[ -e /dev/kfd ]] || { echo "no AMD GPU on this machine (/dev/kfd is missing)" >&2; exit 1; }
-export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
-[[ -e $ROCM_PATH/lib/libamdhip64.so ]] ||
-    { echo "no ROCm in $ROCM_PATH (lib/libamdhip64.so is missing): set ROCM_PATH" >&2; exit 1; }
+if [[ $backend == auto ]]; then
+    if [[ -e /dev/kfd ]]; then backend=amdgpu
+    elif [[ -e /dev/nvidiactl ]]; then backend=cuda
+    else echo "no GPU on this machine (neither /dev/kfd nor /dev/nvidiactl is there)" >&2; exit 1; fi
+fi
+# The environment of the vendor's package, and what keeps its logs and depot from the other's.
+case $backend in
+    amdgpu)
+        project=test/amdgpu suffix=
+        [[ -e /dev/kfd ]] || { echo "no AMD GPU on this machine (/dev/kfd is missing)" >&2; exit 1; }
+        export ROCM_PATH=${ROCM_PATH:-/opt/rocm}
+        [[ -e $ROCM_PATH/lib/libamdhip64.so ]] ||
+            { echo "no ROCm in $ROCM_PATH (lib/libamdhip64.so is missing): set ROCM_PATH" >&2; exit 1; } ;;
+    cuda)
+        project=test/gpu suffix=-cuda
+        [[ -e /dev/nvidiactl ]] || { echo "no NVIDIA GPU on this machine (/dev/nvidiactl is missing)" >&2; exit 1; } ;;
+    *) echo "--backend=$backend: the backends are amdgpu and cuda" >&2; exit 2 ;;
+esac
 
 base=${HONGHU_CI_DIR:-$HOME/.cache/honghu-ci}
 mkdir -p "$base"
 base=$(cd "$base" && pwd)   # absolute: the script changes directory
 tree="$base/trees/$(basename "$root")-$(printf %s "$root" | cksum | cut -d' ' -f1)"
 work="$tree/work-gpu"
-depot="$base/depot-$version-gpu"
-out="$tree/gpu"
+depot="$base/depot-$version-gpu$suffix"
+out="$tree/gpu$suffix"
 flags=()
-if ((fast)); then out="$tree/gpu-fast" flags=(--fast); fi
+if ((fast)); then out="$tree/gpu$suffix-fast" flags=(--fast); fi
 mkdir -p "$out"
 
 # One run at a time in this checkout: two would share the copy below.
@@ -132,14 +151,20 @@ share=$(julia +"$version" --startup-file=no -e 'print(normpath(Sys.BINDIR, "..",
 export JULIA_DEPOT_PATH="$depot:$share"
 # Pkg's garbage collection would remove what only the copy of another checkout uses.
 export JULIA_PKG_GC_AUTO=false
-jl=(julia +"$version" --startup-file=no --project=test/amdgpu)
+jl=(julia +"$version" --startup-file=no --project="$project")
 
 echo "== install (log: $out/install.log)"
 # AMDGPU.jl reads its choice of ROCm when it loads, so each step is a process of its own.
+choose_rocm() {
+    [[ $backend == cuda ]] || "${jl[@]}" -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)'
+}
+check='using AMDGPU; AMDGPU.versioninfo()
+       AMDGPU.functional() && !isempty(AMDGPU.devices()) || error("AMDGPU finds no usable GPU")'
+if [[ $backend == cuda ]]; then
+    check='using CUDA; CUDA.versioninfo(); CUDA.functional() || error("CUDA finds no usable GPU")'
+fi
 if ! { "${jl[@]}" -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.resolve(); Pkg.instantiate()' &&
-       "${jl[@]}" -e 'using AMDGPU; AMDGPU.set_rocm_version!(local_rocm=true)' &&
-       "${jl[@]}" -e 'using AMDGPU; AMDGPU.versioninfo()
-                      AMDGPU.functional() && !isempty(AMDGPU.devices()) || error("AMDGPU finds no usable GPU")'
+       choose_rocm && "${jl[@]}" -e "$check"
      } >"$out/install.log" 2>&1; then
     tail -n 30 "$out/install.log" >&2
     echo "FAIL: the installation" >&2
@@ -147,16 +172,24 @@ if ! { "${jl[@]}" -e 'using Pkg; Pkg.Registry.add(); Pkg.Registry.update(); Pkg.
 fi
 exec 8>&-
 
-# The PCI address of the device AMDGPU.jl uses.
-pci=$("${jl[@]}" -e 'using AMDGPU
-    id = zeros(UInt8, 32)
-    AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), AMDGPU.device().device)
-    print(lowercase(unsafe_string(pointer(id))))' 2>/dev/null) || pci=
+# What names the device in the lock's path (common.jl's `gpu_id`), and its PCI address.
+if [[ $backend == cuda ]]; then
+    id=$("${jl[@]}" -e 'using CUDA; print(CUDA.uuid(CUDA.device()))' 2>/dev/null) || id=
+    # nvidia-smi writes the domain with eight digits, /sys with four
+    pci=$(nvidia-smi --id="GPU-$id" --query-gpu=pci.bus_id --format=csv,noheader 2>/dev/null) || pci=
+    pci=${pci,,} pci=${pci#0000}
+else
+    id=$("${jl[@]}" -e 'using AMDGPU
+        id = zeros(UInt8, 32)
+        AMDGPU.HIP.hipDeviceGetPCIBusId(pointer(id), length(id), AMDGPU.device().device)
+        print(lowercase(unsafe_string(pointer(id))))' 2>/dev/null) || id=
+    pci=$id
+fi
 
 # One Honghu program on a GPU at a time: two would slow each other's throughput. The lock is
 # common.jl's `lock_gpu`, which does not take it again in the scripts started below. It is in
 # /tmp and not in $HONGHU_CI_DIR, which can differ between runs, or be shared by machines.
-gpulock="/tmp/honghu-gpu-$(id -u)-${pci:-unknown}.lock"
+gpulock="/tmp/honghu-gpu-$(id -u)-${id:-unknown}.lock"
 exec 7>"$gpulock"
 flock -n 7 || { echo "waiting for another Honghu program to leave the GPU (lock: $gpulock)"; flock 7; }
 export HONGHU_GPU_LOCKED=1
@@ -166,9 +199,15 @@ report="$out/report.txt"
     echo "commit  $commit"
     if ((fast)); then echo "mode    --fast: a smoke test, not the check for a pull request"; fi
     echo "date    $(date -u +%Y-%m-%dT%H:%MZ)   host  $(hostname -s)"
-    "${jl[@]}" -e 'using AMDGPU
-        println("device  ", AMDGPU.device(), "   HIP  ", AMDGPU.HIP.runtime_version(),
-                "   AMDGPU.jl  ", pkgversion(AMDGPU), "   Julia  ", VERSION)' 2>/dev/null
+    if [[ $backend == cuda ]]; then
+        "${jl[@]}" -e 'using CUDA
+            println("device  ", CUDA.name(CUDA.device()), "   CUDA  ", CUDA.runtime_version(),
+                    "   CUDA.jl  ", pkgversion(CUDA), "   Julia  ", VERSION)' 2>/dev/null
+    else
+        "${jl[@]}" -e 'using AMDGPU
+            println("device  ", AMDGPU.device(), "   HIP  ", AMDGPU.HIP.runtime_version(),
+                    "   AMDGPU.jl  ", pkgversion(AMDGPU), "   Julia  ", VERSION)' 2>/dev/null
+    fi
 } | tee "$report"
 
 # The device, found in /sys by its PCI address: whether something else is on
@@ -176,7 +215,7 @@ report="$out/report.txt"
 # script to some of the CPUs has made its own choice: it is then left as it is.
 pin=()
 dev=/sys/bus/pci/devices/$pci
-if [[ -n $pci && -r $dev/mem_info_vram_used ]]; then
+if [[ -n $pci && -r $dev/numa_node ]]; then
     node=$(<"$dev/numa_node")
     mine=$(awk '/^Cpus_allowed_list/ {print $2}' /proc/self/status)
     if ((node >= 0)) && [[ $mine == "$(</sys/devices/system/cpu/online)" ]]; then
@@ -184,14 +223,18 @@ if [[ -n $pci && -r $dev/mem_info_vram_used ]]; then
         n=$(taskset -c "$cpus" env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null) || n=0
         if ((n >= threads)); then pin=(taskset -c "$cpus"); fi
     fi
-    used=$(($(<"$dev/mem_info_vram_used") >> 20))
+    if [[ $backend == cuda ]]; then
+        used=$(nvidia-smi --id="GPU-$id" --query-gpu=memory.used --format=csv,noheader,nounits) || used=0
+    else
+        used=$(($(<"$dev/mem_info_vram_used") >> 20))
+    fi
     ((used < 1024)) ||
         echo "warning: $used MiB of GPU memory are in use: another program may slow this run" >&2
 fi
 
 # One line per record of a script, and exit status 1 if one fails or there is none.
 judge() {
-    python3 -I - "$1" <<'EOF'
+    python3 -I - "$1" "$backend" <<'EOF'
 import json, sys
 try:
     records = json.load(open(sys.argv[1]))
@@ -208,7 +251,7 @@ for r in records:
         ok = r.get("finite") is True
         v = r.get("mzcps")
         what = ("-" if v is None else f"{v:.1f} Mzcps") + ("" if ok else ", NOT FINITE")
-    if r.get("backend", "amdgpu") != "amdgpu":
+    if r.get("backend") != sys.argv[2]:
         ok, what = False, what + ", NOT ON THE GPU"
     bad |= not ok
     print(f"    {'ok  ' if ok else 'FAIL'} {r['kind']:<10} {r['grid']}  {r['scheme']}: {what}")
@@ -271,10 +314,9 @@ for name in "${names[@]}"; do
     rm -f "$json"
     start=$SECONDS
     rc=0
-    # No --backend: test/amdgpu/CLAUDE.md promises --json alone, and `auto` takes the GPU
-    # wherever /dev/kfd is, or stops.
+    # --backend, so that a machine with both vendors' GPUs runs on the one this run chose.
     ${pin[@]+"${pin[@]}"} timeout --kill-after=30 "${minutes}m" \
-        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --json="$json" ${flags[@]+"${flags[@]}"} >"$log" 2>&1 7>&- 9>&- &
+        "${jl[@]}" -t "$threads" "test/amdgpu/${name}_gpu.jl" --backend="$backend" --json="$json" ${flags[@]+"${flags[@]}"} >"$log" 2>&1 7>&- 9>&- &
     child=$!
     wait "$child" || rc=$?
     child=

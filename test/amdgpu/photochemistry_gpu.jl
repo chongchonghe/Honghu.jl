@@ -1,12 +1,12 @@
 #!/usr/bin/env julia
 #
-# Photochemistry on an AMD GPU, or on the CPU: whole steps on the device path against
+# Photochemistry on a GPU, or on the CPU: whole steps on the device path against
 # `CPUThreads`, then the throughput. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/photochemistry_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/photochemistry_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #
@@ -33,7 +33,7 @@ const TOL_BE = 1e-8
 const TOL_ROS = 1e-2
 const TEST = "photochemistry"
 const P = Honghu.Problems
-ON_GPU && Main.AMDGPU.allowscalar(false)
+disallow_scalar()
 
 chemwork(cpu, dev, _) = @sprintf("solver steps %d vs %d, failures %d, ionized radius differs by %.1e",
                                  dev.diag.chem_steps, cpu.diag.chem_steps, dev.diag.chem_failures,

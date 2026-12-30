@@ -1,12 +1,12 @@
 #!/usr/bin/env julia
 #
-# Radiation hydrodynamics on an AMD GPU, or on the CPU: whole steps on the device path
+# Radiation hydrodynamics on a GPU, or on the CPU: whole steps on the device path
 # against `CPUThreads`, then the throughput. Not part of the test suite:
 #
 #   julia --project=test/amdgpu -e 'using Pkg; Pkg.instantiate()'     # once
-#   julia --project=test/amdgpu -t 8 test/amdgpu/radiation_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu] [--json=PATH]
+#   julia --project=test/amdgpu -t 8 test/amdgpu/radiation_gpu.jl [n] [steps] [--backend=auto|cpu|amdgpu|cuda] [--json=PATH]
 #
-# On a GPU, ROCm must be loaded and AMDGPU told to use it (README of `test/amdgpu`);
+# On a GPU, set it up as the README of `test/amdgpu` says (`--project=test/gpu` on NVIDIA);
 # without one (or with `--backend=cpu`) the same checks run on the CPU, on a smaller case
 # (`common.jl` says what each backend compares).
 #
@@ -36,7 +36,7 @@ nsteps = length(ARGS_POS) >= 2 ? parse(Int, ARGS_POS[2]) : agreement_steps(ON_GP
 const TOL = 1e-10
 const NRAD = agreement_steps(100)
 const TEST = "radiation"
-ON_GPU && Main.AMDGPU.allowscalar(false)
+disallow_scalar()
 
 heat(x, y, z, t) = 0.1x * (1 + t)
 function flow(nn; ng=1, limiter=ConstantChat(), coupling=BracketedCoupling(), dust=Honghu.NoDust(),
