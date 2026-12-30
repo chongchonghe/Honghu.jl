@@ -377,38 +377,24 @@ end
         dU, flux = rand(rng, nvar, n, 1, 1), rand(rng, nvar, n + 1, 1, 1)
         # every other cell ideal (rho_A = 0), the rest corrected up to rho_A/rho = 1e4
         rhoA = reshape([isodd(i) ? 0.0 : 10.0^(4rand(rng)) for i in 1:n], 1, n, 1, 1)
-        for ow in (Val(true), Val(false))
-            upd = (0.25, U0, 0.75, U, 0.4)
+        for ow in (Val(true), Val(false)), upd in ((0.25, U0, 0.75, U, 0.4), nothing)
             @test readbacks(Honghu._divergence_cell!, box, dU, flux, Val(1), 0.3, Val(nvar), ow,
-                            upd, rhoA) == 0
-            @test readbacks(Honghu._divergence_cell!, box, dU, flux, Val(1), 0.3, Val(nvar), ow,
-                            upd, nothing) == 0
-            @test readbacks(Honghu._divergence_cell!, box, dU, flux, Val(1), 0.3, Val(nvar), ow,
-                            nothing) == 0
-
+                            upd) == 0
+        end
+        # the stage of an MHD step (`_fused_mhd_rhs!`), with the divergence along all three
+        # directions, with the Boris inertia and without
+        f1, f2, f3 = rand(rng, nvar, n + 1, 1, 1), rand(rng, nvar, n, 2, 1), rand(rng, nvar, n, 1, 2)
+        args3 = (f1, f2, f3, (0.3, 0.2, 0.1), Val(true), Val(true), Val(true), Val(nvar))
+        for rA in (rhoA, nothing)
+            @test readbacks(Honghu._divergence3_cell!, box, dU, args3..., (0.25, U0, 0.75, U, 0.4),
+                            rA) == 0
             # through `launch!`, which runs a row as a vector loop, the same as a scalar loop
             # over the cells, to the bit (this failed on AVX-512 CPUs only)
             Ul, Us = copy(U), copy(U)
-            Honghu.launch!(Honghu.CPUThreads(), box, Honghu._divergence_cell!, dU, flux, Val(1), 0.3,
-                           Val(nvar), ow, (0.25, U0, 0.75, Ul, 0.4), rhoA)
-            for i in 1:n
-                Honghu._divergence_cell!(i, 1, 1, dU, flux, Val(1), 0.3, Val(nvar), ow,
-                                         (0.25, U0, 0.75, Us, 0.4), rhoA)
-            end
-            @test Ul == Us
-        end
-        # the fused stage of a device step (`_fused_mhd_rhs!`), with the divergence along all
-        # three directions: CPU CI never runs it, so this is its guard against the same hazard
-        if nvar == 5
-            f1, f2, f3 = rand(rng, nvar, n + 1, 1, 1), rand(rng, nvar, n, 2, 1), rand(rng, nvar, n, 1, 2)
-            args3 = (f1, f2, f3, (0.3, 0.2, 0.1), Val(true), Val(true), Val(true), Val(nvar))
-            @test readbacks(Honghu._divergence3_cell!, box, dU, args3..., (0.25, U0, 0.75, U, 0.4),
-                            rhoA) == 0
-            Ul, Us = copy(U), copy(U)
             Honghu.launch!(Honghu.CPUThreads(), box, Honghu._divergence3_cell!, dU, args3...,
-                           (0.25, U0, 0.75, Ul, 0.4), rhoA)
+                           (0.25, U0, 0.75, Ul, 0.4), rA)
             for i in 1:n
-                Honghu._divergence3_cell!(i, 1, 1, dU, args3..., (0.25, U0, 0.75, Us, 0.4), rhoA)
+                Honghu._divergence3_cell!(i, 1, 1, dU, args3..., (0.25, U0, 0.75, Us, 0.4), rA)
             end
             @test Ul == Us
         end

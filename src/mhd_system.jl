@@ -14,15 +14,15 @@
 #
 #   1. ghost cells of U, ghost faces of B;
 #   2. floors and cons2prim!, both with the magnetic energy; the cell-centred field;
-#   3. for each active direction D, the sweep (`_mhd_sweep!`): reconstruct the
-#      primitives and the cell-centred field, solve the Riemann problem on the
+#   3. for each active direction D (`_fused_mhd_fluxes!`), the Riemann problem on the
 #      faces of the interior *and* `mhd_riemann_ghosts` rows into the ghosts across
-#      D, keeping the flux, the bounding speeds alpha^-, alpha^+ and the face
-#      velocity u* of every face, and take the flux divergence over the interior;
+#      D, whose kernel reconstructs the primitives and the cell-centred field as it
+#      reads them, keeping the flux, the bounding speeds alpha^-, alpha^+ and the face
+#      velocity u* of every face; then one flux divergence over the interior;
 #   4. the EMF on every edge that bounds an interior face (`_emf_cell!`);
 #   5. the induction update `B = a B0 + b B + c dt curl eps` (`_induction_face!`).
 #
-# The sweep is untiled: its faces reach into the ghost rows across D, which the
+# The fluxes are not tiled: its faces reach into the ghost rows across D, which the
 # boxes of `tile_boxes` do not cover. A direction that is inactive has no sweep:
 # its faces carry the cell's velocity as u* (the Riemann problem there has L = R)
 # and speeds of one, which cancel out of LD04 exactly (see `MHDWorkspace`).
@@ -48,7 +48,6 @@ mhd_riemann_ghosts(::PPM) = 3
 Scratch arrays of the MHD step, built with the simulation:
 
   - `bcc`: the cell-centred field, `(3, i, j, k)`, every cell, ghosts included;
-  - `bL`, `bR`: its interface states along the current sweep;
   - `fspd[d]`: `(2, faces of d)`, the bounding speeds `alpha^-`, `alpha^+` the
     Riemann solver returned on each face normal to `d` (Quokka's
     `fast_mhd_wavespeeds`);
@@ -70,8 +69,6 @@ up and the speeds along `d` cancel, exactly for one.
 """
 struct MHDWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},RA}
     bcc::A
-    bL::A
-    bR::A
     fspd::NTuple{3,A}
     ustar::NTuple{3,A}
     emf::NTuple{3,A}
@@ -79,9 +76,9 @@ struct MHDWorkspace{T<:AbstractFloat,A<:AbstractArray{T,4},RA}
     eint::Bool
     rhoA::RA
 end
-MHDWorkspace(bcc::A, bL::A, bR::A, fspd::NTuple{3,A}, ustar::NTuple{3,A}, emf::NTuple{3,A},
-             B0::NTuple{3,A}, eint::Bool, rhoA::RA) where {T,A<:AbstractArray{T,4},RA} =
-    MHDWorkspace{T,A,RA}(bcc, bL, bR, fspd, ustar, emf, B0, eint, rhoA)
+MHDWorkspace(bcc::A, fspd::NTuple{3,A}, ustar::NTuple{3,A}, emf::NTuple{3,A}, B0::NTuple{3,A},
+             eint::Bool, rhoA::RA) where {T,A<:AbstractArray{T,4},RA} =
+    MHDWorkspace{T,A,RA}(bcc, fspd, ustar, emf, B0, eint, rhoA)
 
 function MHDWorkspace(g::CartesianGrid{T}, B::MagneticField{T}, boris=nothing; eint::Bool=false) where {T}
     faces(d, n) = (n, size(B.b[d])[2:4]...)
@@ -90,19 +87,14 @@ function MHDWorkspace(g::CartesianGrid{T}, B::MagneticField{T}, boris=nothing; e
     emf = ntuple(w -> zeros(T, 1, ntuple(e -> g.dims[e] + (e != w && g.active[e]), 3)...), 3)
     B0 = ntuple(d -> zero(B.b[d]), 3)
     rhoA = boris === nothing ? nothing : allocate(g, 1)
-    return MHDWorkspace(allocate(g, 3), allocate(g, 3), allocate(g, 3), fspd, ustar, emf, B0, eint, rhoA)
+    return MHDWorkspace(allocate(g, 3), fspd, ustar, emf, B0, eint, rhoA)
 end
 
-# The workspace with its arrays where `backend` runs (`on_backend`). A backend that
-# reconstructs inside the Riemann kernel (`FaceStates`) never reads `bL` and `bR`, and
-# gets them empty; the CPU, coming back from one, gets them anew.
-function _workspace_to(backend::AbstractBackend, mw::MHDWorkspace{T}) where {T}
+# The workspace with its arrays where `backend` runs (`on_backend`).
+function _workspace_to(backend::AbstractBackend, mw::MHDWorkspace)
     mv(A) = to_backend(backend, A)
-    face(A) = _fuses_faces(backend) ? Array{T,4}(undef, 0, 0, 0, 0) :
-              size(A) == size(mw.bcc) ? A : zeros(T, size(mw.bcc))
-    return MHDWorkspace(mv(mw.bcc), mv(face(mw.bL)), mv(face(mw.bR)),
-                        map(mv, mw.fspd), map(mv, mw.ustar), map(mv, mw.emf), map(mv, mw.B0),
-                        mw.eint, mw.rhoA === nothing ? nothing : mv(mw.rhoA))
+    return MHDWorkspace(mv(mw.bcc), map(mv, mw.fspd), map(mv, mw.ustar), map(mv, mw.emf),
+                        map(mv, mw.B0), mw.eint, mw.rhoA === nothing ? nothing : mv(mw.rhoA))
 end
 
 # --- cell-centred quantities ------------------------------------------------------
@@ -237,44 +229,13 @@ end
     return nothing
 end
 
-# The sweep along `D`: the Riemann problems on the interior faces along `D` and
-# `G` rows of ghost faces across it, and the flux divergence over the interior.
-function _mhd_sweep!(dU, sim, ::Val{D}, ow::Val, update, ent=nothing) where {D}
-    g = sim.grid
-    T = eltype(g)
-    hw, mw = sim.hw, sim.mw
-    recon = sim.reconstruction
-    nvar = nhydrovars(sim)
-    cells, faces = _mhd_ranges(sim, Val(D))
-    be = hw.backend
-    if _fuses_mhd_faces(sim)
-        # a device: the Riemann kernel reconstructs, and flattens the gas, as it reads
-        # (`FaceStates`), as the hydrodynamic sweep does there (`_fused_sweep_box!`)
-        qL, qR = FaceStates{:L}(hw.prim, recon, Val(D), hw.chi), FaceStates{:R}(hw.prim, recon, Val(D), hw.chi)
-        bL, bR = FaceStates{:L}(mw.bcc, recon, Val(D)), FaceStates{:R}(mw.bcc, recon, Val(D))
-    else
-        qL, qR, bL, bR = hw.qL, hw.qR, mw.bL, mw.bR
-        launch!(be, cells, _reconstruct_cell!, qL, qR, hw.prim, recon, Val(D), Val(nvar))
-        _flatten!(be, cells, qL, qR, hw.prim, hw.chi, Val(D), nvar)   # the gas only, as Quokka
-        launch!(be, cells, _reconstruct_cell!, bL, bR, mw.bcc, recon, Val(D), Val(3))
-    end
-    _mhd_fluxes!(_sweep_backend(be, Val(D)), faces, hw.flux, qL, qR, bL, bR, sim, Val(D))
-    # The passive scalars in a kernel of their own: an inner loop over them would
-    # keep LLVM from vectorising the Riemann solver's loop over the row.
-    sim.nscalars > 0 &&
-        launch!(be, faces, _scalar_flux_cell!, hw.flux, qL, qR, hw.prim, Val(D),
-                sim.nscalars)
-    _entropy_sweep!(be, interior_box(g), hw.flux, ent, Val(D), one(T) / g.dx[D], ow)
-    launch!(be, interior_box(g), _divergence_cell!, dU, hw.flux, Val(D), one(T) / g.dx[D], Val(nvar),
-            ow, update, mw.rhoA)
-    return nothing
-end
-
-# The right-hand side of a device step with MHD, as `_fused_hydro_rhs!` is without: the
-# Riemann solves of every active direction first, each into its own flux array (`fluxes`,
-# the workspace's `flux`, `qL` and `qR`, which the fused sweep does not otherwise use) and
+# The right-hand side of an MHD step, on every backend: the fluxes of every active direction
+# first, each into its own flux array (`fluxes`, the workspace's `flux`, `qL` and `qR`) and
 # its own face arrays, then one update that takes the divergence along all three and the
-# Runge-Kutta stage. The arithmetic of every cell, in its order, is that of three sweeps.
+# Runge-Kutta stage, as `_fused_hydro_rhs!` does for the hydrodynamics of a device. The
+# Riemann kernel reconstructs, and flattens the gas, as it reads (`FaceStates`): each edge is
+# computed twice, which costs a few percent on one core, but no interface state goes through
+# memory, whose bandwidth limits the step on many threads and on a GPU.
 function _fused_mhd_rhs!(dU, sim, fluxes::NTuple{3,Any}, update)
     g, hw = sim.grid, sim.hw
     T = eltype(g)
@@ -298,30 +259,54 @@ function _fused_mhd_fluxes!(fl, sim, ::Val{D}) where {D}
     hw, mw, recon = sim.hw, sim.mw, sim.reconstruction
     qL, qR = FaceStates{:L}(hw.prim, recon, Val(D), hw.chi), FaceStates{:R}(hw.prim, recon, Val(D), hw.chi)
     bL, bR = FaceStates{:L}(mw.bcc, recon, Val(D)), FaceStates{:R}(mw.bcc, recon, Val(D))
-    _mhd_fluxes!(_sweep_backend(hw.backend, Val(D)), last(_mhd_ranges(sim, Val(D))), fl, qL,
-                 qR, bL, bR, sim, Val(D))
+    be = _sweep_backend(hw.backend, Val(D))
+    _mhd_fluxes!(be, _mhd_faces(sim, Val(D)), fl, qL, qR, bL, bR, sim, Val(D))
+    # The mass scalars in a kernel of their own: an inner loop over them would keep LLVM
+    # from vectorising the Riemann solver's loop over the row. The EMF needs none of their
+    # fluxes, so the faces of the interior are enough.
+    sim.nscalars > 0 && launch!(be, face_ranges(sim.grid, Val(D)), _upwind_scalar_flux_cell!,
+                                fl, qL, qR, hw.prim, Val(D), Val(sim.nscalars))
     return nothing
 end
 
-# The cells the sweep along `D` reconstructs and the faces it solves Riemann problems on:
-# along `D` the interior and one more (cells) or the interior faces, and across it
-# `mhd_riemann_ghosts` rows into the ghosts along each active direction.
-function _mhd_ranges(sim, ::Val{D}) where {D}
-    g = sim.grid
-    G = mhd_riemann_ghosts(sim.reconstruction)
-    across = ntuple(d -> d != D && g.active[d] ? ((g.lo[d] - G):(g.hi[d] + G)) : (g.lo[d]:g.hi[d]),
-                    Val(3))
-    cells = ntuple(d -> d == D ? ((g.lo[d] - 1):(g.hi[d] + 1)) : across[d], Val(3))
-    faces = ntuple(d -> d == D ? (g.lo[d]:(g.hi[d] + 1)) : across[d], Val(3))
-    return cells, faces
+# The scalar fluxes of `_scalar_flux_cell!`, to the bit, for interface states that are
+# computed when read (`FaceStates`): only the upwind side is.
+@inline function _upwind_scalar_flux_cell!(i, j, k, flux, qL, qR, prim, ::Val{D},
+                                           ns::Val) where {D}
+    @inbounds F1 = flux[IRHO, i, j, k]
+    if F1 >= zero(F1)
+        e1, e2, e3 = _shift(Val(D))
+        _upwind_scalar_fluxes!(flux, F1, qL, prim, i, j, k, i - e1, j - e2, k - e3, ns)
+    else
+        _upwind_scalar_fluxes!(flux, F1, qR, prim, i, j, k, i, j, k, ns)
+    end
+    return nothing
 end
 
-# Whether the MHD right-hand side takes the device form, `_fused_mhd_rhs!`: with the
-# sweeps fused and no mass scalars, for two reasons: `_fused_mhd_fluxes!` computes no
-# scalar fluxes (so even ideal MHD cannot fuse with scalars), and the Boris form of its
-# stage (`_stage_state` with `rhoA`) does not carry the scalar rows. Lift the guard only
-# when both carry them.
-_fuses_mhd_rhs(sim) = _fuses_mhd_faces(sim) && sim.nscalars == 0
+# ... from the interface states `q` of the upwind side, whose cell is `(iu, ju, ku)`: the
+# state of that cell where the flux kernel fell back to it.
+@inline function _upwind_scalar_fluxes!(flux, F1, q, prim, i, j, k, iu, ju, ku, ::Val{NS}) where {NS}
+    @inbounds begin
+        rho = q[IRHO, i, j, k]
+        ok = (rho > 0) & (q[IPRE, i, j, k] > 0)
+        rho = ok ? rho : prim[IRHO, iu, ju, ku]
+        for s in 1:NS
+            n = scalar_index(s)
+            X = (ok ? q[n, i, j, k] : prim[n, iu, ju, ku]) / rho
+            flux[n, i, j, k] = F1 * X
+        end
+    end
+    return nothing
+end
+
+# The faces along `D` that Riemann problems are solved on: along `D` those of the interior,
+# and across it `mhd_riemann_ghosts` rows into the ghosts along each active direction.
+function _mhd_faces(sim, ::Val{D}) where {D}
+    g = sim.grid
+    G = mhd_riemann_ghosts(sim.reconstruction)
+    return ntuple(d -> d == D ? (g.lo[d]:(g.hi[d] + 1)) :
+                       g.active[d] ? ((g.lo[d] - G):(g.hi[d] + G)) : (g.lo[d]:g.hi[d]), Val(3))
+end
 
 # The Riemann solves of the sweep along `D` on `faces`, into `flux` and the face arrays
 # `fspd[D]` and `ustar[D]` of the workspace.
@@ -334,10 +319,6 @@ function _mhd_fluxes!(be::AbstractBackend, faces, flux, qL, qR, bL, bR, sim, ::V
             mw.rhoA, Val(mw.eint))
     return nothing
 end
-
-# Whether the MHD sweep reconstructs (and flattens) inside its Riemann kernel: off the
-# CPU's own backends.
-_fuses_mhd_faces(sim) = _fuses_faces(sim.hw.backend)
 
 # --- the EMF ---------------------------------------------------------------------------
 

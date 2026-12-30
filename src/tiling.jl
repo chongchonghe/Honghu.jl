@@ -301,7 +301,8 @@ function _sweep_box!(backend::AbstractBackend, box::NTuple{3,UnitRange{Int}}, qL
 end
 
 # Whether the sweep on `backend` reconstructs inside its Riemann kernel
-# ([`FaceStates`](@ref)) rather than in a pass of its own: off the CPU's own backends.
+# ([`FaceStates`](@ref)) rather than in a pass of its own: off the CPU's own backends. It
+# does not decide for MHD, which does so on every backend (`_fused_mhd_fluxes!`).
 _fuses_faces(::Union{CPUThreads,CPUSerial}) = false
 _fuses_faces(::AbstractBackend) = true
 
@@ -417,16 +418,27 @@ end
     return _map_rows((x0, x1, dx) -> a * x0 + b * x1 + c * dx, u0, u1, d)
 end
 
-# The stage with a Boris correction, from the divergence `d` of every direction: the
-# arithmetic of the Boris `_divergence_cell!` (`hydro_system.jl`, which says why each line is
-# so), with `d[n]` in place of its divergence of the last sweep, the same numbers. No mass scalars: `_fuses_mhd_rhs` keeps them on the sweeps.
-@inline function _stage_state(d::NTuple{5,Any}, update::Tuple, nv, i, j, k,
-                              rhoA::AbstractArray)
+# The stage update with a Boris correction (paper Sect. 4.4, step 3; Quokka's `PredictStep`):
+# `U0` and `U` are taken to the variables `Q = (rho, (rho + rho_A) u, e + rho_A u^2/2)` with the
+# frozen `rho_A` of the cell, combined as `a Q0 + b Q + c d`, and taken back with the new
+# density. Written so that `rho_A = 0` gives the bits of the update above: `Q_m = m + rho_A u`,
+# not `(rho + rho_A) u`, and back `m = rho u` only where `rho_A > 0`. The mass scalars are rows
+# that the conversion does not touch.
+#
+# The new state is built in registers and `_stage_store!` stores each entry of `U` once, after
+# every load. An earlier form wrote `Q` to `U` and read it back to convert it, which LLVM's loop
+# vectoriser miscompiled on CPUs with AVX-512: with the rows of `U` at a constant stride
+# (`StaticRows`) it gathered the read-back loads of rho and the momentum into one wide load
+# placed before the wide store of `Q`, so the conversion read the old state, and a uniform flow
+# lost its velocity in one step. `test_boris.jl` checks that no launched kernel reads back what
+# it wrote.
+@inline function _stage_state(d, update::Tuple, nv, i, j, k, rhoA::AbstractArray)
     a, U0, b, U, c = update
     @inbounds begin
         rA = rhoA[1, i, j, k]
-        r0, mx0, my0, mz0, E0 = _load_rows(U0, Val(5), i, j, k)
-        r1, mx1, my1, mz1, E1 = _load_rows(U, Val(5), i, j, k)
+        q0, q1 = _load_rows(U0, nv, i, j, k), _load_rows(U, nv, i, j, k)
+        r0, mx0, my0, mz0, E0 = q0
+        r1, mx1, my1, mz1, E1 = q1
         u0, v0, w0 = mx0 / r0, my0 / r0, mz0 / r0
         u1, v1, w1 = mx1 / r1, my1 / r1, mz1 / r1
         rho = a * r0 + b * r1 + c * d[IRHO]
@@ -437,7 +449,16 @@ end
             b * (E1 + rA * (u1 * u1 + v1 * v1 + w1 * w1) / 2) + c * d[IEGAS]
         m = rho + rA
         u, v, w = mx / m, my / m, mz / m
+        # With rho_A > 0 the momentum is rho u, as in Quokka: m_B - rho_A u cancels when
+        # rho_A >> rho (at rho_A/rho = 1e16 it loses the momentum entirely). With rho_A = 0
+        # nothing is subtracted, so the ideal bits are kept. The energy is safe:
+        # rho_A u^2/2 <= (u/c_B0)^2 B^2/2.
         return (rho, ifelse(rA > 0, rho * u, mx), ifelse(rA > 0, rho * v, my),
-                ifelse(rA > 0, rho * w, mz), E - rA * (u * u + v * v + w * w) / 2)
+                ifelse(rA > 0, rho * w, mz), E - rA * (u * u + v * v + w * w) / 2,
+                _map_rows((x0, x1, dx) -> a * x0 + b * x1 + c * dx, _scalar_rows(q0...),
+                          _scalar_rows(q1...), _scalar_rows(d...))...)
     end
 end
+
+# The rows of the mass scalars, after the five of the gas.
+@inline _scalar_rows(r1, r2, r3, r4, r5, X::Vararg{Any,NS}) where {NS} = X

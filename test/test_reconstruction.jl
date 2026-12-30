@@ -103,3 +103,24 @@ end
         @test e3 < e2 < e1
     end
 end
+
+@testset "FaceStates equals the reconstruction and flattening passes" begin
+    # The MHD step, and every step on a device, reads interface states computed on the spot;
+    # the hydrodynamics on the CPU stores them. To the bit, plain or as `StaticRows`, which
+    # is how a launch on x86 hands them to a kernel.
+    g = CartesianGrid(n=(9, 8, 7), nghost=4)
+    q = allocate(g, 5)
+    q .= [0.5 + abs(sin(1.7n + 3.1i + 2.3j * k + 0.7k)) for n in 1:5, i in axes(q, 2), j in axes(q, 3), k in axes(q, 4)]
+    chi = [clamp(1.3abs(cos(i + 2j + 3k)), 0.0, 1.0) for i in axes(q, 2), j in axes(q, 3), k in axes(q, 4)]
+    @test any(chi .< 1) && any(chi .== 1)
+    for recon in (PCM(), PLM(), PPM()), c in (nothing, chi), D in (Val(1), Val(2), Val(3))
+        qL, qR = allocate(g, 5), allocate(g, 5)
+        reconstruct!(qL, qR, q, recon, D, g, 5)
+        Honghu._flatten!(Honghu.CPUThreads(), Honghu.cell_ranges(g, D), qL, qR, q, c, D, 5)
+        FL, FR = Honghu.FaceStates{:L}(q, recon, D, c), Honghu.FaceStates{:R}(q, recon, D, c)
+        faces = CartesianIndices(Honghu.face_ranges(g, D))
+        for (L, R) in ((FL, FR), Honghu._static_rows((FL, FR)))
+            @test all(I -> all(n -> L[n, Tuple(I)...] === qL[n, I] && R[n, Tuple(I)...] === qR[n, I], 1:5), faces)
+        end
+    end
+end
