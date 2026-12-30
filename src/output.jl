@@ -785,6 +785,8 @@ function load_checkpoint!(sim::Simulation{T}, path::AbstractString) where {T}
     if converted
         _fill_gas_ghosts!(sim, sim.U, sim.t)
         enforce_state!(sim)
+    else
+        _admit_state!(sim)
     end
     # a checkpoint holds no Boris inertia: it is set from the state at the start of each step, so
     # until the next step `gamma_A` and the Boris energy are unknown, and NaN says so

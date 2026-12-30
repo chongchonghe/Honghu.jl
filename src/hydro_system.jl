@@ -53,9 +53,9 @@ how often you looked, and the repairs went uncounted. Keep them apart.
 """
 function enforce_floors!(U::AbstractArray{T,4}, eos::AbstractEOS, g::CartesianGrid{T},
                          floors::Floors{T}, nscalars::Integer=0; bfield=nothing,
-                         backend::AbstractBackend=CPUThreads(), sweep::Type=T) where {T}
+                         backend::AbstractBackend=CPUThreads(), sweep::Type=T,
+                         eint_min=internal_energy(eos, floors.rho, floors.pressure)) where {T}
     n1, n2, n3 = g.dims
-    eint_min = internal_energy(eos, floors.rho, floors.pressure)
     # a device stores one byte per cell for the count (`launch_mapreduce`)
     return launch_mapreduce(Int, +, 0, UInt8, backend, (1:n1, 1:n2, 1:n3), _floor_cell!, U, eos,
                             floors, eint_min, Int(nscalars), bfield, zero(sweep))

@@ -496,7 +496,8 @@ A three-dimensional (radiation-)hydrodynamics simulation.
   - `dual_energy = nothing` : a [`DualEnergy`](@ref) to evolve a modified entropy beside
     the total energy, and take the internal energy from it where the total energy cannot
     give it: cold gas in highly supersonic motion or a strong field. Needs
-    `hydro = true`, and works with everything else. The rows of `sim.U`, boundary states
+    `hydro = true`, and works with everything else but a `flux_precision` narrower
+    than `T`. The rows of `sim.U`, boundary states
     and `CellSource`s are as without it.
   - `reconstruct_eint = false` : with `mhd = true`, reconstruct the specific internal
     energy instead of the pressure and take the face pressure from it, as Quokka does
@@ -1813,7 +1814,7 @@ driver.
 function enforce_state!(sim::Simulation)
     n = 0
     if sim.hydro_enabled
-        # with the division of the state's own precision, as every reader of the state has it: gas at
+        # with the division of `cons2prim!` and `timestep`, in the state's own precision: gas at
         # the floor would read a pressure below zero with another
         m = enforce_floors!(sim.U, sim.eos, sim.grid, sim.floors, sim.nscalars; bfield=sim.B,
                             backend=sim.hw.backend)
@@ -1916,7 +1917,7 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                          tiles === nothing ? nothing : HydroTiles(g, nvar, tiles, _flux_precision(hw)), backend,
                          hw.chi === nothing ? nothing : mv(hw.chi), hw.chid === nothing ? nothing : mv(hw.chid),
                          _dual_to(backend, hw.dual))
-    return Simulation(g, _tables_to(backend, sim.eos), _tables_to(backend, sim.radiation), sim.reconstruction,
+    moved = Simulation(g, _tables_to(backend, sim.eos), _tables_to(backend, sim.radiation), sim.reconstruction,
                       sim.radiation_reconstruction, sim.riemann, sim.integrator,
                       _tables_to(backend, sim.boundaries), _tables_to(backend, sim.radiation_boundaries), sim.source, sim.strang_sources,
                       _tables_to(backend, sim.cooling), _turbulence_to(backend, sim.turbulence, g), sim.chemistry, sim.dual_energy, sim.floors, sim.cfl, sim.cfl_radiation, sim.cfl_particles,
@@ -1925,6 +1926,22 @@ function on_backend(sim::Simulation{T}, backend::AbstractBackend) where {T}
                       sim.external_gravity, particles, _sink_workspace_to(backend, sim.sw),
                       deepcopy(sim.diag),
                       sim.flush_subnormals, deepcopy(sim.run), sim.t, sim.dt, sim.step)
+    return _admit_state!(moved)
+end
+
+# A gas state that another processor may have written (`on_backend`, `load_checkpoint!`), made
+# admissible to this one. A cell at the pressure floor whose internal energy is below the
+# round-off of its kinetic energy holds the kinetic energy as the writer rounds it. An NVIDIA GPU,
+# which fuses a multiply into the add that follows, rounds it otherwise, would read a pressure
+# below zero and find no time step. Such a cell gets the kinetic energy of this processor, which is
+# the floors at zero; every other keeps its bits, whatever the floors of `sim`. Not counted as a
+# repair: the state was admissible where it was written.
+function _admit_state!(sim::Simulation{T}) where {T}
+    sim.hydro_enabled || return sim
+    none = Floors{T}(ntuple(_ -> zero(T), fieldcount(Floors{T}))...)
+    enforce_floors!(sim.U, sim.eos, sim.grid, none, sim.nscalars; bfield=sim.B,
+                    backend=sim.hw.backend, eint_min=zero(T))
+    return sim
 end
 
 # What a device step does not run, refused by name.
