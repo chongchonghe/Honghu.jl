@@ -76,6 +76,8 @@ The cost of one step, per cell and per CPU core, for the same 3D blast wave at $
 | time step | 1 | 1 | 3 |
 | other (copies, combines) | 4 | 11 | 10 |
 
+The MHD column was measured while MHD still reconstructed in a pass of its own. It now reconstructs inside the Riemann solver, so `test/benchmarks.jl` gives that time in the Riemann solver's row, and none for the reconstruction.
+
 The rows below the totals are CPU-ns per cell-update and add up to the total: a profile of whole steps assigns each sample to the kernel it was in, and the radiation rows hold everything under the transport operator and the coupling solve, ghost cells and floors included. A radiation run with more substeps per step pays the two radiation rows once per substep. With radiation, reconstruction and the Riemann solver cost what they cost without it, and MHD costs 2.5 times hydrodynamics, mostly in the HLLD solver and the edge-centred EMFs. To measure it on your machine:
 
 ```bash
@@ -292,6 +294,8 @@ The CPU benchmarks ran on one socket, pinned to its 24 cores, while a GPU script
 | 24 | 26.5 | 5.2 | 20.4 |
 
 The linear wave speeds up 3.5 times (hydrodynamics) and 1.6 times (MHD) on 8 threads and gains nothing beyond, while the Sedov blast, which does more arithmetic per cell (PPM and HLLC against PLM and LLF), still gains at 24. That is the pattern of a step limited by the socket's memory bandwidth, but the step was not profiled to confirm it.
+
+MHD has since taken the fused right-hand side of the GPU on the CPU too, which sends fewer numbers through memory. Measured on 2026-12-30 on the same node, pinned to 24 cores of one socket, with Julia 1.13.4, the MHD wave runs at 3.1, 10.7 and 10.0 Mzcps on 1, 8 and 24 threads.
 
 To repeat the runs:
 
