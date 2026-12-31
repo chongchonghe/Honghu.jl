@@ -346,7 +346,7 @@ function solve_coupling(m::BracketedCoupling, s::CouplingState{NG,M,T,O,NoDust})
     G = (Egas, s) -> energy_balance(s, Egas, group_energy_values(s, Egas))
 
     Emin = s.cv * s.Tfloor
-    lo, hi, nbracket, found = _energy_bracket(G, s, max(s.Egas, Emin), Emin)
+    lo, hi, Glo, Ghi, nbracket, found = _energy_bracket(G, s, max(s.Egas, Emin), Emin)
     if !found
         Egas, Erad = apply_energy_floors(s, s.Egas, s.Erad + s.src)
         return CouplingResult{NG,T}(Egas, Erad, nbracket, false)
@@ -354,13 +354,16 @@ function solve_coupling(m::BracketedCoupling, s::CouplingState{NG,M,T,O,NoDust})
 
     # The algorithm.
     Egas, left, right = _bracketed_root(G, lo, hi, s, m.root_finder; abstol=atol,
-                                        maxiters=m.max_iterations)
-    Erad, dErad = group_energies(s, Egas)
+                                        maxiters=m.max_iterations, flo=Glo, fhi=Ghi)
+    Erad = group_energy_values(s, Egas)
     residual = energy_balance(s, Egas, Erad)
     nsolve = 1
 
     # The library stopped on bracket width in `E_gas`; the promise is on `G`.
+    # The slope that converts one into the other costs as much as three evaluations of `G`,
+    # so it is taken only here.
     if abs(residual) > atol
+        _, dErad = group_energies(s, Egas)
         dG = max(abs(one(T) + dot(gas_scale(s), dErad)), one(T))
         Egas, _, _ = _bracketed_root(G, left, right, s, m.root_finder; abstol=atol / dG,
                                      maxiters=m.max_iterations)
@@ -393,7 +396,7 @@ function solve_coupling(m::BracketedCoupling,
     # From the old gas temperature, as Quokka starts its dust-temperature solve.
     # Where the dust balance has several roots this selects the one connected to
     # dust as warm as the gas; storing `T_d` between steps would do better.
-    lo, hi, nbracket, found = _energy_bracket(H, s, gas_temperature_of(s, s.Egas), s.Tfloor)
+    lo, hi, Glo, Ghi, nbracket, found = _energy_bracket(H, s, gas_temperature_of(s, s.Egas), s.Tfloor)
     if !found
         Egas, Erad = apply_energy_floors(s, s.Egas, s.Erad + s.src)
         return CouplingResult{NG,T}(Egas, Erad, nbracket, false, gas_temperature_of(s, s.Egas))
@@ -403,7 +406,7 @@ function solve_coupling(m::BracketedCoupling,
     # in temperature, then test what the promise is about: the gas energy -- and,
     # by conservation, the radiation energy -- across the final bracket.
     Td, left, right = _bracketed_root(H, lo, hi, s, m.root_finder; abstol=m.tolerance * hi / 2,
-                                      maxiters=m.max_iterations)
+                                      maxiters=m.max_iterations, flo=Glo, fhi=Ghi)
     width = _dust_state_width(s, left, right)
     nsolve = 1
     # Convert by the slope across the current bracket, with a factor 4 margin:
@@ -430,7 +433,7 @@ end
     abs(dust_energy_balance(s, lo)[2] - dust_energy_balance(s, hi)[2])
 
 """
-    _energy_bracket(G, state, x0, xmin) -> (lo, hi, evaluations, found)
+    _energy_bracket(G, state, x0, xmin) -> (lo, hi, Glo, Ghi, evaluations, found)
 
 A bracket of an increasing `G` around the root continuously connected to `x0`:
 start there, and step by factors of two in the direction the sign of `G` says the
@@ -445,6 +448,8 @@ gas temperature and `xmin = Tfloor`; see [`dust_energy_balance`](@ref). Neither
 bound is trusted blindly: if the walk runs out without a sign change the cell is
 reported unconverged rather than guessed at.
 
+`Glo` and `Ghi` are `G` at the two ends, so that the root-finder does not evaluate them again.
+
 `G::F` rather than `G`, so the walk specialises on the equation and allocates
 nothing -- a function argument that is only passed through is not specialised on
 by default, and the measured cost of that was 2.8 kB a cell.
@@ -453,22 +458,24 @@ by default, and the measured cost of that was 2.8 kB a cell.
     x = x0
     g = G(x, s)
     n = 1
-    iszero(g) && return (x, x, n, true)
+    iszero(g) && return (x, x, g, g, n, true)
     if g < 0
         while n < 200
             y = 2x
             n += 1
-            G(y, s) >= 0 && return (x, y, n, true)
-            x = y
+            gy = G(y, s)
+            gy >= 0 && return (x, y, g, gy, n, true)
+            x, g = y, gy
         end
     else
         while n < 200
             y = max(x / 2, Emin)
             n += 1
-            G(y, s) <= 0 && return (y, x, n, true)
-            y == Emin && return (y, x, n, false)
-            x = y
+            gy = G(y, s)
+            gy <= 0 && return (y, x, gy, g, n, true)
+            y == Emin && return (y, x, gy, g, n, false)
+            x, g = y, gy
         end
     end
-    return (x, x, n, false)
+    return (x, x, g, g, n, false)
 end

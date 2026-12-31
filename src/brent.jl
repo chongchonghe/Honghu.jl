@@ -11,26 +11,29 @@
 # Any other method goes to the library's `solve`, on the CPU only.
 
 """
-    _bracketed_root(G, lo, hi, p, method; abstol, maxiters) -> (u, left, right)
+    _bracketed_root(G, lo, hi, p, method; abstol, maxiters, flo, fhi) -> (u, left, right)
 
 The root of `G(x, p)` in the bracket `lo < hi`, and the bracket the search ended with, by
 `method`: a method of BracketingNonlinearSolve. `Brent()`, the default of
 [`BracketedCoupling`](@ref), runs as the loop of this file, which also runs in a device
 kernel. The caller judges convergence on what it needs small, not on a return code.
+`flo` and `fhi` are `G` at `lo` and `hi`, for a caller that has them; the library's methods
+evaluate them again.
 """
-@inline function _bracketed_root(G::F, lo, hi, p, method; abstol, maxiters) where {F}
+@inline function _bracketed_root(G::F, lo, hi, p, method; abstol, maxiters,
+                                 flo=nothing, fhi=nothing) where {F}
     sol = solve(IntervalNonlinearProblem{false}(G, (lo, hi), p), method; abstol, maxiters)
     return (sol.u, sol.left, sol.right)
 end
 
 @inline function _bracketed_root(G::F, lo::T, hi::T, p, ::Brent; abstol::Real,
-                                 maxiters::Int) where {F,T}
+                                 maxiters::Int, flo=nothing, fhi=nothing) where {F,T}
     left, right = lo, hi
     tol = T(abstol)             # a solver's tolerance is a Float64 also in a Float32 run
-    fl = G(left, p)
+    fl = flo === nothing ? G(left, p) : flo
     iszero(fl) && return (left, left, left)
     isnan(fl) && return (left, left, right)
-    fr = G(right, p)
+    fr = fhi === nothing ? G(right, p) : fhi
     iszero(fr) && return (right, right, right)
     isnan(fr) && return (right, left, right)
     _same_signs(fl, fr) && return (left, left, right)

@@ -191,9 +191,7 @@ end
             Erad = Erad0
             Rex = zero(T)
             Tg = temperature(eos, rho, Eint)
-            kP = planck_opacity(op, rho, Tg)
-            kE = energy_mean_opacity(op, rho, Tg)
-            kF = flux_mean_opacity(op, rho, Tg)
+            kP, kE, kF = opacity_means(op, rho, Tg)
             B = arad * Tg^4
             converged = false
             n = 0
@@ -202,13 +200,12 @@ end
             while n < maxit
                 Tg = temperature(eos, rho, Eint)
                 B = arad * Tg^4                       # == 4piB/c
-                kP = planck_opacity(op, rho, Tg)
-                kE = energy_mean_opacity(op, rho, Tg)
+                kP, kE, kFn = opacity_means(op, rho, Tg)
                 kPE = kE > 0 ? kP / kE : one(T)
                 tau = dt * rho * kP * chat            # optical depth over chat*dt
 
                 if n == 0
-                    kF = flux_mean_opacity(op, rho, Tg)
+                    kF = kFn
                     if keep_beta && outer == 1
                         work = dot(mom0, Frad0) * (2 * kE - kF) * chat / (c * c) * dt
                     end
@@ -266,9 +263,7 @@ end
             # keep the opacities and emission consistent with the solution
             Tg = temperature(eos, rho, Eint)
             B = arad * Tg^4
-            kP = planck_opacity(op, rho, Tg)
-            kE = energy_mean_opacity(op, rho, Tg)
-            kF = flux_mean_opacity(op, rho, Tg)
+            kP, kE, kF = opacity_means(op, rho, Tg)
 
             # --- flux, momentum ------------------------------------------
             Fcoeff = chat * rho * kF * dt

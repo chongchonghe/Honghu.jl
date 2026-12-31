@@ -120,12 +120,27 @@ function PowerLawOpacity(; kappa0, rho0=1.0, T0=1.0, m=0.0, n=0.0)
 end
 
 @inline function _powerlaw(op::PowerLawOpacity, rho, T)
-    op.kappa0 * (rho / op.rho0)^op.m * (max(T, zero(T)) / op.T0)^op.n
+    op.kappa0 * _power(rho / op.rho0, op.m) * _power(max(T, zero(T)) / op.T0, op.n)
 end
+
+# `x^p`, which is 1 for `p = 0` whatever `x`: a law often lacks one of its two powers, and
+# the test is far cheaper on a GPU than the power.
+@inline _power(x, p) = iszero(p) ? oneunit(float(x)) : x^p
 
 @inline planck_opacity(op::PowerLawOpacity, rho, T) = _powerlaw(op, rho, T)
 @inline energy_mean_opacity(op::PowerLawOpacity, rho, T) = _powerlaw(op, rho, T)
 @inline flux_mean_opacity(op::PowerLawOpacity, rho, T) = _powerlaw(op, rho, T)
+
+"""
+    opacity_means(op, rho, T) -> (kappaP, kappaE, kappaF)
+
+The Planck, energy and flux means of a grey opacity at one state. The implicit solve
+takes all three at every iterate, so a law whose means are one number has a method that
+evaluates it once.
+"""
+@inline opacity_means(op::AbstractOpacity, rho, T) =
+    (planck_opacity(op, rho, T), energy_mean_opacity(op, rho, T), flux_mean_opacity(op, rho, T))
+@inline opacity_means(op::PowerLawOpacity, rho, T) = (k = _powerlaw(op, rho, T); (k, k, k))
 
 # A power law differentiates to itself: `dkappa/dT = n kappa / T`, exactly, and
 # with no second evaluation of the law. At `T <= 0` the law itself is clamped,
@@ -284,6 +299,14 @@ exactly the path it did before multigroup existed.
     return SVec{NG,T}(ntuple(g -> T(group_opacity(op, nu[g], rho, Tgas)), Val(NG))...)
 end
 
+# A power law is the same in every group, so its two powers are taken once and not once
+# per group.
+@inline function group_opacities(op::PowerLawOpacity, ::RadiationGroups{NG,M,T}, rho,
+                                 Tgas) where {NG,M,T}
+    k = T(planck_opacity(op, rho, Tgas))
+    return SVec{NG,T}(ntuple(_ -> k, Val(NG))...)
+end
+
 """
     group_opacities_dT(op, groups, rho, T) -> SVec{NG}
 
@@ -298,4 +321,10 @@ temperature-independent law and an approximation for the rest.
     NG == 1 && return SVec{1,T}(T(first(dkappa_dT(op, rho, Tgas))))
     nu = group_centers(groups)
     return SVec{NG,T}(ntuple(g -> T(group_opacity_dT(op, nu[g], rho, Tgas)), Val(NG))...)
+end
+
+@inline function group_opacities_dT(op::PowerLawOpacity, ::RadiationGroups{NG,M,T}, rho,
+                                    Tgas) where {NG,M,T}
+    d = T(first(dkappa_dT(op, rho, Tgas)))
+    return SVec{NG,T}(ntuple(_ -> d, Val(NG))...)
 end

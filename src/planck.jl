@@ -7,11 +7,28 @@
 #
 # evaluated at the group edges. Quokka tabulates P on a log grid and interpolates
 # (`planck_integral.hpp`, 265 lines including the table). Two series give it
-# exactly instead, in a fraction of the code and to near machine precision:
-# the Bernoulli expansion below x = 1 and the exponential tail above it. Neither
-# needs a table, which also means nothing to regenerate or get out of step.
+# instead to round-off, in a fraction of the code: the Bernoulli expansion below
+# x = 2 and the exponential tail above it. Neither needs a table of P, which also
+# means nothing to regenerate or get out of step.
+#
+# Both sums have a fixed number of terms and no division in them. The multigroup
+# coupling calls this at every group edge for every trial temperature. A loop that ends
+# on its own tolerance would make the cells of a GPU's warp wait for the longest one, and
+# a Float64 division costs a GPU many times a multiplication.
 
 const _PI4_15 = pi^4 / 15
+
+# int_0^x t^3/(e^t - 1) dt = x^3 (1/3 - x/8 + sum_{k>=1} B_2k x^2k / ((2k + 3) (2k)!)),
+# with B_2k the Bernoulli numbers. The series converges for x < 2 pi, and its terms fall
+# by (x / 2 pi)^2 each: at x = 2, fourteen of them hold it to round-off.
+const _PLANCK_BERNOULLI = (0.016666666666666666, -0.0001984126984126984, 3.6743092298647855e-06,
+                           -7.515632515632516e-08, 1.6059043836821615e-09, -3.522793425791662e-11,
+                           7.872080312167458e-13, -1.784042261222412e-14, 4.088600979179926e-16,
+                           -9.455950863295921e-18, 2.203601131344092e-19, -5.1683202540046385e-21,
+                           1.2188644964239542e-22, -2.888231428076628e-24)
+# The 1/n of the tail's sum, whose terms fall by e^-x: at x = 2, sixteen of them hold it
+# to round-off.
+const _PLANCK_TAIL = ntuple(n -> 1 / n, 16)
 
 """
     planck_integral(x) -> Real
@@ -22,36 +39,30 @@ thermal frequency.
 
 This is the fraction of a blackbody's energy radiated below `nu`.
 """
-function planck_integral(x::Real)
+@inline function planck_integral(x::Real)
     T = float(typeof(x))
     x > 0 || return zero(T)
-    isinf(x) && return one(T)
+    # the tail is below 1e-37 here; much further out its x^3 overflows and `exp(-x)` is 0,
+    # whose product is NaN
+    x > 100 && return one(T)
+    y = T(x)
+    return y < 2 ? _planck_series(y) : _planck_tail(y)
+end
 
-    if x < 1
-        # t^3/(e^t - 1) = t^2 * sum_k B_k t^k / k!, integrated term by term. The
-        # series converges for x < 2pi, and the terms fall by ~(x/2pi)^2 each, so
-        # eight of them hold the whole interval to a few 1e-13 relative -- the
-        # error peaks just below the crossover and is ~1e-14 elsewhere.
-        s = x^3 / 3 - x^4 / 8 + x^5 / 60 - x^7 / 5040 + x^9 / 272160 -
-            x^11 / 13305600 + x^13 / 622702080 - 691 * x^15 / 19615115520000
-        return T(s / _PI4_15)
-    end
+@inline function _planck_series(x::T) where {T}
+    s = evalpoly(x * x, map(T, _PLANCK_BERNOULLI))
+    return x^3 * (T(1 / 3) - x / 8 + x * x * s) * T(1 / _PI4_15)
+end
 
-    # int_x^inf t^3/(e^t-1) dt = sum_{n>=1} e^{-nx} (x^3/n + 3x^2/n^2 + 6x/n^3 + 6/n^4).
-    # The ratio between terms is e^{-x} <= e^{-1}, so this converges geometrically
-    # and the powers of e^{-x} come from one `exp` and repeated multiplication
-    # rather than one `exp` per term.
-    q = exp(-T(x))
-    qn = q
-    tail = zero(T)
-    cutoff = eps(T) * _PI4_15 / (x^3 + 3x^2 + 6x + 6)   # term magnitude, not value
-    n = 1
-    while qn > cutoff && n <= 256
-        tail += qn * (x^3 / n + 3x^2 / (n * n) + 6x / (n^3) + 6 / (n^4))
-        qn *= q
-        n += 1
+# int_x^inf t^3/(e^t - 1) dt = sum_{n>=1} e^{-nx} (x^3/n + 3x^2/n^2 + 6x/n^3 + 6/n^4), by
+# Horner's rule in e^-x from the smallest term, so one `exp` serves every term.
+@inline function _planck_tail(x::T) where {T}
+    q = exp(-x)
+    a, b, c = x * x * x, 3 * x * x, 6 * x
+    s = foldl(reverse(map(T, _PLANCK_TAIL)); init=zero(T)) do s, r      # r = 1/n
+        q * (s + r * (a + r * (b + r * (c + 6 * r))))
     end
-    return T(1 - tail / _PI4_15)
+    return one(T) - s * T(1 / _PI4_15)
 end
 
 """

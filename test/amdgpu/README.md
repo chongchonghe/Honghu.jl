@@ -344,4 +344,4 @@ there. `test/ci-gpu.sh` does not run on it.
 the Riemann kernels of the sweeps along x, y and z. KernelAbstractions' own choice, a
 row along `i`, made a 256^3 step 1.33 times slower (53.8 ms against 40.5), and as much slower on an MI210 (51.6 ms against
 38.8). `notes/amdgpu-performance.md` has the scans, made on the MI250X.
-No box has been measured on an NVIDIA GPU, where the scripts leave the choice to KernelAbstractions.
+`Honghu.NVIDIA_WORKGROUPS`, `(32, 8, 1)` for every kernel, is the box the scripts take on an NVIDIA GPU: `docs/performance.md`, "On a GPU", has the scan on an A100 and an H200, made with `notes/performance-experiments/nvidia_workgroups.jl`.

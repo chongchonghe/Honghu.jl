@@ -56,7 +56,8 @@ along all three directions keeps the neighbours a stencil reads along `j` and `k
 in cache. `sweep_workgroupsize`, three such tuples, gives the Riemann kernel of the
 sweep along `D` a box of its own, longer along `D`, where its reconstruction
 stencil lies. The step is the same to the bit whatever the boxes; only its speed
-changes. [`MI250X_WORKGROUPS`](@ref) holds the boxes measured on an AMD MI250X.
+changes. [`MI250X_WORKGROUPS`](@ref) holds the boxes measured on an AMD MI250X,
+[`NVIDIA_WORKGROUPS`](@ref) the one measured on an NVIDIA A100 and H200.
 """
 struct KABackend{B,W<:Union{Nothing,NTuple{3,Int}},S<:Union{Nothing,NTuple{3,NTuple{3,Int}}}} <: AbstractBackend
     backend::B
@@ -80,6 +81,19 @@ there and on an MI210, a card with one die of the same architecture
 """
 const MI250X_WORKGROUPS = (workgroupsize=(32, 2, 4),
                            sweep_workgroupsize=((64, 4, 1), (16, 8, 2), (16, 2, 8)))
+
+"""
+    NVIDIA_WORKGROUPS
+
+The workgroup box of [`KABackend`](@ref) for an NVIDIA GPU, as a keyword:
+`KABackend(CUDABackend(); NVIDIA_WORKGROUPS...)`. `(32, 8, 1)`, for every kernel: eight
+warps of 32 cells along `x`. Of ten boxes tried on an A100 and an H200, at 256^3, it was the
+fastest or within 4% of the fastest for a hydrodynamic and an MHD step on both. Against
+KernelAbstractions' own rows along `i` it takes 9% and 20% off the kernels' time of a step
+on the A100, and 15% and 24% on the H200 (`docs/performance.md`, "On a GPU"). The state does
+not depend on the box.
+"""
+const NVIDIA_WORKGROUPS = (workgroupsize=(32, 8, 1),)
 
 # The backend that launches the Riemann kernel of the sweep along `D`: the backend
 # itself, or a `KABackend` with the box `sweep_workgroupsize` gives that sweep.

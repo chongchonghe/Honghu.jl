@@ -36,7 +36,7 @@ and likewise for $\mathbf{F}_g$. The Planck fraction $f_g(T)$ is the part of a P
 
 $$P(x) = \frac{15}{\pi^4}\int_0^x \frac{t^3}{e^t - 1}\,\mathrm{d}t, \qquad x = \frac{h\nu}{k_B T}.$$
 
-$P$ is evaluated from its two series, the Bernoulli expansion below $x = 1$ and the exponential tail above, with no table. The last group takes $1 - \sum(\text{the rest})$, so the fractions add up to one and the total emission is $a_r T^4$ to round-off. The opacity is constant within a group, evaluated at the geometric mean of the group edges, so the three means are equal inside each group (Quokka's piecewise-constant opacity). One group spanning all frequencies is the grey case and the default.
+$P$ is evaluated from its two series, the Bernoulli expansion below $x = 2$ and the exponential tail above, each with a fixed number of terms that holds it to round-off, and with no table. The last group takes $1 - \sum(\text{the rest})$, so the fractions add up to one and the total emission is $a_r T^4$ to round-off. The opacity is constant within a group, evaluated at the geometric mean of the group edges, so the three means are equal inside each group (Quokka's piecewise-constant opacity). One group spanning all frequencies is the grey case and the default.
 
 ## 2. Transport
 

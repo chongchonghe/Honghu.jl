@@ -161,3 +161,62 @@ end
     # the vendored reference table is parsed once and shared
     @test P.radhydro_shock_exact()[1] === P.radhydro_shock_exact()[1]
 end
+
+# The oracle is the exponential series in 256-bit arithmetic, summed until its terms are
+# below 1e-45. The bound is the round-off of a sum of fifteen terms: the worst error over
+# these points is about 2e-15. It covers both series on both sides of x = 2, where they meet.
+@testset "the Planck integral is exact to round-off" begin
+    oracle(x) = setprecision(BigFloat, 256) do
+        y, s, n = big(x), big(0.0), 1
+        while true
+            t = exp(-n * y) * (y^3 / n + 3y^2 / big(n)^2 + 6y / big(n)^3 + 6 / big(n)^4)
+            s += t
+            t < big(1e-45) && break
+            n += 1
+        end
+        return 1 - s * 15 / big(pi)^4
+    end
+    xs = [range(0.1, 4.0; length=79); prevfloat(2.0); 2.0; 5.0; 10.0; 30.0]
+    @test maximum(Float64(abs(planck_integral(x) / oracle(x) - 1)) for x in xs) < 5e-15
+    # to leading order P = (15/pi^4) x^3 / 3 far below the thermal frequency
+    @test planck_integral(1e-6) ≈ 5e-18 / pi^4 rtol = 1e-6
+    @test planck_integral(0.0) == 0 && planck_integral(Inf) == 1
+    @test planck_integral(1.5f0) isa Float32 && planck_integral(3.0f0) isa Float32
+    # a cell at the temperature floor: x^3 overflows, and the integral is still 1
+    @test all(x -> planck_integral(x) === one(x), (99.0, 101.0, 1e30, 1e120, floatmax(), 1f13, 1f30, floatmax(Float32)))
+    cold = planck_fractions(RadiationGroups((0.1f0, 1.0f0, 10.0f0, 20.0f0); energy_unit=1.0f0), 1f-30, 1.0f0)
+    @test Tuple(cold) === (1.0f0, 0.0f0, 0.0f0)
+end
+
+# A temperature that counts the powers taken of it, with the arithmetic a power law needs.
+const NPOWERS = Ref(0)
+struct CountedPowers <: Real
+    x::Float64
+end
+Base.zero(::CountedPowers) = CountedPowers(0.0)
+Base.max(a::CountedPowers, b::CountedPowers) = CountedPowers(max(a.x, b.x))
+Base.:/(a::CountedPowers, b::Float64) = CountedPowers(a.x / b)
+Base.:/(a::Float64, b::CountedPowers) = a / b.x
+Base.:>(a::CountedPowers, b::Int) = a.x > b
+Base.:^(a::CountedPowers, p::Float64) = (NPOWERS[] += 1; a.x^p)
+
+@testset "a power law evaluated once is the law evaluated in every group and mean" begin
+    groups = RadiationGroups(0.1, 20.0, 4)
+    for (m, n) in ((1.0, -3.5), (0.0, -0.5), (2.0, 0.0), (0.0, 0.0)), T in (0.3, 7.0)
+        pl = PowerLawOpacity(kappa0=5.0, rho0=2.0, T0=10.0; m, n)
+        k = 5.0 * (3.0 / 2.0)^m * (T / 10.0)^n
+        @test Honghu.opacity_means(pl, 3.0, T) == (k, k, k)
+        @test Tuple(Honghu.group_opacities(pl, groups, 3.0, T)) == (k, k, k, k)
+        d = first(Honghu.dkappa_dT(pl, 3.0, T))
+        @test Tuple(Honghu.group_opacities_dT(pl, groups, 3.0, T)) == (d, d, d, d)
+    end
+    # equal values do not show that the law is evaluated once, so a temperature counts its powers
+    pl = PowerLawOpacity(kappa0=5.0, n=-3.5)
+    for f in (() -> Honghu.opacity_means(pl, 3.0, CountedPowers(0.3)),
+              () -> Honghu.group_opacities(pl, groups, 3.0, CountedPowers(0.3)),
+              () -> Honghu.group_opacities_dT(pl, groups, 3.0, CountedPowers(0.3)))
+        NPOWERS[] = 0
+        f()
+        @test NPOWERS[] == 1
+    end
+end
