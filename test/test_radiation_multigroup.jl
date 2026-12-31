@@ -786,7 +786,7 @@ end
 
 # What the solve costs: its opacity law records the temperatures it is asked for, once per group.
 # The states are the same to the bit with an evaluation repeated, so only the count shows it.
-@testset "BracketedCoupling repeats no evaluation where one solve is enough" begin
+@testset "one solve of BracketedCoupling evaluates each trial temperature once, and the answer once more" begin
     seen = Float64[]
     recording(k0) = UserOpacity(planck=(rho, T) -> (push!(seen, T); k0 * T^2))
     for (Tgas, Trad) in ((1.3, 0.5), (0.3, 1.5)), k0 in (0.1, 1.0, 100.0)     # the root below, and above

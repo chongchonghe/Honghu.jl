@@ -188,6 +188,18 @@ end
     @test Tuple(cold) === (1.0f0, 0.0f0, 0.0f0)
 end
 
+# A temperature that counts the powers taken of it, with the arithmetic a power law needs.
+const NPOWERS = Ref(0)
+struct CountedPowers <: Real
+    x::Float64
+end
+Base.zero(::CountedPowers) = CountedPowers(0.0)
+Base.max(a::CountedPowers, b::CountedPowers) = CountedPowers(max(a.x, b.x))
+Base.:/(a::CountedPowers, b::Float64) = CountedPowers(a.x / b)
+Base.:/(a::Float64, b::CountedPowers) = a / b.x
+Base.:>(a::CountedPowers, b::Int) = a.x > b
+Base.:^(a::CountedPowers, p::Float64) = (NPOWERS[] += 1; a.x^p)
+
 @testset "a power law evaluated once is the law evaluated in every group and mean" begin
     groups = RadiationGroups(0.1, 20.0, 4)
     for (m, n) in ((1.0, -3.5), (0.0, -0.5), (2.0, 0.0), (0.0, 0.0)), T in (0.3, 7.0)
@@ -198,12 +210,13 @@ end
         d = first(Honghu.dkappa_dT(pl, 3.0, T))
         @test Tuple(Honghu.group_opacities_dT(pl, groups, 3.0, T)) == (d, d, d, d)
     end
-    # equal values do not show that the law is evaluated once. This checks only that it has
-    # methods of its own, not those that every law shares, and not what they cost
-    for f in (Honghu.group_opacities, Honghu.group_opacities_dT)
-        method(op) = which(f, typeof.((op, groups, 3.0, 0.3)))
-        @test method(PowerLawOpacity(kappa0=5.0)) !== method(ConstantOpacity(5.0))
+    # equal values do not show that the law is evaluated once, so a temperature counts its powers
+    pl = PowerLawOpacity(kappa0=5.0, n=-3.5)
+    for f in (() -> Honghu.opacity_means(pl, 3.0, CountedPowers(0.3)),
+              () -> Honghu.group_opacities(pl, groups, 3.0, CountedPowers(0.3)),
+              () -> Honghu.group_opacities_dT(pl, groups, 3.0, CountedPowers(0.3)))
+        NPOWERS[] = 0
+        f()
+        @test NPOWERS[] == 1
     end
-    means(op) = which(Honghu.opacity_means, typeof.((op, 3.0, 0.3)))
-    @test means(PowerLawOpacity(kappa0=5.0)) !== means(ConstantOpacity(5.0))
 end
