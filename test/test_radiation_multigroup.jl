@@ -783,3 +783,24 @@ end
     @test q > 1e-6                      # the cell keeps its energy at all
     @test isapprox(q, d; rtol=1e-6)     # ... and the two solvers agree on it
 end
+
+# What the solve costs: its opacity law records the temperatures it is asked for, once per group.
+# The states are the same to the bit with an evaluation repeated, so only the count shows it.
+@testset "BracketedCoupling evaluates its equation once at each trial temperature" begin
+    seen = Float64[]
+    recording(k0) = UserOpacity(planck=(rho, T) -> (push!(seen, T); k0 * T^2))
+    for (Tgas, Trad) in ((1.3, 0.5), (0.3, 1.5)), k0 in (0.1, 1.0, 100.0)     # the root below, and above
+        s = cell_state(; NG=2, opacity=recording(k0), Tgas, Trad)
+        empty!(seen)
+        r = solve_coupling(BracketedCoupling(), s)
+        @test r.converged
+        times(T) = count(==(T), seen)
+        # once for each of the two groups, and at the answer once more for the group energies;
+        # the slope for a second solve, not needed here, would ask again
+        @test all(T -> times(T) == (T == r.Egas / s.cv ? 4 : 2), seen)
+
+        G(E, s) = Honghu.energy_balance(s, E, Honghu.group_energy_values(s, E))
+        lo, hi, Glo, Ghi, _, found = Honghu._energy_bracket(G, s, s.Egas, s.cv * s.Tfloor)
+        @test found && Glo === G(lo, s) && Ghi === G(hi, s) && Glo < 0 < Ghi
+    end
+end

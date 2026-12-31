@@ -140,3 +140,18 @@ const DUST_OPACITIES = (ConstantOpacity(1.0),
         end
     end
 end
+
+# As for the solve without dust in `test_radiation_multigroup.jl`: the march to the bracket steps
+# by factors of two, and the root-finder must not evaluate its ends again.
+@testset "the dust solve evaluates the ends of its bracket once" begin
+    seen = Float64[]
+    opacity = UserOpacity(planck=(rho, T) -> (push!(seen, T); T))
+    for (Tgas, Trad) in ((1.3, 0.5), (0.3, 1.5))        # the root below the start, and above
+        s = dust_cell(; NG=2, opacity, Tgas, Trad)
+        empty!(seen)
+        @test solve_coupling(BracketedCoupling(), s).converged
+        march = filter(T -> isinteger(log2(T / Tgas)), unique(seen))
+        @test length(march) >= 2
+        @test all(T -> count(==(T), seen) == 2, march)       # once for each of the two groups
+    end
+end

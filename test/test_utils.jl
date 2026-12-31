@@ -204,4 +204,6 @@ end
         method(op) = which(f, typeof.((op, groups, 3.0, 0.3)))
         @test method(PowerLawOpacity(kappa0=5.0)) !== method(ConstantOpacity(5.0))
     end
+    means(op) = which(Honghu.opacity_means, typeof.((op, 3.0, 0.3)))
+    @test means(PowerLawOpacity(kappa0=5.0)) !== means(ConstantOpacity(5.0))
 end
