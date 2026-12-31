@@ -786,7 +786,7 @@ end
 
 # What the solve costs: its opacity law records the temperatures it is asked for, once per group.
 # The states are the same to the bit with an evaluation repeated, so only the count shows it.
-@testset "BracketedCoupling evaluates its equation once at each trial temperature" begin
+@testset "BracketedCoupling repeats no evaluation where one solve is enough" begin
     seen = Float64[]
     recording(k0) = UserOpacity(planck=(rho, T) -> (push!(seen, T); k0 * T^2))
     for (Tgas, Trad) in ((1.3, 0.5), (0.3, 1.5)), k0 in (0.1, 1.0, 100.0)     # the root below, and above
@@ -800,7 +800,10 @@ end
         @test all(T -> times(T) == (T == r.Egas / s.cv ? 4 : 2), seen)
 
         G(E, s) = Honghu.energy_balance(s, E, Honghu.group_energy_values(s, E))
-        lo, hi, Glo, Ghi, _, found = Honghu._energy_bracket(G, s, s.Egas, s.cv * s.Tfloor)
-        @test found && Glo === G(lo, s) && Ghi === G(hi, s) && Glo < 0 < Ghi
+        for start in (r.Egas / 10, 10 * r.Egas)       # a march of four steps, up and down
+            lo, hi, Glo, Ghi, n, found = Honghu._energy_bracket(G, s, start, s.cv * s.Tfloor)
+            @test found && n == 5
+            @test Glo === G(lo, s) && Ghi === G(hi, s) && Glo < 0 < Ghi
+        end
     end
 end

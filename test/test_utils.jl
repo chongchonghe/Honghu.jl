@@ -198,8 +198,8 @@ end
         d = first(Honghu.dkappa_dT(pl, 3.0, T))
         @test Tuple(Honghu.group_opacities_dT(pl, groups, 3.0, T)) == (d, d, d, d)
     end
-    # equal values do not show that the law is evaluated once: it must have methods of its own,
-    # not those that every law shares
+    # equal values do not show that the law is evaluated once. This checks only that it has
+    # methods of its own, not those that every law shares, and not what they cost
     for f in (Honghu.group_opacities, Honghu.group_opacities_dT)
         method(op) = which(f, typeof.((op, groups, 3.0, 0.3)))
         @test method(PowerLawOpacity(kappa0=5.0)) !== method(ConstantOpacity(5.0))
